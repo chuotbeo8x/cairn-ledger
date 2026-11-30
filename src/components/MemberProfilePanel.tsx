@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Share2,
   ShieldAlert,
   Trash2,
   UserMinus,
@@ -62,7 +63,8 @@ interface MemberProfilePanelProps {
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
   onBack: () => void;
-  onOpenPublicRoute: (publicToken: string, claimToken?: string) => void;
+  onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
+  onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onToast: (msg: string) => void;
 }
 
@@ -79,6 +81,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   lang,
   onBack,
   onOpenPublicRoute,
+  onOpenShareSheet,
   onToast,
 }) => {
   const t = useDict(lang);
@@ -474,31 +477,46 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {member.status === 'ACTIVE' && member.claim_token && cycle && (
+            {member.status === 'ACTIVE' && cycle && (
               <>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await PlatformBridge.copyText(magicUrl);
-                    onToast(
-                      lang === 'vi'
-                        ? `Đã chép link chia sẻ riêng cho ${member.display_name}`
-                        : 'Copied share link.',
-                    );
-                  }}
-                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Chép link' : 'Copy Link'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenPublicRoute(cycle.public_token, member.claim_token)}
-                  className="min-h-[38px] px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Xem & Nhận' : 'Open & Claim'}</span>
-                </button>
+                {onOpenShareSheet ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenShareSheet({ scenario: 'member', memberId: member.id })}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Gửi riêng & QR' : 'Share Personal'}</span>
+                  </button>
+                ) : (
+                  member.claim_token && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await PlatformBridge.copyText(magicUrl);
+                        onToast(
+                          lang === 'vi'
+                            ? `Đã chép link chia sẻ riêng cho ${member.display_name}`
+                            : 'Copied share link.',
+                        );
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{lang === 'vi' ? 'Chép link' : 'Copy Link'}</span>
+                    </button>
+                  )
+                )}
+                {member.claim_token && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPublicRoute(cycle.public_token, member.claim_token)}
+                    className="min-h-[38px] px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Xem & Nhận' : 'Open & Claim'}</span>
+                  </button>
+                )}
               </>
             )}
 

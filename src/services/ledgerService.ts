@@ -99,10 +99,16 @@ export async function upsertUserProfile(user: {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const existing = snap.data() as UserProfile;
+      const nextEmail = (user.email || existing.email || '').slice(0, 200);
+      const nextDisplayName = (existing.display_name || user.displayName || 'Thành viên').slice(0, 120);
+      // Skip redundant Firestore write on reload if profile fields are already up to date
+      if (existing.email === nextEmail && existing.display_name === nextDisplayName) {
+        return existing;
+      }
       const updated: UserProfile = {
         ...existing,
-        email: (user.email || existing.email || '').slice(0, 200),
-        display_name: (existing.display_name || user.displayName || 'Thành viên').slice(0, 120),
+        email: nextEmail,
+        display_name: nextDisplayName,
         updated_at: now,
       };
       await updateDoc(ref, {
@@ -164,8 +170,12 @@ export function subscribeUserWorkspaces(
   const byEmail = new Map<string, Workspace>();
 
   const cleanEmail = (email || '').trim().toLowerCase();
+  let emitTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
 
-  const emit = () => {
+  const flushEmit = () => {
+    emitTimer = null;
+    if (disposed) return;
     const merged = new Map<string, Workspace>([...byEmail, ...byUid]);
     const list = Array.from(merged.values())
       .filter((w) => {
@@ -184,6 +194,11 @@ export function subscribeUserWorkspaces(
     onData(list);
   };
 
+  const scheduleEmit = () => {
+    if (emitTimer) return;
+    emitTimer = setTimeout(flushEmit, 16);
+  };
+
   const unsubs: Array<() => void> = [];
 
   const qUid = query(collection(db, 'workspaces'), where('member_uids', 'array-contains', uid));
@@ -196,7 +211,7 @@ export function subscribeUserWorkspaces(
           const w = d.data() as Workspace;
           byUid.set(w.id, w);
         }
-        emit();
+        scheduleEmit();
       },
       (error) => {
         try {
@@ -219,7 +234,7 @@ export function subscribeUserWorkspaces(
             const w = d.data() as Workspace;
             byEmail.set(w.id, w);
           }
-          emit();
+          scheduleEmit();
         },
         () => {
           // Non-fatal if rule/index not yet deployed
@@ -229,6 +244,8 @@ export function subscribeUserWorkspaces(
   }
 
   return () => {
+    disposed = true;
+    if (emitTimer) clearTimeout(emitTimer);
     for (const u of unsubs) u();
   };
 }
@@ -282,26 +299,82 @@ export interface WorkspaceHydratedData {
   exportBundles: ExportBundle[];
 }
 
+export interface WorkspaceSubscriptionOptions {
+  /** Attach secondary collections immediately (e.g. when landing directly on Funds/Members/Settlement). */
+  eagerSecondary?: boolean;
+  /** Fired once all Tier-1 critical collections have delivered their initial snapshot (cache or server). */
+  onCoreReady?: () => void;
+}
+
 export function subscribeWorkspaceData(
   workspaceId: string,
   onUpdate: (partial: Partial<WorkspaceHydratedData>) => void,
   onError: (err: Error) => void,
+  options?: WorkspaceSubscriptionOptions,
 ): () => void {
   const unsubs: Array<() => void> = [];
+  let disposed = false;
+  let pendingPatch: Partial<WorkspaceHydratedData> = {};
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  let secondaryAttached = false;
+  let secondaryFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const CORE_KEYS: ReadonlyArray<keyof WorkspaceHydratedData> = [
+    'cycles',
+    'members',
+    'funds',
+    'accounts',
+    'transactions',
+    'contributionRequests',
+  ];
+  const coreSeen = new Set<keyof WorkspaceHydratedData>();
+  let coreReadyFired = false;
+
+  const flushBatch = () => {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (disposed) return;
+    if (Object.keys(pendingPatch).length > 0) {
+      const batch = pendingPatch;
+      pendingPatch = {};
+      onUpdate(batch);
+    }
+  };
+
+  const scheduleFlush = (delayMs = 20) => {
+    if (flushTimer) return;
+    flushTimer = setTimeout(flushBatch, delayMs);
+  };
 
   const sub = <T>(
     subName: string,
     key: keyof WorkspaceHydratedData,
     sortFn?: (a: T, b: T) => number,
+    isCore = false,
   ) => {
     const path = `workspaces/${workspaceId}/${subName}`;
     const q = query(collection(db, 'workspaces', workspaceId, subName), where('workspace_id', '==', workspaceId));
     const unsub = onSnapshot(
       q,
       (snap) => {
+        if (disposed) return;
         const items = snap.docs.map((d) => d.data() as T);
         if (sortFn) items.sort(sortFn);
-        onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
+        pendingPatch[key] = items as never;
+
+        if (isCore && !coreReadyFired) {
+          coreSeen.add(key);
+          if (coreSeen.size >= CORE_KEYS.length) {
+            coreReadyFired = true;
+            flushBatch();
+            options?.onCoreReady?.();
+            attachSecondary();
+            return;
+          }
+        }
+        scheduleFlush(coreReadyFired ? 16 : 30);
       },
       (error) => {
         try {
@@ -314,20 +387,40 @@ export function subscribeWorkspaceData(
     unsubs.push(unsub);
   };
 
-  sub<SubGroup>('sub_groups', 'subGroups', (a, b) => a.name.localeCompare(b.name));
-  sub<WorkspaceMember>('members', 'members', (a, b) => a.created_at.localeCompare(b.created_at));
-  sub<Fund>('funds', 'funds', (a, b) => a.created_at.localeCompare(b.created_at));
-  sub<FundPermission>('fund_permissions', 'fundPermissions', (a, b) => a.created_at.localeCompare(b.created_at));
-  sub<PaymentAccount>('payment_accounts', 'accounts', (a, b) => a.created_at.localeCompare(b.created_at));
-  sub<Cycle>('cycles', 'cycles', (a, b) => b.created_at.localeCompare(a.created_at));
-  sub<LedgerTransaction>('transactions', 'transactions', (a, b) => b.server_seq - a.server_seq);
-  sub<ContributionRequest>('contribution_requests', 'contributionRequests', (a, b) => b.created_at.localeCompare(a.created_at));
-  sub<UnmatchedIncoming>('unmatched_incoming', 'unmatchedIncoming', (a, b) => b.created_at.localeCompare(a.created_at));
-  sub<SettlementItem>('settlement_items', 'settlementItems', (a, b) => b.created_at.localeCompare(a.created_at));
-  sub<OverdueDebt>('overdue_debts', 'overdueDebts', (a, b) => b.created_at.localeCompare(a.created_at));
-  sub<SyncQuarantine>('sync_quarantine', 'syncQuarantine', (a, b) => b.created_at.localeCompare(a.created_at));
+  const attachSecondary = () => {
+    if (disposed || secondaryAttached) return;
+    secondaryAttached = true;
+    if (secondaryFallbackTimer) {
+      clearTimeout(secondaryFallbackTimer);
+      secondaryFallbackTimer = null;
+    }
+    sub<SubGroup>('sub_groups', 'subGroups', (a, b) => a.name.localeCompare(b.name));
+    sub<FundPermission>('fund_permissions', 'fundPermissions', (a, b) => a.created_at.localeCompare(b.created_at));
+    sub<UnmatchedIncoming>('unmatched_incoming', 'unmatchedIncoming', (a, b) => b.created_at.localeCompare(a.created_at));
+    sub<SettlementItem>('settlement_items', 'settlementItems', (a, b) => b.created_at.localeCompare(a.created_at));
+    sub<OverdueDebt>('overdue_debts', 'overdueDebts', (a, b) => b.created_at.localeCompare(a.created_at));
+    sub<SyncQuarantine>('sync_quarantine', 'syncQuarantine', (a, b) => b.created_at.localeCompare(a.created_at));
+  };
+
+  // Tier 1: Critical-path collections required for immediate Overview / Ledger first paint
+  sub<Cycle>('cycles', 'cycles', (a, b) => b.created_at.localeCompare(a.created_at), true);
+  sub<WorkspaceMember>('members', 'members', (a, b) => a.created_at.localeCompare(b.created_at), true);
+  sub<Fund>('funds', 'funds', (a, b) => a.created_at.localeCompare(b.created_at), true);
+  sub<PaymentAccount>('payment_accounts', 'accounts', (a, b) => a.created_at.localeCompare(b.created_at), true);
+  sub<LedgerTransaction>('transactions', 'transactions', (a, b) => b.server_seq - a.server_seq, true);
+  sub<ContributionRequest>('contribution_requests', 'contributionRequests', (a, b) => b.created_at.localeCompare(a.created_at), true);
+
+  // Tier 2: Secondary collections attach right after Tier-1 settles (or after 180ms fallback)
+  if (options?.eagerSecondary) {
+    attachSecondary();
+  } else {
+    secondaryFallbackTimer = setTimeout(attachSecondary, 180);
+  }
 
   return () => {
+    disposed = true;
+    if (flushTimer) clearTimeout(flushTimer);
+    if (secondaryFallbackTimer) clearTimeout(secondaryFallbackTimer);
     for (const u of unsubs) u();
   };
 }
@@ -2577,6 +2670,7 @@ export async function publishPublicCycleProjection(params: {
   accounts: PaymentAccount[];
   transactions: LedgerTransaction[];
   contributionRequests: ContributionRequest[];
+  settlementItems?: SettlementItem[];
   privacyMasked?: boolean;
 }): Promise<PublicCycleProjection> {
   const masked = params.privacyMasked ?? params.cycle.privacy_masked;
@@ -2589,6 +2683,11 @@ export async function publishPublicCycleProjection(params: {
   const metrics = computeCycleMetrics(params.cycle, params.members, params.transactions);
   const bankAcc = params.accounts.find((a) => a.account_type === 'BANK') || params.accounts[0];
   const memberMap = new Map(params.members.map((m) => [m.id, m]));
+  const formatPublicMemberName = (memberId: string, fallback = 'Thành viên'): string => {
+    if (memberId === SYSTEM_POOL_ID) return 'Quỹ chung';
+    const raw = memberMap.get(memberId)?.display_name || fallback;
+    return masked ? maskMemberName(raw) : raw;
+  };
 
   const membersSummary = await Promise.all(
     metrics.member_positions.slice(0, 50).map(async (pos) => {
@@ -2617,22 +2716,54 @@ export async function publishPublicCycleProjection(params: {
   const recentTxs = params.transactions
     .filter((t) => t.cycle_id === params.cycle.id && t.status === 'APPROVED')
     .sort((a, b) => b.server_seq - a.server_seq)
-    .slice(0, 30)
+    .slice(0, 40)
     .map((t) => {
-      const rawPayer =
-        t.payer_member_id === SYSTEM_POOL_ID
-          ? 'Quỹ chung'
-          : memberMap.get(t.payer_member_id)?.display_name || 'Thành viên';
+      const splits = (t.splits || [])
+        .filter((s) => s.amount > 0)
+        .slice(0, 25)
+        .map((s) => ({
+          name: formatPublicMemberName(s.member_id),
+          amount: Math.round(s.amount),
+        }));
       return {
         id: t.id,
         server_seq: t.server_seq,
         tx_type: t.tx_type,
         title: t.title,
-        payer_name: masked && t.payer_member_id !== SYSTEM_POOL_ID ? maskMemberName(rawPayer) : rawPayer,
+        payer_name: formatPublicMemberName(t.payer_member_id),
         base_amount: t.base_amount,
         occurred_at: t.occurred_at,
+        ...(splits.length > 0 ? { splits } : {}),
       };
     });
+
+  const cycleSettlements = (params.settlementItems || []).filter((s) => s.cycle_id === params.cycle.id);
+  const settlementTransfers =
+    cycleSettlements.length > 0
+      ? cycleSettlements.slice(0, 40).map((s) => ({
+          from_member_id: s.from_member_id,
+          to_member_id: s.to_member_id,
+          from_name: formatPublicMemberName(s.from_member_id),
+          to_name: formatPublicMemberName(s.to_member_id),
+          amount: Math.round(s.amount),
+          status: s.status,
+        }))
+      : computeSettlementPlan({
+          positions: metrics.member_positions,
+          poolBalance: metrics.pool_balance,
+          algorithm:
+            params.cycle.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT',
+          billingMode: 'SEPARATE',
+        })
+          .slice(0, 40)
+          .map((tr) => ({
+            from_member_id: tr.from_member_id,
+            to_member_id: tr.to_member_id,
+            from_name: formatPublicMemberName(tr.from_member_id),
+            to_name: formatPublicMemberName(tr.to_member_id),
+            amount: Math.round(tr.amount),
+            status: 'PENDING' as const,
+          }));
 
   const projection: PublicCycleProjection = {
     public_token: params.cycle.public_token,
@@ -2646,13 +2777,16 @@ export async function publishPublicCycleProjection(params: {
     cycle_status: params.cycle.status,
     base_currency: params.workspace.base_currency,
     privacy_masked: masked,
-    pool_balance: metrics.pool_balance,
+    pool_balance: Math.round(metrics.pool_balance),
+    total_contributions: Math.max(0, Math.round(metrics.total_contributions)),
+    total_expenses: Math.max(0, Math.round(metrics.total_expenses)),
     bank_bin: bankAcc?.bank_bin || '',
     bank_name: bankAcc?.bank_name || '',
     account_number: bankAcc?.account_number || '',
     account_holder: bankAcc?.account_holder || '',
     members_summary: membersSummary,
     recent_transactions: recentTxs,
+    settlement_transfers: settlementTransfers,
     updated_at: nowIso(),
   };
 
@@ -2830,3 +2964,88 @@ export async function fetchWorkspaceSubCollectionOnce<T>(workspaceId: string, su
   const snap = await getDocs(q);
   return snap.docs.map((d) => d.data() as T);
 }
+
+export interface WorkspaceDirectorySummary {
+  workspace_id: string;
+  pool_balance: number;
+  total_inflow: number;
+  total_outflow: number;
+  active_cycle_name: string;
+  active_cycle_status?: Cycle['status'];
+  active_members_count: number;
+  pending_count: number;
+  unpaid_count: number;
+  tx_count: number;
+  computed_at: string;
+}
+
+export function computeWorkspaceDirectorySummary(
+  workspace: Workspace,
+  data: Pick<WorkspaceHydratedData, 'cycles' | 'members' | 'transactions' | 'contributionRequests'>,
+): WorkspaceDirectorySummary {
+  const sortedCycles = [...(data.cycles || [])].sort((a, b) =>
+    (b.start_date || '').localeCompare(a.start_date || ''),
+  );
+  const activeCycle = sortedCycles.find((c) => c.status === 'OPEN') || sortedCycles[0];
+  const members = data.members || [];
+  const transactions = data.transactions || [];
+  const requests = data.contributionRequests || [];
+
+  const metrics = computeCycleMetrics(activeCycle, members, transactions);
+  const activeMembersCount = members.filter((m) => m.status === 'ACTIVE').length;
+
+  let unpaidCount = 0;
+  if (workspace.mode !== 'PERSONAL') {
+    const unpaidMemberIds = new Set<string>();
+    for (const r of requests) {
+      if (activeCycle && r.cycle_id && r.cycle_id !== activeCycle.id) continue;
+      if (r.status === 'UNPAID' || r.status === 'PARTIAL') {
+        unpaidMemberIds.add(r.member_id);
+      }
+    }
+    for (const pos of metrics.member_positions) {
+      if (pos.net_position < 0) {
+        unpaidMemberIds.add(pos.member_id);
+      }
+    }
+    unpaidCount = unpaidMemberIds.size;
+  }
+
+  const cycleTxCount = activeCycle
+    ? transactions.filter((tx) => tx.cycle_id === activeCycle.id).length
+    : transactions.length;
+
+  return {
+    workspace_id: workspace.id,
+    pool_balance: metrics.pool_balance,
+    total_inflow: metrics.total_contributions,
+    total_outflow: metrics.total_expenses,
+    active_cycle_name: activeCycle?.name || '',
+    active_cycle_status: activeCycle?.status,
+    active_members_count: activeMembersCount || workspace.member_uids.length,
+    pending_count: metrics.pending_txs.length,
+    unpaid_count: unpaidCount,
+    tx_count: cycleTxCount,
+    computed_at: new Date().toISOString(),
+  };
+}
+
+export async function fetchWorkspaceDirectorySummary(
+  workspace: Workspace,
+): Promise<WorkspaceDirectorySummary> {
+  const [cycles, members, transactions, contributionRequests] = await Promise.all([
+    fetchWorkspaceSubCollectionOnce<Cycle>(workspace.id, 'cycles'),
+    fetchWorkspaceSubCollectionOnce<WorkspaceMember>(workspace.id, 'members'),
+    fetchWorkspaceSubCollectionOnce<LedgerTransaction>(workspace.id, 'transactions'),
+    workspace.mode !== 'PERSONAL'
+      ? fetchWorkspaceSubCollectionOnce<ContributionRequest>(workspace.id, 'contribution_requests')
+      : Promise.resolve([] as ContributionRequest[]),
+  ]);
+  return computeWorkspaceDirectorySummary(workspace, {
+    cycles,
+    members,
+    transactions,
+    contributionRequests,
+  });
+}
+

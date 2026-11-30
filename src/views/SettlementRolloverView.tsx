@@ -7,6 +7,7 @@ import {
   QrCode,
   RefreshCcw,
   Repeat,
+  Share2,
   ShieldAlert,
 } from 'lucide-react';
 import {
@@ -58,6 +59,7 @@ interface SettlementRolloverViewProps {
   lang: Lang;
   onNavigate: (tab: ActiveNavTab) => void;
   onSelectCycle: (cycleId: string) => void;
+  onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onToast: (msg: string) => void;
 }
 
@@ -76,6 +78,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   lang,
   onNavigate,
   onSelectCycle,
+  onOpenShareSheet,
   onToast,
 }) => {
   const t = useDict(lang);
@@ -209,11 +212,11 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Cycle State Machine & Pre-Flight Guards */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+      <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Trạng thái kỳ quỹ' : 'Cycle Status'} · <span className="font-mono">{cycle.code}</span>
+            <div className="text-xs font-medium text-slate-600">
+              {lang === 'vi' ? 'Trạng thái kỳ quỹ' : 'Cycle Status'} · <span className="font-mono font-semibold">{cycle.code}</span>
             </div>
             <h3 className="text-lg font-bold text-slate-900">
               {cycle.name} —{' '}
@@ -222,8 +225,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   cycle.status === 'OPEN'
                     ? 'text-emerald-700'
                     : cycle.status === 'SETTLING'
-                      ? 'text-amber-700'
-                      : 'text-slate-600'
+                      ? 'text-amber-800'
+                      : 'text-slate-700'
                 }
               >
                 {t.cycleStatuses[cycle.status]}
@@ -232,6 +235,16 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenShareSheet && (
+              <button
+                type="button"
+                onClick={() => onOpenShareSheet({ scenario: 'summary' })}
+                className="min-h-[44px] px-3.5 rounded-xl border border-sky-200 bg-sky-50 text-xs font-semibold text-brand hover:bg-sky-100 inline-flex items-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Chia sẻ quyết toán' : 'Share Settlement'}</span>
+              </button>
+            )}
             {cycle.status === 'OPEN' && (
               <button
                 type="button"
@@ -248,7 +261,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => handleTransition('OPEN')}
-                  className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                  className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5"
                 >
                   <RefreshCcw className="w-3.5 h-3.5" />
                   <span>{lang === 'vi' ? 'Mở lại kỳ' : 'Reopen Cycle'}</span>
@@ -257,7 +270,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => handleTransition('CLOSED')}
-                  className="min-h-[44px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5"
+                  className="min-h-[44px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 inline-flex items-center gap-1.5"
                 >
                   <Lock className="w-3.5 h-3.5" />
                   <span>{lang === 'vi' ? 'Chốt & Khóa sổ kỳ' : 'Close Cycle'}</span>
@@ -268,8 +281,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         </div>
 
         {/* Pre-flight Guard Checklist */}
-        <div className="border-t border-slate-100 pt-3.5 space-y-2">
-          <div className="text-xs font-semibold text-slate-700">
+        <div className="border-t border-slate-200/80 pt-3.5 space-y-2">
+          <div className="text-xs font-semibold text-slate-800">
             {lang === 'vi' ? 'Điều kiện trước khi quyết toán' : 'Settlement Readiness Checklist'}
           </div>
           {guards.canTransitionToSettling ? (
@@ -309,13 +322,13 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       </section>
 
       {/* Settlement Engine Config & Preview / Persisted Items */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+      <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Cách tính & Lệnh thanh toán' : 'Settlement Plan & Transfers'}
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-600">
               {lang === 'vi'
                 ? 'Chọn thanh toán qua Quỹ chung hoặc chuyển trực tiếp giữa thành viên (tự tối ưu ít lượt chuyển nhất), hỗ trợ gộp phần của khách vào người bảo lãnh.'
                 : 'Choose between settling via the shared pool or minimal direct transfers, with optional sponsor roll-up for guests.'}
@@ -352,13 +365,13 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               return (
                 <article
                   key={st.id}
-                  className={`rounded-2xl border border-slate-200 bg-slate-50/40 p-4 space-y-3 min-w-0 ${
-                    isQrOpen ? 'md:col-span-2 bg-white border-brand/30 shadow-xs' : ''
+                  className={`rounded-2xl border border-slate-200/95 bg-slate-50/75 p-4 space-y-3 min-w-0 ${
+                    isQrOpen ? 'md:col-span-2 bg-white border-brand/40 shadow-xs' : ''
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="text-xs text-slate-500 font-mono break-all">
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-xs text-slate-600 font-mono break-all">
                         {st.reference_code} ·{' '}
                         <span className="font-sans">
                           {st.algorithm === 'P2P_MIN_TRANSFERS'
@@ -373,8 +386,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                       <span
                         className={`inline-flex items-center px-2.5 py-0.5 rounded-lg border text-xs font-semibold ${
                           isPaid
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                            : 'bg-amber-50 border-amber-300 text-amber-900'
                         }`}
                       >
                         {isPaid
@@ -391,9 +404,9 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     </span>
                   </div>
 
-                  <div className="rounded-xl bg-white border border-slate-200/80 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
+                  <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
                     <span className="break-words">{memberName(st.from_member_id)}</span>
-                    <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
                     <span className="break-words">{memberName(st.to_member_id)}</span>
                   </div>
 
@@ -405,10 +418,10 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                         className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
                           isQrOpen
                             ? 'border-brand bg-sky-50 text-brand'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
                         }`}
                       >
-                        <QrCode className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
                         <span>
                           {isQrOpen
                             ? lang === 'vi'
@@ -433,7 +446,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                             setBusy(false);
                           }
                         }}
-                        className="min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center justify-center"
+                        className="min-h-[44px] px-3 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center justify-center"
                       >
                         {lang === 'vi' ? 'Xác nhận xong' : 'Mark Paid'}
                       </button>
@@ -484,19 +497,19 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 {previewPlan.map((tr, i) => (
                   <article
                     key={i}
-                    className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 space-y-2.5 min-w-0"
+                    className="rounded-2xl border border-slate-200/95 bg-slate-50/75 p-4 space-y-2.5 min-w-0"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                      <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
                         {lang === 'vi' ? `Lệnh dự kiến #${i + 1}` : `Proposed #${i + 1}`}
                       </span>
                       <span className="font-mono text-lg font-bold text-slate-900 tabular-nums shrink-0">
                         {formatCurrency(tr.amount, workspace.base_currency)}
                       </span>
                     </div>
-                    <div className="rounded-xl bg-white border border-slate-200/80 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
+                    <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
                       <span className="break-words">{memberName(tr.from_member_id)}</span>
-                      <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                      <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
                       <span className="break-words">{memberName(tr.to_member_id)}</span>
                     </div>
                     {tr.note && <p className="text-xs text-slate-600">{tr.note}</p>}
@@ -504,7 +517,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="p-6 text-center text-xs text-slate-500 border border-slate-200 rounded-xl bg-slate-50/50">
+              <div className="p-6 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
                 {lang === 'vi' ? 'Mọi thành viên đều đã cân bằng 0 ₫.' : 'All member balances are already settled at 0.'}
               </div>
             )}
@@ -514,7 +527,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
       {/* Historical Settlements Across Previous Cycles */}
       {pastSettlements.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+        <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-base font-bold text-slate-900">
@@ -522,7 +535,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   ? `Lịch sử quyết toán các kỳ trước (${pastSettlements.length})`
                   : `Historical Settlements (${pastSettlements.length})`}
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-600">
                 {lang === 'vi'
                   ? 'Các khoản thanh toán bù trừ đã được ghi nhận từ những chu kỳ trước.'
                   : 'Settlement payments recorded in previous cycles.'}
@@ -536,14 +549,14 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               return (
                 <article
                   key={st.id}
-                  className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 space-y-2.5 min-w-0"
+                  className="rounded-2xl border border-slate-200/95 bg-slate-50/75 p-4 space-y-2.5 min-w-0"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
-                      <div className="text-xs text-slate-500 font-mono flex flex-wrap items-center gap-1.5">
+                      <div className="text-xs text-slate-600 font-mono flex flex-wrap items-center gap-1.5">
                         <span>{st.reference_code}</span>
                         {stCycleName && (
-                          <span className="font-sans px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 text-[11px] font-medium">
+                          <span className="font-sans px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 text-[11px] font-semibold">
                             {stCycleName}
                           </span>
                         )}
@@ -552,8 +565,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-lg border text-xs font-semibold ${
                             isPaid
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                              : 'bg-amber-50 border-amber-300 text-amber-900'
                           }`}
                         >
                           {isPaid
@@ -565,7 +578,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                               : 'PENDING'}
                         </span>
                         {st.paid_at && (
-                          <span className="text-xs text-slate-500 font-mono tabular-nums">{formatDate(st.paid_at)}</span>
+                          <span className="text-xs text-slate-600 font-mono tabular-nums">{formatDate(st.paid_at)}</span>
                         )}
                       </div>
                     </div>
@@ -573,9 +586,9 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                       {formatCurrency(st.amount, workspace.base_currency)}
                     </span>
                   </div>
-                  <div className="rounded-xl bg-white border border-slate-200/80 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
+                  <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
                     <span className="break-words">{memberName(st.from_member_id)}</span>
-                    <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
                     <span className="break-words">{memberName(st.to_member_id)}</span>
                   </div>
                 </article>
@@ -587,14 +600,14 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
       {/* Inter-Cycle Rollover Wizard */}
       {cycle.status !== 'CLOSED' && (
-        <form onSubmit={handleRollover} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <form onSubmit={handleRollover} className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-5 space-y-4">
           <div className="flex items-center gap-2">
-            <Repeat className="w-4 h-4 text-emerald-600" />
+            <Repeat className="w-4 h-4 text-emerald-700" />
             <h3 className="text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Chuyển số dư sang kỳ mới' : 'Rollover to Next Cycle'}
             </h3>
           </div>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             {lang === 'vi'
               ? 'Khóa sổ kỳ hiện tại và tự động chuyển tiền tồn quỹ cùng công nợ sang kỳ tiếp theo. Thành viên rời nhóm còn nợ sẽ được theo dõi tại Danh sách công nợ quá hạn.'
               : 'Closes this cycle and carries forward remaining pool funds and member balances to the next cycle.'}
@@ -602,27 +615,27 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Tên kỳ mới' : 'Next Cycle Name'}</label>
+              <label className="text-xs font-semibold text-slate-700">{lang === 'vi' ? 'Tên kỳ mới' : 'Next Cycle Name'}</label>
               <input
                 type="text"
                 required
                 value={nextCycleName}
                 onChange={(e) => setNextCycleName(e.target.value)}
-                className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs"
+                className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs text-slate-900"
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Mã kỳ mới' : 'Next Cycle Code'}</label>
+              <label className="text-xs font-semibold text-slate-700">{lang === 'vi' ? 'Mã kỳ mới' : 'Next Cycle Code'}</label>
               <input
                 type="text"
                 required
                 value={nextCycleCode}
                 onChange={(e) => setNextCycleCode(e.target.value)}
-                className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono uppercase"
+                className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs font-mono uppercase text-slate-900"
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Cách chuyển số dư' : 'Rollover Method'}</label>
+              <label className="text-xs font-semibold text-slate-700">{lang === 'vi' ? 'Cách chuyển số dư' : 'Rollover Method'}</label>
               <AppSelect
                 value={rolloverMode}
                 onChange={(val) => setRolloverMode(val as RolloverMode)}
@@ -679,9 +692,9 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
       {/* Global Overdue Debt Registry */}
       {overdueDebts.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+        <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+            <ShieldAlert className="w-4 h-4 text-rose-700 shrink-0" />
             <h3 className="text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Danh sách công nợ quá hạn' : 'Overdue Balances'}
             </h3>
@@ -692,19 +705,19 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               return (
                 <article
                   key={d.id}
-                  className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 space-y-3 min-w-0"
+                  className="rounded-2xl border border-slate-200/95 bg-slate-50/75 p-4 space-y-3 min-w-0"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
                       <div className="text-base font-bold text-slate-900 break-words">
                         {d.member_name}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-lg border font-semibold ${
                             isOpen
-                              ? 'bg-rose-50 border-rose-200 text-rose-700'
-                              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              ? 'bg-rose-50 border-rose-300 text-rose-800'
+                              : 'bg-emerald-50 border-emerald-300 text-emerald-900'
                           }`}
                         >
                           {isOpen
@@ -737,7 +750,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                           setBusy(false);
                         }
                       }}
-                      className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50"
+                      className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
                     >
                       {lang === 'vi' ? 'Đã thu nợ' : 'Mark Settled'}
                     </button>

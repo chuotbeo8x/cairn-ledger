@@ -1,0 +1,335 @@
+import { CycleStatus, Lang, PublicTransferSummary } from '../types/ledger.ts';
+import { formatCurrency } from './ledgerMath.ts';
+
+export interface ShareMemberItem {
+  member_id: string;
+  display_name: string;
+  contributions_paid: number;
+  p2p_paid: number;
+  expense_shares: number;
+  net_position: number;
+  reference_code: string;
+  claim_token?: string;
+  member_kind?: string;
+}
+
+export interface ShareBankInfo {
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+}
+
+export function buildPublicShareUrl(params: {
+  publicToken: string;
+  claimToken?: string;
+  memberId?: string;
+}): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const base = `${origin}/p/${params.publicToken}`;
+  if (params.claimToken) {
+    return `${base}#m=${encodeURIComponent(params.claimToken)}`;
+  }
+  if (params.memberId) {
+    return `${base}#u=${encodeURIComponent(params.memberId)}`;
+  }
+  return base;
+}
+
+export function formatCycleStatusFriendly(status: CycleStatus, lang: Lang): string {
+  if (lang === 'vi') {
+    if (status === 'OPEN') return 'Đang hoạt động';
+    if (status === 'SETTLING') return 'Đang quyết toán';
+    return 'Đã khóa sổ';
+  }
+  if (status === 'OPEN') return 'Active';
+  if (status === 'SETTLING') return 'Settling';
+  return 'Closed';
+}
+
+function fmtAmt(amount: number, currency: string, signed = false): string {
+  return formatCurrency(amount, currency, signed, { bypassPrivacy: true });
+}
+
+export function buildGroupReportMessage(params: {
+  workspaceName: string;
+  cycleName: string;
+  cycleCode: string;
+  cycleStatus: CycleStatus;
+  currency: string;
+  poolBalance: number;
+  totalContributions: number;
+  totalExpenses: number;
+  members: ShareMemberItem[];
+  transfers: PublicTransferSummary[];
+  bank?: ShareBankInfo;
+  publicUrl: string;
+  lang: Lang;
+}): string {
+  const {
+    workspaceName,
+    cycleName,
+    cycleStatus,
+    currency,
+    poolBalance,
+    totalContributions,
+    totalExpenses,
+    members,
+    transfers,
+    bank,
+    publicUrl,
+    lang,
+  } = params;
+
+  const debtors = members
+    .filter((m) => m.net_position < 0)
+    .sort((a, b) => a.net_position - b.net_position);
+  const creditors = members
+    .filter((m) => m.net_position > 0)
+    .sort((a, b) => b.net_position - a.net_position);
+  const settledCount = members.filter((m) => m.net_position === 0).length;
+
+  const lines: string[] = [];
+
+  if (lang === 'vi') {
+    lines.push(`BÁO CÁO QUỸ: ${workspaceName.toUpperCase()}`);
+    lines.push(`Kỳ: ${cycleName} (${formatCycleStatusFriendly(cycleStatus, lang)})`);
+    lines.push('────────────────────');
+    lines.push(`• Tổng thu: ${fmtAmt(totalContributions, currency)}`);
+    lines.push(`• Tổng chi: ${fmtAmt(totalExpenses, currency)}`);
+    lines.push(`• Số dư quỹ chung: ${fmtAmt(poolBalance, currency)}`);
+
+    if (debtors.length > 0) {
+      lines.push('');
+      lines.push(`Cần đóng thêm (${debtors.length} thành viên):`);
+      for (const d of debtors.slice(0, 15)) {
+        lines.push(`• ${d.display_name}: ${fmtAmt(Math.abs(d.net_position), currency)}`);
+      }
+      if (debtors.length > 15) {
+        lines.push(`• ...và ${debtors.length - 15} thành viên khác`);
+      }
+    } else if (members.length > 0) {
+      lines.push('');
+      lines.push(`Tất cả ${members.length} thành viên đã đóng đủ quỹ kỳ này.`);
+    }
+
+    if (transfers.length > 0) {
+      lines.push('');
+      lines.push('Gợi ý chuyển khoản quyết toán:');
+      for (const tr of transfers.slice(0, 10)) {
+        lines.push(`• ${tr.from_name} → ${tr.to_name}: ${fmtAmt(tr.amount, currency)}`);
+      }
+    } else if (creditors.length > 0 && debtors.length > 0) {
+      lines.push('');
+      lines.push(`Thành viên có số dư dương (${creditors.length}):`);
+      for (const c of creditors.slice(0, 8)) {
+        lines.push(`• ${c.display_name}: ${fmtAmt(c.net_position, currency, true)}`);
+      }
+    }
+
+    if (settledCount > 0 && debtors.length > 0) {
+      lines.push(`(${settledCount} thành viên đã cân bằng)`);
+    }
+
+    if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
+      lines.push('');
+      lines.push(`Thông tin nhận quỹ:`);
+      lines.push(`• ${bank.bankName} · STK: ${bank.accountNumber}`);
+      if (bank.accountHolder) lines.push(`• Chủ TK: ${bank.accountHolder}`);
+    }
+
+    lines.push('');
+    lines.push('Xem sao kê chi tiết & quét mã VietQR phần của mình tại:');
+    lines.push(publicUrl);
+  } else {
+    lines.push(`FUND SUMMARY: ${workspaceName.toUpperCase()}`);
+    lines.push(`Cycle: ${cycleName} (${formatCycleStatusFriendly(cycleStatus, lang)})`);
+    lines.push('────────────────────');
+    lines.push(`• Total In: ${fmtAmt(totalContributions, currency)}`);
+    lines.push(`• Total Out: ${fmtAmt(totalExpenses, currency)}`);
+    lines.push(`• Pool Balance: ${fmtAmt(poolBalance, currency)}`);
+
+    if (debtors.length > 0) {
+      lines.push('');
+      lines.push(`Outstanding (${debtors.length}):`);
+      for (const d of debtors.slice(0, 15)) {
+        lines.push(`• ${d.display_name}: ${fmtAmt(Math.abs(d.net_position), currency)}`);
+      }
+    } else if (members.length > 0) {
+      lines.push('');
+      lines.push(`All ${members.length} members are settled for this cycle.`);
+    }
+
+    if (transfers.length > 0) {
+      lines.push('');
+      lines.push('Settlement Transfers:');
+      for (const tr of transfers.slice(0, 10)) {
+        lines.push(`• ${tr.from_name} → ${tr.to_name}: ${fmtAmt(tr.amount, currency)}`);
+      }
+    }
+
+    if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
+      lines.push('');
+      lines.push(`Bank Account: ${bank.bankName} · ${bank.accountNumber}`);
+      if (bank.accountHolder) lines.push(`Account Holder: ${bank.accountHolder}`);
+    }
+
+    lines.push('');
+    lines.push('View full breakdown & pay via VietQR:');
+    lines.push(publicUrl);
+  }
+
+  return lines.join('\n');
+}
+
+export function buildReminderMessage(params: {
+  workspaceName: string;
+  cycleName: string;
+  cycleStatus: CycleStatus;
+  currency: string;
+  members: ShareMemberItem[];
+  bank?: ShareBankInfo;
+  publicUrl: string;
+  lang: Lang;
+}): string {
+  const { workspaceName, cycleName, cycleStatus, currency, members, bank, publicUrl, lang } = params;
+  const debtors = members
+    .filter((m) => m.net_position < 0)
+    .sort((a, b) => a.net_position - b.net_position);
+  const totalOutstanding = debtors.reduce((s, d) => s + Math.abs(d.net_position), 0);
+
+  const lines: string[] = [];
+
+  if (lang === 'vi') {
+    lines.push(`NHẮC ĐÓNG QUỸ — ${workspaceName} (${cycleName})`);
+    if (debtors.length === 0) {
+      lines.push('');
+      lines.push('Cảm ơn cả nhà! Tất cả thành viên đã đóng đủ quỹ kỳ này.');
+      lines.push('');
+      lines.push(`Xem chi tiết quỹ tại: ${publicUrl}`);
+      return lines.join('\n');
+    }
+
+    lines.push(
+      `Hiện còn ${debtors.length} thành viên cần hoàn tất (tổng ${fmtAmt(totalOutstanding, currency)}). Nhờ mọi người chuyển khoản giúp quỹ nhé:`,
+    );
+    lines.push('');
+    for (const d of debtors) {
+      lines.push(`• ${d.display_name}: ${fmtAmt(Math.abs(d.net_position), currency)} (ND: ${d.reference_code})`);
+    }
+
+    if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
+      lines.push('');
+      lines.push(`TK nhận: ${bank.bankName} · ${bank.accountNumber}`);
+      if (bank.accountHolder) lines.push(`Chủ TK: ${bank.accountHolder}`);
+    }
+
+    lines.push('');
+    lines.push('Bấm link bên dưới, chọn tên mình để lấy mã VietQR điền sẵn số tiền:');
+    lines.push(publicUrl);
+  } else {
+    lines.push(`PAYMENT REMINDER — ${workspaceName} (${cycleName})`);
+    if (debtors.length === 0) {
+      lines.push('');
+      lines.push('Everyone is settled for this cycle. Thank you!');
+      lines.push(publicUrl);
+      return lines.join('\n');
+    }
+
+    lines.push(
+      `${debtors.length} member(s) remaining (total ${fmtAmt(totalOutstanding, currency)}):`,
+    );
+    lines.push('');
+    for (const d of debtors) {
+      lines.push(`• ${d.display_name}: ${fmtAmt(Math.abs(d.net_position), currency)} (Ref: ${d.reference_code})`);
+    }
+
+    if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
+      lines.push('');
+      lines.push(`Bank: ${bank.bankName} · ${bank.accountNumber}`);
+      if (bank.accountHolder) lines.push(`Holder: ${bank.accountHolder}`);
+    }
+
+    lines.push('');
+    lines.push('Open link and tap your name for pre-filled VietQR:');
+    lines.push(publicUrl);
+  }
+
+  return lines.join('\n');
+}
+
+export function buildPersonalMemberMessage(params: {
+  workspaceName: string;
+  cycleName: string;
+  cycleStatus: CycleStatus;
+  currency: string;
+  member: ShareMemberItem;
+  bank?: ShareBankInfo;
+  personalUrl: string;
+  lang: Lang;
+}): string {
+  const { workspaceName, cycleName, cycleStatus, currency, member, bank, personalUrl, lang } = params;
+  const paidTotal = member.contributions_paid + member.p2p_paid;
+  const amountDue = member.net_position < 0 ? Math.abs(member.net_position) : 0;
+  const isClaimable = Boolean(member.claim_token && member.member_kind && member.member_kind !== 'REAL');
+
+  const lines: string[] = [];
+
+  if (lang === 'vi') {
+    lines.push(`Chào ${member.display_name}, gửi bạn tình hình quỹ "${workspaceName}" (${cycleName}):`);
+    lines.push(`• Đã đóng / đã ứng: ${fmtAmt(paidTotal, currency)}`);
+    lines.push(`• Phần chi tiêu của bạn: ${fmtAmt(member.expense_shares, currency)}`);
+
+    if (amountDue > 0) {
+      lines.push(`• Cần đóng thêm: ${fmtAmt(amountDue, currency)}`);
+    } else if (member.net_position > 0) {
+      lines.push(`• Số dư đang có (được hoàn lại): ${fmtAmt(member.net_position, currency, true)}`);
+    } else {
+      lines.push('• Trạng thái: Đã cân bằng, không cần đóng thêm.');
+    }
+
+    if (amountDue > 0 && bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
+      lines.push('');
+      lines.push(`Thông tin chuyển khoản:`);
+      lines.push(`• ${bank.bankName} · STK: ${bank.accountNumber}`);
+      if (bank.accountHolder) lines.push(`• Chủ TK: ${bank.accountHolder}`);
+      lines.push(`• Nội dung CK: ${member.reference_code}`);
+    }
+
+    lines.push('');
+    lines.push(
+      amountDue > 0
+        ? 'Xem chi tiết & quét mã VietQR điền sẵn số tiền tại đây:'
+        : 'Xem chi tiết sao kê quỹ tại đây:',
+    );
+    lines.push(personalUrl);
+
+    if (isClaimable) {
+      lines.push('(Bạn cũng có thể bấm "Nhận tài khoản" ngay trong trang để tự theo dõi quỹ trên điện thoại)');
+    }
+  } else {
+    lines.push(`Hi ${member.display_name}, here is your update for "${workspaceName}" (${cycleName}):`);
+    lines.push(`• Paid / Contributed: ${fmtAmt(paidTotal, currency)}`);
+    lines.push(`• Your Share: ${fmtAmt(member.expense_shares, currency)}`);
+
+    if (amountDue > 0) {
+      lines.push(`• Remaining Due: ${fmtAmt(amountDue, currency)}`);
+    } else if (member.net_position > 0) {
+      lines.push(`• Credit / Refundable: ${fmtAmt(member.net_position, currency, true)}`);
+    } else {
+      lines.push('• Status: Settled (0 due).');
+    }
+
+    if (amountDue > 0 && bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
+      lines.push('');
+      lines.push(`Bank: ${bank.bankName} · ${bank.accountNumber}`);
+      if (bank.accountHolder) lines.push(`Holder: ${bank.accountHolder}`);
+      lines.push(`Transfer Note: ${member.reference_code}`);
+    }
+
+    lines.push('');
+    lines.push('Open your personal link for full details & pre-filled VietQR:');
+    lines.push(personalUrl);
+  }
+
+  return lines.join('\n');
+}

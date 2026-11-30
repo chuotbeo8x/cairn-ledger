@@ -191,7 +191,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Append-Only Notice & Filters */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+      <div className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
           <div className="inline-flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -202,13 +202,13 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             </span>
           </div>
           <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-            <span className="font-mono text-slate-500">
+            <span className="font-mono font-semibold text-slate-600">
               {filtered.length} {lang === 'vi' ? 'giao dịch' : 'entries'}
             </span>
             <div
               role="group"
               aria-label={lang === 'vi' ? 'Chế độ hiển thị sổ thu chi' : 'Transaction view mode'}
-              className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80"
+              className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200"
             >
               <button
                 type="button"
@@ -217,7 +217,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                   viewMode === 'card'
                     ? 'bg-brand text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-700 hover:text-slate-950'
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -230,7 +230,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                   viewMode === 'table'
                     ? 'bg-brand text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-700 hover:text-slate-950'
                 }`}
               >
                 <Table2 className="w-3.5 h-3.5" />
@@ -242,13 +242,13 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
         <div className="flex flex-col lg:flex-row gap-3">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.common.searchPlaceholder}
-              className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
+              className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-300 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand/30"
             />
           </div>
 
@@ -287,12 +287,12 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       {viewMode === 'table' ? (
         <div
           data-table="true"
-          className="bg-white border border-slate-200 rounded-2xl overflow-hidden"
+          className="bg-white border border-slate-200/95 shadow-xs rounded-2xl overflow-hidden"
         >
           <div className="overflow-x-auto snap-x snap-mandatory">
             <table className="w-full min-w-[760px] text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+              <tr className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                 <th className="py-3 px-4 w-16 snap-start">#</th>
                 <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Nội dung giao dịch' : 'Transaction'}</th>
                 <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Người chi & Nguồn tiền' : 'Payer & Source'}</th>
@@ -301,7 +301,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 <th className="py-3 px-4 text-right snap-start">{lang === 'vi' ? 'Thao tác' : 'Action'}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="divide-y divide-slate-200/80 text-sm">
               {visibleTransactions.map((tx) => {
                 const isExpanded = expandedId === tx.id;
                 const isInflow = isInflowTx(tx);
@@ -312,8 +312,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   actorMember?.id === tx.created_by_member_id;
                 return (
                   <React.Fragment key={tx.id}>
-                    <tr className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-4 font-mono text-xs text-slate-500 align-top snap-start">
+                    <tr className="hover:bg-slate-50 transition-colors">
+                      <td className="py-3 px-4 font-mono text-xs font-medium text-slate-600 align-top snap-start">
                         #{tx.server_seq}
                       </td>
                       <td className="py-3 px-3 align-top snap-start">
@@ -344,26 +344,26 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 group-hover:text-emerald-700 inline-flex items-center gap-1.5">
+                          <div className="font-semibold text-slate-900 group-hover:text-brand inline-flex items-center gap-1.5">
                             <span>{tx.title}</span>
                             {isExpanded ? (
-                              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                              <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
                             ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                              <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
                             )}
                           </div>
-                          <div className="text-xs text-slate-500 mt-0.5">
+                          <div className="text-xs text-slate-600 mt-0.5">
                             {t.txTypes[tx.tx_type]} · {formatDate(tx.occurred_at)}
                             {tx.transfer_tag && ` · ${transferTagLabel(tx.transfer_tag)}`}
                             {tx.e_invoice_number && ` · ${lang === 'vi' ? 'Hóa đơn' : 'Invoice'} ${tx.e_invoice_tax_code}/${tx.e_invoice_number}`}
                             {hasReversal && (
-                              <span className="text-amber-700 font-medium">
+                              <span className="text-amber-800 font-semibold">
                                 {' '}· {lang === 'vi' ? 'Đã có hoàn tác' : 'Reversed'}
                               </span>
                             )}
                           </div>
                           {isSelfMakerOrg && (
-                            <div className="text-[11px] text-amber-700 mt-0.5">
+                            <div className="text-[11px] font-medium text-amber-800 mt-0.5">
                               {lang === 'vi'
                                 ? 'Phiếu do bạn tạo — nên để người quản lý khác xác nhận giúp minh bạch hơn.'
                                 : 'You created this entry — consider having another approver sign off.'}
@@ -373,8 +373,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                       </button>
                     </td>
                     <td className="py-3 px-3 text-xs text-slate-600 align-top snap-start">
-                      <div className="font-medium text-slate-800">{memberName(tx.payer_member_id)}</div>
-                      <div className="text-slate-500">
+                      <div className="font-semibold text-slate-900">{memberName(tx.payer_member_id)}</div>
+                      <div className="text-slate-600">
                         {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
                       </div>
                     </td>
@@ -384,8 +384,8 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                           tx.status === 'APPROVED'
                             ? 'text-emerald-700'
                             : tx.status === 'PENDING'
-                              ? 'text-amber-700'
-                              : 'text-red-600'
+                              ? 'text-amber-800'
+                              : 'text-rose-700'
                         }`}
                       >
                         {tx.status === 'APPROVED'
@@ -397,7 +397,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                     </td>
                     <td className="py-3 px-4 text-right align-top snap-start">
                       <div
-                        className={`font-mono font-semibold tabular-nums ${
+                        className={`font-mono font-bold tabular-nums ${
                           isInflow ? 'text-emerald-700' : 'text-slate-900'
                         }`}
                       >
@@ -405,7 +405,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                         {formatCurrency(tx.base_amount, workspace.base_currency)}
                       </div>
                       {tx.original_currency !== workspace.base_currency && (
-                        <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+                        <div className="text-[11px] font-mono text-slate-600 tabular-nums">
                           {formatCurrency(tx.original_amount, tx.original_currency)} @ {tx.exchange_rate}
                         </div>
                       )}
@@ -418,7 +418,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                               type="button"
                               disabled={reviewingId === tx.id}
                               onClick={() => onEditPendingTx(tx)}
-                              className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1"
+                              className="min-h-[34px] px-2.5 rounded-lg border border-slate-300 text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                               <span>{lang === 'vi' ? 'Sửa' : 'Edit'}</span>
@@ -428,7 +428,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             type="button"
                             disabled={reviewingId === tx.id}
                             onClick={() => handleReviewPending(tx, 'APPROVED')}
-                            className="min-h-[34px] px-2.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1"
+                            className="min-h-[34px] px-2.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
                           >
                             <Check className="w-3.5 h-3.5" />
                             <span>{lang === 'vi' ? 'Duyệt' : 'Approve'}</span>
@@ -437,7 +437,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             type="button"
                             disabled={reviewingId === tx.id}
                             onClick={() => handleReviewPending(tx, 'REJECTED')}
-                            className="min-h-[34px] px-2.5 rounded-lg border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 disabled:opacity-50 inline-flex items-center gap-1"
+                            className="min-h-[34px] px-2.5 rounded-lg border border-rose-300 text-rose-800 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50 inline-flex items-center gap-1"
                           >
                             <X className="w-3.5 h-3.5" />
                             <span>{lang === 'vi' ? 'Từ chối' : 'Reject'}</span>
@@ -513,7 +513,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={6} className="py-12 text-center space-y-3">
-                  <p className="text-sm text-slate-500">{t.common.emptyLedger}</p>
+                  <p className="text-sm text-slate-600">{t.common.emptyLedger}</p>
                   <button
                     type="button"
                     onClick={onOpenComposer}

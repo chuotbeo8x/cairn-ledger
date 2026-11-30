@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, Lock, X } from 'lucide-react';
+import { Check, Copy, Download, Eye, EyeOff, Lock, X } from 'lucide-react';
 import { buildVietQrPayload, findBankByBin, renderQrDataUrl } from '../core/vietqr.ts';
 import {
   formatCurrency,
@@ -77,6 +77,20 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
     setTimeout(() => setCopiedField(''), 1800);
   };
 
+  const handleDownloadQr = async () => {
+    if (!qrDataUrl) return;
+    try {
+      const res = await fetch(qrDataUrl);
+      const blob = await res.blob();
+      const safeRef = (purpose || 'VietQR').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+      PlatformBridge.triggerBlobDownload(blob, `VietQR_${safeRef}.png`);
+      setCopiedField('qr');
+      setTimeout(() => setCopiedField(''), 1800);
+    } catch {
+      // Non-fatal download fallback
+    }
+  };
+
   if (isInvalidated) {
     return (
       <div className="border border-slate-200 rounded-2xl bg-slate-50 p-5 text-center space-y-2 overflow-hidden min-w-0">
@@ -117,47 +131,71 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
       </div>
 
       <div className={`flex flex-col sm:flex-row items-center sm:items-start ${compact ? 'gap-4' : 'gap-5'}`}>
-        <div className="shrink-0 relative bg-white border border-slate-200 rounded-2xl p-2.5 overflow-hidden max-w-full shadow-2xs">
-          {qrDataUrl ? (
-            <>
-              <img
-                src={qrDataUrl}
-                alt="VietQR NAPAS 247"
+        <div className="shrink-0 flex flex-col items-center gap-2 max-w-full">
+          <div className="relative bg-white border border-slate-200 rounded-2xl p-2.5 overflow-hidden max-w-full shadow-2xs">
+            {qrDataUrl ? (
+              <>
+                <img
+                  src={qrDataUrl}
+                  alt="VietQR NAPAS 247"
+                  className={`${
+                    compact ? 'w-44 h-44 sm:w-36 sm:h-36' : 'w-48 h-48'
+                  } max-w-full aspect-square object-contain block transition-all duration-200 ${
+                    privacyActive && !revealQr ? 'blur-md opacity-40 select-none' : ''
+                  }`}
+                />
+                {privacyActive && !revealQr && (
+                  <button
+                    type="button"
+                    onClick={() => setRevealQr(true)}
+                    className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-white/70 text-slate-900 text-xs font-semibold hover:bg-white/80 transition-colors p-2 text-center"
+                  >
+                    <Eye className="w-4 h-4" />
+                    <span>{lang === 'vi' ? 'Bấm để hiện QR' : 'Tap to reveal QR'}</span>
+                  </button>
+                )}
+                {privacyActive && revealQr && (
+                  <button
+                    type="button"
+                    onClick={() => setRevealQr(false)}
+                    className="absolute top-1.5 right-1.5 h-7 px-2 rounded-lg bg-slate-900/80 text-white text-[10px] font-semibold inline-flex items-center gap-1"
+                  >
+                    <EyeOff className="w-3 h-3" />
+                    <span>{lang === 'vi' ? 'Ẩn' : 'Hide'}</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <div
                 className={`${
                   compact ? 'w-44 h-44 sm:w-36 sm:h-36' : 'w-48 h-48'
-                } max-w-full aspect-square object-contain block transition-all duration-200 ${
-                  privacyActive && !revealQr ? 'blur-md opacity-40 select-none' : ''
-                }`}
-              />
-              {privacyActive && !revealQr && (
-                <button
-                  type="button"
-                  onClick={() => setRevealQr(true)}
-                  className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-white/70 text-slate-900 text-xs font-semibold hover:bg-white/80 transition-colors p-2 text-center"
-                >
-                  <Eye className="w-4 h-4" />
-                  <span>{lang === 'vi' ? 'Bấm để hiện QR' : 'Tap to reveal QR'}</span>
-                </button>
-              )}
-              {privacyActive && revealQr && (
-                <button
-                  type="button"
-                  onClick={() => setRevealQr(false)}
-                  className="absolute top-1.5 right-1.5 h-7 px-2 rounded-lg bg-slate-900/80 text-white text-[10px] font-semibold inline-flex items-center gap-1"
-                >
-                  <EyeOff className="w-3 h-3" />
-                  <span>{lang === 'vi' ? 'Ẩn' : 'Hide'}</span>
-                </button>
-              )}
-            </>
-          ) : (
-            <div
-              className={`${
-                compact ? 'w-44 h-44 sm:w-36 sm:h-36' : 'w-48 h-48'
-              } flex items-center justify-center text-xs text-slate-400 text-center px-3`}
+                } flex items-center justify-center text-xs text-slate-500 text-center px-3`}
+              >
+                {lang === 'vi' ? 'Thiếu STK ngân hàng' : 'Missing bank account'}
+              </div>
+            )}
+          </div>
+          {qrDataUrl && (!privacyActive || revealQr) && (
+            <button
+              type="button"
+              onClick={handleDownloadQr}
+              className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors w-full"
             >
-              {lang === 'vi' ? 'Thiếu STK ngân hàng' : 'Missing bank account'}
-            </div>
+              {copiedField === 'qr' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Download className="w-3.5 h-3.5 text-brand" />
+              )}
+              <span>
+                {copiedField === 'qr'
+                  ? lang === 'vi'
+                    ? 'Đã lưu ảnh QR'
+                    : 'QR Saved'
+                  : lang === 'vi'
+                    ? 'Lưu ảnh QR'
+                    : 'Save QR'}
+              </span>
+            </button>
           )}
         </div>
 

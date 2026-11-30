@@ -118,10 +118,10 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
 
         const statusBadgeTone =
           tx.status === 'APPROVED'
-            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
             : tx.status === 'PENDING'
-              ? 'bg-amber-50 border-amber-200 text-amber-800'
-              : 'bg-rose-50 border-rose-200 text-rose-700';
+              ? 'bg-amber-50 border-amber-300 text-amber-900'
+              : 'bg-rose-50 border-rose-300 text-rose-800';
 
         return (
           <article
@@ -141,12 +141,12 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                   <div
                     className={`mt-0.5 w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
                       tx.tx_type === 'REFUND'
-                        ? 'bg-amber-50 border-amber-200/80 text-amber-700'
+                        ? 'bg-amber-50 border-amber-300/80 text-amber-800'
                         : tx.tx_type === 'TRANSFER'
-                          ? 'bg-sky-50 border-sky-200/80 text-sky-700'
+                          ? 'bg-sky-50 border-sky-300/80 text-brand'
                           : isInflow
-                            ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
-                            : 'bg-slate-100 border-slate-200/80 text-slate-700'
+                            ? 'bg-emerald-50 border-emerald-300/80 text-emerald-800'
+                            : 'bg-slate-100 border-slate-300/80 text-slate-800'
                     }`}
                   >
                     {tx.tx_type === 'REFUND' ? (
@@ -160,17 +160,17 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-base font-bold text-slate-900 leading-snug break-words">
+                    <h4 className="text-base font-bold text-slate-950 leading-snug break-words">
                       {tx.title}
                     </h4>
-                    <div className="text-base text-slate-500 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="font-mono">#{tx.server_seq}</span>
-                      <span aria-hidden="true">·</span>
+                    <div className="text-base text-slate-600 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="font-mono font-medium">#{tx.server_seq}</span>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
                       <span>{t.txTypes[tx.tx_type]}</span>
                     </div>
                   </div>
                 </div>
-                <span className="mt-1 text-slate-400 shrink-0">
+                <span className="mt-1 text-slate-500 shrink-0">
                   {isExpanded ? (
                     <ChevronUp className="w-5 h-5" />
                   ) : (
@@ -180,31 +180,31 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
               </div>
 
               {/* Summary Metrics Strip: Amount, Member, Status (minimum 16px) */}
-              <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-3 space-y-2.5">
+              <div className="rounded-xl bg-slate-100/80 border border-slate-200/90 p-3 space-y-2.5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="text-base text-slate-500 font-medium">
+                  <span className="text-base text-slate-600 font-semibold">
                     {lang === 'vi' ? 'Số tiền' : 'Amount'}
                   </span>
                   <div className="text-right">
                     <div
                       className={`font-mono text-lg font-bold tabular-nums leading-tight ${
-                        isInflow ? 'text-emerald-700' : 'text-slate-900'
+                        isInflow ? 'text-emerald-700' : 'text-slate-950'
                       }`}
                     >
                       {isInflow ? '+' : '-'}
                       {formatCurrency(tx.base_amount, workspace.base_currency)}
                     </div>
                     {tx.original_currency !== workspace.base_currency && (
-                      <div className="text-base font-mono text-slate-500 tabular-nums">
+                      <div className="text-base font-mono text-slate-600 tabular-nums">
                         {formatCurrency(tx.original_amount, tx.original_currency)} @ {tx.exchange_rate}
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 min-w-0 text-base text-slate-800 font-semibold">
-                    <User className="w-4 h-4 text-slate-400 shrink-0" />
+                <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 min-w-0 text-base text-slate-900 font-semibold">
+                    <User className="w-4 h-4 text-slate-600 shrink-0" />
                     <span className="truncate">{memberName(tx.payer_member_id)}</span>
                   </div>
 
@@ -215,7 +215,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                       {statusLabel}
                     </span>
                     {hasReversal && (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-base font-medium">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-base font-medium">
                         {lang === 'vi' ? 'Đã hoàn tác' : 'Reversed'}
                       </span>
                     )}
@@ -226,17 +226,17 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
 
             {/* Expanded Detail Panel */}
             {isExpanded && (
-              <div className="pt-3 border-t border-slate-100 space-y-3 text-base">
-                <div className="space-y-1.5 text-slate-600">
+              <div className="pt-3 border-t border-slate-200/80 space-y-3 text-base">
+                <div className="space-y-1.5 text-slate-700">
                   <div className="flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
+                    <Calendar className="w-4 h-4 text-slate-600 shrink-0" />
+                    <span className="font-mono tabular-nums font-medium">{formatDate(tx.occurred_at)}</span>
                     {tx.transfer_tag && (
-                      <span className="text-slate-500">· {transferTagLabel(tx.transfer_tag)}</span>
+                      <span className="text-slate-600">· {transferTagLabel(tx.transfer_tag)}</span>
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    <Wallet className="w-4 h-4 text-slate-400 shrink-0" />
+                    <Wallet className="w-4 h-4 text-slate-600 shrink-0" />
                     <span>
                       {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
                     </span>

@@ -15,10 +15,10 @@ import {
   RefreshCw,
   Save,
   Settings,
+  Share2,
   Shield,
   ShieldAlert,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   UserCircle,
   UserCog,
@@ -93,7 +93,6 @@ interface SettingsProfileViewProps {
   lang: Lang;
   advancedMode: boolean;
   simulatedOffline: boolean;
-  seeding: boolean;
   initialSubTab?: SettingsSubTab;
   onChangeLang: (next: Lang) => Promise<void>;
   onUserProfileUpdated: (displayName: string) => void;
@@ -101,8 +100,8 @@ interface SettingsProfileViewProps {
   onOpenPublicRoute: (publicToken: string) => void;
   onToggleAdvancedMode: () => void;
   onToggleSimulatedOffline: () => void;
-  onSeedDemo: () => Promise<void>;
   onOpenImportDbModal?: () => void;
+  onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onSignOut: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -126,7 +125,6 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   lang,
   advancedMode,
   simulatedOffline,
-  seeding,
   initialSubTab = 'personal_profile',
   onChangeLang,
   onUserProfileUpdated,
@@ -134,8 +132,8 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   onOpenPublicRoute,
   onToggleAdvancedMode,
   onToggleSimulatedOffline,
-  onSeedDemo,
   onOpenImportDbModal,
+  onOpenShareSheet,
   onSignOut,
   onToast,
 }) => {
@@ -952,7 +950,34 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   </div>
 
                   {cycle && (
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      {onOpenShareSheet ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenShareSheet({ scenario: 'summary' })}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>{lang === 'vi' ? 'Chia sẻ & Thu quỹ' : 'Share & Collect'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const url = `${window.location.origin}/p/${cycle.public_token}`;
+                            await PlatformBridge.copyText(url);
+                            onToast(
+                              lang === 'vi'
+                                ? 'Đã sao chép link trang chia sẻ công khai.'
+                                : 'Copied public share link.',
+                            );
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>{t.common.copyPublicLink}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onOpenPublicRoute(cycle.public_token)}
@@ -960,22 +985,6 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>{t.common.publicLink}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const url = `${window.location.origin}/p/${cycle.public_token}`;
-                          await PlatformBridge.copyText(url);
-                          onToast(
-                            lang === 'vi'
-                              ? 'Đã sao chép link trang chia sẻ công khai.'
-                              : 'Copied public share link.',
-                          );
-                        }}
-                        className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>{t.common.copyPublicLink}</span>
                       </button>
                     </div>
                   )}
@@ -2027,15 +2036,6 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                         ? 'Xóa bộ nhớ đệm cục bộ'
                         : 'Clear Local Cache'}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={seeding}
-                  onClick={onSeedDemo}
-                  className="min-h-[40px] px-4 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{seeding ? t.seedingDemo : t.seedDemoBtn}</span>
                 </button>
               </div>
             </div>

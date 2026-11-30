@@ -548,10 +548,10 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
         }`}
       >
         <div
-          className={`bg-white backdrop-blur-md rounded-2xl border-2 overflow-hidden flex flex-col transition-shadow ${
+          className={`bg-white rounded-2xl border-2 overflow-hidden flex flex-col transition-shadow ${
             txType === 'CONTRIBUTION'
-              ? 'border-emerald-500/80 shadow-[0_12px_32px_-6px_rgba(16,185,129,0.3)] ring-4 ring-emerald-500/10'
-              : 'border-brand/80 shadow-[0_12px_32px_-6px_rgba(0,128,238,0.3)] ring-4 ring-brand/10'
+              ? 'border-emerald-600/85 shadow-[0_14px_34px_-6px_rgba(5,150,105,0.28)] ring-4 ring-emerald-600/10'
+              : 'border-brand/85 shadow-[0_14px_34px_-6px_rgba(0,98,204,0.28)] ring-4 ring-brand/10'
           }`}
         >
           {/* SLIDE-UP OPTIONS DRAWER (appears smoothly above the persistent input when typing) */}
@@ -562,18 +562,18 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 animate={{ height: 'auto', opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
                 transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                className="overflow-hidden border-b border-slate-100"
+                className="overflow-hidden border-b border-slate-200"
               >
                 {/* Top Controls: Chi tiêu / Thu quỹ + Chi tiết + Close */}
-                <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
-                  <div className="flex bg-slate-100 p-1 rounded-xl gap-1">
+                <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <div className="flex bg-slate-100 p-1 rounded-xl gap-1 border border-slate-200/80">
                     <button
                       type="button"
                       onClick={() => setTxType('EXPENSE')}
                       className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-all ${
                         txType === 'EXPENSE'
-                          ? 'bg-white text-rose-600 shadow-xs'
-                          : 'text-slate-500 hover:text-slate-700'
+                          ? 'bg-white text-rose-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
                       <ArrowUpRight className="w-3.5 h-3.5" />
@@ -584,8 +584,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       onClick={() => setTxType('CONTRIBUTION')}
                       className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-all ${
                         txType === 'CONTRIBUTION'
-                          ? 'bg-white text-emerald-600 shadow-xs'
-                          : 'text-slate-500 hover:text-slate-700'
+                          ? 'bg-white text-emerald-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
                       <ArrowDownLeft className="w-3.5 h-3.5" />
@@ -597,7 +597,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     <button
                       type="button"
                       onClick={handleExpand}
-                      className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-brand text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                      className="px-2.5 py-1.5 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 text-brand text-xs font-bold inline-flex items-center gap-1 transition-colors"
                     >
                       <Maximize2 className="w-3.5 h-3.5" />
                       <span>{lang === 'vi' ? 'Chi tiết' : 'Details'}</span>
@@ -605,9 +605,9 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenChange(false)}
-                      className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-500"
+                      className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
@@ -1108,14 +1108,14 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       ? 'Gõ nhanh: 50k trà đá, 1tr2...'
                       : 'Quick type: 50k coffee...'
               }
-              className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-500 placeholder:font-medium focus:outline-none"
+              className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-slate-950 placeholder:text-slate-600 placeholder:font-medium focus:outline-none"
             />
             <button
               type="button"
               onClick={() => setQrOpen(true)}
               aria-label={lang === 'vi' ? 'Quét mã VietQR' : 'Scan VietQR'}
               title={lang === 'vi' ? 'Quét mã VietQR' : 'Scan VietQR'}
-              className="w-8 h-8 rounded-xl bg-slate-100 text-emerald-600 hover:bg-emerald-50 flex items-center justify-center shrink-0 transition-all"
+              className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-200/90 text-emerald-700 hover:bg-emerald-100 flex items-center justify-center shrink-0 transition-all"
             >
               <QrCode className="w-4 h-4" />
             </button>
@@ -1123,8 +1123,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               <span
                 className={`px-2.5 py-1 rounded-xl border text-xs font-extrabold font-mono whitespace-nowrap shrink-0 ${
                   txType === 'CONTRIBUTION'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : 'bg-rose-50 border-rose-200 text-rose-600'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-rose-50 border-rose-300 text-rose-700'
                 }`}
               >
                 {formatCurrency(numericAmount, workspace.base_currency)}
@@ -1136,7 +1136,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 disabled={submitting}
                 className={`px-3.5 py-1.5 rounded-xl text-white text-xs font-bold shrink-0 shadow-xs disabled:opacity-50 transition-colors ${
                   txType === 'CONTRIBUTION'
-                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    ? 'bg-emerald-700 hover:bg-emerald-800'
                     : 'bg-brand hover:bg-brand-hover'
                 }`}
               >
@@ -1146,7 +1146,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenChange(!open)}
-                className="px-2.5 py-1.5 rounded-xl bg-sky-100 hover:bg-sky-200 border border-sky-200 text-brand text-[11px] font-bold shrink-0 inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-300 text-brand text-[11px] font-bold shrink-0 inline-flex items-center gap-1"
               >
                 <span>{open ? (lang === 'vi' ? 'Thu gọn' : 'Hide') : lang === 'vi' ? 'Tùy chọn' : 'Options'}</span>
               </button>

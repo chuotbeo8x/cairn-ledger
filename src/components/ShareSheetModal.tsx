@@ -1,0 +1,962 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  BellRing,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileText,
+  Image as ImageIcon,
+  Link2,
+  QrCode,
+  RefreshCw,
+  RotateCcw,
+  Share2,
+  UserRound,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  ContributionRequest,
+  Cycle,
+  Lang,
+  LedgerTransaction,
+  PaymentAccount,
+  PublicTransferSummary,
+  SettlementItem,
+  SYSTEM_POOL_ID,
+  Workspace,
+  WorkspaceMember,
+} from '../types/ledger.ts';
+import {
+  computeCycleMetrics,
+  computeSettlementPlan,
+  formatCurrency,
+  maskMemberName,
+} from '../core/ledgerMath.ts';
+import { renderSettlementCardPng } from '../core/exportEngine.ts';
+import { PlatformBridge } from '../core/platformBridge.ts';
+import {
+  buildGroupReportMessage,
+  buildPersonalMemberMessage,
+  buildPublicShareUrl,
+  buildReminderMessage,
+  ShareMemberItem,
+} from '../core/shareTemplates.ts';
+import { publishPublicCycleProjection } from '../services/ledgerService.ts';
+
+export type ShareScenario = 'summary' | 'reminder' | 'member';
+type ShareFormatTab = 'message' | 'image' | 'link';
+
+export interface ShareSheetModalProps {
+  open: boolean;
+  onClose: () => void;
+  workspace: Workspace;
+  cycle: Cycle | undefined;
+  members: WorkspaceMember[];
+  accounts: PaymentAccount[];
+  transactions: LedgerTransaction[];
+  contributionRequests: ContributionRequest[];
+  settlementItems: SettlementItem[];
+  lang: Lang;
+  initialScenario?: ShareScenario;
+  initialMemberId?: string;
+  onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
+  onToast: (msg: string) => void;
+}
+
+export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
+  open,
+  onClose,
+  workspace,
+  cycle,
+  members,
+  accounts,
+  transactions,
+  contributionRequests,
+  settlementItems,
+  lang,
+  initialScenario = 'summary',
+  initialMemberId,
+  onOpenPublicRoute,
+  onToast,
+}) => {
+  const [scenario, setScenario] = useState<ShareScenario>(initialScenario);
+  const [formatTab, setFormatTab] = useState<ShareFormatTab>('message');
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(initialMemberId || '');
+  const [privacyMasked, setPrivacyMasked] = useState<boolean>(Boolean(cycle?.privacy_masked));
+  const [includeQr, setIncludeQr] = useState<boolean>(true);
+  const [customMessage, setCustomMessage] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState<boolean>(false);
+  const [syncedAt, setSyncedAt] = useState<string>('');
+  const [syncError, setSyncError] = useState<string>('');
+  const [copiedKey, setCopiedKey] = useState<string>('');
+  const [pngBlob, setPngBlob] = useState<Blob | null>(null);
+  const [pngPreviewUrl, setPngPreviewUrl] = useState<string>('');
+  const [renderingPng, setRenderingPng] = useState<boolean>(false);
+
+  // Sync props when modal opens
+  useEffect(() => {
+    if (!open) return;
+    setScenario(initialScenario);
+    setFormatTab('message');
+    setCustomMessage(null);
+    setPrivacyMasked(Boolean(cycle?.privacy_masked));
+    if (initialMemberId) {
+      setSelectedMemberId(initialMemberId);
+    }
+  }, [open, initialScenario, initialMemberId, cycle?.privacy_masked]);
+
+  const metrics = useMemo(
+    () => computeCycleMetrics(cycle, members, transactions),
+    [cycle, members, transactions],
+  );
+
+  const bankAcc = useMemo(
+    () => accounts.find((a) => a.account_type === 'BANK') || accounts[0],
+    [accounts],
+  );
+
+  const memberItems: ShareMemberItem[] = useMemo(() => {
+    const map = new Map(members.map((m) => [m.id, m]));
+    return metrics.member_positions.map((pos) => {
+      const m = map.get(pos.member_id);
+      const req = contributionRequests.find(
+        (r) => cycle && r.cycle_id === cycle.id && r.member_id === pos.member_id,
+      );
+      return {
+        member_id: pos.member_id,
+        display_name: privacyMasked ? maskMemberName(pos.display_name) : pos.display_name,
+        contributions_paid: pos.contributions_paid,
+        p2p_paid: pos.p2p_expenses_paid,
+        expense_shares: pos.expense_shares,
+        net_position: pos.net_position,
+        reference_code:
+          req?.reference_code || `${cycle?.code || 'QUY'} ${pos.member_id.slice(-4).toUpperCase()}`,
+        claim_token: m?.claim_token || '',
+        member_kind: pos.member_kind,
+      };
+    });
+  }, [metrics.member_positions, members, contributionRequests, cycle, privacyMasked]);
+
+  const rawMemberNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of members) map.set(m.id, m.display_name);
+    return map;
+  }, [members]);
+
+  // Default selected member when entering 'member' scenario
+  useEffect(() => {
+    if (!open) return;
+    if (selectedMemberId && memberItems.some((m) => m.member_id === selectedMemberId)) return;
+    const firstDebtor = memberItems.find((m) => m.net_position < 0);
+    setSelectedMemberId(firstDebtor?.member_id || memberItems[0]?.member_id || '');
+  }, [open, selectedMemberId, memberItems]);
+
+  const selectedMember = useMemo(
+    () => memberItems.find((m) => m.member_id === selectedMemberId) || memberItems[0],
+    [memberItems, selectedMemberId],
+  );
+
+  const debtorsCount = useMemo(
+    () => memberItems.filter((m) => m.net_position < 0).length,
+    [memberItems],
+  );
+
+  const transfers: PublicTransferSummary[] = useMemo(() => {
+    if (!cycle) return [];
+    const formatName = (id: string) => {
+      if (id === SYSTEM_POOL_ID) return lang === 'vi' ? 'Quỹ chung' : 'Shared Pool';
+      const raw = rawMemberNameMap.get(id) || 'Thành viên';
+      return privacyMasked ? maskMemberName(raw) : raw;
+    };
+    const cycleSetts = settlementItems.filter((s) => s.cycle_id === cycle.id);
+    if (cycleSetts.length > 0) {
+      return cycleSetts.map((s) => ({
+        from_member_id: s.from_member_id,
+        to_member_id: s.to_member_id,
+        from_name: formatName(s.from_member_id),
+        to_name: formatName(s.to_member_id),
+        amount: s.amount,
+        status: s.status,
+      }));
+    }
+    const plan = computeSettlementPlan({
+      positions: metrics.member_positions,
+      poolBalance: metrics.pool_balance,
+      algorithm: cycle.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT',
+      billingMode: 'SEPARATE',
+    });
+    return plan.map((tr) => ({
+      from_member_id: tr.from_member_id,
+      to_member_id: tr.to_member_id,
+      from_name: formatName(tr.from_member_id),
+      to_name: formatName(tr.to_member_id),
+      amount: tr.amount,
+      status: 'PENDING',
+    }));
+  }, [cycle, settlementItems, metrics, rawMemberNameMap, privacyMasked, lang]);
+
+  // Auto-publish public projection whenever modal opens or privacy mask changes
+  const syncPublicSnapshot = useCallback(
+    async (maskedValue: boolean, silent = false) => {
+      if (!cycle) return;
+      setSyncing(true);
+      setSyncError('');
+      try {
+        await publishPublicCycleProjection({
+          workspace,
+          cycle,
+          members,
+          accounts,
+          transactions,
+          contributionRequests,
+          settlementItems,
+          privacyMasked: maskedValue,
+        });
+        const now = new Date();
+        setSyncedAt(
+          `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+        );
+        if (!silent) {
+          onToast(lang === 'vi' ? 'Đã đồng bộ dữ liệu chia sẻ mới nhất.' : 'Share page synced.');
+        }
+      } catch (err) {
+        setSyncError((err as Error).message || 'Không thể đồng bộ trang chia sẻ.');
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [
+      cycle,
+      workspace,
+      members,
+      accounts,
+      transactions,
+      contributionRequests,
+      settlementItems,
+      lang,
+      onToast,
+    ],
+  );
+
+  useEffect(() => {
+    if (!open || !cycle) return;
+    void syncPublicSnapshot(privacyMasked, true);
+  }, [open, cycle?.id, privacyMasked]);
+
+  const activeShareUrl = useMemo(() => {
+    if (!cycle) return '';
+    if (scenario === 'member' && selectedMember) {
+      return buildPublicShareUrl({
+        publicToken: cycle.public_token,
+        claimToken: selectedMember.claim_token || undefined,
+        memberId: selectedMember.claim_token ? undefined : selectedMember.member_id,
+      });
+    }
+    return buildPublicShareUrl({ publicToken: cycle.public_token });
+  }, [cycle, scenario, selectedMember]);
+
+  const bankInfo = useMemo(
+    () =>
+      bankAcc?.account_number
+        ? {
+            bankName: bankAcc.bank_name || bankAcc.name,
+            accountNumber: bankAcc.account_number,
+            accountHolder: bankAcc.account_holder || '',
+          }
+        : undefined,
+    [bankAcc],
+  );
+
+  const generatedMessage = useMemo(() => {
+    if (!cycle) return '';
+    if (scenario === 'reminder') {
+      return buildReminderMessage({
+        workspaceName: workspace.name,
+        cycleName: cycle.name,
+        cycleStatus: cycle.status,
+        currency: workspace.base_currency,
+        members: memberItems,
+        bank: bankInfo,
+        publicUrl: activeShareUrl,
+        lang,
+      });
+    }
+    if (scenario === 'member' && selectedMember) {
+      return buildPersonalMemberMessage({
+        workspaceName: workspace.name,
+        cycleName: cycle.name,
+        cycleStatus: cycle.status,
+        currency: workspace.base_currency,
+        member: selectedMember,
+        bank: bankInfo,
+        personalUrl: activeShareUrl,
+        lang,
+      });
+    }
+    return buildGroupReportMessage({
+      workspaceName: workspace.name,
+      cycleName: cycle.name,
+      cycleCode: cycle.code,
+      cycleStatus: cycle.status,
+      currency: workspace.base_currency,
+      poolBalance: metrics.pool_balance,
+      totalContributions: metrics.total_contributions,
+      totalExpenses: metrics.total_expenses,
+      members: memberItems,
+      transfers,
+      bank: bankInfo,
+      publicUrl: activeShareUrl,
+      lang,
+    });
+  }, [
+    cycle,
+    scenario,
+    workspace,
+    memberItems,
+    selectedMember,
+    bankInfo,
+    activeShareUrl,
+    metrics,
+    transfers,
+    lang,
+  ]);
+
+  // Reset custom edits whenever scenario/member/privacy changes
+  useEffect(() => {
+    setCustomMessage(null);
+  }, [scenario, selectedMemberId, privacyMasked]);
+
+  const activeMessage = customMessage ?? generatedMessage;
+
+  // Render live PNG preview when Image tab is open
+  useEffect(() => {
+    if (!open || formatTab !== 'image' || !cycle) return;
+    let cancelled = false;
+    let createdUrl = '';
+    setRenderingPng(true);
+
+    const pngMembers =
+      scenario === 'reminder'
+        ? memberItems.filter((m) => m.net_position < 0).map((m) => ({ name: m.display_name, net: m.net_position }))
+        : scenario === 'member' && selectedMember
+          ? [{ name: selectedMember.display_name, net: selectedMember.net_position }]
+          : memberItems.map((m) => ({ name: m.display_name, net: m.net_position }));
+
+    const pngTransfers =
+      scenario === 'summary'
+        ? transfers.map((tr) => ({ from: tr.from_name, to: tr.to_name, amount: tr.amount }))
+        : [];
+
+    const qrAmount =
+      scenario === 'member' && selectedMember && selectedMember.net_position < 0
+        ? Math.abs(selectedMember.net_position)
+        : undefined;
+    const qrPurpose =
+      scenario === 'member' && selectedMember
+        ? selectedMember.reference_code
+        : `${cycle.code} NOP QUY`;
+
+    const headerSubtitle =
+      scenario === 'reminder'
+        ? 'FUNDHUB · NHẮC ĐÓNG QUỸ NHANH'
+        : scenario === 'member' && selectedMember
+          ? `FUNDHUB · CHI TIẾT PHẦN CỦA ${selectedMember.display_name.toUpperCase()}`
+          : 'FUNDHUB · BÁO CÁO TỔNG KẾT QUỸ';
+
+    const sectionTitle =
+      scenario === 'reminder'
+        ? 'Danh sách thành viên cần đóng thêm'
+        : scenario === 'member'
+          ? 'Tình trạng đóng góp của bạn'
+          : 'Tình trạng đóng góp từng thành viên';
+
+    renderSettlementCardPng({
+      workspaceName: workspace.name,
+      cycleName: cycle.name,
+      cycleCode: cycle.code,
+      cycleStatus: cycle.status,
+      currency: workspace.base_currency,
+      poolBalance: metrics.pool_balance,
+      totalContributions: metrics.total_contributions,
+      totalExpenses: metrics.total_expenses,
+      headerSubtitle,
+      sectionTitle,
+      members: pngMembers,
+      transfers: pngTransfers,
+      vietQr:
+        includeQr && bankAcc?.account_number
+          ? {
+              bankBin: bankAcc.bank_bin,
+              bankName: bankAcc.bank_name || bankAcc.name,
+              accountNumber: bankAcc.account_number,
+              accountHolder: bankAcc.account_holder,
+              amount: qrAmount,
+              purpose: qrPurpose,
+            }
+          : undefined,
+    })
+      .then((blob) => {
+        if (cancelled) return;
+        setPngBlob(blob);
+        createdUrl = URL.createObjectURL(blob);
+        setPngPreviewUrl(createdUrl);
+      })
+      .finally(() => {
+        if (!cancelled) setRenderingPng(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [
+    open,
+    formatTab,
+    cycle,
+    scenario,
+    memberItems,
+    selectedMember,
+    transfers,
+    includeQr,
+    bankAcc,
+    workspace,
+    metrics,
+  ]);
+
+  if (!open || !cycle) return null;
+
+  const markCopied = (key: string, toastMsg: string) => {
+    setCopiedKey(key);
+    onToast(toastMsg);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 2000);
+  };
+
+  const handleCopyMessage = async () => {
+    await PlatformBridge.copyText(activeMessage);
+    markCopied(
+      'msg',
+      lang === 'vi' ? 'Đã chép tin nhắn! Bạn chỉ cần dán vào Zalo hoặc Messenger.' : 'Message copied!',
+    );
+  };
+
+  const handleNativeShareMessage = async () => {
+    await PlatformBridge.shareContent({
+      title: `${workspace.name} · ${cycle.name}`,
+      text: activeMessage,
+      url: activeShareUrl,
+    });
+    markCopied('share-msg', lang === 'vi' ? 'Đã sẵn sàng chia sẻ.' : 'Ready to share.');
+  };
+
+  const handleSharePng = async () => {
+    if (!pngBlob) return;
+    const suffix =
+      scenario === 'reminder'
+        ? 'NhacDongQuy'
+        : scenario === 'member' && selectedMember
+          ? selectedMember.member_id.slice(-4)
+          : 'TongKet';
+    await PlatformBridge.shareContent({
+      title: `${workspace.name} · ${cycle.name}`,
+      text: activeMessage,
+      url: activeShareUrl,
+      fileBlob: pngBlob,
+      filename: `FundHub_${cycle.code}_${suffix}.png`,
+    });
+    onToast(lang === 'vi' ? 'Đã chuẩn bị ảnh báo cáo để chia sẻ.' : 'Summary card ready to share.');
+  };
+
+  const handleDownloadPng = () => {
+    if (!pngBlob) return;
+    const suffix =
+      scenario === 'reminder'
+        ? 'NhacDongQuy'
+        : scenario === 'member' && selectedMember
+          ? selectedMember.member_id.slice(-4)
+          : 'TongKet';
+    PlatformBridge.triggerBlobDownload(pngBlob, `FundHub_${cycle.code}_${suffix}.png`);
+    markCopied('dl-png', lang === 'vi' ? 'Đã tải ảnh tổng kết PNG về máy.' : 'Downloaded summary PNG.');
+  };
+
+  const handleCopyLink = async () => {
+    await PlatformBridge.copyText(activeShareUrl);
+    markCopied(
+      'link',
+      lang === 'vi'
+        ? 'Đã chép đường dẫn chia sẻ mới nhất.'
+        : 'Copied latest share link.',
+    );
+  };
+
+  const handlePreviewPublic = () => {
+    onClose();
+    if (scenario === 'member' && selectedMember) {
+      onOpenPublicRoute(
+        cycle.public_token,
+        selectedMember.claim_token || undefined,
+        selectedMember.claim_token ? undefined : selectedMember.member_id,
+      );
+    } else {
+      onOpenPublicRoute(cycle.public_token);
+    }
+  };
+
+  return (
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+    >
+      <div className="w-full sm:max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Mobile grab handle */}
+        <div className="pt-2.5 pb-0.5 sm:hidden">
+          <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto" />
+        </div>
+
+        {/* Header */}
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-slate-900 truncate">
+              {lang === 'vi' ? 'Chia sẻ & Thu quỹ' : 'Share & Collect'}
+            </h2>
+            <div className="flex items-center gap-2 text-xs text-slate-600 mt-0.5 flex-wrap">
+              <span className="truncate font-medium">{workspace.name}</span>
+              <span aria-hidden="true" className="text-slate-400">·</span>
+              <span className="truncate">{cycle.name}</span>
+              <span aria-hidden="true" className="text-slate-400">·</span>
+              {syncing ? (
+                <span className="text-brand font-semibold">
+                  {lang === 'vi' ? 'Đang cập nhật...' : 'Syncing...'}
+                </span>
+              ) : syncError ? (
+                <button
+                  type="button"
+                  onClick={() => void syncPublicSnapshot(privacyMasked, false)}
+                  className="text-red-600 font-semibold hover:underline"
+                >
+                  {lang === 'vi' ? 'Thử đồng bộ lại' : 'Retry sync'}
+                </button>
+              ) : syncedAt ? (
+                <span className="text-emerald-700 font-semibold">
+                  {lang === 'vi' ? `Đã cập nhật ${syncedAt}` : `Synced ${syncedAt}`}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void syncPublicSnapshot(privacyMasked, false)}
+              disabled={syncing}
+              title={lang === 'vi' ? 'Cập nhật lại dữ liệu trang chia sẻ' : 'Refresh public data'}
+              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={lang === 'vi' ? 'Đóng' : 'Close'}
+              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {/* Step 1: Scenario Picker */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700">
+                {lang === 'vi' ? '1. Chọn mục đích chia sẻ' : '1. Choose what to share'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPrivacyMasked((v) => !v)}
+                className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  privacyMasked
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {privacyMasked ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{lang === 'vi' ? (privacyMasked ? 'Đang ẩn tên' : 'Hiện đầy đủ tên') : privacyMasked ? 'Names masked' : 'Full names'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setScenario('summary')}
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 ${
+                  scenario === 'summary'
+                    ? 'border-brand bg-sky-50/90 text-brand shadow-xs'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{lang === 'vi' ? 'Tổng kết quỹ' : 'Full Summary'}</span>
+                </span>
+                <span className="text-[11px] text-slate-600 truncate">
+                  {lang === 'vi' ? 'Gửi vào nhóm chung' : 'For group chat'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScenario('reminder')}
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 ${
+                  scenario === 'reminder'
+                    ? 'border-brand bg-sky-50/90 text-brand shadow-xs'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                  <BellRing className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{lang === 'vi' ? 'Nhắc đóng quỹ' : 'Reminder'}</span>
+                </span>
+                <span className="text-[11px] text-slate-600 truncate">
+                  {debtorsCount > 0
+                    ? lang === 'vi'
+                      ? `${debtorsCount} người chưa xong`
+                      : `${debtorsCount} unpaid`
+                    : lang === 'vi'
+                      ? 'Cả nhóm đã đủ'
+                      : 'All settled'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScenario('member')}
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 ${
+                  scenario === 'member'
+                    ? 'border-brand bg-sky-50/90 text-brand shadow-xs'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                  <UserRound className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{lang === 'vi' ? 'Gửi riêng' : '1-on-1'}</span>
+                </span>
+                <span className="text-[11px] text-slate-600 truncate">
+                  {lang === 'vi' ? 'Kèm QR đúng số tiền' : 'Pre-filled QR'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Member Picker when in 1-on-1 mode */}
+          {scenario === 'member' && memberItems.length > 0 && (
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-slate-700 block">
+                {lang === 'vi' ? 'Chọn thành viên muốn gửi' : 'Select recipient'}
+              </label>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {memberItems.map((m) => {
+                  const active = m.member_id === selectedMember?.member_id;
+                  const netColor =
+                    m.net_position < 0
+                      ? active
+                        ? 'text-sky-100'
+                        : 'text-red-600'
+                      : m.net_position > 0
+                        ? active
+                          ? 'text-emerald-200'
+                          : 'text-emerald-700'
+                        : active
+                          ? 'text-sky-100'
+                          : 'text-slate-500';
+                  return (
+                    <button
+                      key={m.member_id}
+                      type="button"
+                      onClick={() => setSelectedMemberId(m.member_id)}
+                      className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-left shrink-0 transition-all ${
+                        active
+                          ? 'border-brand bg-brand text-white shadow-xs'
+                          : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="text-xs font-bold whitespace-nowrap">{m.display_name}</div>
+                      <div className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${netColor}`}>
+                        {m.net_position < 0
+                          ? `${lang === 'vi' ? 'Đóng' : 'Due'} ${formatCurrency(Math.abs(m.net_position), workspace.base_currency, false, { bypassPrivacy: true })}`
+                          : m.net_position > 0
+                            ? formatCurrency(m.net_position, workspace.base_currency, true, { bypassPrivacy: true })
+                            : lang === 'vi'
+                              ? 'Đã đủ'
+                              : 'Settled'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Step 2: Format Switcher */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setFormatTab('message')}
+                className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                  formatTab === 'message'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Tin nhắn Zalo' : 'Message'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFormatTab('image')}
+                className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                  formatTab === 'image'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Ảnh báo cáo' : 'Image Card'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFormatTab('link')}
+                className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                  formatTab === 'link'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Đường dẫn' : 'Public Link'}</span>
+              </button>
+            </div>
+
+            {/* FORMAT 1: Ready-to-paste Zalo/Messenger Message */}
+            {formatTab === 'message' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                  <span>
+                    {lang === 'vi'
+                      ? 'Soạn sẵn rõ ràng để dán ngay vào Zalo, Messenger (có thể sửa thêm):'
+                      : 'Ready to paste into chat apps (editable):'}
+                  </span>
+                  {customMessage !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomMessage(null)}
+                      className="text-brand font-semibold inline-flex items-center gap-1 hover:underline shrink-0"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{lang === 'vi' ? 'Khôi phục mẫu' : 'Reset'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <textarea
+                  value={activeMessage}
+                  onChange={(e) => setCustomMessage(e.target.value)}
+                  rows={10}
+                  className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-brand focus:outline-none p-3.5 text-sm text-slate-900 leading-relaxed font-sans resize-y"
+                />
+              </div>
+            )}
+
+            {/* FORMAT 2: Visual PNG Summary Card */}
+            {formatTab === 'image' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs text-slate-600">
+                    {lang === 'vi'
+                      ? 'Xem trước ảnh tổng kết trước khi gửi vào nhóm:'
+                      : 'Live preview before sharing:'}
+                  </span>
+                  {bankAcc?.account_number && cycle.status !== 'CLOSED' && (
+                    <button
+                      type="button"
+                      onClick={() => setIncludeQr((v) => !v)}
+                      className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 ${
+                        includeQr
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>
+                        {includeQr
+                          ? lang === 'vi'
+                            ? 'Đang kèm mã VietQR'
+                            : 'VietQR Included'
+                          : lang === 'vi'
+                            ? 'Không kèm VietQR'
+                            : 'No VietQR'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-slate-100/80 p-3 flex items-center justify-center min-h-[260px]">
+                  {renderingPng ? (
+                    <div className="text-xs font-medium text-slate-600 py-12">
+                      {lang === 'vi' ? 'Đang tạo ảnh tổng kết sắc nét...' : 'Rendering summary card...'}
+                    </div>
+                  ) : pngPreviewUrl ? (
+                    <img
+                      src={pngPreviewUrl}
+                      alt={lang === 'vi' ? 'Ảnh tổng kết quỹ FundHub' : 'FundHub Summary Card'}
+                      className="max-h-[420px] w-auto rounded-xl shadow-md border border-slate-200/80 object-contain"
+                    />
+                  ) : (
+                    <div className="text-xs text-slate-500 py-12">
+                      {lang === 'vi' ? 'Không thể tạo ảnh xem trước.' : 'Preview unavailable.'}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* FORMAT 3: Public Link */}
+            {formatTab === 'link' && (
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                  <div className="text-xs font-semibold text-slate-800">
+                    {scenario === 'member' && selectedMember
+                      ? lang === 'vi'
+                        ? `Đường dẫn riêng cho ${selectedMember.display_name}`
+                        : `Personal link for ${selectedMember.display_name}`
+                      : lang === 'vi'
+                        ? 'Đường dẫn trang công khai của kỳ quỹ'
+                        : 'Public cycle page link'}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={activeShareUrl}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="flex-1 min-w-0 h-11 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCopyLink}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      {copiedKey === 'link' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      <span>{copiedKey === 'link' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép' : 'Copy'}</span>
+                    </button>
+                  </div>
+
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {scenario === 'member' && selectedMember
+                      ? lang === 'vi'
+                        ? 'Khi mở đường dẫn này, thành viên sẽ thấy ngay phần chi tiết của riêng mình và mã VietQR tự điền sẵn số tiền cần đóng, không cần đăng nhập.'
+                        : 'Opening this link highlights their balance and pre-fills VietQR with their exact amount due.'
+                      : lang === 'vi'
+                        ? 'Thành viên mở đường dẫn này chỉ cần chạm vào tên của mình để xem phần đóng góp, lịch sử thu chi và lấy mã VietQR tự điền sẵn số tiền.'
+                        : 'Members can open this link, tap their name to inspect their share, and pay with pre-filled VietQR without signing in.'}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Sticky Footer CTA Bar */}
+        <div className="px-5 py-3.5 border-t border-slate-200 bg-white pb-safe shrink-0">
+          {formatTab === 'message' && (
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleCopyMessage}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs"
+              >
+                {copiedKey === 'msg' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>
+                  {copiedKey === 'msg'
+                    ? lang === 'vi'
+                      ? 'Đã chép tin nhắn'
+                      : 'Copied Message'
+                    : lang === 'vi'
+                      ? 'Chép tin nhắn dán Zalo'
+                      : 'Copy Message'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleNativeShareMessage}
+                className="min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <Share2 className="w-4 h-4 text-brand" />
+                <span>{lang === 'vi' ? 'Gửi nhanh' : 'Share'}</span>
+              </button>
+            </div>
+          )}
+
+          {formatTab === 'image' && (
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={!pngBlob || renderingPng}
+                onClick={handleSharePng}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs disabled:opacity-50"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>{lang === 'vi' ? 'Chia sẻ ảnh ngay' : 'Share Image'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={!pngBlob || renderingPng}
+                onClick={handleDownloadPng}
+                className="min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                {copiedKey === 'dl-png' ? (
+                  <Check className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <Download className="w-4 h-4 text-brand" />
+                )}
+                <span>{lang === 'vi' ? 'Tải PNG' : 'Download'}</span>
+              </button>
+            </div>
+          )}
+
+          {formatTab === 'link' && (
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs"
+              >
+                {copiedKey === 'link' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>{lang === 'vi' ? 'Chép đường dẫn' : 'Copy Link'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePreviewPublic}
+                className="min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <ExternalLink className="w-4 h-4 text-brand" />
+                <span>{lang === 'vi' ? 'Mở xem trước' : 'Preview'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

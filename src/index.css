@@ -2,27 +2,27 @@
 
 @theme {
   --color-brand: #0080EE;
-  --color-brand-hover: #006CD1;
-  --color-brand-vivid: #008FFC;
-  --color-brand-cyan: #00A3EF;
-  --color-brand-green: #1CC560;
+  --color-brand-hover: #0068C8;
+  --color-brand-vivid: #0089F5;
+  --color-brand-cyan: #00A8E8;
+  --color-brand-green: #16A34A;
   --font-sans: 'Google Sans', system-ui, -apple-system, sans-serif;
 }
 
 @layer base {
   :root {
-    --bg-canvas: #F5F8FC;
+    --bg-canvas: #EDF1F7;
     --bg-surface: #FFFFFF;
-    --bg-subtle: #EDF3FA;
-    --ink-primary: #0F172A;
-    --ink-secondary: #475569;
-    --ink-muted: #64748B;
-    --border-hairline: #E2E8F0;
+    --bg-subtle: #E4EBF3;
+    --ink-primary: #0B1324;
+    --ink-secondary: #334155;
+    --ink-muted: #475569;
+    --border-hairline: #CBD5E1;
     --accent-brand: #0080EE;
-    --accent-brand-vivid: #008FFC;
-    --accent-emerald: #1CC560;
-    --accent-amber: #D97706;
-    --accent-crimson: #DC2626;
+    --accent-brand-vivid: #0089F5;
+    --accent-emerald: #15803D;
+    --accent-amber: #B45309;
+    --accent-crimson: #BE123C;
     --font-display: 'Google Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'Google Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
@@ -38,18 +38,26 @@
   body {
     font-family: var(--font-body);
     background-color: var(--bg-canvas);
-    background-image: radial-gradient(circle at 14% 0%, rgba(0, 143, 252, 0.065), transparent 44%),
-      radial-gradient(circle at 86% 6%, rgba(46, 202, 94, 0.05), transparent 38%);
+    background-image: radial-gradient(circle at 18% 0%, rgba(0, 128, 238, 0.055), transparent 46%);
     background-attachment: fixed;
     color: var(--ink-primary);
     overflow-x: hidden;
     overscroll-behavior-y: contain;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   select,
   textarea {
     font-size: 1rem;
+    color: var(--ink-primary);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #64748B;
+    opacity: 1;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -69,6 +77,13 @@
       box-shadow 150ms ease;
   }
 
+  button:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid var(--accent-brand);
+    outline-offset: 2px;
+  }
+
   button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active {
     transform: scale(0.98);
   }
@@ -76,17 +91,18 @@
 
 .app-surface {
   background-color: #FFFFFF;
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 6px 18px -10px rgba(0, 112, 214, 0.08);
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 22px -14px rgba(15, 23, 42, 0.14);
 }
 
 .hero-obsidian {
-  background-color: #0077E6;
+  background-color: #006FD6;
   background-image:
-    radial-gradient(circle at 92% 10%, rgba(46, 202, 94, 0.3), transparent 42%),
-    radial-gradient(circle at 8% 95%, rgba(0, 163, 239, 0.38), transparent 46%),
-    linear-gradient(135deg, #0058B8 0%, #007CE8 52%, #0094F2 100%);
-  box-shadow: 0 14px 32px -12px rgba(0, 124, 232, 0.42);
+    radial-gradient(circle at 92% 8%, rgba(52, 211, 153, 0.2), transparent 40%),
+    radial-gradient(circle at 8% 95%, rgba(0, 56, 138, 0.32), transparent 48%),
+    linear-gradient(135deg, #0058B8 0%, #0070DA 52%, #0080EE 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 34px -12px rgba(0, 88, 184, 0.42);
 }
 
 /* Sleek native-like scrollbars */
@@ -100,12 +116,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.38);
+  background: rgba(100, 116, 139, 0.45);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.55);
+  background: rgba(71, 85, 105, 0.65);
 }
 
 .pb-safe {

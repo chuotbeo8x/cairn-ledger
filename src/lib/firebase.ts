@@ -1,6 +1,15 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  Firestore,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  persistentSingleTabManager,
+} from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 const hasEnvFirebaseConfig = Boolean(
@@ -24,10 +33,38 @@ const firestoreDatabaseId = hasEnvFirebaseConfig
   : firebaseAppletConfig.firestoreDatabaseId;
 
 const app = initializeApp(firebaseConfig);
-export const db =
-  firestoreDatabaseId && firestoreDatabaseId !== '(default)'
-    ? getFirestore(app, firestoreDatabaseId)
-    : getFirestore(app);
+const targetDatabaseId =
+  firestoreDatabaseId && firestoreDatabaseId !== '(default)' ? firestoreDatabaseId : undefined;
+
+function createOptimizedFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      targetDatabaseId,
+    );
+  } catch {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentSingleTabManager({ forceOwnership: false }),
+          }),
+        },
+        targetDatabaseId,
+      );
+    } catch {
+      return targetDatabaseId ? getFirestore(app, targetDatabaseId) : getFirestore(app);
+    }
+  }
+}
+
+export const db = createOptimizedFirestore();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 

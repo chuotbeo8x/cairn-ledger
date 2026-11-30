@@ -7,8 +7,8 @@ import {
   Check,
   ChevronDown,
   ChevronsUpDown,
-  Database,
   LayoutGrid,
+  Plus,
   Search,
   Users,
   Wallet,
@@ -28,7 +28,8 @@ interface WorkspaceCycleSwitcherProps {
   onSelectWorkspace: (workspaceId: string) => void;
   onSelectCycle: (cycleId: string) => void;
   onViewAllWorkspaces?: () => void;
-  onOpenImportDb: () => void;
+  onCreateWorkspace?: () => void;
+  onOpenImportDb?: () => void;
 }
 
 function ModeIcon({ mode, className = 'w-4 h-4' }: { mode: WorkspaceMode; className?: string }) {
@@ -76,7 +77,7 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
   onSelectWorkspace,
   onSelectCycle,
   onViewAllWorkspaces,
-  onOpenImportDb,
+  onCreateWorkspace,
 }) => {
   const t = useDict(lang);
 
@@ -335,19 +336,34 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                       </button>
                     )}
 
-                    {onViewAllWorkspaces && (
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMobileSheetOpen(false);
-                            onViewAllWorkspaces();
-                          }}
-                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5"
-                        >
-                          <LayoutGrid className="w-4 h-4" />
-                          <span>{lang === 'vi' ? 'Danh sách Quỹ' : 'All Funds'}</span>
-                        </button>
+                    {(onViewAllWorkspaces || onCreateWorkspace) && (
+                      <div className="pt-2 grid grid-cols-2 gap-2">
+                        {onViewAllWorkspaces && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileSheetOpen(false);
+                              onViewAllWorkspaces();
+                            }}
+                            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5"
+                          >
+                            <LayoutGrid className="w-4 h-4" />
+                            <span>{lang === 'vi' ? 'Tất cả Quỹ' : 'All Funds'}</span>
+                          </button>
+                        )}
+                        {onCreateWorkspace && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileSheetOpen(false);
+                              onCreateWorkspace();
+                            }}
+                            className="min-h-[44px] px-3 rounded-xl bg-brand hover:bg-brand-hover text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 shadow-xs shadow-brand/20"
+                          >
+                            <Plus className="w-4 h-4 stroke-[2.5]" />
+                            <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'New Fund'}</span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </>
@@ -401,7 +417,7 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
             setMobileTab('workspace');
             setMobileSheetOpen(true);
           }}
-          className="lg:hidden flex items-center gap-2 min-w-0 max-w-[175px] sm:max-w-[230px] pl-2 pr-2.5 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 active:scale-[0.98] border border-slate-200/80 transition-all text-left"
+          className="lg:hidden flex items-center gap-2 min-w-0 max-w-[185px] sm:max-w-[240px] pl-2 pr-2.5 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 active:scale-[0.98] border border-slate-200/80 transition-all text-left"
         >
           {activeWorkspace ? (
             <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${modeBadgeStyle(activeWorkspace.mode)}`}>
@@ -543,6 +559,37 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                   })
                 )}
               </div>
+
+              {(onViewAllWorkspaces || onCreateWorkspace) && (
+                <div className="p-1.5 border-t border-slate-100 bg-slate-50/70 flex items-center gap-1.5">
+                  {onViewAllWorkspaces && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWsOpen(false);
+                        onViewAllWorkspaces();
+                      }}
+                      className="flex-1 h-8 px-2 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-white border border-transparent hover:border-slate-200 inline-flex items-center justify-center gap-1 transition-colors"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 text-slate-500" />
+                      <span>{lang === 'vi' ? 'Tất cả quỹ' : 'All funds'}</span>
+                    </button>
+                  )}
+                  {onCreateWorkspace && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWsOpen(false);
+                        onCreateWorkspace();
+                      }}
+                      className="flex-1 h-8 px-2 rounded-lg bg-brand hover:bg-brand-hover text-[11px] font-bold text-white inline-flex items-center justify-center gap-1 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                      <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'New fund'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

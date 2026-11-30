@@ -1,13 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDownLeft,
   ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Share2,
   ShieldCheck,
   UserCheck,
+  UserRound,
+  X,
 } from 'lucide-react';
-import { Lang, PublicCycleProjection } from '../types/ledger.ts';
+import { Lang, PublicCycleProjection, PublicMemberSummary } from '../types/ledger.ts';
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { renderSettlementCardPng } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
@@ -23,13 +31,30 @@ import { useDict } from '../i18n/translations.ts';
 interface PublicCyclePageProps {
   publicToken: string;
   claimToken?: string;
+  initialMemberId?: string;
   lang: Lang;
   onExitToApp: () => void;
+}
+
+type MemberFilter = 'all' | 'due' | 'settled';
+type TxFilter = 'all' | 'in' | 'out';
+
+function formatUpdatedTimestamp(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${hh}:${mm} · ${dd}/${mo}/${yyyy}`;
 }
 
 export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   publicToken,
   claimToken,
+  initialMemberId,
   lang,
   onExitToApp,
 }) => {
@@ -40,8 +65,14 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   const [claimedMsg, setClaimedMsg] = useState('');
   const [toast, setToast] = useState('');
   const [claimTokenHash, setClaimTokenHash] = useState('');
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(initialMemberId || '');
+  const [memberFilter, setMemberFilter] = useState<MemberFilter>('all');
+  const [txFilter, setTxFilter] = useState<TxFilter>('all');
+  const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string>('');
+  const qrSectionRef = useRef<HTMLDivElement | null>(null);
 
-  // Inject strict <meta name="robots" content="noindex" /> per specification
+  // Inject strict <meta name="robots" content="noindex" />
   useEffect(() => {
     const meta = document.createElement('meta');
     meta.name = 'robots';
@@ -85,18 +116,55 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
     };
   }, [publicToken]);
 
-  const highlightedMember =
-    data && claimTokenHash
-      ? data.members_summary.find((m) => m.claim_token_hash === claimTokenHash)
-      : undefined;
+  const claimedMember = useMemo(
+    () =>
+      data && claimTokenHash
+        ? data.members_summary.find((m) => m.claim_token_hash === claimTokenHash)
+        : undefined,
+    [data, claimTokenHash],
+  );
+
+  // Auto-select member from #m=claimToken or #u=memberId
+  useEffect(() => {
+    if (claimedMember) {
+      setSelectedMemberId(claimedMember.member_id);
+    } else if (initialMemberId && data?.members_summary.some((m) => m.member_id === initialMemberId)) {
+      setSelectedMemberId(initialMemberId);
+    }
+  }, [claimedMember, initialMemberId, data]);
+
+  const activeMember: PublicMemberSummary | undefined = useMemo(() => {
+    if (!data) return undefined;
+    if (selectedMemberId) {
+      return data.members_summary.find((m) => m.member_id === selectedMemberId);
+    }
+    return claimedMember;
+  }, [data, selectedMemberId, claimedMember]);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 2800);
+    setTimeout(() => setToast((prev) => (prev === msg ? '' : prev)), 2800);
+  };
+
+  const handleCopyField = async (key: string, value: string, label: string) => {
+    if (!value) return;
+    await PlatformBridge.copyText(value);
+    setCopiedKey(key);
+    showToast(label);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 1800);
+  };
+
+  const handleSelectMember = (memberId: string, scrollToQr = false) => {
+    setSelectedMemberId((prev) => (prev === memberId && !scrollToQr ? '' : memberId));
+    if (scrollToQr) {
+      setTimeout(() => {
+        qrSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
   };
 
   const handleClaimAccount = async () => {
-    if (!data || !highlightedMember || !claimToken) return;
+    if (!data || !claimedMember || !claimToken) return;
     setClaiming(true);
     try {
       if (!auth.currentUser) {
@@ -104,13 +172,13 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       }
       await claimVirtualMemberViaMagicLink({
         workspaceId: data.workspace_id,
-        memberId: highlightedMember.member_id,
+        memberId: claimedMember.member_id,
         claimToken,
       });
       setClaimedMsg(
         lang === 'vi'
-          ? `Đã liên kết tài khoản Google với "${highlightedMember.display_name}" thành công!`
-          : `Successfully claimed "${highlightedMember.display_name}"!`,
+          ? `Đã liên kết tài khoản Google với "${claimedMember.display_name}" thành công!`
+          : `Successfully claimed "${claimedMember.display_name}"!`,
       );
     } catch (err) {
       showToast((err as Error).message || 'Không thể liên kết tài khoản.');
@@ -119,8 +187,28 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
     }
   };
 
+  const computedTotals = useMemo(() => {
+    if (!data) return { totalIn: 0, totalOut: 0 };
+    const totalIn =
+      typeof data.total_contributions === 'number'
+        ? data.total_contributions
+        : data.members_summary.reduce((s, m) => s + m.contributions_paid, 0);
+    const totalOut =
+      typeof data.total_expenses === 'number'
+        ? data.total_expenses
+        : data.recent_transactions
+            .filter((x) => x.tx_type === 'EXPENSE')
+            .reduce((s, x) => s + x.base_amount, 0);
+    return { totalIn, totalOut };
+  }, [data]);
+
   const handleSharePng = async () => {
     if (!data) return;
+    const transfers = (data.settlement_transfers || []).map((tr) => ({
+      from: tr.from_name,
+      to: tr.to_name,
+      amount: tr.amount,
+    }));
     const blob = await renderSettlementCardPng({
       workspaceName: data.workspace_name,
       cycleName: data.cycle_name,
@@ -128,19 +216,20 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       cycleStatus: data.cycle_status,
       currency: data.base_currency,
       poolBalance: data.pool_balance,
-      totalExpenses: data.recent_transactions
-        .filter((x) => x.tx_type === 'EXPENSE')
-        .reduce((s, x) => s + x.base_amount, 0),
+      totalContributions: computedTotals.totalIn,
+      totalExpenses: computedTotals.totalOut,
       members: data.members_summary.map((m) => ({ name: m.display_name, net: m.net_position })),
-      transfers: [],
-      vietQr: {
-        bankBin: data.bank_bin,
-        bankName: data.bank_name,
-        accountNumber: data.account_number,
-        accountHolder: data.account_holder,
-        amount: highlightedMember && highlightedMember.net_position < 0 ? Math.abs(highlightedMember.net_position) : undefined,
-        purpose: highlightedMember?.reference_code || `${data.cycle_code} QUY`,
-      },
+      transfers,
+      vietQr: data.account_number
+        ? {
+            bankBin: data.bank_bin,
+            bankName: data.bank_name,
+            accountNumber: data.account_number,
+            accountHolder: data.account_holder,
+            amount: activeMember && activeMember.net_position < 0 ? Math.abs(activeMember.net_position) : undefined,
+            purpose: activeMember?.reference_code || `${data.cycle_code} NOP QUY`,
+          }
+        : undefined,
     });
     await PlatformBridge.shareContent({
       title: `${data.workspace_name} · ${data.cycle_name}`,
@@ -149,236 +238,710 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       fileBlob: blob,
       filename: `FundHub_${data.cycle_code}.png`,
     });
-    showToast(lang === 'vi' ? 'Đã chuẩn bị ảnh & liên kết chia sẻ Zalo.' : 'Ready to share.');
+    showToast(lang === 'vi' ? 'Đã chuẩn bị ảnh & đường dẫn chia sẻ.' : 'Ready to share.');
   };
+
+  const filteredMembers = useMemo(() => {
+    if (!data) return [];
+    const sorted = [...data.members_summary].sort((a, b) => a.net_position - b.net_position);
+    if (memberFilter === 'due') return sorted.filter((m) => m.net_position < 0);
+    if (memberFilter === 'settled') return sorted.filter((m) => m.net_position >= 0);
+    return sorted;
+  }, [data, memberFilter]);
+
+  const filteredTxs = useMemo(() => {
+    if (!data) return [];
+    if (txFilter === 'in') {
+      return data.recent_transactions.filter(
+        (tx) => tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'SETTLE_ADVANCE',
+      );
+    }
+    if (txFilter === 'out') {
+      return data.recent_transactions.filter(
+        (tx) => tx.tx_type === 'EXPENSE' || tx.tx_type === 'REFUND' || tx.tx_type === 'ADVANCE',
+      );
+    }
+    return data.recent_transactions;
+  }, [data, txFilter]);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6 text-sm text-slate-500">
-        {lang === 'vi' ? 'Đang tải bảng công khai kỳ quỹ...' : 'Loading public cycle summary...'}
+      <div className="min-h-screen bg-[#EDF1F7] p-4 sm:p-6">
+        <div className="max-w-5xl mx-auto space-y-4 animate-pulse pt-8">
+          <div className="h-44 rounded-3xl bg-slate-200/90" />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-5 h-72 rounded-2xl bg-white border border-slate-200" />
+            <div className="lg:col-span-7 h-72 rounded-2xl bg-white border border-slate-200" />
+          </div>
+        </div>
       </div>
     );
   }
 
   if (!data) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-4">
+      <div className="min-h-screen bg-[#EDF1F7] flex items-center justify-center p-6">
+        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-4 shadow-sm">
           <h2 className="text-base font-bold text-slate-900">
-            {lang === 'vi' ? 'Liên kết công khai chưa được phát hành' : 'Public link not found'}
+            {lang === 'vi' ? 'Trang chia sẻ chưa sẵn sàng' : 'Public link not found'}
           </h2>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600 leading-relaxed">
             {lang === 'vi'
-              ? 'Thủ quỹ cần nhấn "Xem trang chia sẻ" trong ứng dụng để cập nhật dữ liệu kỳ quỹ này.'
-              : 'The workspace treasurer needs to publish this cycle snapshot first.'}
+              ? 'Thủ quỹ cần mở mục "Chia sẻ & Thu quỹ" trong ứng dụng để cập nhật dữ liệu mới nhất cho kỳ này.'
+              : 'The treasurer needs to share or publish this cycle first.'}
           </p>
           <button
             type="button"
             onClick={onExitToApp}
             className="min-h-[44px] w-full rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold"
           >
-            {lang === 'vi' ? 'Về ứng dụng FundHub' : 'Open FundHub'}
+            {lang === 'vi' ? 'Mở ứng dụng FundHub' : 'Open FundHub'}
           </button>
         </div>
       </div>
     );
   }
 
-  const amountDue = highlightedMember && highlightedMember.net_position < 0 ? Math.abs(highlightedMember.net_position) : 0;
-  const activePurpose = highlightedMember?.reference_code || `${data.cycle_code} NOP QUY`;
+  const amountDue = activeMember && activeMember.net_position < 0 ? Math.abs(activeMember.net_position) : 0;
+  const activePurpose = activeMember?.reference_code || `${data.cycle_code} NOP QUY`;
+  const dueCount = data.members_summary.filter((m) => m.net_position < 0).length;
+  const settledCount = data.members_summary.length - dueCount;
+  const canClaim = Boolean(
+    claimedMember &&
+      activeMember?.member_id === claimedMember.member_id &&
+      claimedMember.member_kind !== 'REAL' &&
+      !claimedMsg,
+  );
+  const transfers = data.settlement_transfers || [];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] pb-24">
-      {/* Compact Zalo-friendly Header */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 py-3">
-        <div className="max-w-xl mx-auto flex items-center justify-between gap-2">
+    <div className="min-h-screen bg-[#EDF1F7] pb-24 lg:pb-12">
+      {/* Compact Sticky Header */}
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 py-2.5">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={onExitToApp}
-            className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
+            className="min-h-[40px] px-2.5 rounded-xl text-xs font-bold text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="w-4 h-4" />
-            <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-5 h-5 object-contain" />
+            <ArrowLeft className="w-4 h-4 text-slate-600" />
+            <img
+              src="/assets/aistudio/logo-fundhub_9886d8fa.svg"
+              alt="FundHub"
+              className="w-5 h-5 object-contain"
+            />
             <span>FundHub</span>
           </button>
-          <div className="text-xs text-slate-500 font-mono flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{data.cycle_code} · {t.cycleStatuses[data.cycle_status]}</span>
+
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs text-slate-600 font-medium inline-flex items-center gap-1.5 truncate">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="truncate">
+                {t.cycleStatuses[data.cycle_status]}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={handleSharePng}
+              className="hidden sm:inline-flex min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 items-center gap-1.5 shrink-0"
+            >
+              <Share2 className="w-3.5 h-3.5 text-brand" />
+              <span>{lang === 'vi' ? 'Chia sẻ ảnh' : 'Share Image'}</span>
+            </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-xl mx-auto px-4 py-5 space-y-5">
-        {/* Cycle Hero Card */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <div className="text-xs text-slate-500">
-            {t.modes[data.workspace_mode]} · {data.privacy_masked ? 'Đang ẩn tên thành viên' : 'Công khai minh bạch'}
+      <main className="max-w-5xl mx-auto px-4 py-5 space-y-5">
+        {/* Hero Summary Banner (Brand Blue Gradient) */}
+        <section className="hero-obsidian rounded-3xl p-5 sm:p-6 text-white space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="text-xs text-sky-100/95 font-medium flex items-center gap-2 flex-wrap">
+                <span>{t.modes[data.workspace_mode]}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {data.privacy_masked
+                    ? lang === 'vi'
+                      ? 'Đang ẩn tên thành viên'
+                      : 'Names masked'
+                    : lang === 'vi'
+                      ? 'Sao kê công khai'
+                      : 'Public Ledger'}
+                </span>
+                {data.updated_at && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {lang === 'vi' ? 'Cập nhật' : 'Updated'} {formatUpdatedTimestamp(data.updated_at)}
+                    </span>
+                  </>
+                )}
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white text-balance">
+                {data.workspace_name}
+              </h1>
+              <p className="text-sm text-sky-100 font-medium">{data.cycle_name}</p>
+            </div>
           </div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">{data.workspace_name}</h1>
-          <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-            <span className="text-xs text-slate-500">{data.cycle_name}</span>
-            <div className="text-right">
-              <div className="text-[11px] text-slate-500">{lang === 'vi' ? 'Số dư Quỹ chung' : 'Pool Balance'}</div>
-              <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums">
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
+            <div className="rounded-2xl bg-white/14 border border-white/20 px-4 py-3">
+              <div className="text-xs text-sky-100 font-medium">
+                {lang === 'vi' ? 'Số dư Quỹ chung' : 'Shared Pool Balance'}
+              </div>
+              <div className="font-mono text-2xl font-bold text-white tabular-nums mt-0.5">
                 {formatCurrency(data.pool_balance, data.base_currency)}
               </div>
             </div>
+            <div className="rounded-2xl bg-white/12 border border-white/15 px-4 py-3">
+              <div className="text-xs text-sky-100 font-medium">
+                {lang === 'vi' ? 'Tổng thu kỳ này' : 'Total Contributed'}
+              </div>
+              <div className="font-mono text-xl font-bold text-emerald-200 tabular-nums mt-0.5">
+                {formatCurrency(computedTotals.totalIn, data.base_currency)}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-white/12 border border-white/15 px-4 py-3">
+              <div className="text-xs text-sky-100 font-medium">
+                {lang === 'vi' ? 'Tổng chi kỳ này' : 'Total Spent'}
+              </div>
+              <div className="font-mono text-xl font-bold text-white tabular-nums mt-0.5">
+                {formatCurrency(computedTotals.totalOut, data.base_currency)}
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* Highlighted Member Magic Link Breakdown */}
-        {highlightedMember && (
-          <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-xs text-emerald-700 font-semibold">
-                  {lang === 'vi' ? 'Chi tiết phần của bạn' : 'Your Personal Summary'}
-                </div>
-                <h2 className="text-lg font-bold text-slate-900">{highlightedMember.display_name}</h2>
+        {/* Interactive "Bạn là ai?" Picker */}
+        {data.members_summary.length > 0 && (
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <UserRound className="w-4 h-4 text-brand shrink-0" />
+                <h2 className="text-sm font-bold text-slate-900">
+                  {lang === 'vi'
+                    ? 'Bạn là ai? Chạm tên để xem phần mình & lấy mã QR'
+                    : 'Who are you? Tap your name for your exact VietQR'}
+                </h2>
               </div>
-              <div className="text-right">
-                <div className="text-[11px] text-slate-500">{lang === 'vi' ? 'Chênh lệch của bạn' : 'Your Balance'}</div>
-                <div
-                  className={`font-mono text-lg font-bold tabular-nums ${
-                    highlightedMember.net_position >= 0 ? 'text-emerald-700' : 'text-red-600'
-                  }`}
+              {activeMember && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMemberId('')}
+                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1"
                 >
-                  {formatCurrency(highlightedMember.net_position, data.base_currency, true)}
-                </div>
-              </div>
+                  <X className="w-3.5 h-3.5" />
+                  <span>{lang === 'vi' ? 'Xem chung cả quỹ' : 'Show group view'}</span>
+                </button>
+              )}
             </div>
 
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-xs">
-              <div>
-                <div className="text-slate-500">{lang === 'vi' ? 'Đã đóng' : 'Paid'}</div>
-                <div className="font-mono font-semibold text-slate-900">
-                  {formatCurrency(highlightedMember.contributions_paid + highlightedMember.p2p_paid, data.base_currency)}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-500">{lang === 'vi' ? 'Phần chi' : 'Share'}</div>
-                <div className="font-mono font-semibold text-slate-900">
-                  {formatCurrency(highlightedMember.expense_shares, data.base_currency)}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-500">{lang === 'vi' ? 'Nội dung chuyển khoản' : 'Transfer Note'}</div>
-                <div className="font-mono font-semibold text-slate-900">{highlightedMember.reference_code}</div>
-              </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {data.members_summary.map((m) => {
+                const isSelected = activeMember?.member_id === m.member_id;
+                return (
+                  <button
+                    key={m.member_id}
+                    type="button"
+                    onClick={() => handleSelectMember(m.member_id, false)}
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-left shrink-0 transition-all ${
+                      isSelected
+                        ? 'border-brand bg-brand text-white shadow-xs'
+                        : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-bold whitespace-nowrap">{m.display_name}</div>
+                    <div
+                      className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${
+                        isSelected
+                          ? 'text-sky-100'
+                          : m.net_position < 0
+                            ? 'text-red-600 font-semibold'
+                            : m.net_position > 0
+                              ? 'text-emerald-700 font-semibold'
+                              : 'text-slate-500'
+                      }`}
+                    >
+                      {m.net_position < 0
+                        ? `${lang === 'vi' ? 'Cần đóng' : 'Due'} ${formatCurrency(Math.abs(m.net_position), data.base_currency)}`
+                        : m.net_position > 0
+                          ? `+${formatCurrency(m.net_position, data.base_currency)}`
+                          : lang === 'vi'
+                            ? 'Đã đủ'
+                            : 'Settled'}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-
-            {claimedMsg && (
-              <div className="text-xs bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-emerald-800 font-semibold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{claimedMsg}</span>
-              </div>
-            )}
           </section>
         )}
 
-        {/* Native EMVCo VietQR Card */}
-        <VietQrCard
-          bankBin={data.bank_bin}
-          bankName={data.bank_name}
-          accountNumber={data.account_number}
-          accountHolder={data.account_holder}
-          amount={amountDue > 0 ? amountDue : undefined}
-          purpose={activePurpose}
-          cycleStatus={data.cycle_status}
-          lang={lang}
-        />
-
-        {/* Member Summary Table */}
-        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 text-xs font-bold text-slate-900">
-            {lang === 'vi' ? 'Tổng hợp thành viên' : 'Members Overview'}
-          </div>
-          <div className="divide-y divide-slate-100 text-sm">
-            {data.members_summary.map((m) => (
-              <div key={m.member_id} className="px-4 py-3 flex items-center justify-between gap-2">
-                <div>
-                  <div className="font-medium text-slate-900">{m.display_name}</div>
-                  <div className="text-xs text-slate-500 font-mono">
-                    {lang === 'vi' ? 'Đóng' : 'Paid'} {formatCurrency(m.contributions_paid + m.p2p_paid, data.base_currency)} ·{' '}
-                    {lang === 'vi' ? 'Chi' : 'Share'} {formatCurrency(m.expense_shares, data.base_currency)}
+        {/* Responsive 2-Column Workspace on Desktop, Single-Column Flow on Mobile */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* LEFT COLUMN (Mobile top): Personal Breakdown + VietQR + Settlement Transfers */}
+          <div ref={qrSectionRef} className="lg:col-span-5 space-y-5 scroll-mt-16">
+            {/* Personal Status Card (when a member is selected) */}
+            {activeMember && (
+              <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-brand">
+                      {lang === 'vi' ? 'Chi tiết phần của bạn' : 'Your Personal Summary'}
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 truncate mt-0.5">
+                      {activeMember.display_name}
+                    </h2>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-xs text-slate-600">
+                      {amountDue > 0
+                        ? lang === 'vi'
+                          ? 'Cần đóng thêm'
+                          : 'Amount Due'
+                        : activeMember.net_position > 0
+                          ? lang === 'vi'
+                            ? 'Được nhận lại'
+                            : 'Refundable'
+                          : lang === 'vi'
+                            ? 'Trạng thái'
+                            : 'Status'}
+                    </div>
+                    <div
+                      className={`font-mono text-xl font-bold tabular-nums ${
+                        amountDue > 0
+                          ? 'text-red-600'
+                          : activeMember.net_position > 0
+                            ? 'text-emerald-700'
+                            : 'text-emerald-700'
+                      }`}
+                    >
+                      {amountDue > 0
+                        ? formatCurrency(amountDue, data.base_currency)
+                        : activeMember.net_position > 0
+                          ? formatCurrency(activeMember.net_position, data.base_currency, true)
+                          : lang === 'vi'
+                            ? 'Đã đủ ✓'
+                            : 'Settled ✓'}
+                    </div>
                   </div>
                 </div>
-                <span
-                  className={`font-mono font-semibold tabular-nums ${
-                    m.net_position > 0 ? 'text-emerald-700' : m.net_position < 0 ? 'text-red-600' : 'text-slate-500'
-                  }`}
-                >
-                  {formatCurrency(m.net_position, data.base_currency, true)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
 
-        {/* Approved Recent Transactions */}
-        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 text-xs font-bold text-slate-900">
-            {lang === 'vi' ? 'Các giao dịch gần đây' : 'Recent Transactions'}
-          </div>
-          <div className="divide-y divide-slate-100 text-sm">
-            {data.recent_transactions.map((tx) => (
-              <div key={tx.id} className="px-4 py-3 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs text-slate-500">
-                    <span className="font-mono">#{tx.server_seq}</span> · {t.txTypes[tx.tx_type]} · {formatDate(tx.occurred_at)}
+                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-xs">
+                  <div>
+                    <div className="text-slate-500">{lang === 'vi' ? 'Đã đóng' : 'Paid'}</div>
+                    <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
+                      {formatCurrency(activeMember.contributions_paid + activeMember.p2p_paid, data.base_currency)}
+                    </div>
                   </div>
-                  <div className="font-medium text-slate-900 truncate">{tx.title}</div>
-                  <div className="text-xs text-slate-500">{tx.payer_name}</div>
+                  <div>
+                    <div className="text-slate-500">{lang === 'vi' ? 'Phần chi' : 'Share'}</div>
+                    <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
+                      {formatCurrency(activeMember.expense_shares, data.base_currency)}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-slate-500">{lang === 'vi' ? 'Nội dung CK' : 'Ref Code'}</div>
+                    <div className="font-mono font-bold text-slate-900 truncate mt-0.5">
+                      {activeMember.reference_code}
+                    </div>
+                  </div>
                 </div>
-                <span className="font-mono font-semibold tabular-nums text-slate-900 shrink-0">
-                  {formatCurrency(tx.base_amount, data.base_currency)}
-                </span>
-              </div>
-            ))}
+
+                {canClaim && (
+                  <button
+                    type="button"
+                    disabled={claiming}
+                    onClick={handleClaimAccount}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <UserCheck className="w-4 h-4 text-emerald-300" />
+                    <span>
+                      {claiming
+                        ? lang === 'vi'
+                          ? 'Đang liên kết...'
+                          : 'Claiming...'
+                        : lang === 'vi'
+                          ? 'Nhận tài khoản này bằng Google để tự theo dõi'
+                          : 'Claim this profile with Google'}
+                    </span>
+                  </button>
+                )}
+
+                {claimedMsg && (
+                  <div className="text-xs bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-emerald-800 font-semibold flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{claimedMsg}</span>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Native EMVCo VietQR Card */}
+            <VietQrCard
+              bankBin={data.bank_bin}
+              bankName={data.bank_name}
+              accountNumber={data.account_number}
+              accountHolder={data.account_holder}
+              amount={amountDue > 0 ? amountDue : undefined}
+              purpose={activePurpose}
+              cycleStatus={data.cycle_status}
+              lang={lang}
+            />
+
+            {/* Settlement Transfers Plan */}
+            {transfers.length > 0 && (
+              <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+                <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-slate-900">
+                    {lang === 'vi' ? 'Lệnh chuyển khoản quyết toán' : 'Settlement Plan'}
+                  </h3>
+                  <span className="text-xs text-slate-500 font-mono">{transfers.length}</span>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {transfers.map((tr, idx) => (
+                    <div
+                      key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
+                      className="px-4 py-3 flex items-center justify-between gap-3 text-sm"
+                    >
+                      <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-slate-900 truncate">{tr.from_name}</span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="font-semibold text-slate-800 truncate">{tr.to_name}</span>
+                        {tr.status === 'PAID' && (
+                          <span className="text-[11px] font-semibold text-emerald-700">
+                            · {lang === 'vi' ? 'Đã xong' : 'Paid'}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono font-bold text-brand tabular-nums shrink-0">
+                        {formatCurrency(tr.amount, data.base_currency)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
-        </section>
+
+          {/* RIGHT COLUMN: Members Overview + Transparent Transaction Feed */}
+          <div className="lg:col-span-7 space-y-5">
+            {/* Grouped Member Summary List */}
+            <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {lang === 'vi'
+                    ? `Tình trạng đóng góp (${data.members_summary.length})`
+                    : `Member Balances (${data.members_summary.length})`}
+                </h3>
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => setMemberFilter('all')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      memberFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'vi' ? 'Tất cả' : 'All'} ({data.members_summary.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMemberFilter('due')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      memberFilter === 'due' ? 'bg-white text-red-600 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'vi' ? 'Cần đóng' : 'Due'} ({dueCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMemberFilter('settled')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      memberFilter === 'settled' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'vi' ? 'Đã đủ / Dư' : 'Settled'} ({settledCount})
+                  </button>
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {filteredMembers.length === 0 ? (
+                  <div className="px-4 py-8 text-center text-xs text-slate-500">
+                    {lang === 'vi' ? 'Không có thành viên nào trong mục này.' : 'No members in this group.'}
+                  </div>
+                ) : (
+                  filteredMembers.map((m) => {
+                    const isSelected = activeMember?.member_id === m.member_id;
+                    return (
+                      <button
+                        key={m.member_id}
+                        type="button"
+                        onClick={() => handleSelectMember(m.member_id, true)}
+                        className={`w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                          isSelected ? 'bg-sky-50/80' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className={`font-semibold text-sm truncate ${isSelected ? 'text-brand' : 'text-slate-900'}`}>
+                              {m.display_name}
+                            </span>
+                            {isSelected && (
+                              <span className="text-[11px] font-semibold text-brand shrink-0">
+                                · {lang === 'vi' ? 'Đang chọn' : 'Selected'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-600 font-mono tabular-nums mt-0.5">
+                            {lang === 'vi' ? 'Đóng' : 'Paid'}{' '}
+                            {formatCurrency(m.contributions_paid + m.p2p_paid, data.base_currency)} ·{' '}
+                            {lang === 'vi' ? 'Chi' : 'Share'}{' '}
+                            {formatCurrency(m.expense_shares, data.base_currency)}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div
+                            className={`font-mono text-sm font-bold tabular-nums ${
+                              m.net_position > 0
+                                ? 'text-emerald-700'
+                                : m.net_position < 0
+                                  ? 'text-red-600'
+                                  : 'text-slate-600'
+                            }`}
+                          >
+                            {m.net_position === 0
+                              ? '0 ₫'
+                              : formatCurrency(m.net_position, data.base_currency, true)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {m.net_position < 0
+                              ? lang === 'vi'
+                                ? 'Chạm để lấy QR'
+                                : 'Tap for QR'
+                              : m.net_position > 0
+                                ? lang === 'vi'
+                                  ? 'Dư quỹ'
+                                  : 'Credit'
+                                : lang === 'vi'
+                                  ? 'Đã cân bằng'
+                                  : 'Settled'}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* Transparent Transaction Feed */}
+            <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {lang === 'vi'
+                    ? `Sao kê thu chi (${data.recent_transactions.length})`
+                    : `Transactions (${data.recent_transactions.length})`}
+                </h3>
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => setTxFilter('all')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      txFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'vi' ? 'Tất cả' : 'All'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTxFilter('in')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      txFilter === 'in' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'vi' ? 'Thu' : 'In'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTxFilter('out')}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      txFilter === 'out' ? 'bg-white text-red-600 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {lang === 'vi' ? 'Chi' : 'Out'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-100 text-sm">
+                {filteredTxs.length === 0 ? (
+                  <div className="px-4 py-8 text-center text-xs text-slate-500">
+                    {lang === 'vi' ? 'Chưa có giao dịch nào trong mục này.' : 'No transactions yet.'}
+                  </div>
+                ) : (
+                  filteredTxs.map((tx) => {
+                    const isInflow =
+                      tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'SETTLE_ADVANCE';
+                    const hasSplits = Boolean(tx.splits && tx.splits.length > 0);
+                    const isExpanded = expandedTxId === tx.id;
+                    return (
+                      <div key={tx.id} className="px-4 py-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                                isInflow
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {isInflow ? (
+                                <ArrowDownLeft className="w-4 h-4" />
+                              ) : (
+                                <ArrowUpRight className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 break-words">
+                                {tx.title}
+                              </div>
+                              <div className="text-xs text-slate-600 flex items-center gap-1.5 flex-wrap mt-0.5">
+                                <span>{tx.payer_name}</span>
+                                <span aria-hidden="true" className="text-slate-400">·</span>
+                                <span>{t.txTypes[tx.tx_type]}</span>
+                                <span aria-hidden="true" className="text-slate-400">·</span>
+                                <span>{formatDate(tx.occurred_at)}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                            <span
+                              className={`font-mono font-bold tabular-nums ${
+                                isInflow ? 'text-emerald-700' : 'text-slate-900'
+                              }`}
+                            >
+                              {isInflow ? '+' : '-'}
+                              {formatCurrency(tx.base_amount, data.base_currency)}
+                            </span>
+                            {hasSplits && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedTxId(isExpanded ? null : tx.id)}
+                                className="text-[11px] font-semibold text-brand inline-flex items-center gap-0.5 hover:underline"
+                              >
+                                <span>
+                                  {lang === 'vi'
+                                    ? `Chia ${tx.splits!.length} người`
+                                    : `${tx.splits!.length} splits`}
+                                </span>
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3 h-3" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {hasSplits && isExpanded && (
+                          <div className="mt-2.5 ml-10 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 space-y-1.5">
+                            {tx.splits!.map((sp, sIdx) => (
+                              <div
+                                key={`${tx.id}-sp-${sIdx}`}
+                                className="flex items-center justify-between text-xs"
+                              >
+                                <span className="text-slate-700 font-medium">{sp.name}</span>
+                                <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                                  {formatCurrency(sp.amount, data.base_currency)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+          </div>
+        </div>
       </main>
 
-      {/* Fixed Thumb-Zone Bottom Action Bar (<= 15% viewport height, pb-safe) */}
-      <div className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 px-4 py-2.5 pb-safe">
+      {/* Fixed Mobile Thumb-Zone Bottom Action Bar (separate STK & Transfer Note copy buttons!) */}
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3.5 py-2.5 pb-safe shadow-[0_-4px_18px_-6px_rgba(15,23,42,0.1)]">
         <div className="max-w-xl mx-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSharePng}
-            className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5"
-          >
-            <Share2 className="w-4 h-4 text-emerald-600" />
-            <span>{lang === 'vi' ? 'Chia sẻ ảnh' : 'Share Image'}</span>
-          </button>
+          {data.account_number && data.cycle_status !== 'CLOSED' && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopyField(
+                    'stk',
+                    data.account_number,
+                    lang === 'vi' ? `Đã chép STK: ${data.account_number}` : 'Copied account number.',
+                  )
+                }
+                className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {copiedKey === 'stk' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-brand shrink-0" />
+                )}
+                <span>{copiedKey === 'stk' ? (lang === 'vi' ? 'Đã chép STK' : 'Copied') : lang === 'vi' ? 'Chép STK' : 'Copy Acc'}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={async () => {
-              await PlatformBridge.copyText(`${data.account_number} | ${activePurpose}`);
-              showToast(lang === 'vi' ? 'Đã chép STK & Nội dung chuyển khoản.' : 'Copied account & ref.');
-            }}
-            className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5"
-          >
-            <Copy className="w-4 h-4" />
-            <span>{lang === 'vi' ? 'Chép STK & Mã' : 'Copy Bank Ref'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopyField(
+                    'ref',
+                    activePurpose,
+                    lang === 'vi' ? `Đã chép nội dung CK: ${activePurpose}` : 'Copied transfer note.',
+                  )
+                }
+                className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                {copiedKey === 'ref' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-brand shrink-0" />
+                )}
+                <span>{copiedKey === 'ref' ? (lang === 'vi' ? 'Đã chép ND' : 'Copied') : lang === 'vi' ? 'Chép nội dung' : 'Copy Note'}</span>
+              </button>
+            </>
+          )}
 
-          {highlightedMember && highlightedMember.member_kind !== 'REAL' && !claimedMsg && (
+          {canClaim ? (
             <button
               type="button"
               disabled={claiming}
               onClick={handleClaimAccount}
-              className="min-h-[44px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+              className="min-h-[44px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
             >
-              <UserCheck className="w-4 h-4 text-emerald-400" />
-              <span>{claiming ? '...' : lang === 'vi' ? 'Nhận tài khoản' : 'Claim'}</span>
+              <UserCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span>{claiming ? '...' : lang === 'vi' ? 'Nhận TK' : 'Claim'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSharePng}
+              className="min-h-[44px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Share2 className="w-4 h-4 shrink-0" />
+              <span>{lang === 'vi' ? 'Chia sẻ' : 'Share'}</span>
             </button>
           )}
         </div>
       </div>
 
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg max-w-xs text-center">
           {toast}
         </div>
       )}

@@ -381,12 +381,15 @@
         "base_currency": { "type": "string", "maxLength": 8 },
         "privacy_masked": { "type": "boolean" },
         "pool_balance": { "type": "integer" },
+        "total_contributions": { "type": "integer" },
+        "total_expenses": { "type": "integer" },
         "bank_bin": { "type": "string", "maxLength": 16 },
         "bank_name": { "type": "string", "maxLength": 80 },
         "account_number": { "type": "string", "maxLength": 32 },
         "account_holder": { "type": "string", "maxLength": 120 },
         "members_summary": { "type": "array" },
         "recent_transactions": { "type": "array" },
+        "settlement_transfers": { "type": "array", "description": "Bounded list (max 50) of settlement transfers for public display" },
         "updated_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["public_token", "workspace_id", "owner_uid", "workspace_name", "workspace_mode", "cycle_id", "cycle_name", "cycle_code", "cycle_status", "base_currency", "privacy_masked", "pool_balance", "bank_bin", "bank_name", "account_number", "account_holder", "members_summary", "recent_transactions", "updated_at"]

@@ -539,8 +539,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'public_token', 'workspace_id', 'owner_uid', 'workspace_name', 'workspace_mode',
           'cycle_id', 'cycle_name', 'cycle_code', 'cycle_status', 'base_currency',
-          'privacy_masked', 'pool_balance', 'bank_bin', 'bank_name', 'account_number',
-          'account_holder', 'members_summary', 'recent_transactions', 'updated_at'
+          'privacy_masked', 'pool_balance', 'total_contributions', 'total_expenses',
+          'bank_bin', 'bank_name', 'account_number', 'account_holder',
+          'members_summary', 'recent_transactions', 'settlement_transfers', 'updated_at'
         ]) &&
         data.public_token == publicToken &&
         isValidId(data.workspace_id) &&
@@ -554,12 +555,15 @@ service cloud.firestore {
         data.base_currency is string && data.base_currency.size() <= 8 &&
         data.privacy_masked is bool &&
         data.pool_balance is int &&
+        (!('total_contributions' in data) || (data.total_contributions is int && data.total_contributions >= 0)) &&
+        (!('total_expenses' in data) || (data.total_expenses is int && data.total_expenses >= 0)) &&
         data.bank_bin is string && data.bank_bin.size() <= 16 &&
         data.bank_name is string && data.bank_name.size() <= 80 &&
         data.account_number is string && data.account_number.size() <= 32 &&
         data.account_holder is string && data.account_holder.size() <= 120 &&
         data.members_summary is list && data.members_summary.size() <= 50 &&
         data.recent_transactions is list && data.recent_transactions.size() <= 50 &&
+        (!('settlement_transfers' in data) || (data.settlement_transfers is list && data.settlement_transfers.size() <= 50 && (data.settlement_transfers.size() == 0 || data.settlement_transfers[0] is map))) &&
         data.updated_at is string && data.updated_at.size() <= 64;
     }
 
@@ -981,8 +985,9 @@ service cloud.firestore {
         incoming().public_token == existing().public_token &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'workspace_name', 'cycle_name', 'cycle_status', 'privacy_masked',
-          'pool_balance', 'bank_bin', 'bank_name', 'account_number', 'account_holder',
-          'members_summary', 'recent_transactions', 'updated_at'
+          'pool_balance', 'total_contributions', 'total_expenses',
+          'bank_bin', 'bank_name', 'account_number', 'account_holder',
+          'members_summary', 'recent_transactions', 'settlement_transfers', 'updated_at'
         ]) &&
         isWorkspaceAdmin(existing().workspace_id);
       allow delete: if false;

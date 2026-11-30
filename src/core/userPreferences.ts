@@ -95,3 +95,48 @@ export function clearLastWorkspaceId(uid: string): void {
     // ignore
   }
 }
+
+const PINNED_WS_KEY_PREFIX = 'cairn_pinned_ws_v1:';
+const DIR_VIEW_MODE_KEY = 'cairn_dir_view_mode_v1';
+
+export type DirectoryViewMode = 'grid' | 'compact';
+
+export function loadPinnedWorkspaceIds(uid: string): string[] {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(PINNED_WS_KEY_PREFIX + uid);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePinnedWorkspaceIds(uid: string, ids: string[]): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(PINNED_WS_KEY_PREFIX + uid, JSON.stringify(ids));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadDirectoryViewMode(): DirectoryViewMode {
+  try {
+    const raw = localStorage.getItem(DIR_VIEW_MODE_KEY);
+    if (raw === 'grid' || raw === 'compact') return raw;
+  } catch {
+    // ignore
+  }
+  return 'grid';
+}
+
+export function saveDirectoryViewMode(mode: DirectoryViewMode): void {
+  try {
+    localStorage.setItem(DIR_VIEW_MODE_KEY, mode);
+  } catch {
+    // ignore
+  }
+}
+

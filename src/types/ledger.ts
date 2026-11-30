@@ -328,6 +328,11 @@ export interface PublicMemberSummary {
   reference_code: string;
 }
 
+export interface PublicTxSplitSummary {
+  name: string;
+  amount: number;
+}
+
 export interface PublicTxSummary {
   id: string;
   server_seq: number;
@@ -336,6 +341,16 @@ export interface PublicTxSummary {
   payer_name: string;
   base_amount: number;
   occurred_at: string;
+  splits?: PublicTxSplitSummary[];
+}
+
+export interface PublicTransferSummary {
+  from_member_id: string;
+  to_member_id: string;
+  from_name: string;
+  to_name: string;
+  amount: number;
+  status?: 'PENDING' | 'PAID' | 'ROLLED_OVER';
 }
 
 export interface PublicCycleProjection {
@@ -351,12 +366,15 @@ export interface PublicCycleProjection {
   base_currency: string;
   privacy_masked: boolean;
   pool_balance: number;
+  total_contributions?: number;
+  total_expenses?: number;
   bank_bin: string;
   bank_name: string;
   account_number: string;
   account_holder: string;
   members_summary: PublicMemberSummary[];
   recent_transactions: PublicTxSummary[];
+  settlement_transfers?: PublicTransferSummary[];
   updated_at: string;
 }
 

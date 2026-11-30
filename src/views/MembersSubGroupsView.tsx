@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Share2,
   Trash2,
   UserCircle,
   UserMinus,
@@ -54,7 +55,8 @@ interface MembersSubGroupsViewProps {
   settlementItems: SettlementItem[];
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
-  onOpenPublicRoute: (publicToken: string, claimToken?: string) => void;
+  onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
+  onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onToast: (msg: string) => void;
 }
 
@@ -69,6 +71,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   actorMember,
   lang,
   onOpenPublicRoute,
+  onOpenShareSheet,
   onToast,
 }) => {
   const t = useDict(lang);
@@ -363,6 +366,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         lang={lang}
         onBack={() => setSelectedMemberId(null)}
         onOpenPublicRoute={onOpenPublicRoute}
+        onOpenShareSheet={onOpenShareSheet}
         onToast={onToast}
       />
     );
@@ -696,16 +700,16 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800 font-semibold">
                           {t.roles[m.base_role]}
                         </span>
                         <span>{t.memberKinds[m.member_kind]}</span>
-                        <span aria-hidden="true" className="text-slate-300">·</span>
-                        <span className="font-mono font-semibold text-slate-700">×{m.default_weight}</span>
+                        <span aria-hidden="true" className="text-slate-400">·</span>
+                        <span className="font-mono font-bold text-slate-800">×{m.default_weight}</span>
                         {sponsor && (
                           <>
-                            <span aria-hidden="true" className="text-slate-300">·</span>
+                            <span aria-hidden="true" className="text-slate-400">·</span>
                             <span>
                               {lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: {maskDisplayName(sponsor.display_name)}
                             </span>
@@ -713,13 +717,13 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                         )}
                         {sg && (
                           <>
-                            <span aria-hidden="true" className="text-slate-300">·</span>
-                            <span className="text-brand font-medium">{sg.name}</span>
+                            <span aria-hidden="true" className="text-slate-400">·</span>
+                            <span className="text-brand font-semibold">{sg.name}</span>
                           </>
                         )}
                         {m.merged_into_member_id && (
                           <>
-                            <span aria-hidden="true" className="text-slate-300">·</span>
+                            <span aria-hidden="true" className="text-slate-400">·</span>
                             <span>
                               → {maskDisplayName(members.find((x) => x.id === m.merged_into_member_id)?.display_name || m.merged_into_member_id)}
                             </span>
@@ -728,37 +732,52 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       </div>
                     </div>
                   </div>
-                  <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-slate-500 shrink-0 sm:hidden" />
+                  <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-800 shrink-0 sm:hidden" />
                 </button>
 
                 {/* Organized Action Strip: crisp mobile grid, compact desktop inline */}
-                <div className="pt-2.5 sm:pt-0 border-t border-slate-100 sm:border-0 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-1.5 shrink-0">
+                <div className="pt-2.5 sm:pt-0 border-t border-slate-200/80 sm:border-0 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-1.5 shrink-0">
                   {/* Primary Actions Row */}
-                  {hasMagicLink && (
+                  {m.status === 'ACTIVE' && cycle && (
                     <div className="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-1.5">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await PlatformBridge.copyText(magicUrl);
-                          onToast(
-                            lang === 'vi'
-                              ? `Đã chép link chia sẻ riêng cho ${m.display_name}`
-                              : 'Copied share link.',
-                          );
-                        }}
-                        className="min-h-[42px] sm:min-h-[36px] px-3 sm:px-2.5 rounded-xl sm:rounded-lg border border-slate-200 bg-white text-xs font-semibold sm:font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center gap-1.5"
-                      >
-                        <Copy className="w-3.5 h-3.5 shrink-0" />
-                        <span>{lang === 'vi' ? 'Chép link' : 'Copy Link'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenPublicRoute(cycle!.public_token, m.claim_token)}
-                        className="min-h-[42px] sm:min-h-[36px] px-3 sm:px-2.5 rounded-xl sm:rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center justify-center gap-1.5"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                        <span>{lang === 'vi' ? 'Xem & Nhận' : 'Open & Claim'}</span>
-                      </button>
+                      {onOpenShareSheet ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenShareSheet({ scenario: 'member', memberId: m.id })}
+                          className={`${hasMagicLink ? '' : 'col-span-2 sm:col-span-1'} min-h-[42px] sm:min-h-[36px] px-3 sm:px-2.5 rounded-xl sm:rounded-lg border border-sky-200 bg-sky-50 text-xs font-semibold text-brand hover:bg-sky-100 inline-flex items-center justify-center gap-1.5`}
+                        >
+                          <Share2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'vi' ? 'Gửi riêng' : 'Share'}</span>
+                        </button>
+                      ) : (
+                        hasMagicLink && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await PlatformBridge.copyText(magicUrl);
+                              onToast(
+                                lang === 'vi'
+                                  ? `Đã chép link chia sẻ riêng cho ${m.display_name}`
+                                  : 'Copied share link.',
+                              );
+                            }}
+                            className="min-h-[42px] sm:min-h-[36px] px-3 sm:px-2.5 rounded-xl sm:rounded-lg border border-slate-200 bg-white text-xs font-semibold sm:font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Copy className="w-3.5 h-3.5 shrink-0" />
+                            <span>{lang === 'vi' ? 'Chép link' : 'Copy Link'}</span>
+                          </button>
+                        )
+                      )}
+                      {hasMagicLink && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPublicRoute(cycle.public_token, m.claim_token)}
+                          className="min-h-[42px] sm:min-h-[36px] px-3 sm:px-2.5 rounded-xl sm:rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center justify-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'vi' ? 'Xem & Nhận' : 'Open & Claim'}</span>
+                        </button>
+                      )}
                     </div>
                   )}
 

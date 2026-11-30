@@ -1,5 +1,4 @@
-import ExcelJS from 'exceljs';
-import JSZip from 'jszip';
+import type ExcelJS from 'exceljs';
 import {
   AuditLog,
   Cycle,
@@ -53,7 +52,8 @@ export async function buildLedgerWorkbook(params: {
   lang: Lang;
 }): Promise<{ blob: Blob; uint8: Uint8Array; filename: string }> {
   const { workspace, cycle, members, funds, accounts, transactions, metrics, transfers } = params;
-  const wb = new ExcelJS.Workbook();
+  const { default: ExcelJSMod } = await import('exceljs');
+  const wb = new ExcelJSMod.Workbook();
   wb.creator = 'FundHub';
   wb.created = new Date();
 
@@ -220,7 +220,8 @@ export async function buildAuditZipBundle(params: {
   transfers: ComputedTransfer[];
   lang: Lang;
 }): Promise<{ blob: Blob; filename: string; sha256: string; txCount: number; totalVolume: number }> {
-  const zip = new JSZip();
+  const { default: JSZipMod } = await import('jszip');
+  const zip = new JSZipMod();
   const workbook = await buildLedgerWorkbook(params);
   zip.file(workbook.filename, workbook.uint8);
 
@@ -294,7 +295,7 @@ export async function buildAuditZipBundle(params: {
 }
 
 /**
- * Render a crisp vertical PNG Settlement Summary Card (ideal for Zalo sharing via PlatformBridge).
+ * Render a crisp vertical PNG Summary Card (ideal for Zalo/Messenger sharing).
  */
 export async function renderSettlementCardPng(params: {
   workspaceName: string;
@@ -303,116 +304,194 @@ export async function renderSettlementCardPng(params: {
   cycleStatus: string;
   currency: string;
   poolBalance: number;
+  totalContributions?: number;
   totalExpenses: number;
+  headerSubtitle?: string;
+  sectionTitle?: string;
   members: Array<{ name: string; net: number }>;
   transfers: Array<{ from: string; to: string; amount: number }>;
   vietQr?: { bankBin: string; bankName: string; accountNumber: string; accountHolder: string; amount?: number; purpose?: string };
 }): Promise<Blob> {
   const width = 760;
-  const rowCount = Math.min(params.members.length, 10) + Math.min(params.transfers.length, 8);
-  const qrHeight = params.vietQr && params.cycleStatus !== 'CLOSED' ? 270 : 40;
-  const height = 390 + rowCount * 42 + qrHeight;
+  const shownMembers = params.members.slice(0, 12);
+  const shownTransfers = params.transfers.slice(0, 8);
+  const hasQr = Boolean(params.vietQr && params.vietQr.accountNumber && params.cycleStatus !== 'CLOSED');
+  const membersBlockHeight = shownMembers.length > 0 ? 48 + shownMembers.length * 42 : 0;
+  const transfersBlockHeight = shownTransfers.length > 0 ? 54 + shownTransfers.length * 44 : 0;
+  const qrHeight = hasQr ? 264 : 24;
+  const height = 312 + membersBlockHeight + transfersBlockHeight + qrHeight + 48;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
 
+  const drawRoundRect = (x: number, y: number, w: number, h: number, r: number) => {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  };
+
   // Background
-  ctx.fillStyle = '#F8FAFC';
+  ctx.fillStyle = '#F1F5F9';
   ctx.fillRect(0, 0, width, height);
 
-  // Header band (FundHub logo blue gradient)
-  const headerGrad = ctx.createLinearGradient(0, 0, width, 152);
-  headerGrad.addColorStop(0, '#0058B8');
-  headerGrad.addColorStop(0.55, '#007CE8');
-  headerGrad.addColorStop(1, '#0094F2');
+  // Header band (FundHub signature blue gradient)
+  const headerGrad = ctx.createLinearGradient(0, 0, width, 160);
+  headerGrad.addColorStop(0, '#0054B4');
+  headerGrad.addColorStop(0.55, '#0080EE');
+  headerGrad.addColorStop(1, '#0EA5E9');
   ctx.fillStyle = headerGrad;
-  ctx.fillRect(0, 0, width, 152);
+  ctx.fillRect(0, 0, width, 160);
 
-  ctx.fillStyle = '#9BF6B9';
-  ctx.font = '600 16px "Google Sans", sans-serif';
-  ctx.fillText('FUNDHUB · YOUR FUNDS, ONE PLACE · QUYẾT TOÁN KỲ', 40, 48);
+  const statusText =
+    params.cycleStatus === 'OPEN'
+      ? 'Đang hoạt động'
+      : params.cycleStatus === 'SETTLING'
+        ? 'Đang quyết toán'
+        : 'Đã khóa sổ';
+
+  ctx.fillStyle = '#BAE6FD';
+  ctx.font = '600 14px "Plus Jakarta Sans", "Google Sans", sans-serif';
+  ctx.fillText(params.headerSubtitle || 'FUNDHUB · BÁO CÁO QUỸ MINH BẠCH', 40, 46);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 30px "Google Sans", sans-serif';
-  ctx.fillText(params.workspaceName.slice(0, 36), 40, 92);
+  ctx.font = '700 30px "Plus Jakarta Sans", "Google Sans", sans-serif';
+  ctx.fillText(params.workspaceName.slice(0, 34), 40, 92);
 
   ctx.fillStyle = '#E0F2FE';
-  ctx.font = '500 17px "Google Sans", sans-serif';
-  ctx.fillText(`${params.cycleName} (${params.cycleCode}) · Trạng thái: ${params.cycleStatus}`, 40, 126);
+  ctx.font = '500 16px "Plus Jakarta Sans", "Google Sans", sans-serif';
+  ctx.fillText(`${params.cycleName} · ${statusText}`, 40, 128);
 
   // KPI strip
+  const hasContributions = typeof params.totalContributions === 'number';
+  drawRoundRect(36, 180, width - 72, 96, 16);
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(36, 174, width - 72, 92);
-  ctx.strokeStyle = '#E2E8F0';
+  ctx.fill();
+  ctx.strokeStyle = '#CBD5E1';
   ctx.lineWidth = 1;
-  ctx.strokeRect(36, 174, width - 72, 92);
+  ctx.stroke();
 
-  ctx.fillStyle = '#64748B';
-  ctx.font = '500 14px "Google Sans", sans-serif';
-  ctx.fillText('TỔNG CHI TIÊU KỲ', 60, 206);
-  ctx.fillText('SỐ DƯ QUỸ CHUNG (POOL)', 400, 206);
-
-  ctx.fillStyle = '#0F172A';
-  ctx.font = '700 24px "JetBrains Mono", monospace';
-  ctx.fillText(formatCurrency(params.totalExpenses, params.currency, false, { bypassPrivacy: true }), 60, 242);
-  ctx.fillStyle = params.poolBalance >= 0 ? '#059669' : '#DC2626';
-  ctx.fillText(formatCurrency(params.poolBalance, params.currency, false, { bypassPrivacy: true }), 400, 242);
-
-  // Member net positions
-  let y = 304;
-  ctx.fillStyle = '#0F172A';
-  ctx.font = '700 17px "Google Sans", sans-serif';
-  ctx.fillText('Vị thế ròng từng thành viên (Net Position)', 40, y);
-  y += 20;
-
-  for (const m of params.members.slice(0, 10)) {
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(36, y, width - 72, 38);
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.beginPath();
-    ctx.moveTo(36, y + 38);
-    ctx.lineTo(width - 36, y + 38);
-    ctx.stroke();
+  if (hasContributions) {
+    const colW = (width - 72) / 3;
+    const cols = [
+      {
+        label: 'TỔNG THU',
+        val: formatCurrency(params.totalContributions!, params.currency, false, { bypassPrivacy: true }),
+        color: '#047857',
+      },
+      {
+        label: 'TỔNG CHI',
+        val: formatCurrency(params.totalExpenses, params.currency, false, { bypassPrivacy: true }),
+        color: '#0F172A',
+      },
+      {
+        label: 'SỐ DƯ QUỸ CHUNG',
+        val: formatCurrency(params.poolBalance, params.currency, false, { bypassPrivacy: true }),
+        color: params.poolBalance >= 0 ? '#0068C9' : '#DC2626',
+      },
+    ];
+    cols.forEach((c, idx) => {
+      const cx = 36 + idx * colW + 22;
+      if (idx > 0) {
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.beginPath();
+        ctx.moveTo(36 + idx * colW, 196);
+        ctx.lineTo(36 + idx * colW, 260);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 12px "Plus Jakarta Sans", "Google Sans", sans-serif';
+      ctx.fillText(c.label, cx, 212);
+      ctx.fillStyle = c.color;
+      ctx.font = '700 21px "JetBrains Mono", monospace';
+      ctx.fillText(c.val, cx, 248);
+    });
+  } else {
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 13px "Plus Jakarta Sans", "Google Sans", sans-serif';
+    ctx.fillText('TỔNG CHI TIÊU KỲ', 60, 212);
+    ctx.fillText('SỐ DƯ QUỸ CHUNG', 400, 212);
 
     ctx.fillStyle = '#0F172A';
-    ctx.font = '500 15px "Google Sans", sans-serif';
-    ctx.fillText(m.name.slice(0, 34), 52, y + 24);
+    ctx.font = '700 24px "JetBrains Mono", monospace';
+    ctx.fillText(formatCurrency(params.totalExpenses, params.currency, false, { bypassPrivacy: true }), 60, 248);
+    ctx.fillStyle = params.poolBalance >= 0 ? '#0068C9' : '#DC2626';
+    ctx.fillText(formatCurrency(params.poolBalance, params.currency, false, { bypassPrivacy: true }), 400, 248);
+  }
 
-    ctx.fillStyle = m.net > 0 ? '#059669' : m.net < 0 ? '#DC2626' : '#64748B';
-    ctx.font = '600 15px "JetBrains Mono", monospace';
-    const amtText = formatCurrency(m.net, params.currency, true, { bypassPrivacy: true });
-    const tw = ctx.measureText(amtText).width;
-    ctx.fillText(amtText, width - 52 - tw, y + 24);
-    y += 40;
+  let y = 310;
+
+  // Member balances
+  if (shownMembers.length > 0) {
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '700 16px "Plus Jakarta Sans", "Google Sans", sans-serif';
+    ctx.fillText(params.sectionTitle || 'Tình trạng đóng góp từng thành viên', 40, y);
+    y += 16;
+
+    const cardH = shownMembers.length * 42;
+    drawRoundRect(36, y, width - 72, cardH, 14);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.stroke();
+
+    shownMembers.forEach((m, idx) => {
+      const rowY = y + idx * 42;
+      if (idx > 0) {
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.beginPath();
+        ctx.moveTo(52, rowY);
+        ctx.lineTo(width - 52, rowY);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '600 15px "Plus Jakarta Sans", "Google Sans", sans-serif';
+      ctx.fillText(m.name.slice(0, 32), 54, rowY + 26);
+
+      const statusHint = m.net < 0 ? 'Cần đóng' : m.net > 0 ? 'Dư quỹ' : 'Đã đủ';
+      ctx.fillStyle = m.net > 0 ? '#047857' : m.net < 0 ? '#DC2626' : '#64748B';
+      ctx.font = '700 15px "JetBrains Mono", monospace';
+      const amtText =
+        m.net === 0
+          ? '0 ₫'
+          : formatCurrency(m.net, params.currency, true, { bypassPrivacy: true });
+      const fullRight = `${statusHint} · ${amtText}`;
+      const tw = ctx.measureText(fullRight).width;
+      ctx.fillText(fullRight, width - 54 - tw, rowY + 26);
+    });
+    y += cardH + 26;
   }
 
   // Transfer plan
-  if (params.transfers.length > 0) {
-    y += 22;
+  if (shownTransfers.length > 0) {
     ctx.fillStyle = '#0F172A';
-    ctx.font = '700 17px "Google Sans", sans-serif';
+    ctx.font = '700 16px "Plus Jakarta Sans", "Google Sans", sans-serif';
     ctx.fillText('Lệnh chuyển khoản quyết toán', 40, y);
-    y += 18;
+    y += 16;
 
-    for (const tr of params.transfers.slice(0, 8)) {
-      ctx.fillStyle = '#F1F5F9';
-      ctx.fillRect(36, y, width - 72, 38);
+    for (const tr of shownTransfers) {
+      drawRoundRect(36, y, width - 72, 38, 10);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.stroke();
+
       ctx.fillStyle = '#0F172A';
-      ctx.font = '500 14px "Google Sans", sans-serif';
-      ctx.fillText(`${tr.from.slice(0, 20)}  →  ${tr.to.slice(0, 20)}`, 52, y + 24);
-      ctx.fillStyle = '#0F172A';
+      ctx.font = '600 14px "Plus Jakarta Sans", "Google Sans", sans-serif';
+      ctx.fillText(`${tr.from.slice(0, 22)}  →  ${tr.to.slice(0, 22)}`, 54, y + 24);
+      ctx.fillStyle = '#0068C9';
       ctx.font = '700 15px "JetBrains Mono", monospace';
       const amtText = formatCurrency(tr.amount, params.currency, false, { bypassPrivacy: true });
       const tw = ctx.measureText(amtText).width;
-      ctx.fillText(amtText, width - 52 - tw, y + 24);
-      y += 42;
+      ctx.fillText(amtText, width - 54 - tw, y + 24);
+      y += 44;
     }
+    y += 12;
   }
 
   // Native VietQR block if active
-  if (params.vietQr && params.cycleStatus !== 'CLOSED') {
+  if (hasQr && params.vietQr) {
     const payload = buildVietQrPayload({
       bankBin: params.vietQr.bankBin,
       accountNumber: params.vietQr.accountNumber,
@@ -420,39 +499,64 @@ export async function renderSettlementCardPng(params: {
       purpose: params.vietQr.purpose,
     });
     if (payload) {
-      const qrDataUrl = await renderQrDataUrl(payload, 200);
+      const qrDataUrl = await renderQrDataUrl(payload, 210);
       const img = new Image();
       await new Promise<void>((resolve) => {
         img.onload = () => resolve();
         img.onerror = () => resolve();
         img.src = qrDataUrl;
       });
-      y += 20;
+      drawRoundRect(36, y, width - 72, 232, 16);
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(36, y, width - 72, 224);
-      ctx.strokeStyle = '#E2E8F0';
-      ctx.strokeRect(36, y, width - 72, 224);
+      ctx.fill();
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.stroke();
 
-      ctx.drawImage(img, 56, y + 14, 196, 196);
-      ctx.fillStyle = '#059669';
-      ctx.font = '700 14px "Google Sans", sans-serif';
-      ctx.fillText('VIETQR · NAPAS 247 TỰ ĐỘNG', 278, y + 52);
+      ctx.drawImage(img, 54, y + 18, 196, 196);
+      ctx.fillStyle = '#047857';
+      ctx.font = '700 13px "Plus Jakarta Sans", "Google Sans", sans-serif';
+      ctx.fillText('QUÉT MÃ VIETQR ĐỂ CHUYỂN KHOẢN NHANH', 274, y + 48);
 
       ctx.fillStyle = '#0F172A';
-      ctx.font = '700 20px "Google Sans", sans-serif';
-      ctx.fillText(`${params.vietQr.bankName} · ${params.vietQr.accountNumber}`, 278, y + 88);
+      ctx.font = '700 20px "Plus Jakarta Sans", "Google Sans", sans-serif';
+      ctx.fillText(`${params.vietQr.bankName} · ${params.vietQr.accountNumber}`, 274, y + 84);
 
-      ctx.fillStyle = '#475569';
-      ctx.font = '500 15px "Google Sans", sans-serif';
-      ctx.fillText(`Chủ TK: ${params.vietQr.accountHolder}`, 278, y + 120);
+      ctx.fillStyle = '#334155';
+      ctx.font = '600 15px "Plus Jakarta Sans", "Google Sans", sans-serif';
+      ctx.fillText(`Chủ TK: ${params.vietQr.accountHolder}`, 274, y + 116);
+
+      if (typeof params.vietQr.amount === 'number' && params.vietQr.amount > 0) {
+        ctx.fillStyle = '#0068C9';
+        ctx.font = '700 19px "JetBrains Mono", monospace';
+        ctx.fillText(
+          `Số tiền: ${formatCurrency(params.vietQr.amount, params.currency, false, { bypassPrivacy: true })}`,
+          274,
+          y + 150,
+        );
+      }
+
       if (params.vietQr.purpose) {
-        ctx.fillText(`Nội dung CK: ${params.vietQr.purpose}`, 278, y + 150);
+        ctx.fillStyle = '#334155';
+        ctx.font = '600 15px "JetBrains Mono", monospace';
+        ctx.fillText(
+          `Nội dung: ${params.vietQr.purpose}`,
+          274,
+          typeof params.vietQr.amount === 'number' && params.vietQr.amount > 0 ? y + 180 : y + 150,
+        );
       }
       ctx.fillStyle = '#64748B';
-      ctx.font = '400 13px "Google Sans", sans-serif';
-      ctx.fillText('Quét bằng mọi ứng dụng ngân hàng Việt Nam hoặc Momo / ZaloPay.', 278, y + 186);
+      ctx.font = '500 13px "Plus Jakarta Sans", "Google Sans", sans-serif';
+      ctx.fillText('Quét bằng mọi app ngân hàng Việt Nam hoặc Momo / ZaloPay.', 274, y + 210);
+      y += 248;
     }
   }
+
+  // Subtle timestamp footer
+  const now = new Date();
+  const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} · ${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+  ctx.fillStyle = '#64748B';
+  ctx.font = '500 12px "Plus Jakarta Sans", "Google Sans", sans-serif';
+  ctx.fillText(`Tạo bởi FundHub lúc ${stamp}`, 40, height - 18);
 
   return await new Promise<Blob>((resolve) => {
     canvas.toBlob((blob) => resolve(blob ?? new Blob()), 'image/png');
@@ -615,8 +719,11 @@ export async function parseStatementFile(file: File): Promise<{ headers: string[
     throw new Error('Định dạng .xls cũ không còn được hỗ trợ vì lý do bảo mật. Vui lòng lưu lại dưới dạng .xlsx hoặc .csv.');
   }
 
-  const buf = await file.arrayBuffer();
-  const wb = new ExcelJS.Workbook();
+  const [buf, { default: ExcelJSMod }] = await Promise.all([
+    file.arrayBuffer(),
+    import('exceljs'),
+  ]);
+  const wb = new ExcelJSMod.Workbook();
   await wb.xlsx.load(buf);
   const firstSheet = wb.worksheets[0];
   if (!firstSheet) return { headers: [], rows: [] };

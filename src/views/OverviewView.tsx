@@ -6,9 +6,9 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
+  BellRing,
   CheckCircle2,
   Clock,
-  Copy,
   ExternalLink,
   Eye,
   EyeOff,
@@ -33,7 +33,6 @@ import {
 import {
   computeCycleMetrics,
   computeFundAndAccountBalances,
-  computeSettlementPlan,
   formatCurrency,
   formatDate,
   formatShortDate,
@@ -41,8 +40,6 @@ import {
   maskDisplayName,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
-import { renderSettlementCardPng } from '../core/exportEngine.ts';
-import { PlatformBridge } from '../core/platformBridge.ts';
 import {
   createNewCycle,
   publishPublicCycleProjection,
@@ -61,7 +58,8 @@ interface OverviewViewProps {
   lang: Lang;
   onOpenComposer: () => void;
   onNavigate: (tab: ActiveNavTab) => void;
-  onOpenPublicRoute: (publicToken: string, claimToken?: string) => void;
+  onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
+  onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onSelectCycle: (cycleId: string) => void;
   onToast: (msg: string) => void;
 }
@@ -104,12 +102,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onOpenComposer,
   onNavigate,
   onOpenPublicRoute,
+  onOpenShareSheet,
   onSelectCycle,
   onToast,
 }) => {
   const t = useDict(lang);
   const [syncingPublic, setSyncingPublic] = useState(false);
-  const [sharingPng, setSharingPng] = useState(false);
   const [showNewCycle, setShowNewCycle] = useState(false);
   const [newCycleName, setNewCycleName] = useState('');
   const [newCycleCode, setNewCycleCode] = useState('');
@@ -233,7 +231,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       ? t.common.pool
       : maskDisplayName(members.find((m) => m.id === id)?.display_name ?? id);
 
-  const publicUrl = cycle ? `${window.location.origin}/p/${cycle.public_token}` : '';
+  const debtorsCount = useMemo(
+    () => metrics.member_positions.filter((p) => p.net_position < 0).length,
+    [metrics.member_positions],
+  );
 
   const handlePublishPublic = async (togglePrivacy?: boolean) => {
     if (!cycle) return;
@@ -258,72 +259,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       onToast((err as Error).message);
     } finally {
       setSyncingPublic(false);
-    }
-  };
-
-  const handleShareZaloCard = async () => {
-    if (!cycle) return;
-    setSharingPng(true);
-    try {
-      await publishPublicCycleProjection({
-        workspace,
-        cycle,
-        members,
-        accounts,
-        transactions,
-        contributionRequests,
-      });
-      const bankAcc = accounts.find((a) => a.account_type === 'BANK') || accounts[0];
-      const plan = computeSettlementPlan({
-        positions: metrics.member_positions,
-        poolBalance: metrics.pool_balance,
-        algorithm: cycle.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT',
-        billingMode: 'SEPARATE',
-      });
-      const blob = await renderSettlementCardPng({
-        workspaceName: workspace.name,
-        cycleName: cycle.name,
-        cycleCode: cycle.code,
-        cycleStatus: cycle.status,
-        currency: workspace.base_currency,
-        poolBalance: metrics.pool_balance,
-        totalExpenses: metrics.total_expenses,
-        members: metrics.member_positions.map((p) => ({ name: p.display_name, net: p.net_position })),
-        transfers: plan.map((tr) => ({
-          from: memberName(tr.from_member_id),
-          to: memberName(tr.to_member_id),
-          amount: tr.amount,
-        })),
-        vietQr: bankAcc
-          ? {
-              bankBin: bankAcc.bank_bin,
-              bankName: bankAcc.bank_name,
-              accountNumber: bankAcc.account_number,
-              accountHolder: bankAcc.account_holder,
-              purpose: `${cycle.code} QUY`,
-            }
-          : undefined,
-      });
-      const res = await PlatformBridge.shareContent({
-        title: `${workspace.name} · ${cycle.name}`,
-        text: `${workspace.name} — ${cycle.name}\nQuỹ chung: ${formatCurrency(metrics.pool_balance, workspace.base_currency)} | Tổng chi: ${formatCurrency(metrics.total_expenses, workspace.base_currency)}\nXem chi tiết & VietQR:`,
-        url: publicUrl,
-        fileBlob: blob,
-        filename: `TongKet_${cycle.code}.png`,
-      });
-      onToast(
-        res.method === 'fallback'
-          ? lang === 'vi'
-            ? 'Đã tải ảnh PNG & chép tin nhắn Zalo vào bộ nhớ tạm.'
-            : 'Downloaded PNG card & copied summary link.'
-          : lang === 'vi'
-            ? 'Đã mở hộp thoại chia sẻ hệ thống.'
-            : 'Opened system share sheet.',
-      );
-    } catch (err) {
-      onToast((err as Error).message);
-    } finally {
-      setSharingPng(false);
     }
   };
 
@@ -365,7 +300,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       {/* HERO 2-COLUMN SPLIT: Obsidian Balance Anchor + Cashflow Pulse & Fund Health */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Obsidian Focal Balance Card */}
-        <div className="lg:col-span-7 min-w-0 hero-obsidian text-white rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative overflow-hidden">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          className="lg:col-span-7 min-w-0 hero-obsidian text-white rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative overflow-hidden"
+        >
           <div className="space-y-4">
             {/* Header row: Prominent Fund Name + Metadata on left, Balance Check badge on right */}
             <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -373,22 +313,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white truncate">
                   {workspace.name}
                 </h2>
-                <div className="flex items-center gap-2 flex-wrap text-xs text-sky-100/85">
-                  <span className="font-semibold text-sky-50">{t.modes[workspace.mode]}</span>
-                  <span aria-hidden="true" className="text-sky-200/50">·</span>
-                  <span className="font-mono">{workspace.base_currency}</span>
+                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-200">
+                  <span className="font-semibold text-white">{t.modes[workspace.mode]}</span>
+                  <span aria-hidden="true" className="text-slate-400">·</span>
+                  <span className="font-mono text-slate-100">{workspace.base_currency}</span>
                   {cycle && (
                     <>
-                      <span aria-hidden="true" className="text-sky-200/50">·</span>
-                      <span className="font-mono">{cycle.code}</span>
-                      <span aria-hidden="true" className="text-sky-200/50">·</span>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
+                      <span className="font-mono text-slate-100">{cycle.code}</span>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
                       <span
                         className={
                           cycle.status === 'OPEN'
-                            ? 'text-emerald-200 font-semibold'
+                            ? 'text-emerald-300 font-semibold'
                             : cycle.status === 'SETTLING'
-                              ? 'text-amber-200 font-semibold'
-                              : 'text-sky-100/75 font-semibold'
+                              ? 'text-amber-300 font-semibold'
+                              : 'text-slate-200 font-semibold'
                         }
                       >
                         {t.cycleStatuses[cycle.status]}
@@ -398,17 +338,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </div>
               </div>
 
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-medium shrink-0">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/14 border border-white/25 text-xs font-semibold shrink-0">
                 {invariantOk ? (
                   <>
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-200" />
-                    <span className="text-emerald-100">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+                    <span className="text-white">
                       {lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}
                     </span>
                   </>
                 ) : (
                   <>
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-200" />
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
                     <span className="text-amber-100 font-mono">
                       {lang === 'vi' ? 'Lệch' : 'Diff'} {formatCurrency(metrics.invariant_diff, workspace.base_currency)}
                     </span>
@@ -419,7 +359,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
             {/* Active Cycle Title & Hero Balance */}
             <div className="space-y-1">
-              <div className="text-xs font-medium text-sky-100/85">
+              <div className="text-xs font-medium text-slate-200">
                 {cycle ? cycle.name : workspace.name} — {lang === 'vi' ? 'Số dư Quỹ chung' : 'Shared Pool Balance'}
               </div>
               <div
@@ -429,11 +369,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               >
                 {formatCurrency(metrics.pool_balance, workspace.base_currency)}
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-sky-100/80 font-mono tabular-nums pt-0.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200 font-mono tabular-nums pt-0.5">
                 <span>
                   {lang === 'vi' ? 'Đầu kỳ' : 'Opening'}: {formatCurrency(metrics.opening_pool_balance, workspace.base_currency)}
                 </span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="text-slate-400">·</span>
                 <span>
                   {lang === 'vi' ? 'Tổng chênh lệch' : 'Net sum'}: {formatCurrency(metrics.sum_net_positions, workspace.base_currency)}
                 </span>
@@ -442,41 +382,52 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
             {/* Inflow vs Outflow Proportion Meter */}
             <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-[11px] text-sky-100/90">
+              <div className="flex items-center justify-between text-[11px] text-slate-200">
                 <span>
                   {lang === 'vi' ? 'Tỷ trọng Thu / Chi kỳ này' : 'Cycle Inflow / Outflow Ratio'}
                 </span>
                 <span className="font-mono tabular-nums">
-                  <span className="text-emerald-200 font-semibold">{inflowSharePct}%</span>
-                  <span className="text-sky-200/60 mx-1">/</span>
-                  <span className="text-white/90">{100 - inflowSharePct}%</span>
+                  <span className="text-emerald-300 font-bold">{inflowSharePct}%</span>
+                  <span className="text-slate-400 mx-1">/</span>
+                  <span className="text-white font-semibold">{100 - inflowSharePct}%</span>
                 </span>
               </div>
-              <div className="h-2 w-full rounded-full bg-white/20 overflow-hidden flex">
+              <div className="h-2.5 w-full rounded-full bg-slate-950/35 overflow-hidden flex">
                 <motion.div
                   initial={{ width: 0 }}
                   animate={{ width: `${inflowSharePct}%` }}
                   transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                  className="h-full bg-[#38E378] rounded-l-full"
+                  className="h-full bg-emerald-400 rounded-l-full"
                 />
-                <div className="h-full flex-1 bg-white/25" />
+                <div className="h-full flex-1 bg-sky-300/35" />
               </div>
             </div>
           </div>
 
           {/* Action Row inside Hero */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-2 pt-3 border-t border-white/15">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-2 pt-3 border-t border-white/20">
             {cycle && workspace.mode !== 'PERSONAL' && (
               <>
                 <button
                   type="button"
-                  onClick={handleShareZaloCard}
-                  disabled={sharingPng}
-                  className="min-h-[38px] px-3 rounded-xl bg-white/15 hover:bg-white/22 border border-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  onClick={() => onOpenShareSheet?.({ scenario: 'summary' })}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-white hover:bg-sky-50 text-xs font-bold text-brand inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors"
                 >
-                  <Share2 className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
-                  <span>{sharingPng ? '...' : lang === 'vi' ? 'Chia sẻ ảnh' : 'Share PNG'}</span>
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{lang === 'vi' ? 'Chia sẻ & Thu quỹ' : 'Share & Collect'}</span>
                 </button>
+                {debtorsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenShareSheet?.({ scenario: 'reminder' })}
+                    className="min-h-[40px] px-3 rounded-xl bg-white/16 hover:bg-white/26 border border-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <BellRing className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>
+                      {lang === 'vi' ? `Nhắc đóng (${debtorsCount})` : `Remind (${debtorsCount})`}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={async () => {
@@ -484,23 +435,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     onOpenPublicRoute(cycle.public_token);
                   }}
                   disabled={syncingPublic}
-                  className="min-h-[38px] px-3 rounded-xl bg-white/15 hover:bg-white/22 border border-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[40px] px-3 rounded-xl bg-white/14 hover:bg-white/24 border border-white/22 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                 >
-                  <ExternalLink className="w-3.5 h-3.5 text-sky-100 shrink-0" />
+                  <ExternalLink className="w-3.5 h-3.5 text-sky-200 shrink-0" />
                   <span className="truncate">{t.common.publicLink}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await handlePublishPublic(false);
-                    await PlatformBridge.copyText(publicUrl);
-                    onToast(lang === 'vi' ? 'Đã chép link trang chia sẻ (dán gửi vào nhóm chat).' : 'Copied public share link.');
-                  }}
-                  className="min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-                  title={publicUrl}
-                >
-                  <Copy className="w-3.5 h-3.5 shrink-0" />
-                  <span>{lang === 'vi' ? 'Chép link' : 'Copy'}</span>
                 </button>
               </>
             )}
@@ -508,7 +446,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <button
               type="button"
               onClick={() => setShowNewCycle((v) => !v)}
-              className={`min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto ${
+              className={`min-h-[40px] px-3 rounded-xl bg-white/14 hover:bg-white/24 border border-white/22 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto transition-colors ${
                 !cycle || workspace.mode === 'PERSONAL' ? 'col-span-2 sm:col-span-1' : ''
               }`}
             >
@@ -516,10 +454,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <span>{lang === 'vi' ? 'Kỳ mới' : 'New Cycle'}</span>
             </button>
           </div>
-        </div>
+        </motion.div>
 
         {/* Right: Cashflow Pulse Chart & Fund Budget Health */}
-        <div
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
           data-chart="true"
           className="analytical-chart lg:col-span-5 min-w-0 app-surface rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4 overflow-hidden"
         >
@@ -530,31 +471,46 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <h3 className="text-sm font-bold text-slate-900">
                   {lang === 'vi' ? 'Nhịp dòng tiền trong kỳ' : 'Cycle Cashflow Pulse'}
                 </h3>
-                <div className="text-xs text-slate-500">
-                  {inspectedDay ? (
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-[11px] sm:text-xs">
-                      <span className={`shrink-0 ${inspectedDay.day === todayIso ? 'text-brand font-semibold' : ''}`}>
-                        {inspectedDay.day === todayIso
-                          ? `${lang === 'vi' ? 'Hôm nay' : 'Today'} · ${formatDate(inspectedDay.day)}`
-                          : formatDate(inspectedDay.day)}
-                      </span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span className="text-emerald-700 font-semibold whitespace-nowrap">
-                        +{formatCurrency(inspectedDay.inflow, workspace.base_currency)}
-                      </span>
-                      <span aria-hidden="true" className="text-slate-300">/</span>
-                      <span className="text-slate-700 font-semibold whitespace-nowrap">
-                        -{formatCurrency(inspectedDay.outflow, workspace.base_currency)}
-                      </span>
-                    </div>
-                  ) : lang === 'vi' ? (
-                    'Chưa có biến động đã duyệt trong kỳ'
-                  ) : (
-                    'No approved entries yet'
-                  )}
+                <div className="text-xs text-slate-600 min-h-[18px]">
+                  <AnimatePresence mode="wait">
+                    {inspectedDay ? (
+                      <motion.div
+                        key={inspectedDay.day}
+                        initial={{ opacity: 0, y: 3 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -3 }}
+                        transition={{ duration: 0.14 }}
+                        className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-[11px] sm:text-xs"
+                      >
+                        <span className={`shrink-0 ${inspectedDay.day === todayIso ? 'text-brand font-bold' : 'text-slate-700 font-semibold'}`}>
+                          {inspectedDay.day === todayIso
+                            ? `${lang === 'vi' ? 'Hôm nay' : 'Today'} · ${formatDate(inspectedDay.day)}`
+                            : formatDate(inspectedDay.day)}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-400">·</span>
+                        <span className="text-emerald-700 font-bold whitespace-nowrap">
+                          +{formatCurrency(inspectedDay.inflow, workspace.base_currency)}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-400">/</span>
+                        <span className="text-slate-800 font-bold whitespace-nowrap">
+                          -{formatCurrency(inspectedDay.outflow, workspace.base_currency)}
+                        </span>
+                      </motion.div>
+                    ) : (
+                      <motion.span
+                        key="empty"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                      >
+                        {lang === 'vi'
+                          ? 'Chưa có biến động đã duyệt trong kỳ'
+                          : 'No approved entries yet'}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-500 shrink-0 pt-0.5">
+              <div className="flex items-center gap-2 text-[11px] font-medium text-slate-600 shrink-0 pt-0.5">
                 {hasTodayInChart && inspectedDay?.day !== todayIso && (
                   <button
                     type="button"
@@ -562,13 +518,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       setActiveBarDay(todayIso);
                       scrollToDay(todayIso, 'smooth');
                     }}
-                    className="px-2 py-0.5 rounded-lg bg-brand/10 text-brand hover:bg-brand/15 font-semibold transition-colors"
+                    className="px-2 py-0.5 rounded-lg bg-brand/12 text-brand hover:bg-brand/20 font-bold transition-colors"
                   >
                     {lang === 'vi' ? 'Hôm nay' : 'Today'}
                   </button>
                 )}
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-xs bg-emerald-500" />
+                  <span className="w-2 h-2 rounded-xs bg-emerald-600" />
                   {lang === 'vi' ? 'Thu' : 'In'}
                 </span>
                 <span className="inline-flex items-center gap-1">
@@ -608,11 +564,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       className={`min-w-[58px] flex-1 shrink-0 snap-center flex flex-col items-center gap-1.5 rounded-xl py-1.5 px-1 transition-colors ${
                         isSelected
                           ? isToday
-                            ? 'bg-brand/10 ring-1 ring-brand/25'
-                            : 'bg-slate-100/90'
+                            ? 'bg-brand/12 ring-1 ring-brand/35'
+                            : 'bg-slate-100 ring-1 ring-slate-300/80'
                           : isToday
-                            ? 'bg-brand/5 hover:bg-brand/10'
-                            : 'hover:bg-slate-50'
+                            ? 'bg-brand/6 hover:bg-brand/12'
+                            : 'hover:bg-slate-100/70'
                       }`}
                     >
                       <div className="w-full h-[78px] flex items-end justify-center gap-1">
@@ -622,7 +578,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
                           style={{ height: d.inflow > 0 ? `${inH}px` : '4px', transformOrigin: 'bottom' }}
                           className={`w-2.5 max-w-[42%] rounded-t-md ${
-                            d.inflow > 0 ? 'bg-emerald-500' : 'bg-slate-200'
+                            d.inflow > 0 ? 'bg-emerald-600' : 'bg-slate-300/85'
                           }`}
                         />
                         <motion.div
@@ -631,13 +587,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
                           style={{ height: d.outflow > 0 ? `${outH}px` : '4px', transformOrigin: 'bottom' }}
                           className={`w-2.5 max-w-[42%] rounded-t-md ${
-                            d.outflow > 0 ? 'bg-brand' : 'bg-slate-200'
+                            d.outflow > 0 ? 'bg-brand' : 'bg-slate-300/85'
                           }`}
                         />
                       </div>
                       <span
                         className={`inline-flex items-center gap-1 text-[10.5px] leading-none font-mono tabular-nums whitespace-nowrap ${
-                          isToday ? 'text-brand font-bold' : 'text-slate-500'
+                          isToday ? 'text-brand font-bold' : 'text-slate-600 font-medium'
                         }`}
                       >
                         {isToday && <span className="w-1.5 h-1.5 rounded-full bg-brand shrink-0" />}
@@ -648,23 +604,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 })}
               </div>
             ) : (
-              <div className="h-24 rounded-2xl bg-slate-50/80 border border-dashed border-slate-200 flex items-center justify-center text-xs text-slate-400 px-3 text-center">
+              <div className="h-24 rounded-2xl bg-slate-100/80 border border-dashed border-slate-300 flex items-center justify-center text-xs text-slate-600 px-3 text-center">
                 {lang === 'vi' ? 'Ghi nhận giao dịch để xem biểu đồ dòng tiền' : 'Log transactions to visualize cashflow'}
               </div>
             )}
           </div>
 
           {/* Top Funds Utilization Snapshot */}
-          <div className="pt-3.5 border-t border-slate-100 space-y-2.5 min-w-0">
+          <div className="pt-3.5 border-t border-slate-200/80 space-y-2.5 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 min-w-0">
-                <Wallet className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 min-w-0">
+                <Wallet className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                 <span className="truncate">{lang === 'vi' ? 'Sức khỏe các Quỹ mục đích' : 'Purpose Funds Health'}</span>
               </span>
               <button
                 type="button"
                 onClick={() => onNavigate('funds')}
-                className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 shrink-0"
+                className="text-[11px] font-bold text-brand hover:text-brand-hover shrink-0"
               >
                 {lang === 'vi' ? 'Xem tất cả' : 'View all'}
               </button>
@@ -674,17 +630,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 {fundHealth.map(({ fund, stat, pct }) => (
                   <div key={fund.id} className="space-y-1">
                     <div className="flex items-center justify-between text-xs gap-2">
-                      <span className="font-medium text-slate-700 truncate">{fund.name}</span>
-                      <span className="font-mono tabular-nums text-slate-900 font-semibold shrink-0">
+                      <span className="font-semibold text-slate-800 truncate">{fund.name}</span>
+                      <span className="font-mono tabular-nums text-slate-900 font-bold shrink-0">
                         {formatCurrency(stat.balance, workspace.base_currency)}
                         {fund.budget_cap > 0 && (
-                          <span className="text-[11px] text-slate-400 font-normal ml-1">
+                          <span className="text-[11px] text-slate-600 font-medium ml-1">
                             ({pct}%)
                           </span>
                         )}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-2 w-full rounded-full bg-slate-200/85 overflow-hidden">
                       <motion.div
                         initial={{ width: 0 }}
                         animate={{ width: `${fund.budget_cap > 0 ? Math.max(4, pct) : stat.balance > 0 ? 100 : 12}%` }}
@@ -692,13 +648,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         className={`h-full rounded-full ${
                           fund.budget_cap > 0
                             ? pct >= 90
-                              ? 'bg-rose-500'
+                              ? 'bg-rose-600'
                               : pct >= 75
-                                ? 'bg-amber-500'
-                                : 'bg-emerald-500'
+                                ? 'bg-amber-600'
+                                : 'bg-emerald-600'
                             : stat.balance >= 0
-                              ? 'bg-emerald-500/75'
-                              : 'bg-rose-500'
+                              ? 'bg-emerald-600'
+                              : 'bg-rose-600'
                         }`}
                       />
                     </div>
@@ -706,12 +662,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600">
                 {lang === 'vi' ? 'Chưa có quỹ mục đích.' : 'No funds configured.'}
               </p>
             )}
           </div>
-        </div>
+        </motion.div>
       </section>
 
       {/* Collapsible New Cycle Form */}
@@ -763,35 +719,45 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* Secondary 3-Column KPI Strip with Tactile Icon Tiles */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="app-surface rounded-2xl p-4 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200/70 text-emerald-700 flex items-center justify-center shrink-0">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+          className="app-surface rounded-2xl p-4 flex items-center gap-3.5"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
             <ArrowDownLeft className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-medium text-slate-500">
+            <div className="text-xs font-semibold text-slate-600">
               {lang === 'vi' ? 'Tổng Thu / Đóng quỹ' : 'Total Contributions'}
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums tracking-tight text-slate-900 truncate">
+            <div className="text-xl font-bold font-mono tabular-nums tracking-tight text-slate-950 truncate">
               {formatCurrency(metrics.total_contributions, workspace.base_currency)}
             </div>
-            <div className="text-[11px] text-slate-500">
+            <div className="text-[11px] text-slate-600">
               {lang === 'vi' ? 'Khoản thu đã xác nhận' : 'Confirmed inflows'}
             </div>
           </div>
-        </div>
+        </motion.div>
 
-        <div className="app-surface rounded-2xl p-4 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-800 flex items-center justify-center shrink-0">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+          className="app-surface rounded-2xl p-4 flex items-center gap-3.5"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-300/80 text-slate-900 flex items-center justify-center shrink-0">
             <ArrowUpRight className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-medium text-slate-500">
+            <div className="text-xs font-semibold text-slate-600">
               {lang === 'vi' ? 'Tổng Chi tiêu' : 'Total Expenses'}
             </div>
-            <div className="text-xl font-bold font-mono tabular-nums tracking-tight text-slate-900 truncate">
+            <div className="text-xl font-bold font-mono tabular-nums tracking-tight text-slate-950 truncate">
               {formatCurrency(metrics.total_expenses, workspace.base_currency)}
             </div>
-            <div className="text-[11px] text-slate-500 truncate">
+            <div className="text-[11px] text-slate-600 truncate">
               {metrics.total_advances_outstanding > 0
                 ? `${lang === 'vi' ? 'Tạm ứng chưa hoàn' : 'Open advances'}: ${formatCurrency(metrics.total_advances_outstanding, workspace.base_currency)}`
                 : lang === 'vi'
@@ -799,9 +765,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   : 'Actual cycle expenses'}
             </div>
           </div>
-        </div>
+        </motion.div>
 
-        <button
+        <motion.button
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          whileHover={{ y: -2 }}
+          whileTap={{ scale: 0.985 }}
           type="button"
           onClick={() =>
             onNavigate(
@@ -814,14 +785,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   : 'ledger',
             )
           }
-          className="app-surface rounded-2xl p-4 flex items-center justify-between gap-3 text-left hover:border-slate-300 group"
+          className="app-surface rounded-2xl p-4 flex items-center justify-between gap-3 text-left hover:border-slate-400 group transition-colors"
         >
           <div className="flex items-center gap-3.5 min-w-0">
             <div
               className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
                 metrics.pending_txs.length > 0
-                  ? 'bg-amber-50 border-amber-200/80 text-amber-700'
-                  : 'bg-sky-50 border-sky-200/80 text-sky-700'
+                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                  : 'bg-sky-50 border-sky-200 text-brand'
               }`}
             >
               {metrics.pending_txs.length > 0 ? (
@@ -831,10 +802,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               )}
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-medium text-slate-500">
+              <div className="text-xs font-semibold text-slate-600">
                 {lang === 'vi' ? 'Cần duyệt & Tạm ứng' : 'Approvals & Advances'}
               </div>
-              <div className="text-lg font-bold text-slate-900 truncate">
+              <div className="text-lg font-bold text-slate-950 truncate">
                 {metrics.pending_txs.length > 0
                   ? lang === 'vi'
                     ? `${metrics.pending_txs.length} phiếu chờ duyệt`
@@ -843,27 +814,27 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     ? 'Sổ sách sẵn sàng'
                     : 'All caught up'}
               </div>
-              <div className="text-[11px] text-slate-500 truncate">
+              <div className="text-[11px] text-slate-600 truncate">
                 {lang === 'vi'
                   ? `${metrics.unsettled_advance_txs.length} tạm ứng · ${cycleTxs.length} giao dịch`
                   : `${metrics.unsettled_advance_txs.length} advances · ${cycleTxs.length} entries`}
               </div>
             </div>
           </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-slate-900 group-hover:translate-x-0.5 transition-transform shrink-0" />
-        </button>
+          <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-slate-950 group-hover:translate-x-0.5 transition-transform shrink-0" />
+        </motion.button>
       </section>
 
       {/* Main 2-column grid: Member Net Positions + Recent Ledger */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {/* Member Net Positions Table */}
         <section data-table="true" className="xl:col-span-7 min-w-0 app-surface rounded-3xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+          <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 className="text-sm font-bold text-slate-950">
                 {lang === 'vi' ? 'Công nợ & Chênh lệch thành viên' : 'Member Balances'}
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-600">
                 {lang === 'vi' ? 'Số dương (+) được hoàn lại · Số âm (−) cần đóng thêm' : 'Positive (+) owed back · Negative (−) owes fund'}
               </p>
             </div>
@@ -898,7 +869,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           {/* Mobile: stacked cards — balance is the headline, paid/share secondary */}
-          <ul className="md:hidden divide-y divide-slate-100">
+          <ul className="md:hidden divide-y divide-slate-200/80">
             {metrics.member_positions.map((pos) => {
               const displayName = maskDisplayName(pos.display_name);
               const memberObj = members.find((m) => m.id === pos.member_id);
@@ -944,8 +915,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-slate-900 truncate">{displayName}</div>
-                      <div className="text-xs text-slate-500 truncate">
+                      <div className="font-bold text-slate-950 truncate">{displayName}</div>
+                      <div className="text-xs text-slate-600 truncate">
                         {t.memberKinds[pos.member_kind]}
                         {pos.default_weight !== 1 && ` · ×${pos.default_weight}`}
                         {pos.sponsored_by_member_id &&
@@ -955,14 +926,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <div className="text-right shrink-0">
                       <div
                         className={`font-mono tabular-nums font-bold text-base whitespace-nowrap ${
-                          isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-600' : 'text-slate-500'
+                          isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-700' : 'text-slate-600'
                         }`}
                       >
                         {formatCurrency(pos.net_position, workspace.base_currency, true)}
                       </div>
                       <div
                         className={`text-[11px] font-semibold ${
-                          isPositive ? 'text-emerald-600' : isNegative ? 'text-rose-500' : 'text-slate-400'
+                          isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-700' : 'text-slate-600'
                         }`}
                       >
                         {statusLabel}
@@ -972,29 +943,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
                   <div className="mt-2.5 pl-[52px] flex items-center gap-3">
                     <div className="flex-1 min-w-0 grid grid-cols-2 gap-2 text-xs">
-                      <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 min-w-0">
-                        <div className="text-[11px] text-slate-500">
+                      <div className="rounded-lg bg-slate-100/80 border border-slate-200/75 px-2.5 py-1.5 min-w-0">
+                        <div className="text-[11px] font-medium text-slate-600">
                           {lang === 'vi' ? 'Đã đóng / Ứng' : 'Paid'}
                         </div>
-                        <div className="font-mono tabular-nums font-semibold text-slate-800 truncate">
+                        <div className="font-mono tabular-nums font-bold text-slate-900 truncate">
                           {formatCurrency(paid, workspace.base_currency)}
                         </div>
                       </div>
-                      <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 min-w-0">
-                        <div className="text-[11px] text-slate-500">
+                      <div className="rounded-lg bg-slate-100/80 border border-slate-200/75 px-2.5 py-1.5 min-w-0">
+                        <div className="text-[11px] font-medium text-slate-600">
                           {lang === 'vi' ? 'Phần chi' : 'Share'}
                         </div>
-                        <div className="font-mono tabular-nums font-semibold text-slate-800 truncate">
+                        <div className="font-mono tabular-nums font-bold text-slate-900 truncate">
                           {formatCurrency(share, workspace.base_currency)}
                         </div>
                       </div>
                     </div>
                   </div>
                   {pos.net_position !== 0 && (
-                    <div className="mt-2 ml-[52px] h-1 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="mt-2 ml-[52px] h-1.5 rounded-full bg-slate-200/85 overflow-hidden">
                       <div
                         style={{ width: `${Math.max(8, barPct)}%` }}
-                        className={`h-full rounded-full ${isPositive ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                        className={`h-full rounded-full ${isPositive ? 'bg-emerald-600' : 'bg-rose-600'}`}
                       />
                     </div>
                   )}
@@ -1002,7 +973,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               );
             })}
             {metrics.member_positions.length === 0 && (
-              <li className="py-8 text-center text-xs text-slate-500">
+              <li className="py-8 text-center text-xs text-slate-600">
                 {lang === 'vi' ? 'Chưa có thành viên nào.' : 'No members yet.'}
               </li>
             )}
@@ -1011,14 +982,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="hidden md:block overflow-x-auto snap-x snap-mandatory">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] font-semibold text-slate-500">
+                <tr className="border-b border-slate-200 bg-slate-100/70 text-[11px] font-bold text-slate-600">
                   <th className="py-3 px-4 snap-start">{lang === 'vi' ? 'Thành viên' : 'Member'}</th>
                   <th className="py-3 px-3 text-right snap-start">{lang === 'vi' ? 'Đã đóng / Ứng' : 'Paid'}</th>
                   <th className="py-3 px-3 text-right snap-start">{lang === 'vi' ? 'Phần chi' : 'Share'}</th>
                   <th className="py-3 px-4 text-right snap-start">{lang === 'vi' ? 'Chênh lệch' : 'Balance'}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
+              <tbody className="divide-y divide-slate-200/80 text-sm">
                 {metrics.member_positions.map((pos) => {
                   const displayName = maskDisplayName(pos.display_name);
                   const memberObj = members.find((m) => m.id === pos.member_id);
@@ -1050,8 +1021,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                             </div>
                           )}
                           <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 truncate">{displayName}</div>
-                            <div className="text-[11px] text-slate-500 truncate">
+                            <div className="font-semibold text-slate-950 truncate">{displayName}</div>
+                            <div className="text-[11px] text-slate-600 truncate">
                               {t.memberKinds[pos.member_kind]}
                               {pos.default_weight !== 1 && ` · ×${pos.default_weight}`}
                               {pos.sponsored_by_member_id &&
@@ -1060,30 +1031,30 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-700">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-slate-800">
                         {formatCurrency(pos.contributions_paid + pos.p2p_expenses_paid, workspace.base_currency)}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-700">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-slate-800">
                         {formatCurrency(pos.expense_shares + pos.unsettled_advances, workspace.base_currency)}
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div
-                          className={`font-mono tabular-nums font-semibold text-sm ${
+                          className={`font-mono tabular-nums font-bold text-sm ${
                             pos.net_position > 0
                               ? 'text-emerald-700'
                               : pos.net_position < 0
-                                ? 'text-rose-600'
-                                : 'text-slate-500'
+                                ? 'text-rose-700'
+                                : 'text-slate-600'
                           }`}
                         >
                           {formatCurrency(pos.net_position, workspace.base_currency, true)}
                         </div>
                         {pos.net_position !== 0 && (
-                          <div className="mt-1 h-1 w-16 ml-auto rounded-full bg-slate-100 overflow-hidden">
+                          <div className="mt-1 h-1.5 w-16 ml-auto rounded-full bg-slate-200/85 overflow-hidden">
                             <div
                               style={{ width: `${Math.max(12, barPct)}%` }}
                               className={`h-full rounded-full ${
-                                pos.net_position > 0 ? 'bg-emerald-500' : 'bg-rose-500'
+                                pos.net_position > 0 ? 'bg-emerald-600' : 'bg-rose-600'
                               }`}
                             />
                           </div>
@@ -1094,7 +1065,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 })}
                 {metrics.member_positions.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="py-8 text-center text-xs text-slate-500">
+                    <td colSpan={4} className="py-8 text-center text-xs text-slate-600">
                       {lang === 'vi' ? 'Chưa có thành viên nào.' : 'No members yet.'}
                     </td>
                   </tr>
@@ -1106,21 +1077,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
         {/* Recent Immutable Ledger Entries */}
         <section className="xl:col-span-5 app-surface rounded-3xl overflow-hidden flex flex-col">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">
+          <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-950">
               {lang === 'vi' ? 'Giao dịch gần nhất' : 'Recent Transactions'}
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('ledger')}
-              className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1"
+              className="text-xs font-bold text-brand hover:text-brand-hover inline-flex items-center gap-1"
             >
               <span>{lang === 'vi' ? 'Xem sổ thu chi' : 'View all'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="divide-y divide-slate-100 flex-1">
+          <div className="divide-y divide-slate-200/80 flex-1">
             {recentTxs.map((tx) => {
               const isIn = tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'REFUND';
               const isTransfer = tx.tx_type === 'TRANSFER';
@@ -1129,18 +1100,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <div
                   key={tx.id}
                   onClick={() => onNavigate('ledger')}
-                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors cursor-pointer"
+                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/90 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
                         isRefund
-                          ? 'bg-amber-50 border-amber-200/80 text-amber-700'
+                          ? 'bg-amber-50 border-amber-300/80 text-amber-800'
                           : isTransfer
-                            ? 'bg-sky-50 border-sky-200/80 text-sky-700'
+                            ? 'bg-sky-50 border-sky-300/80 text-brand'
                             : isIn
-                              ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
-                              : 'bg-slate-100 border-slate-200/80 text-slate-700'
+                              ? 'bg-emerald-50 border-emerald-300/80 text-emerald-800'
+                              : 'bg-slate-100 border-slate-300/80 text-slate-800'
                       }`}
                     >
                       {isRefund ? (
@@ -1154,12 +1125,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 truncate">{tx.title}</div>
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate mt-0.5">
-                        <span className="font-mono">#{tx.server_seq}</span>
-                        <span>·</span>
+                      <div className="text-sm font-semibold text-slate-950 truncate">{tx.title}</div>
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-600 truncate mt-0.5">
+                        <span className="font-mono font-medium">#{tx.server_seq}</span>
+                        <span className="text-slate-400">·</span>
                         <span className="truncate">{memberName(tx.payer_member_id)}</span>
-                        <span>·</span>
+                        <span className="text-slate-400">·</span>
                         <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
                         {tx.status !== 'APPROVED' && (
                           <>

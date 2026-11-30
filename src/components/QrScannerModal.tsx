@@ -119,7 +119,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-0 sm:p-4">
+    <div className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-0 sm:p-4">
       <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto pb-safe">
         <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto sm:hidden" />
         <div className="flex items-center justify-between">

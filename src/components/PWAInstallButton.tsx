@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Smartphone, WifiOff, X } from 'lucide-react';
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { Lang } from '../types/ledger.ts';
@@ -33,54 +34,63 @@ export const PWAInstallButton: React.FC<{ lang: Lang; compact?: boolean }> = ({ 
         <span>{compact ? 'App' : isIOS ? t.installIOS : t.installApp}</span>
       </button>
 
-      {showGuide && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">
-                {lang === 'vi' ? 'Cài đặt FundHub lên màn hình chính' : 'Install FundHub to Home Screen'}
-              </h3>
+      {showGuide &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={() => setShowGuide(false)}
+            className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-slate-900">
+                  {lang === 'vi' ? 'Cài đặt FundHub lên màn hình chính' : 'Install FundHub to Home Screen'}
+                </h3>
+                <button
+                  onClick={() => setShowGuide(false)}
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
+                <p>
+                  {lang === 'vi'
+                    ? 'Ứng dụng hỗ trợ chuẩn PWA & Capacitor, lưu hàng đợi ngoại tuyến trên IndexedDB và hoạt động độc lập như app gốc:'
+                    : 'This app supports PWA & Capacitor packaging with IndexedDB offline persistence:'}
+                </p>
+                <ol className="list-decimal list-inside space-y-1.5 text-slate-700">
+                  <li>
+                    {lang === 'vi'
+                      ? 'iOS Safari: Chạm biểu tượng Chia sẻ ở thanh dưới, sau đó chọn "Thêm vào MH chính".'
+                      : 'iOS Safari: Tap Share in the bottom bar, then select "Add to Home Screen".'}
+                  </li>
+                  <li>
+                    {lang === 'vi'
+                      ? 'Android / Chrome: Mở menu trình duyệt (⋮) và chọn "Cài đặt ứng dụng".'
+                      : 'Android / Chrome: Open browser menu (⋮) and tap "Install app".'}
+                  </li>
+                  <li>
+                    {lang === 'vi'
+                      ? 'Đóng gói Native iOS/Android: Chạy npm run build && npx cap sync.'
+                      : 'Native Capacitor Packaging: Run npm run build && npx cap sync.'}
+                  </li>
+                </ol>
+              </div>
               <button
                 onClick={() => setShowGuide(false)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
-                aria-label="Close"
+                className="w-full h-11 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand-hover transition-colors"
               >
-                <X className="w-4 h-4" />
+                {t.common.close}
               </button>
             </div>
-            <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
-              <p>
-                {lang === 'vi'
-                  ? 'Ứng dụng hỗ trợ chuẩn PWA & Capacitor, lưu hàng đợi ngoại tuyến trên IndexedDB và hoạt động độc lập như app gốc:'
-                  : 'This app supports PWA & Capacitor packaging with IndexedDB offline persistence:'}
-              </p>
-              <ol className="list-decimal list-inside space-y-1.5 text-slate-700">
-                <li>
-                  {lang === 'vi'
-                    ? 'iOS Safari: Chạm biểu tượng Chia sẻ ở thanh dưới, sau đó chọn "Thêm vào MH chính".'
-                    : 'iOS Safari: Tap Share in the bottom bar, then select "Add to Home Screen".'}
-                </li>
-                <li>
-                  {lang === 'vi'
-                    ? 'Android / Chrome: Mở menu trình duyệt (⋮) và chọn "Cài đặt ứng dụng".'
-                    : 'Android / Chrome: Open browser menu (⋮) and tap "Install app".'}
-                </li>
-                <li>
-                  {lang === 'vi'
-                    ? 'Đóng gói Native iOS/Android: Chạy npm run build && npx cap sync.'
-                    : 'Native Capacitor Packaging: Run npm run build && npx cap sync.'}
-                </li>
-              </ol>
-            </div>
-            <button
-              onClick={() => setShowGuide(false)}
-              className="w-full h-11 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand-hover transition-colors"
-            >
-              {t.common.close}
-            </button>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 };

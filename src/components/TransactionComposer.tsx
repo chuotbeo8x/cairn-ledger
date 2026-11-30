@@ -27,7 +27,7 @@ import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
 import { QrScannerModal } from './QrScannerModal.tsx';
-import { TransactionDraft } from './QuickTransactionSheet.tsx';
+import { TransactionDraft, parseQuickEntry } from './QuickTransactionSheet.tsx';
 import { AppSelect } from './AppSelect.tsx';
 
 interface TransactionComposerProps {
@@ -113,6 +113,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
               : initialDraft?.title || '',
   );
   const [notes, setNotes] = useState(editingTx?.notes || '');
+  const [quickText, setQuickText] = useState('');
   const userPrefs = useMemo(() => loadUserPreferences(), []);
   const [originalAmount, setOriginalAmount] = useState<number>(
     editingTx ? editingTx.original_amount : parentTx ? parentTx.original_amount : initialDraft?.originalAmount || 0,
@@ -578,6 +579,50 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                       ? 'Giao dịch này sẽ được tự động xác nhận và ghi sổ ngay lập tức.'
                       : 'This entry will be auto-confirmed and posted immediately.'}
               </span>
+            </div>
+          )}
+
+          {/* Quick Natural-Language Entry (Desktop & Mobile) */}
+          {!editingTx && !parentTx && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label className="font-semibold text-brand">
+                  {lang === 'vi' ? 'Gõ nhanh' : 'Quick Type'}
+                </label>
+                <span className="text-[11px] text-slate-400">
+                  {lang === 'vi' ? 'VD: 50k trà đá · 1tr5 ăn nhậu · +200k đóng quỹ' : 'e.g. 50k coffee · +200k topup'}
+                </span>
+              </div>
+              <div className="relative flex items-center">
+                <input
+                  type="text"
+                  autoFocus
+                  value={quickText}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setQuickText(val);
+                    const isContribPrefix = val.trim().startsWith('+');
+                    const cleanVal = isContribPrefix ? val.trim().slice(1).trim() : val;
+                    if (isContribPrefix && allowedTxTypes.includes('CONTRIBUTION')) {
+                      setTxType('CONTRIBUTION');
+                    }
+                    const parsed = parseQuickEntry(cleanVal);
+                    if (parsed.amount !== null) {
+                      setOriginalAmount(parsed.amount);
+                    }
+                    if (parsed.title) {
+                      setTitle(parsed.title);
+                    }
+                  }}
+                  placeholder={lang === 'vi' ? 'Nhập nhanh: 50k trà đá...' : 'Quick entry: 50k lunch...'}
+                  className="w-full h-11 rounded-xl border-2 border-brand/35 bg-sky-50/40 px-3.5 pr-28 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand focus:bg-white transition-all"
+                />
+                {originalAmount > 0 && quickText.trim() && (
+                  <span className="absolute right-2.5 px-2.5 py-1 rounded-lg bg-white border border-brand/25 text-xs font-mono font-bold text-brand shadow-2xs pointer-events-none">
+                    {formatCurrency(originalAmount, originalCurrency, false, { bypassPrivacy: true })}
+                  </span>
+                )}
+              </div>
             </div>
           )}
 

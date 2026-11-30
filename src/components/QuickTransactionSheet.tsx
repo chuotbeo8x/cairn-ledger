@@ -9,6 +9,7 @@ import {
   Maximize2,
   Mic,
   MicOff,
+  QrCode,
   RotateCcw,
   Sparkles,
   Tag,
@@ -33,6 +34,7 @@ import { calculateSplits, formatCurrency, generateId } from '../core/ledgerMath.
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import { postLedgerTransaction } from '../services/ledgerService.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
+import { QrScannerModal } from './QrScannerModal.tsx';
 
 export interface TransactionDraft {
   txType?: TxType;
@@ -98,7 +100,7 @@ function parseAmountToken(rawToken: string): number | null {
   return null;
 }
 
-function parseQuickEntry(input: string): { amount: number | null; title: string } {
+export function parseQuickEntry(input: string): { amount: number | null; title: string } {
   const trimmed = input.trim();
   if (!trimmed) return { amount: null, title: '' };
 
@@ -170,6 +172,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const [category, setCategory] = useState<string>('Ăn uống');
   const [reusedTxId, setReusedTxId] = useState<string>('');
   const [listening, setListening] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -543,7 +546,13 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
             : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
         }`}
       >
-        <div className="bg-white/98 backdrop-blur-md rounded-2xl border border-slate-200/90 shadow-2xl shadow-slate-900/15 overflow-hidden flex flex-col">
+        <div
+          className={`bg-white backdrop-blur-md rounded-2xl border-2 overflow-hidden flex flex-col transition-shadow ${
+            txType === 'CONTRIBUTION'
+              ? 'border-emerald-500/80 shadow-[0_12px_32px_-6px_rgba(16,185,129,0.3)] ring-4 ring-emerald-500/10'
+              : 'border-brand/80 shadow-[0_12px_32px_-6px_rgba(0,128,238,0.3)] ring-4 ring-brand/10'
+          }`}
+        >
           {/* SLIDE-UP OPTIONS DRAWER (appears smoothly above the persistent input when typing) */}
           <AnimatePresence>
             {open && (
@@ -1042,8 +1051,20 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
           </AnimatePresence>
 
           {/* PERSISTENT SINGLE INPUT BAR (Never unmounts -> Zero cursor/keyboard focus loss) */}
-          <div className="px-3 py-2.5 flex items-center gap-2 bg-white">
-            <Sparkles className={`w-4 h-4 shrink-0 ${txType === 'CONTRIBUTION' ? 'text-emerald-600' : 'text-brand'}`} />
+          <div
+            className={`px-3 py-2.5 flex items-center gap-2 ${
+              txType === 'CONTRIBUTION'
+                ? 'bg-gradient-to-r from-emerald-50/75 via-white to-white'
+                : 'bg-gradient-to-r from-sky-50/75 via-white to-white'
+            }`}
+          >
+            <span
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
+                txType === 'CONTRIBUTION' ? 'bg-emerald-600 text-white' : 'bg-brand text-white'
+              }`}
+            >
+              <Sparkles className="w-4 h-4" />
+            </span>
             <input
               type="text"
               spellCheck={false}
@@ -1065,10 +1086,10 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       ? 'VD: 500k đóng quỹ tháng...'
                       : 'e.g. 500k monthly fund...'
                     : lang === 'vi'
-                      ? 'Gõ nhanh: 50k trà đá, 1tr2 ăn nhậu...'
+                      ? 'Gõ nhanh: 50k trà đá, 1tr2...'
                       : 'Quick type: 50k coffee...'
               }
-              className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:outline-none"
+              className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-500 placeholder:font-medium focus:outline-none"
             />
             <button
               type="button"
@@ -1090,6 +1111,15 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               }`}
             >
               {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              aria-label={lang === 'vi' ? 'Quét mã VietQR' : 'Scan VietQR'}
+              title={lang === 'vi' ? 'Quét mã VietQR' : 'Scan VietQR'}
+              className="w-8 h-8 rounded-xl bg-slate-100 text-emerald-600 hover:bg-emerald-50 flex items-center justify-center shrink-0 transition-all"
+            >
+              <QrCode className="w-4 h-4" />
             </button>
             {numericAmount > 0 && (
               <span
@@ -1118,7 +1148,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenChange(!open)}
-                className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-brand text-[11px] font-bold shrink-0 inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-xl bg-sky-100 hover:bg-sky-200 border border-sky-200 text-brand text-[11px] font-bold shrink-0 inline-flex items-center gap-1"
               >
                 <span>{open ? (lang === 'vi' ? 'Thu gọn' : 'Hide') : lang === 'vi' ? 'Tùy chọn' : 'Options'}</span>
               </button>
@@ -1126,6 +1156,23 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
           </div>
         </div>
       </form>
+
+      <QrScannerModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        lang={lang}
+        onDecoded={(parsed) => {
+          const amtText = parsed.amount > 0 ? `${parsed.amount}` : '';
+          const titleText = parsed.purpose || `${parsed.bankName} ${parsed.accountNumber}`.trim();
+          const combined = [amtText, titleText].filter(Boolean).join(' ');
+          if (combined) {
+            handleSmartInputChange(combined);
+          }
+          if (parsed.amount > 0) setAmountInput(String(parsed.amount));
+          if (titleText) setTitle(titleText);
+          if (!open) onOpenChange(true);
+        }}
+      />
     </>
   );
 };

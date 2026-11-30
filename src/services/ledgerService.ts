@@ -354,7 +354,7 @@ export function subscribeWorkspaceAuditData(
 ): () => void {
   const unsubs: Array<() => void> = [];
 
-  const subLimited = <T>(
+  const subLimited = <T extends { created_at: string }>(
     subName: string,
     key: keyof WorkspaceHydratedData,
     maxDocs: number,
@@ -362,13 +362,15 @@ export function subscribeWorkspaceAuditData(
     const path = `workspaces/${workspaceId}/${subName}`;
     const q = query(
       collection(db, 'workspaces', workspaceId, subName),
-      orderBy('created_at', 'desc'),
+      where('workspace_id', '==', workspaceId),
       limit(maxDocs),
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
-        const items = snap.docs.map((d) => d.data() as T);
+        const items = snap.docs
+          .map((d) => d.data() as T)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
         onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
       },
       (error) => {

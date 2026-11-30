@@ -7,10 +7,12 @@ import {
   ChevronDown,
   ChevronUp,
   FileCheck2,
+  LayoutGrid,
   Lock,
   Pencil,
   RotateCcw,
   Search,
+  Table2,
   X,
 } from 'lucide-react';
 import {
@@ -25,10 +27,11 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency, maskDisplayName } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDate, maskDisplayName } from '../core/ledgerMath.ts';
 import { reviewPendingTransaction } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
+import { LedgerCardView } from '../components/LedgerCardView.tsx';
 
 interface LedgerViewProps {
   workspace: Workspace;
@@ -65,6 +68,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | TxStatus>('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'card' | 'table'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 1024 ? 'card' : 'table',
+  );
   const PAGE_SIZE = 25;
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
@@ -139,6 +145,19 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       : maskDisplayName(members.find((m) => m.id === id)?.display_name ?? id);
   const fundName = (id: string) => funds.find((f) => f.id === id)?.name ?? '—';
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
+  const transferTagLabel = (tag: string) => {
+    if (tag === 'INTERNAL') return lang === 'vi' ? 'Chuyển nội bộ' : 'Internal transfer';
+    if (tag === 'CARRY_OVER_IN') return lang === 'vi' ? 'Nhận số dư từ kỳ trước' : 'Carried in from previous cycle';
+    if (tag === 'CARRY_OVER_OUT') return lang === 'vi' ? 'Chuyển số dư sang kỳ mới' : 'Carried over to next cycle';
+    return tag;
+  };
+  const splitModeLabel = (mode: string) => {
+    if (mode === 'EQUAL') return lang === 'vi' ? 'Chia đều' : 'Equal';
+    if (mode === 'WEIGHTED') return lang === 'vi' ? 'Theo số suất' : 'By shares';
+    if (mode === 'EXACT_AMOUNT') return lang === 'vi' ? 'Nhập từng người' : 'Exact amounts';
+    if (mode === 'PERCENTAGE') return lang === 'vi' ? 'Theo %' : 'By percentage';
+    return mode;
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -178,13 +197,47 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
             <span>
               {lang === 'vi'
-                ? 'Chưa duyệt được sửa trực tiếp · Đã ghi sổ được khóa bảo toàn và điều chỉnh bằng nút Hoàn tác 1 chạm.'
+                ? 'Phiếu chờ duyệt có thể sửa trực tiếp · Giao dịch đã xác nhận được giữ nguyên và điều chỉnh bằng nút Hoàn tác.'
                 : 'Pending entries can be edited · Confirmed entries stay locked and adjust via 1-click Reversal.'}
             </span>
           </div>
-          <span className="font-mono text-slate-500 shrink-0">
-            {filtered.length} {lang === 'vi' ? 'bút toán' : 'entries'}
-          </span>
+          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+            <span className="font-mono text-slate-500">
+              {filtered.length} {lang === 'vi' ? 'giao dịch' : 'entries'}
+            </span>
+            <div
+              role="group"
+              aria-label={lang === 'vi' ? 'Chế độ hiển thị sổ thu chi' : 'Transaction view mode'}
+              className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200/80"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('card')}
+                aria-pressed={viewMode === 'card'}
+                className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  viewMode === 'card'
+                    ? 'bg-brand text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Thẻ' : 'Cards'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                aria-pressed={viewMode === 'table'}
+                className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  viewMode === 'table'
+                    ? 'bg-brand text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Bảng' : 'Table'}</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="flex flex-col lg:flex-row gap-3">
@@ -230,35 +283,40 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         </div>
       </div>
 
-      {/* Desktop High-Density Table */}
-      <div className="hidden lg:block bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              <th className="py-3 px-4 w-16">#</th>
-              <th className="py-3 px-3">{lang === 'vi' ? 'Nội dung & Chứng từ' : 'Entry & Ref'}</th>
-              <th className="py-3 px-3">{lang === 'vi' ? 'Người chi / Quỹ / TK' : 'Payer / Fund / Acct'}</th>
-              <th className="py-3 px-3">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
-              <th className="py-3 px-4 text-right">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
-              <th className="py-3 px-4 text-right">{lang === 'vi' ? 'Thao tác' : 'Action'}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-sm">
-            {visibleTransactions.map((tx) => {
-              const isExpanded = expandedId === tx.id;
-              const isInflow = isInflowTx(tx);
-              const hasReversal = reversedParentIds.has(tx.id);
-              const isSelfMakerOrg =
-                workspace.mode === 'ORGANIZATION' &&
-                tx.status === 'PENDING' &&
-                actorMember?.id === tx.created_by_member_id;
-              return (
-                <React.Fragment key={tx.id}>
-                  <tr className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3 px-4 font-mono text-xs text-slate-500 align-top">
-                      #{tx.server_seq}
-                    </td>
-                    <td className="py-3 px-3 align-top">
+      {/* Data Table View or Touch-Friendly Card View */}
+      {viewMode === 'table' ? (
+        <div
+          data-table="true"
+          className="bg-white border border-slate-200 rounded-2xl overflow-hidden"
+        >
+          <div className="overflow-x-auto snap-x snap-mandatory">
+            <table className="w-full min-w-[760px] text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                <th className="py-3 px-4 w-16 snap-start">#</th>
+                <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Nội dung giao dịch' : 'Transaction'}</th>
+                <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Người chi & Nguồn tiền' : 'Payer & Source'}</th>
+                <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
+                <th className="py-3 px-4 text-right snap-start">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
+                <th className="py-3 px-4 text-right snap-start">{lang === 'vi' ? 'Thao tác' : 'Action'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {visibleTransactions.map((tx) => {
+                const isExpanded = expandedId === tx.id;
+                const isInflow = isInflowTx(tx);
+                const hasReversal = reversedParentIds.has(tx.id);
+                const isSelfMakerOrg =
+                  workspace.mode === 'ORGANIZATION' &&
+                  tx.status === 'PENDING' &&
+                  actorMember?.id === tx.created_by_member_id;
+                return (
+                  <React.Fragment key={tx.id}>
+                    <tr className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 px-4 font-mono text-xs text-slate-500 align-top snap-start">
+                        #{tx.server_seq}
+                      </td>
+                      <td className="py-3 px-3 align-top snap-start">
                       <button
                         type="button"
                         onClick={() => setExpandedId(isExpanded ? null : tx.id)}
@@ -295,9 +353,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             )}
                           </div>
                           <div className="text-xs text-slate-500 mt-0.5">
-                            {t.txTypes[tx.tx_type]} · {tx.occurred_at.slice(0, 10)}
-                            {tx.transfer_tag && ` · ${tx.transfer_tag}`}
-                            {tx.e_invoice_number && ` · HĐĐT ${tx.e_invoice_tax_code}/${tx.e_invoice_number}`}
+                            {t.txTypes[tx.tx_type]} · {formatDate(tx.occurred_at)}
+                            {tx.transfer_tag && ` · ${transferTagLabel(tx.transfer_tag)}`}
+                            {tx.e_invoice_number && ` · ${lang === 'vi' ? 'Hóa đơn' : 'Invoice'} ${tx.e_invoice_tax_code}/${tx.e_invoice_number}`}
                             {hasReversal && (
                               <span className="text-amber-700 font-medium">
                                 {' '}· {lang === 'vi' ? 'Đã có hoàn tác' : 'Reversed'}
@@ -307,20 +365,20 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                           {isSelfMakerOrg && (
                             <div className="text-[11px] text-amber-700 mt-0.5">
                               {lang === 'vi'
-                                ? 'Phiếu do bạn lập — nên để quản trị viên khác duyệt (kiểm soát 2 người).'
+                                ? 'Phiếu do bạn tạo — nên để người quản lý khác xác nhận giúp minh bạch hơn.'
                                 : 'You created this entry — consider having another approver sign off.'}
                             </div>
                           )}
                         </div>
                       </button>
                     </td>
-                    <td className="py-3 px-3 text-xs text-slate-600 align-top">
+                    <td className="py-3 px-3 text-xs text-slate-600 align-top snap-start">
                       <div className="font-medium text-slate-800">{memberName(tx.payer_member_id)}</div>
                       <div className="text-slate-500">
                         {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
                       </div>
                     </td>
-                    <td className="py-3 px-3 text-xs align-top">
+                    <td className="py-3 px-3 text-xs align-top snap-start">
                       <span
                         className={`font-semibold ${
                           tx.status === 'APPROVED'
@@ -337,7 +395,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             : t.common.rejected}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right align-top">
+                    <td className="py-3 px-4 text-right align-top snap-start">
                       <div
                         className={`font-mono font-semibold tabular-nums ${
                           isInflow ? 'text-emerald-700' : 'text-slate-900'
@@ -352,7 +410,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                         </div>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right align-top">
+                    <td className="py-3 px-4 text-right align-top snap-start">
                       {tx.status === 'PENDING' && cycle?.status === 'OPEN' && actorMember && (
                         <div className="inline-flex items-center gap-1.5">
                           {onEditPendingTx && (
@@ -429,7 +487,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                         {tx.splits.length > 0 && (
                           <div className="space-y-1">
                             <div className="font-semibold text-slate-700">
-                              {lang === 'vi' ? 'Chi tiết chia tiền' : 'Split Allocation'} ({tx.split_mode})
+                              {lang === 'vi' ? 'Chi tiết chia tiền' : 'Split Breakdown'} ({splitModeLabel(tx.split_mode)})
                             </div>
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                               {tx.splits.map((s) => (
@@ -466,184 +524,32 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 </td>
               </tr>
             )}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
       </div>
-
-      {/* Mobile Touch-Friendly Card List */}
-      <div className="lg:hidden space-y-2.5">
-        {visibleTransactions.map((tx) => {
-          const isExpanded = expandedId === tx.id;
-          const isInflow = isInflowTx(tx);
-          const hasReversal = reversedParentIds.has(tx.id);
-          const isSelfMakerOrg =
-            workspace.mode === 'ORGANIZATION' &&
-            tx.status === 'PENDING' &&
-            actorMember?.id === tx.created_by_member_id;
-          return (
-            <div key={tx.id} className="app-surface rounded-2xl p-4 space-y-2.5">
-              <div
-                onClick={() => setExpandedId(isExpanded ? null : tx.id)}
-                className="flex items-start justify-between gap-3 cursor-pointer"
-              >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <div
-                    className={`mt-0.5 w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
-                      tx.tx_type === 'REFUND'
-                        ? 'bg-amber-50 border-amber-200/80 text-amber-700'
-                        : tx.tx_type === 'TRANSFER'
-                          ? 'bg-sky-50 border-sky-200/80 text-sky-700'
-                          : isInflow
-                            ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
-                            : 'bg-slate-100 border-slate-200/80 text-slate-700'
-                    }`}
-                  >
-                    {tx.tx_type === 'REFUND' ? (
-                      <RotateCcw className="w-4 h-4" />
-                    ) : tx.tx_type === 'TRANSFER' ? (
-                      <ArrowLeftRight className="w-4 h-4" />
-                    ) : isInflow ? (
-                      <ArrowDownLeft className="w-4 h-4" />
-                    ) : (
-                      <ArrowUpRight className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs text-slate-500">
-                      <span className="font-mono">#{tx.server_seq}</span> · {t.txTypes[tx.tx_type]} ·{' '}
-                      <span
-                        className={`font-semibold ${
-                          tx.status === 'APPROVED'
-                            ? 'text-emerald-700'
-                            : tx.status === 'PENDING'
-                              ? 'text-amber-700'
-                              : 'text-red-600'
-                        }`}
-                      >
-                        {tx.status === 'APPROVED'
-                          ? t.common.approved
-                          : tx.status === 'PENDING'
-                            ? t.common.pendingApproval
-                            : t.common.rejected}
-                      </span>
-                      {hasReversal && (
-                        <span className="text-amber-700 font-medium">
-                          {' '}· {lang === 'vi' ? 'Đã hoàn tác' : 'Reversed'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-sm font-semibold text-slate-900 mt-0.5 truncate">{tx.title}</div>
-                    <div className="text-xs text-slate-500 mt-0.5 truncate">
-                      {memberName(tx.payer_member_id)} · {tx.occurred_at.slice(0, 10)}
-                    </div>
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className={`font-mono text-sm font-bold tabular-nums ${isInflow ? 'text-emerald-700' : 'text-slate-900'}`}>
-                    {isInflow ? '+' : '-'}
-                    {formatCurrency(tx.base_amount, workspace.base_currency)}
-                  </div>
-                  {tx.original_currency !== workspace.base_currency && (
-                    <div className="text-[11px] font-mono text-slate-400">
-                      {formatCurrency(tx.original_amount, tx.original_currency)}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {isExpanded && (
-                <div className="pt-2.5 border-t border-slate-100 text-xs space-y-2">
-                  <div className="text-slate-600">
-                    {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
-                  </div>
-                  {tx.notes && <p className="text-slate-600">{tx.notes}</p>}
-                  {isSelfMakerOrg && (
-                    <p className="text-[11px] text-amber-700">
-                      {lang === 'vi'
-                        ? 'Phiếu do bạn lập — nên để quản trị viên khác duyệt (kiểm soát 2 người).'
-                        : 'You created this entry — consider having another approver sign off.'}
-                    </p>
-                  )}
-                  {tx.splits.length > 0 && (
-                    <div className="space-y-1">
-                      {tx.splits.map((s) => (
-                        <div key={s.member_id} className="flex justify-between py-1 border-b border-slate-50">
-                          <span className="text-slate-700">{memberName(s.member_id)}</span>
-                          <span className="font-mono font-semibold">{formatCurrency(s.amount, workspace.base_currency)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {tx.status === 'PENDING' && cycle?.status === 'OPEN' && actorMember && (
-                    <div className="space-y-2 pt-1">
-                      {onEditPendingTx && (
-                        <button
-                          type="button"
-                          disabled={reviewingId === tx.id}
-                          onClick={() => onEditPendingTx(tx)}
-                          className="w-full min-h-[44px] rounded-xl border border-slate-200 text-slate-800 font-semibold hover:bg-slate-50 inline-flex items-center justify-center gap-1.5"
-                        >
-                          <Pencil className="w-4 h-4" />
-                          <span>{lang === 'vi' ? 'Chỉnh sửa phiếu chờ duyệt' : 'Edit Pending Entry'}</span>
-                        </button>
-                      )}
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          disabled={reviewingId === tx.id}
-                          onClick={() => handleReviewPending(tx, 'APPROVED')}
-                          className="min-h-[44px] rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-                        >
-                          <Check className="w-4 h-4" />
-                          <span>{lang === 'vi' ? 'Duyệt' : 'Approve'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={reviewingId === tx.id}
-                          onClick={() => handleReviewPending(tx, 'REJECTED')}
-                          className="min-h-[44px] rounded-xl border border-red-200 text-red-700 font-semibold hover:bg-red-50 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-                        >
-                          <X className="w-4 h-4" />
-                          <span>{lang === 'vi' ? 'Từ chối' : 'Reject'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {(canReverseTx(tx) || (tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE')) && (
-                    <button
-                      type="button"
-                      onClick={() => onCreateCounterTx(tx)}
-                      className="w-full min-h-[44px] rounded-xl border border-slate-200 font-semibold text-slate-800 hover:bg-slate-50"
-                    >
-                      {tx.tx_type === 'ADVANCE'
-                        ? t.common.settleAdvance
-                        : tx.tx_type === 'EXPENSE'
-                          ? lang === 'vi'
-                            ? 'Hoàn tác / Hoàn tiền'
-                            : 'Reverse / Refund'
-                          : lang === 'vi'
-                            ? 'Hoàn tác giao dịch'
-                            : 'Reverse Transaction'}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-        {filtered.length === 0 && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
-            <p className="text-sm text-slate-500">{t.common.emptyLedger}</p>
-            <button
-              type="button"
-              onClick={onOpenComposer}
-              className="min-h-[44px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold"
-            >
-              {t.common.logFirstEntry}
-            </button>
-          </div>
-        )}
-      </div>
+      ) : (
+        <LedgerCardView
+          transactions={visibleTransactions}
+          workspace={workspace}
+          cycle={cycle}
+          actorMember={actorMember}
+          lang={lang}
+          expandedId={expandedId}
+          reviewingId={reviewingId}
+          reversedParentIds={reversedParentIds}
+          memberName={memberName}
+          fundName={fundName}
+          accountName={accountName}
+          isInflowTx={isInflowTx}
+          canReverseTx={canReverseTx}
+          onToggleExpand={(id) => setExpandedId((prev) => (prev === id ? null : id))}
+          onReviewPending={handleReviewPending}
+          onEditPendingTx={onEditPendingTx}
+          onCreateCounterTx={onCreateCounterTx}
+          onOpenComposer={onOpenComposer}
+        />
+      )}
 
       {remainingCount > 0 && (
         <div className="flex justify-center pt-1">

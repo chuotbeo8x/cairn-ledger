@@ -95,6 +95,82 @@ export function formatCurrency(
   return `${sign}${formatted} ${currency}`;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Returns today's date (or offset by N days) in the user's LOCAL timezone as YYYY-MM-DD.
+ * Avoids UTC midnight date shifts from `new Date().toISOString().slice(0, 10)`.
+ */
+export function getLocalTodayIso(offsetDays = 0): string {
+  const d = new Date();
+  if (offsetDays !== 0) {
+    d.setDate(d.getDate() + offsetDays);
+  }
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/**
+ * Normalizes any stored date string (YYYY-MM-DD or ISO timestamp) or Date into a local YYYY-MM-DD key.
+ * Pure YYYY-MM-DD strings are kept as-is to prevent timezone shifting.
+ */
+export function toLocalDateKey(value?: string | Date | null): string {
+  if (!value) return '';
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return '';
+    return `${value.getFullYear()}-${pad2(value.getMonth() + 1)}-${pad2(value.getDate())}`;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())}`;
+  }
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : trimmed;
+}
+
+/**
+ * Unified display date format across the app: DD/MM/YYYY (e.g. 30/11/2026).
+ */
+export function formatDate(value?: string | Date | null): string {
+  const key = toLocalDateKey(value);
+  if (!key) return '—';
+  const match = key.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return key;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+/**
+ * Compact display date format for chart axes: DD/MM (e.g. 30/11).
+ */
+export function formatShortDate(value?: string | Date | null): string {
+  const key = toLocalDateKey(value);
+  if (!key) return '—';
+  const match = key.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return key;
+  return `${match[3]}/${match[2]}`;
+}
+
+/**
+ * Unified display date & time format across the app: HH:mm · DD/MM/YYYY in local time.
+ */
+export function formatDateTime(value?: string | Date | null): string {
+  if (!value) return '—';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    return formatDate(value);
+  }
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return formatDate(value);
+  }
+  return `${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())} · ${pad2(parsed.getDate())}/${pad2(parsed.getMonth() + 1)}/${parsed.getFullYear()}`;
+}
+
 export function computeBaseAmount(originalAmount: number, exchangeRate: number): number {
   return Math.round(Math.max(0, Math.round(originalAmount)) * Math.max(0.0001, exchangeRate));
 }
@@ -197,7 +273,7 @@ export function calculateSplits(params: {
 
   const totalWeight = weights.reduce((a, b) => a + b, 0);
   if (totalWeight <= 0) {
-    return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: 'Tổng trọng số phải lớn hơn 0' };
+    return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: 'Tổng số suất chia phải lớn hơn 0' };
   }
 
   const rawSplits: TransactionSplit[] = sorted.map((b, idx) => ({
@@ -558,7 +634,7 @@ export function computeSettlementPlan(params: {
         amount: transferAmt,
         billing_mode: params.billingMode,
         algorithm: 'P2P_MIN_TRANSFERS',
-        note: d.id === SYSTEM_POOL_ID ? 'Chi trả từ Quỹ chung' : 'Thanh toán trực tiếp P2P tối giản',
+        note: d.id === SYSTEM_POOL_ID ? 'Chi trả từ Quỹ chung' : 'Thanh toán trực tiếp giữa thành viên',
       });
     }
     d.amount -= transferAmt;
@@ -589,16 +665,16 @@ export function evaluateCyclePreFlightGuards(
     blockers.push({
       code: 'PENDING_APPROVAL',
       count: metrics.pending_txs.length,
-      messageVi: `Còn ${metrics.pending_txs.length} giao dịch đang chờ duyệt (PENDING). Hãy duyệt hoặc từ chối trước khi quyết toán.`,
-      messageEn: `${metrics.pending_txs.length} transaction(s) still PENDING approval.`,
+      messageVi: `Còn ${metrics.pending_txs.length} giao dịch đang chờ duyệt. Hãy duyệt hoặc từ chối trước khi quyết toán.`,
+      messageEn: `${metrics.pending_txs.length} transaction(s) still awaiting approval.`,
     });
   }
   if (metrics.unsettled_advance_txs.length > 0) {
     blockers.push({
       code: 'UNSETTLED_ADVANCE',
       count: metrics.unsettled_advance_txs.length,
-      messageVi: `Còn ${metrics.unsettled_advance_txs.length} khoản tạm ứng (ADVANCE) chưa hoàn ứng.`,
-      messageEn: `${metrics.unsettled_advance_txs.length} cash ADVANCE(s) not yet settled.`,
+      messageVi: `Còn ${metrics.unsettled_advance_txs.length} khoản tạm ứng chưa hoàn ứng.`,
+      messageEn: `${metrics.unsettled_advance_txs.length} cash advance(s) not yet settled.`,
     });
   }
   const activeUnmatched = unmatchedIncoming.filter((u) => u.status === 'UNMATCHED');
@@ -606,8 +682,8 @@ export function evaluateCyclePreFlightGuards(
     blockers.push({
       code: 'UNMATCHED_INCOMING',
       count: activeUnmatched.length,
-      messageVi: `Còn ${activeUnmatched.length} giao dịch ngân hàng chưa định danh (UNMATCHED_INCOMING).`,
-      messageEn: `${activeUnmatched.length} unmatched incoming bank transfer(s) require allocation.`,
+      messageVi: `Còn ${activeUnmatched.length} khoản chuyển khoản chưa rõ người gửi cần phân loại.`,
+      messageEn: `${activeUnmatched.length} unmatched incoming bank transfer(s) need assignment.`,
     });
   }
   return {

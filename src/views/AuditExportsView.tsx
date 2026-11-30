@@ -27,6 +27,8 @@ import {
   computeCycleMetrics,
   computeSettlementPlan,
   formatCurrency,
+  formatDate,
+  formatDateTime,
 } from '../core/ledgerMath.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import {
@@ -109,6 +111,76 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   const memberName = (id: string) =>
     id === SYSTEM_POOL_ID ? t.common.pool : members.find((m) => m.id === id)?.display_name ?? id;
 
+  const formatAuditAction = (action: string): string => {
+    const map: Record<string, [string, string]> = {
+      CREATE_WORKSPACE: ['Tạo quỹ mới', 'Created fund'],
+      UPDATE_WORKSPACE: ['Cập nhật cài đặt quỹ', 'Updated fund settings'],
+      UPDATE_WORKSPACE_SETTINGS: ['Cập nhật cài đặt quỹ', 'Updated fund settings'],
+      TRANSFER_OWNERSHIP: ['Chuyển quyền Chủ quỹ', 'Transferred ownership'],
+      POST_TRANSACTION: ['Ghi giao dịch mới', 'Recorded transaction'],
+      TX_POSTED: ['Ghi giao dịch mới', 'Recorded transaction'],
+      EDIT_PENDING_TRANSACTION: ['Chỉnh sửa phiếu chờ duyệt', 'Edited pending entry'],
+      APPROVE_TRANSACTION: ['Phê duyệt giao dịch', 'Approved transaction'],
+      REJECT_TRANSACTION: ['Từ chối giao dịch', 'Rejected transaction'],
+      CREATE_CYCLE: ['Mở kỳ quỹ mới', 'Opened new cycle'],
+      CYCLE_CREATED: ['Mở kỳ quỹ mới', 'Opened new cycle'],
+      UPDATE_CYCLE: ['Cập nhật kỳ quỹ', 'Updated cycle'],
+      CYCLE_TRANSITION: ['Đổi trạng thái kỳ quỹ', 'Changed cycle status'],
+      INTER_CYCLE_ROLLOVER: ['Chốt kỳ & chuyển số dư', 'Closed cycle & rolled over'],
+      ADD_MEMBER: ['Thêm thành viên', 'Added member'],
+      UPDATE_MEMBER: ['Cập nhật thành viên', 'Updated member'],
+      DELETE_MEMBER: ['Xóa thành viên', 'Removed member'],
+      MERGE_MEMBERS: ['Gộp thành viên', 'Merged members'],
+      ANONYMIZE_MEMBER: ['Ẩn danh thành viên', 'Anonymized member'],
+      MEMBER_EXIT: ['Đánh dấu rời nhóm', 'Marked member left'],
+      ISSUE_CONTRIBUTION_CALL: ['Phát hành đợt thu quỹ', 'Issued contribution call'],
+      UPDATE_CONTRIBUTION_STATUS: ['Cập nhật trạng thái đóng quỹ', 'Updated contribution status'],
+      WEBHOOK_AUTO_MATCH: ['Tự động khớp chuyển khoản', 'Auto-matched transfer'],
+      INGEST_UNMATCHED_BANK_TX: ['Nhận chuyển khoản chưa rõ người gửi', 'Logged unmatched transfer'],
+      ALLOCATE_UNMATCHED_TX: ['Chia khoản chuyển khoản cho thành viên', 'Allocated bank transfer'],
+      SETTLEMENT_PAID: ['Xác nhận thanh toán quyết toán', 'Confirmed settlement paid'],
+      SETTLE_OVERDUE_DEBT: ['Thu xong công nợ quá hạn', 'Settled overdue balance'],
+      EXPORT_BUNDLE_REGISTERED: ['Xuất báo cáo & lưu mã xác thực', 'Exported verified report'],
+      SYNC_CONFLICT_QUARANTINED: ['Tạm giữ giao dịch lệch kỳ', 'Held off-cycle entry'],
+      RESOLVE_SYNC_QUARANTINE: ['Xử lý giao dịch lưu tạm', 'Resolved held entry'],
+      CREATE_FUND: ['Tạo quỹ mục đích', 'Created sub-fund'],
+      UPDATE_FUND: ['Cập nhật quỹ mục đích', 'Updated sub-fund'],
+      CREATE_ACCOUNT: ['Thêm tài khoản / ví tiền', 'Added payment account'],
+      UPDATE_ACCOUNT: ['Cập nhật tài khoản / ví tiền', 'Updated payment account'],
+      CREATE_RECURRING_RULE: ['Tạo lịch thu chi định kỳ', 'Created recurring rule'],
+      TRIGGER_RECURRING_RULE: ['Chạy lịch thu chi định kỳ', 'Ran recurring rule'],
+      LEGACY_IMPORT: ['Khôi phục dữ liệu quỹ cũ', 'Restored backup fund'],
+    };
+    const found = map[action];
+    if (found) return lang === 'vi' ? found[0] : found[1];
+    return action
+      .toLowerCase()
+      .split('_')
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+      .join(' ');
+  };
+
+  const formatEntityType = (entity: string): string => {
+    const map: Record<string, [string, string]> = {
+      WORKSPACE: ['Quỹ', 'Fund'],
+      TRANSACTION: ['Giao dịch', 'Transaction'],
+      CYCLE: ['Kỳ quỹ', 'Cycle'],
+      MEMBER: ['Thành viên', 'Member'],
+      FUND: ['Quỹ con', 'Sub-fund'],
+      PAYMENT_ACCOUNT: ['Tài khoản', 'Account'],
+      CONTRIBUTION_REQUEST: ['Đợt thu quỹ', 'Contribution'],
+      UNMATCHED_INCOMING: ['Chuyển khoản chờ phân loại', 'Unmatched transfer'],
+      SETTLEMENT: ['Quyết toán', 'Settlement'],
+      OVERDUE_DEBT: ['Công nợ quá hạn', 'Overdue balance'],
+      EXPORT_BUNDLE: ['Báo cáo đã xuất', 'Exported file'],
+      SYNC_QUARANTINE: ['Giao dịch lưu tạm', 'Offline entry'],
+      RECURRING_RULE: ['Lịch định kỳ', 'Recurring rule'],
+      SUB_GROUP: ['Nhóm nhỏ', 'Sub-group'],
+    };
+    const found = map[entity];
+    return found ? (lang === 'vi' ? found[0] : found[1]) : '';
+  };
+
   const handleExportXlsx = async () => {
     if (!cycle || !actorMember) return;
     setBusyExport('xlsx');
@@ -137,7 +209,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
         actor: actorMember,
       });
       setHashInput(hash);
-      onToast(lang === 'vi' ? `Đã xuất Excel 4 sheet (${wb.filename}).` : `Exported ${wb.filename}`);
+      onToast(lang === 'vi' ? `Đã tải xuống tệp Excel (${wb.filename}).` : `Downloaded ${wb.filename}`);
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -175,8 +247,8 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       setHashInput(res.sha256);
       onToast(
         lang === 'vi'
-          ? `Đã xuất Gói Kiểm toán .ZIP & đăng ký SHA-256 (${res.sha256.slice(0, 12)}...).`
-          : `Exported Audit Bundle & registered SHA-256.`,
+          ? `Đã tải xuống bộ hồ sơ lưu trữ (.zip) và lưu mã xác thực (${res.sha256.slice(0, 12)}...).`
+          : `Downloaded archive bundle & saved verification code.`,
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -220,7 +292,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
         fileBlob: blob,
         filename: `QuyetToan_${cycle.code}.png`,
       });
-      onToast(lang === 'vi' ? 'Đã tạo & chia sẻ/tải ảnh PNG quyết toán.' : 'Generated PNG settlement card.');
+      onToast(lang === 'vi' ? 'Đã tạo ảnh tổng kết quyết toán.' : 'Generated settlement summary image.');
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -236,8 +308,8 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       setProbeResult(res);
       onToast(
         lang === 'vi'
-          ? 'Đã hoàn tất kiểm thử chặn UPDATE/DELETE trực tiếp trên tầng cơ sở dữ liệu.'
-          : 'Completed live database immutability probe.',
+          ? 'Đã hoàn tất kiểm tra khóa bảo vệ lịch sử giao dịch.'
+          : 'Completed ledger protection check.',
       );
     } finally {
       setProbing(false);
@@ -262,12 +334,12 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
         <div>
           <h3 className="text-base font-bold text-slate-900">
-            {lang === 'vi' ? 'Trung tâm Xuất Chứng từ & Gói Kiểm toán SHA-256' : 'Exports, Accounting Vouchers & SHA-256 Bundles'}
+            {lang === 'vi' ? 'Xuất báo cáo & Chứng từ' : 'Reports, Exports & Vouchers'}
           </h3>
           <p className="text-xs text-slate-500">
             {lang === 'vi'
-              ? 'Xuất sổ Excel 4 sheet công thức động, gói kiểm toán .zip có mã băm SHA-256, ảnh quyết toán Zalo và mẫu Phiếu Thu / Phiếu Chi / Sổ Quỹ theo Thông tư 200.'
-              : 'Export 4-sheet dynamic-formula Excel, SHA-256 verifiable .zip Audit Bundles, Zalo PNG cards, and Vietnamese Accounting Vouchers.'}
+              ? 'Tải ảnh tổng kết gửi Zalo, bảng tính Excel có sẵn công thức, bộ hồ sơ lưu trữ có mã xác thực và mẫu Phiếu Thu / Phiếu Chi / Sổ Quỹ theo Thông tư 200.'
+              : 'Download Zalo summary images, formula-ready Excel sheets, verifiable archive bundles, and printable accounting vouchers.'}
           </p>
         </div>
 
@@ -280,10 +352,10 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
           >
             <ImageIcon className="w-5 h-5 text-emerald-600" />
             <div className="text-sm font-bold text-slate-900">
-              {busyExport === 'png' ? '...' : lang === 'vi' ? 'Ảnh PNG Quyết toán' : 'PNG Summary Card'}
+              {busyExport === 'png' ? '...' : lang === 'vi' ? 'Ảnh tổng kết gửi Zalo' : 'Summary Image'}
             </div>
             <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Khổ dọc kèm VietQR chia sẻ Zalo' : 'Vertical card with VietQR'}
+              {lang === 'vi' ? 'Ảnh khổ dọc kèm mã VietQR tiện gửi nhóm' : 'Vertical card with VietQR'}
             </div>
           </button>
 
@@ -295,10 +367,10 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
           >
             <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
             <div className="text-sm font-bold text-slate-900">
-              {busyExport === 'xlsx' ? '...' : lang === 'vi' ? 'Sổ Excel 4 Sheet (.xlsx)' : '4-Sheet Excel (.xlsx)'}
+              {busyExport === 'xlsx' ? '...' : lang === 'vi' ? 'Bảng tính Excel (.xlsx)' : 'Excel Workbook (.xlsx)'}
             </div>
             <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Công thức động SUMIF & Net_i' : 'Live Excel SUMIF & Net formulas'}
+              {lang === 'vi' ? 'Gồm 4 trang tính có sẵn công thức tổng hợp' : '4 sheets with live summary formulas'}
             </div>
           </button>
 
@@ -310,10 +382,10 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
           >
             <Archive className="w-5 h-5 text-slate-900" />
             <div className="text-sm font-bold text-slate-900">
-              {busyExport === 'zip' ? '...' : lang === 'vi' ? 'Gói Kiểm toán (.zip)' : 'Audit Bundle (.zip)'}
+              {busyExport === 'zip' ? '...' : lang === 'vi' ? 'Bộ hồ sơ lưu trữ (.zip)' : 'Archive Bundle (.zip)'}
             </div>
             <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Excel + Audit CSV + Chứng từ + SHA-256' : 'Excel + Audit CSV + Receipts + SHA-256'}
+              {lang === 'vi' ? 'Gồm Excel, lịch sử chi tiết và mã xác thực tệp' : 'Excel, full history & verification code'}
             </div>
           </button>
 
@@ -324,7 +396,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
           >
             <Printer className="w-5 h-5 text-slate-900" />
             <div className="text-sm font-bold text-slate-900">
-              {lang === 'vi' ? 'Chứng từ Kế toán VN' : 'VN Accounting Vouchers'}
+              {lang === 'vi' ? 'In Phiếu Thu / Phiếu Chi' : 'Printable Vouchers'}
             </div>
             <div className="text-xs text-slate-500">
               {lang === 'vi' ? 'Phiếu Thu, Phiếu Chi, Sổ Quỹ (TT 200)' : 'Receipt, Payment & Cash Book'}
@@ -332,10 +404,10 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
           </button>
         </div>
 
-        {/* SHA-256 Verifier */}
+        {/* File Integrity Verifier */}
         <form onSubmit={handleVerifyHash} className="pt-3 border-t border-slate-100 space-y-2.5">
           <div className="text-xs font-semibold text-slate-700">
-            {lang === 'vi' ? 'Tra cứu & Xác thực toàn vẹn mã SHA-256 gói kiểm toán' : 'Verify Audit Bundle SHA-256 Digest'}
+            {lang === 'vi' ? 'Kiểm tra tính nguyên vẹn của tệp đã xuất' : 'Verify an Exported File'}
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
@@ -344,7 +416,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                 type="text"
                 value={hashInput}
                 onChange={(e) => setHashInput(e.target.value)}
-                placeholder={lang === 'vi' ? 'Dán mã băm SHA-256 (64 ký tự hex)...' : 'Paste 64-char SHA-256 hex digest...'}
+                placeholder={lang === 'vi' ? 'Dán mã xác thực tệp (64 ký tự)...' : 'Paste 64-character file verification code...'}
                 className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 text-xs font-mono"
               />
             </div>
@@ -352,14 +424,14 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
               type="submit"
               className="min-h-[40px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold shrink-0"
             >
-              {lang === 'vi' ? 'Xác thực SHA-256' : 'Verify Hash'}
+              {lang === 'vi' ? 'Kiểm tra mã' : 'Verify Code'}
             </button>
           </div>
           {verifiedBundle && verifiedBundle !== 'NOT_FOUND' && (
             <div className="text-xs bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-emerald-900 space-y-0.5">
               <div className="font-bold flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>{lang === 'vi' ? 'HỢP LỆ — Đã đối khớp trên Sổ đăng ký Kiểm toán' : 'VERIFIED — Authentic Export Bundle'}</span>
+                <span>{lang === 'vi' ? 'HỢP LỆ — Tệp đúng bản gốc đã xuất từ hệ thống' : 'VERIFIED — Authentic Export File'}</span>
               </div>
               <div className="font-mono">
                 {verifiedBundle.workspace_name} · {verifiedBundle.cycle_name} · {verifiedBundle.filename} ·{' '}
@@ -369,7 +441,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
           )}
           {verifiedBundle === 'NOT_FOUND' && (
             <div className="text-xs bg-red-50 border border-red-200 rounded-xl p-3 text-red-800 font-medium">
-              {lang === 'vi' ? 'Không tìm thấy mã SHA-256 này trong hệ thống.' : 'No matching SHA-256 bundle found.'}
+              {lang === 'vi' ? 'Không tìm thấy mã xác thực này trong hệ thống.' : 'No matching verification code found.'}
             </div>
           )}
         </form>
@@ -380,14 +452,17 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
               <div key={b.id} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                 <div>
                   <span className="font-semibold text-slate-800">{b.filename}</span>{' '}
-                  <span className="text-slate-500">({b.bundle_type} · {b.created_at.slice(0, 10)})</span>
+                  <span className="text-slate-500">
+                    ({b.bundle_type === 'XLSX' ? 'Excel' : lang === 'vi' ? 'Hồ sơ .zip' : 'Archive .zip'} ·{' '}
+                    {formatDate(b.created_at)})
+                  </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setHashInput(b.sha256_hash)}
                   className="font-mono text-[11px] text-emerald-700 hover:underline text-left"
                 >
-                  SHA-256: {b.sha256_hash.slice(0, 20)}...
+                  {lang === 'vi' ? 'Mã xác thực:' : 'Code:'} {b.sha256_hash.slice(0, 20)}...
                 </button>
               </div>
             ))}
@@ -395,19 +470,19 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
         )}
       </section>
 
-      {/* Live Database-Layer Immutability Verification (Advanced Mode Only) */}
+      {/* Live Protection Verification (Advanced Mode Only) */}
       {advancedMode && (
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>{lang === 'vi' ? 'Kiểm chứng Bất biến Tầng Cơ sở Dữ liệu (Kiểm thử)' : 'Live Database-Layer Immutability Probe'}</span>
+                <span>{lang === 'vi' ? 'Kiểm tra khóa bảo vệ lịch sử' : 'Ledger Protection Check'}</span>
               </h3>
               <p className="text-xs text-slate-500">
                 {lang === 'vi'
-                  ? 'Thực thi trực tiếp 4 lệnh tấn công giả lập (UPDATE/DELETE audit_logs & sửa số tiền/xóa giao dịch APPROVED) để chứng minh tầng DB chặn tuyệt đối.'
-                  : 'Runs 4 real adversarial mutation probes against live database security rules to prove strict rejection.'}
+                  ? 'Thử sửa và xóa lịch sử giao dịch đã chốt để xác nhận hệ thống luôn chặn mọi thay đổi trái phép.'
+                  : 'Runs safe read/write tests to confirm finalized transactions and history cannot be altered or deleted.'}
               </p>
             </div>
             <button
@@ -416,7 +491,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
               onClick={handleRunProbe}
               className="min-h-[42px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover shrink-0"
             >
-              {probing ? '...' : lang === 'vi' ? 'Chạy kiểm thử tầng DB' : 'Run Live DB Probe'}
+              {probing ? '...' : lang === 'vi' ? 'Chạy kiểm tra' : 'Run Check'}
             </button>
           </div>
 
@@ -444,27 +519,34 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-slate-700" />
-            <span>{lang === 'vi' ? 'Lịch sử hoạt động & Kiểm toán' : 'Activity & Audit History'}</span>
+            <span>{lang === 'vi' ? 'Lịch sử hoạt động' : 'Activity History'}</span>
           </h3>
           <span className="font-mono text-xs text-slate-500">{auditLogs.length}</span>
         </div>
 
         <div className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto">
-          {auditLogs.slice(0, visibleAuditCount).map((log) => (
-            <div key={log.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
-              <div className="min-w-0">
-                <span className="font-mono font-semibold text-slate-900">{log.action}</span>
-                <span className="text-slate-400"> · </span>
-                <span className="text-slate-700">{log.actor_name}</span>
-                <span className="text-slate-400"> · </span>
-                <span className="font-mono text-slate-500">{log.entity_type}</span>
-                {log.new_summary && <div className="text-slate-600 mt-0.5 truncate">{log.new_summary}</div>}
+          {auditLogs.slice(0, visibleAuditCount).map((log) => {
+            const entityLabel = formatEntityType(log.entity_type);
+            return (
+              <div key={log.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
+                <div className="min-w-0">
+                  <span className="font-semibold text-slate-900">{formatAuditAction(log.action)}</span>
+                  <span className="text-slate-400"> · </span>
+                  <span className="text-slate-700">{log.actor_name}</span>
+                  {entityLabel && (
+                    <>
+                      <span className="text-slate-400"> · </span>
+                      <span className="text-slate-500">{entityLabel}</span>
+                    </>
+                  )}
+                  {log.new_summary && <div className="text-slate-600 mt-0.5 truncate">{log.new_summary}</div>}
+                </div>
+                <div className="font-mono text-[11px] text-slate-400 shrink-0 tabular-nums">
+                  {formatDateTime(log.created_at)}
+                </div>
               </div>
-              <div className="font-mono text-[11px] text-slate-400 shrink-0">
-                {log.created_at.slice(0, 19).replace('T', ' ')}
-              </div>
-            </div>
-          ))}
+            );
+          })}
           {auditLogs.length > visibleAuditCount && (
             <div className="p-3 text-center bg-slate-50/60">
               <button
@@ -554,15 +636,15 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                       : t.vouchers.cashBookTitle}
                 </h2>
                 <div className="text-xs text-slate-600">
-                  Ngày xuất chứng từ: {new Date().toLocaleDateString('vi-VN')}
+                  Ngày xuất chứng từ: {formatDate(new Date())}
                 </div>
               </div>
 
               {voucherType !== 'CASHBOOK' && selectedVoucherTx ? (
                 <div className="space-y-3 text-sm border border-slate-200 rounded-xl p-5">
                   <div className="grid grid-cols-3 gap-2">
-                    <span className="text-slate-500">Số chứng từ (Seq):</span>
-                    <span className="col-span-2 font-mono font-bold">#{selectedVoucherTx.server_seq} ({selectedVoucherTx.id})</span>
+                    <span className="text-slate-500">Số phiếu:</span>
+                    <span className="col-span-2 font-mono font-bold">#{selectedVoucherTx.server_seq}</span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <span className="text-slate-500">{t.vouchers.payerReceiver}:</span>
@@ -580,7 +662,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                   </div>
                   {selectedVoucherTx.e_invoice_number && (
                     <div className="grid grid-cols-3 gap-2">
-                      <span className="text-slate-500">Kèm theo HĐĐT:</span>
+                      <span className="text-slate-500">Kèm theo hóa đơn:</span>
                       <span className="col-span-2 font-mono">
                         MST {selectedVoucherTx.e_invoice_tax_code} · Số {selectedVoucherTx.e_invoice_number}
                       </span>
@@ -588,37 +670,42 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                   )}
                 </div>
               ) : (
-                <table className="w-full text-xs border-collapse border border-slate-300">
-                  <thead className="bg-slate-50">
-                    <tr>
-                      <th className="border border-slate-300 p-2 text-left">Seq</th>
-                      <th className="border border-slate-300 p-2 text-left">Ngày</th>
-                      <th className="border border-slate-300 p-2 text-left">Diễn giải</th>
-                      <th className="border border-slate-300 p-2 text-right">Thu</th>
-                      <th className="border border-slate-300 p-2 text-right">Chi</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cycleTxs
-                      .filter((x) => x.status === 'APPROVED')
-                      .map((tx) => {
-                        const isIn = tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'REFUND';
-                        return (
-                          <tr key={tx.id}>
-                            <td className="border border-slate-300 p-2 font-mono">#{tx.server_seq}</td>
-                            <td className="border border-slate-300 p-2 font-mono">{tx.occurred_at.slice(0, 10)}</td>
-                            <td className="border border-slate-300 p-2">{tx.title}</td>
-                            <td className="border border-slate-300 p-2 text-right font-mono">
-                              {isIn ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
-                            </td>
-                            <td className="border border-slate-300 p-2 text-right font-mono">
-                              {!isIn ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
+                <div
+                  data-table="true"
+                  className="overflow-x-auto snap-x snap-mandatory -mx-1 px-1"
+                >
+                  <table className="w-full min-w-[460px] text-xs border-collapse border border-slate-300">
+                    <thead className="bg-slate-50">
+                      <tr>
+                        <th className="border border-slate-300 p-2 text-left snap-start">Số</th>
+                        <th className="border border-slate-300 p-2 text-left snap-start">Ngày</th>
+                        <th className="border border-slate-300 p-2 text-left snap-start">Diễn giải</th>
+                        <th className="border border-slate-300 p-2 text-right snap-start">Thu</th>
+                        <th className="border border-slate-300 p-2 text-right snap-start">Chi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cycleTxs
+                        .filter((x) => x.status === 'APPROVED')
+                        .map((tx) => {
+                          const isIn = tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'REFUND';
+                          return (
+                            <tr key={tx.id}>
+                              <td className="border border-slate-300 p-2 font-mono snap-start whitespace-nowrap">#{tx.server_seq}</td>
+                              <td className="border border-slate-300 p-2 font-mono tabular-nums snap-start whitespace-nowrap">{formatDate(tx.occurred_at)}</td>
+                              <td className="border border-slate-300 p-2 snap-start">{tx.title}</td>
+                              <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
+                                {isIn ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
+                              </td>
+                              <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
+                                {!isIn ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
               )}
 
               <div className="grid grid-cols-4 gap-4 pt-6 text-center text-xs">

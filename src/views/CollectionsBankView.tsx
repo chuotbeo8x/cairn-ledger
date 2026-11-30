@@ -21,7 +21,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDate, getLocalTodayIso } from '../core/ledgerMath.ts';
 import { parseStatementFile } from '../core/exportEngine.ts';
 import {
   allocateUnmatchedIncoming,
@@ -170,15 +170,15 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         title: callTitle,
         baseQuotaAmount: callAmount,
         multiplyByWeight: callWeighted,
-        dueDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+        dueDate: getLocalTodayIso(7),
         members,
         actor: actorMember,
       });
       setCallTitle('');
       onToast(
         lang === 'vi'
-          ? `Đã phát hành ${count} yêu cầu thu quỹ kèm mã đối soát VietQR.`
-          : `Issued ${count} contribution request(s).`,
+          ? `Đã tạo ${count} yêu cầu thu quỹ kèm mã chuyển khoản VietQR.`
+          : `Created ${count} contribution request(s) with VietQR codes.`,
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -244,7 +244,11 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         actor: actorMember,
       });
       setAllocItem(null);
-      onToast(lang === 'vi' ? 'Đã phân bổ 1-nhiều và ghi sổ CONTRIBUTION thành công.' : 'Allocated unmatched transfer.');
+      onToast(
+        lang === 'vi'
+          ? 'Đã chia khoản tiền cho thành viên và ghi nhận đóng quỹ.'
+          : 'Allocated transfer and recorded contributions.',
+      );
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -307,8 +311,8 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
       setCsvHeaders([]);
       onToast(
         lang === 'vi'
-          ? `Nhập sao kê xong: ${matchedCount} khớp tự động · ${unmatchedCount} vào UNMATCHED · ${dupCount} trùng lặp bỏ qua.`
-          : `Imported: ${matchedCount} matched, ${unmatchedCount} unmatched, ${dupCount} duplicates skipped.`,
+          ? `Nhập sao kê xong: ${matchedCount} tự khớp · ${unmatchedCount} chờ phân loại · ${dupCount} trùng lặp bỏ qua.`
+          : `Imported: ${matchedCount} matched, ${unmatchedCount} need review, ${dupCount} duplicates skipped.`,
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -318,6 +322,19 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   };
 
   const allocSum = allocRows.reduce((s, r) => s + Math.round(r.amount || 0), 0);
+
+  const kindLabel = (kind: ContributionKind) => {
+    if (kind === 'FIXED_QUOTA') return lang === 'vi' ? 'Định mức cố định' : 'Fixed Quota';
+    if (kind === 'TOP_UP') return lang === 'vi' ? 'Thu bổ sung' : 'Top-up';
+    return lang === 'vi' ? 'Đóng tự nguyện' : 'Voluntary';
+  };
+
+  const reqStatusLabel = (status: ContributionRequest['status']) => {
+    if (status === 'PAID') return lang === 'vi' ? 'Đã đóng' : 'Paid';
+    if (status === 'VERIFYING') return lang === 'vi' ? 'Chờ xác nhận' : 'Verifying';
+    if (status === 'PARTIAL') return lang === 'vi' ? 'Đóng một phần' : 'Partial';
+    return lang === 'vi' ? 'Chưa đóng' : 'Unpaid';
+  };
 
   return (
     <div className="space-y-5">
@@ -329,12 +346,12 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             id: 'unmatched',
             label:
               lang === 'vi'
-                ? `Tiền vào chưa đối soát (${activeUnmatched.length})`
+                ? `Chuyển khoản chưa rõ người gửi (${activeUnmatched.length})`
                 : `Unmatched (${activeUnmatched.length})`,
           },
-          { id: 'csv', label: lang === 'vi' ? 'Nhập sao kê CSV / Excel' : 'CSV / Excel Import' },
+          { id: 'csv', label: lang === 'vi' ? 'Nhập sao kê ngân hàng' : 'Import Bank Statement' },
           ...(advancedMode
-            ? [{ id: 'webhook', label: lang === 'vi' ? 'Giả lập Webhook (Kiểm thử)' : 'Webhook Simulator' }]
+            ? [{ id: 'webhook', label: lang === 'vi' ? 'Thử nhận biến động số dư' : 'Test Auto-Match' }]
             : []),
         ].map((tab) => (
           <button
@@ -522,7 +539,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
                       <span className="font-mono font-semibold text-slate-800">{req.reference_code}</span>
-                      <span>· {req.kind} ·</span>
+                      <span>· {kindLabel(req.kind)} ·</span>
                       <span
                         className={
                           req.status === 'PAID'
@@ -532,7 +549,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                               : 'text-slate-700 font-semibold'
                         }
                       >
-                        {req.status}
+                        {reqStatusLabel(req.status)}
                       </span>
                       {scope === 'all' && reqCycleName && (
                         <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
@@ -579,7 +596,11 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                             paymentAccountId: bankAcc?.id || '',
                             actor: actorMember,
                           });
-                          onToast(lang === 'vi' ? 'Đã báo đã chuyển khoản (VERIFYING).' : 'Marked VERIFYING.');
+                          onToast(
+                            lang === 'vi'
+                              ? 'Đã báo đã chuyển khoản — đang chờ thủ quỹ xác nhận.'
+                              : 'Marked as sent — waiting for confirmation.',
+                          );
                         }}
                         className="min-h-[38px] px-3 rounded-lg border border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800"
                       >
@@ -602,7 +623,11 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                               paymentAccountId: bankAcc?.id || '',
                               actor: actorMember,
                             });
-                            onToast(lang === 'vi' ? 'Đã xác nhận thu quỹ và ghi sổ CONTRIBUTION.' : 'Confirmed PAID.');
+                            onToast(
+                              lang === 'vi'
+                                ? 'Đã xác nhận thu quỹ và cập nhật vào sổ.'
+                                : 'Confirmed contribution as paid.',
+                            );
                           } catch (err) {
                             onToast((err as Error).message);
                           } finally {
@@ -687,7 +712,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                         {memberName(tx.payer_member_id)}
                       </div>
                       <div className="text-xs text-slate-500 truncate mt-0.5">
-                        {tx.title} · <span className="font-mono">{tx.occurred_at.slice(0, 10)}</span>
+                        {tx.title} · <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
                         {scope === 'all' && txCycleName && (
                           <span className="ml-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
                             {txCycleName}
@@ -730,13 +755,13 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
           <div className="flex items-center gap-2">
             <Webhook className="w-4 h-4 text-emerald-600" />
             <h3 className="text-base font-bold text-slate-900">
-              {lang === 'vi' ? 'Giả lập Webhook Ngân hàng (SePay / Casso / payOS)' : 'Bank Webhook Reconciliation Simulator'}
+              {lang === 'vi' ? 'Thử tự động khớp chuyển khoản (SePay / Casso / payOS)' : 'Test Bank Auto-Matching'}
             </h3>
           </div>
           <p className="text-xs text-slate-500">
             {lang === 'vi'
-              ? 'Kiểm tra cơ chế chống trùng mã giao dịch (idempotency), tự động khớp mã đối soát (VD: "DN26 M02") hoặc đưa vào hàng đợi UNMATCHED_INCOMING nếu sai nội dung.'
-              : 'Tests external_tx_id idempotency, auto-matches reference codes into CONTRIBUTION entries, or routes unknown transfers to UNMATCHED_INCOMING.'}
+              ? 'Gửi thử một khoản tiền vào để xem hệ thống tự tránh trùng lặp, tự khớp mã người đóng (VD: "DN26 M02") hoặc đưa vào mục chờ phân loại nếu sai nội dung.'
+              : 'Send a sample bank transfer to test duplicate prevention, automatic code matching, or routing to manual review.'}
           </p>
 
           <div className="flex flex-wrap gap-1.5">
@@ -768,26 +793,28 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
               }}
               className="min-h-[34px] px-2.5 rounded-lg border border-amber-200 bg-amber-50 text-xs font-medium text-amber-800"
             >
-              {lang === 'vi' ? 'Mẫu sai cú pháp (→ UNMATCHED)' : 'Fill Unmatched Sample'}
+              {lang === 'vi' ? 'Mẫu thiếu mã chuyển khoản' : 'Fill Unmatched Sample'}
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">Provider</label>
+              <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Dịch vụ kết nối' : 'Service'}</label>
               <AppSelect
                 value={whProvider}
                 onChange={(val) => setWhProvider(val as WebhookProvider)}
                 className="w-full"
                 options={[
-                  { value: 'SEPAY', label: 'SePay Webhook' },
-                  { value: 'CASSO', label: 'Casso Webhook' },
-                  { value: 'PAYOS', label: 'payOS Webhook' },
+                  { value: 'SEPAY', label: 'SePay' },
+                  { value: 'CASSO', label: 'Casso' },
+                  { value: 'PAYOS', label: 'payOS' },
                 ]}
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">External Tx ID (Idempotency Key)</label>
+              <label className="text-xs font-medium text-slate-600">
+                {lang === 'vi' ? 'Mã giao dịch ngân hàng' : 'Bank Reference ID'}
+              </label>
               <input
                 type="text"
                 required
@@ -834,7 +861,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             disabled={busy}
             className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover"
           >
-            {busy ? '...' : lang === 'vi' ? 'Bắn sự kiện Webhook đối soát' : 'Dispatch Bank Webhook'}
+            {busy ? '...' : lang === 'vi' ? 'Gửi thử giao dịch' : 'Send Test Transfer'}
           </button>
 
           {whResult && (
@@ -853,7 +880,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
               <div key={u.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="text-xs text-slate-500 font-mono">
-                    {u.provider} · {u.external_tx_id} · {u.created_at.slice(0, 10)}
+                    {u.provider} · {u.external_tx_id} · {formatDate(u.created_at)}
                   </div>
                   <div className="text-sm font-semibold text-slate-900">
                     {u.sender_name} ·{' '}
@@ -867,14 +894,14 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   className="min-h-[40px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
                 >
                   <Split className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Phân bổ 1-Nhiều' : '1-to-Many Allocate'}</span>
+                  <span>{lang === 'vi' ? 'Chia cho thành viên' : 'Assign to Members'}</span>
                 </button>
               </div>
             ))}
             {activeUnmatched.length === 0 && (
               <div className="p-8 text-center text-sm text-slate-500">
                 {lang === 'vi'
-                  ? 'Không có khoản chuyển khoản chưa định danh (UNMATCHED_INCOMING).'
+                  ? 'Không có khoản chuyển khoản nào chưa rõ người gửi.'
                   : 'No unmatched incoming bank transfers.'}
               </div>
             )}
@@ -898,7 +925,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">
-                    {lang === 'vi' ? 'Phân bổ khoản chuyển 1-Nhiều' : '1-to-Many Allocation'}:{' '}
+                    {lang === 'vi' ? 'Chia khoản chuyển khoản cho thành viên' : 'Assign Transfer to Members'}:{' '}
                     <span className="font-mono text-emerald-700">{formatCurrency(allocItem.amount, workspace.base_currency)}</span>
                   </h4>
                   <p className="text-xs text-slate-500 font-mono">{allocItem.transfer_content}</p>
@@ -1001,12 +1028,12 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             <div>
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                <span>{lang === 'vi' ? 'Nhập sao kê ngân hàng (CSV / .XLSX)' : 'Bank Statement CSV / Excel Importer'}</span>
+                <span>{lang === 'vi' ? 'Nhập file sao kê ngân hàng (.CSV / .XLSX)' : 'Import Bank Statement (.CSV / .XLSX)'}</span>
               </h3>
               <p className="text-xs text-slate-500">
                 {lang === 'vi'
-                  ? 'Ánh xạ cột linh hoạt (tự lưu cấu hình), kiểm tra trùng lặp dry-run và tự khớp mã đối soát.'
-                  : 'Flexible column mapping with saved presets, dry-run preview, and automatic reference matching.'}
+                  ? 'Chọn cột tương ứng với file ngân hàng, xem trước kết quả và tự động khớp người đóng quỹ.'
+                  : 'Match columns to your bank file, preview results, and auto-match member payments.'}
               </p>
             </div>
             <label className="min-h-[44px] px-4 rounded-xl bg-brand text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer hover:bg-brand-hover">
@@ -1020,10 +1047,10 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 {[
-                  { label: 'Mã GD (Ref ID)', val: colRef, set: setColRef },
-                  { label: 'Số tiền (Amount)', val: colAmount, set: setColAmount },
-                  { label: 'Nội dung CK', val: colDesc, set: setColDesc },
-                  { label: 'Người gửi (Tuỳ chọn)', val: colSender, set: setColSender },
+                  { label: lang === 'vi' ? 'Mã giao dịch' : 'Reference ID', val: colRef, set: setColRef },
+                  { label: lang === 'vi' ? 'Số tiền' : 'Amount', val: colAmount, set: setColAmount },
+                  { label: lang === 'vi' ? 'Nội dung chuyển khoản' : 'Description', val: colDesc, set: setColDesc },
+                  { label: lang === 'vi' ? 'Người gửi (Tuỳ chọn)' : 'Sender (Optional)', val: colSender, set: setColSender },
                 ].map((m) => (
                   <div key={m.label} className="space-y-1">
                     <label className="text-[11px] font-medium text-slate-600">{m.label}</label>
@@ -1040,14 +1067,17 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                 ))}
               </div>
 
-              <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                <table className="w-full text-left text-xs">
+              <div
+                data-table="true"
+                className="border border-slate-200 rounded-xl overflow-x-auto snap-x snap-mandatory"
+              >
+                <table className="w-full min-w-[460px] text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200">
                     <tr>
-                      <th className="py-2 px-3">Ref</th>
-                      <th className="py-2 px-3 text-right">Amount</th>
-                      <th className="py-2 px-3">Description</th>
-                      <th className="py-2 px-3">Dry-Run</th>
+                      <th className="py-2 px-3 snap-start">{lang === 'vi' ? 'Mã GD' : 'Ref'}</th>
+                      <th className="py-2 px-3 text-right snap-start">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
+                      <th className="py-2 px-3 snap-start">{lang === 'vi' ? 'Nội dung' : 'Description'}</th>
+                      <th className="py-2 px-3 snap-start">{lang === 'vi' ? 'Dự kiến' : 'Preview'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1060,16 +1090,16 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       );
                       return (
                         <tr key={i}>
-                          <td className="py-2 px-3 font-mono">{extId || `#${i + 1}`}</td>
-                          <td className="py-2 px-3 text-right font-mono">{r[colAmount]}</td>
-                          <td className="py-2 px-3 truncate max-w-[240px]">{r[colDesc]}</td>
-                          <td className="py-2 px-3 font-semibold">
+                          <td className="py-2 px-3 font-mono snap-start whitespace-nowrap">{extId || `#${i + 1}`}</td>
+                          <td className="py-2 px-3 text-right font-mono snap-start whitespace-nowrap">{r[colAmount]}</td>
+                          <td className="py-2 px-3 truncate max-w-[240px] snap-start">{r[colDesc]}</td>
+                          <td className="py-2 px-3 font-semibold whitespace-nowrap">
                             {isDup ? (
-                              <span className="text-slate-400">DUPLICATE</span>
+                              <span className="text-slate-400">{lang === 'vi' ? 'Đã có trước đó' : 'Duplicate'}</span>
                             ) : willMatch ? (
-                              <span className="text-emerald-700">AUTO-MATCH</span>
+                              <span className="text-emerald-700">{lang === 'vi' ? 'Tự động khớp' : 'Auto-match'}</span>
                             ) : (
-                              <span className="text-amber-700">UNMATCHED</span>
+                              <span className="text-amber-700">{lang === 'vi' ? 'Chưa rõ người gửi' : 'Needs review'}</span>
                             )}
                           </td>
                         </tr>

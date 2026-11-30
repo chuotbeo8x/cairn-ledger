@@ -121,7 +121,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
       setFundName('');
       setFundCode('');
       setBudgetCap(0);
-      onToast(lang === 'vi' ? 'Đã tạo Quỹ mục đích mới.' : 'Logical fund created.');
+      onToast(lang === 'vi' ? 'Đã tạo quỹ con mới.' : 'Sub-fund created.');
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -207,7 +207,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
       setAccNo('');
       setAccHolder('');
       setOpeningBal(0);
-      onToast(lang === 'vi' ? 'Đã thêm Tài khoản thanh toán thực tế.' : 'Payment account added.');
+      onToast(lang === 'vi' ? 'Đã thêm tài khoản / ví tiền mới.' : 'Payment account added.');
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -255,7 +255,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
     if (isAccountUsed(a.id)) {
       onToast(
         lang === 'vi'
-          ? 'Tài khoản này đã có giao dịch lịch sử nên không thể xóa để bảo toàn đối soát sổ quỹ.'
+          ? 'Tài khoản này đã có lịch sử giao dịch nên không thể xóa.'
           : 'Cannot delete an account that has recorded transactions.',
       );
       setConfirmDeleteAccId(null);
@@ -499,7 +499,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
 
           <form onSubmit={handleAddFund} className="pt-3 border-t border-slate-200 space-y-2.5">
             <div className="text-xs font-semibold text-slate-700">
-              {lang === 'vi' ? 'Thêm Quỹ mục đích mới' : 'Create Logical Fund'}
+              {lang === 'vi' ? 'Thêm quỹ con mới' : 'Create Sub-Fund'}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
               <input
@@ -554,12 +554,12 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Landmark className="w-4 h-4 text-slate-700" />
-              <span>{lang === 'vi' ? 'Tài khoản & Ví tiền thực tế' : 'Bank & Cash Accounts'}</span>
+              <span>{lang === 'vi' ? 'Tài khoản & Ví tiền' : 'Bank & Cash Accounts'}</span>
             </h3>
             <p className="text-xs text-slate-500">
               {lang === 'vi'
-                ? 'Tài khoản ngân hàng, tiền mặt hoặc ví điện tử dùng nhận chuyển khoản VietQR và đối soát.'
-                : 'Real-world bank, cash, or wallet accounts for VietQR and reconciliation.'}
+                ? 'Tài khoản ngân hàng, tiền mặt hoặc ví điện tử dùng nhận chuyển khoản VietQR và theo dõi thu chi.'
+                : 'Bank, cash, or e-wallet accounts for VietQR and tracking.'}
             </p>
           </div>
 
@@ -662,8 +662,18 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-slate-900 truncate">{a.name}</div>
                       <div className="text-xs text-slate-500 font-mono truncate">
-                        {a.account_type}
-                        {a.bank_name ? ` · ${a.bank_name}` : ''}
+                        {a.account_type === 'BANK'
+                          ? lang === 'vi'
+                            ? 'Ngân hàng'
+                            : 'Bank'
+                          : a.account_type === 'EWALLET'
+                            ? lang === 'vi'
+                              ? 'Ví điện tử'
+                              : 'E-Wallet'
+                            : lang === 'vi'
+                              ? 'Tiền mặt'
+                              : 'Cash'}
+                        {a.bank_name && a.bank_name !== a.account_type ? ` · ${a.bank_name}` : ''}
                         {a.account_number ? ` · ${maskBankAccount(a.account_number)}` : ''}
                       </div>
                     </div>
@@ -841,10 +851,10 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
               value={permRole}
               onChange={(val) => setPermRole(val as FundRole)}
               options={[
-                { value: 'TREASURER', label: 'Thủ quỹ (TREASURER)' },
-                { value: 'APPROVER', label: 'Người duyệt chi (APPROVER)' },
-                { value: 'CONTRIBUTOR', label: 'Người đóng góp (CONTRIBUTOR)' },
-                { value: 'VIEWER', label: 'Chỉ xem (VIEWER)' },
+                { value: 'TREASURER', label: lang === 'vi' ? 'Thủ quỹ' : 'Treasurer' },
+                { value: 'APPROVER', label: lang === 'vi' ? 'Người duyệt chi' : 'Approver' },
+                { value: 'CONTRIBUTOR', label: lang === 'vi' ? 'Người đóng góp' : 'Contributor' },
+                { value: 'VIEWER', label: lang === 'vi' ? 'Chỉ xem' : 'Viewer' },
               ]}
             />
             <button
@@ -865,7 +875,23 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                     {funds.find((f) => f.id === fp.fund_id)?.name || fp.fund_id}
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono font-semibold text-emerald-700">{fp.role}</span>
+                    <span className="font-semibold text-emerald-700">
+                      {fp.role === 'TREASURER'
+                        ? lang === 'vi'
+                          ? 'Thủ quỹ'
+                          : 'Treasurer'
+                        : fp.role === 'APPROVER'
+                          ? lang === 'vi'
+                            ? 'Người duyệt chi'
+                            : 'Approver'
+                          : fp.role === 'CONTRIBUTOR'
+                            ? lang === 'vi'
+                              ? 'Người đóng góp'
+                              : 'Contributor'
+                            : lang === 'vi'
+                              ? 'Chỉ xem'
+                              : 'Viewer'}
+                    </span>
                     <button
                       type="button"
                       disabled={busy}

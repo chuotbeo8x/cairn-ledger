@@ -32,6 +32,7 @@ import {
 import {
   computeCycleMetrics,
   formatCurrency,
+  formatDate,
   isGlobalPrivacyDisplayMaskEnabled,
   maskBankAccount,
   maskDisplayName,
@@ -460,7 +461,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                 )}
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">
-                  {lang === 'vi' ? 'Tham gia' : 'Joined'} {member.created_at.slice(0, 10)}
+                  {lang === 'vi' ? 'Tham gia' : 'Joined'} {formatDate(member.created_at)}
                 </span>
               </div>
               {mergedTarget && (
@@ -538,7 +539,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
           </div>
           <div className="space-y-0.5">
             <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Đã chi hộ (P2P)' : 'Paid Out-of-Pocket'}
+              {lang === 'vi' ? 'Đã ứng tiền chi hộ' : 'Paid Out-of-Pocket'}
             </div>
             <div className="text-lg font-bold font-mono tabular-nums text-slate-900">
               {formatCurrency(memberPosition?.p2p_expenses_paid ?? 0, workspace.base_currency)}
@@ -554,7 +555,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
           </div>
           <div className="space-y-0.5">
             <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Số dư ròng hiện tại' : 'Net Position'}
+              {lang === 'vi' ? 'Chênh lệch hiện tại' : 'Current Balance'}
             </div>
             <div
               className={`text-lg font-bold font-mono tabular-nums ${
@@ -672,7 +673,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>{t.txTypes[tx.tx_type]}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{tx.occurred_at.slice(0, 10)}</span>
+                          <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
                           <span aria-hidden="true">·</span>
                           <span
                             className={`font-semibold ${
@@ -732,8 +733,23 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                     <div key={cr.id} className="py-2.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="font-semibold text-slate-900 truncate">{cr.title}</div>
-                        <div className="text-slate-500 font-mono">
-                          {cr.reference_code} · {cr.status}
+                        <div className="text-slate-500">
+                          <span className="font-mono">{cr.reference_code}</span> ·{' '}
+                          {cr.status === 'PAID'
+                            ? lang === 'vi'
+                              ? 'Đã đóng'
+                              : 'Paid'
+                            : cr.status === 'VERIFYING'
+                              ? lang === 'vi'
+                                ? 'Chờ xác nhận'
+                                : 'Verifying'
+                              : cr.status === 'PARTIAL'
+                                ? lang === 'vi'
+                                  ? 'Đóng một phần'
+                                  : 'Partial'
+                                : lang === 'vi'
+                                  ? 'Chưa đóng'
+                                  : 'Unpaid'}
                         </div>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0">
@@ -769,8 +785,15 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                         <div className="font-semibold text-slate-900 truncate">
                           {memberName(st.from_member_id)} → {memberName(st.to_member_id)}
                         </div>
-                        <div className="text-slate-500 font-mono">
-                          {st.reference_code} · {st.status}
+                        <div className="text-slate-500">
+                          <span className="font-mono">{st.reference_code}</span> ·{' '}
+                          {st.status === 'PAID'
+                            ? lang === 'vi'
+                              ? 'Đã thanh toán'
+                              : 'Paid'
+                            : lang === 'vi'
+                              ? 'Chờ thanh toán'
+                              : 'Pending'}
                         </div>
                       </div>
                       <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
@@ -839,7 +862,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-600">
-                    {lang === 'vi' ? 'Trọng số' : 'Weight'}
+                    {lang === 'vi' ? 'Số suất chia' : 'Shares'}
                   </label>
                   <input
                     type="number"

@@ -19,7 +19,7 @@ export const PWAInstallButton: React.FC<{ lang: Lang; compact?: boolean }> = ({ 
         className="inline-flex items-center justify-center gap-2 min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
       >
         <Download className="w-3.5 h-3.5 text-emerald-600" />
-        <span>{compact ? 'PWA' : t.installApp}</span>
+        <span>{compact ? (lang === 'vi' ? 'Cài app' : 'Install') : t.installApp}</span>
       </button>
     );
   }
@@ -60,24 +60,19 @@ export const PWAInstallButton: React.FC<{ lang: Lang; compact?: boolean }> = ({ 
               <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
                 <p>
                   {lang === 'vi'
-                    ? 'Ứng dụng hỗ trợ chuẩn PWA & Capacitor, lưu hàng đợi ngoại tuyến trên IndexedDB và hoạt động độc lập như app gốc:'
-                    : 'This app supports PWA & Capacitor packaging with IndexedDB offline persistence:'}
+                    ? 'Cài FundHub ra màn hình chính để mở nhanh như ứng dụng và vẫn ghi thu chi được khi mất mạng:'
+                    : 'Add FundHub to your home screen for quick app-like access and offline recording:'}
                 </p>
                 <ol className="list-decimal list-inside space-y-1.5 text-slate-700">
                   <li>
                     {lang === 'vi'
-                      ? 'iOS Safari: Chạm biểu tượng Chia sẻ ở thanh dưới, sau đó chọn "Thêm vào MH chính".'
-                      : 'iOS Safari: Tap Share in the bottom bar, then select "Add to Home Screen".'}
+                      ? 'Trên iPhone (Safari): Chạm biểu tượng Chia sẻ ở thanh dưới, sau đó chọn "Thêm vào MH chính".'
+                      : 'iPhone (Safari): Tap Share in the bottom bar, then select "Add to Home Screen".'}
                   </li>
                   <li>
                     {lang === 'vi'
-                      ? 'Android / Chrome: Mở menu trình duyệt (⋮) và chọn "Cài đặt ứng dụng".'
-                      : 'Android / Chrome: Open browser menu (⋮) and tap "Install app".'}
-                  </li>
-                  <li>
-                    {lang === 'vi'
-                      ? 'Đóng gói Native iOS/Android: Chạy npm run build && npx cap sync.'
-                      : 'Native Capacitor Packaging: Run npm run build && npx cap sync.'}
+                      ? 'Trên Android (Chrome): Mở menu trình duyệt (⋮) và chọn "Cài đặt ứng dụng".'
+                      : 'Android (Chrome): Open the browser menu (⋮) and tap "Install app".'}
                   </li>
                 </ol>
               </div>

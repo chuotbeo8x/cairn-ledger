@@ -6,6 +6,7 @@
   --color-brand-vivid: #008FFC;
   --color-brand-cyan: #00A3EF;
   --color-brand-green: #1CC560;
+  --font-sans: 'Google Sans', system-ui, -apple-system, sans-serif;
 }
 
 @layer base {
@@ -22,8 +23,8 @@
     --accent-emerald: #1CC560;
     --accent-amber: #D97706;
     --accent-crimson: #DC2626;
-    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-body: 'DM Sans', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-display: 'Google Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'Google Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
@@ -117,7 +118,7 @@
 
 /* Mobile Typography Readability Scale (<= 767px)
  * Lifts micro-sized text (10px/11px/12px/14px) across all views & modals without bloating spacing or desktop density.
- * Ensures small form inputs are >= 16px to prevent iOS Safari auto-zoom while preserving large amount inputs (text-2xl+).
+ * Enforces >= 16px (1rem) on all form controls to prevent iOS Safari auto-zoom while preserving larger amount inputs (text-lg+).
  */
 @media (max-width: 767px) {
   :root,
@@ -142,15 +143,70 @@
     line-height: 1.4;
   }
 
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]).text-xs,
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]).text-sm,
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]).text-\[11px\],
-  select.text-xs,
-  select.text-sm,
-  textarea.text-xs,
-  textarea.text-sm {
+  /* Universal iOS auto-zoom prevention across all form controls (unlayered to beat Tailwind utility sizes) */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
+  select:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
+  textarea:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
+  [contenteditable="true"] {
     font-size: 1rem;
     line-height: 1.45;
+  }
+}
+
+/* Mobile Portrait Mode: Touch-friendly >= 16px minimum for Data Tables & Analytical Charts
+ * Prevents iOS Safari auto-zooming on table/chart inputs and guarantees legible 16px display metrics & labels.
+ */
+@media (max-width: 767px) and (orientation: portrait) {
+  table,
+  table th,
+  table td,
+  [role="table"],
+  [data-table="true"],
+  [data-table="true"] th,
+  [data-table="true"] td,
+  [data-table="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  [data-table="true"] select,
+  [data-table="true"] textarea,
+  table input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  table select,
+  table textarea,
+  [data-chart="true"],
+  .analytical-chart,
+  [data-chart="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  [data-chart="true"] select,
+  [data-chart="true"] textarea,
+  .analytical-chart input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .analytical-chart select,
+  .analytical-chart textarea {
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  /* Elevate nested display elements inside tables and analytical charts to >= 16px in portrait */
+  table :is(span, p, div, a, button, label):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
+  [data-table="true"] :is(span, p, div, a, button, label):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
+  [data-chart="true"] :is(h3, h4, span, p, div, a, button, label):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
+  .analytical-chart :is(h3, h4, span, p, div, a, button, label):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl) {
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  table th,
+  table td {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
+  }
+
+  [data-table="true"].overflow-x-auto,
+  [data-table="true"] .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+    scroll-padding-inline: 0.75rem;
+  }
+
+  [data-table="true"] button,
+  [data-chart="true"] button,
+  .analytical-chart button {
+    min-height: 44px;
   }
 }
 

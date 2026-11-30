@@ -556,8 +556,8 @@ export default function App() {
       setActiveTab('overview');
       showToast(
         lang === 'vi'
-          ? 'Đã khởi tạo 3 Workspace mẫu (Cá nhân, Nhóm Đà Nẵng, Tổ chức Kestrel Studio)!'
-          : 'Seeded 3 sample workspaces!',
+          ? 'Đã tạo sẵn 3 quỹ mẫu (Cá nhân, Nhóm Đà Nẵng, Tổ chức Kestrel Studio)!'
+          : 'Created 3 sample funds!',
       );
     } catch (err) {
       showToast((err as Error).message);
@@ -636,7 +636,7 @@ export default function App() {
             />
             <div>
               <h1 className="text-lg font-extrabold text-slate-900">
-                {lang === 'vi' ? 'Cổng Import Quỹ Cũ' : 'Legacy Fund Import Portal'}
+                {lang === 'vi' ? 'Khôi phục Quỹ Cũ' : 'Restore Previous Fund'}
               </h1>
               <p className="text-xs text-slate-500">FundHub — Your Funds, One Place</p>
             </div>
@@ -644,8 +644,8 @@ export default function App() {
 
           <p className="text-sm text-slate-600 leading-relaxed">
             {lang === 'vi'
-              ? 'Đăng nhập bằng tài khoản Google mà bạn muốn nhận quỹ. Ngay sau khi đăng nhập, bạn có thể chọn quỹ cũ bất kỳ để import trực tiếp vào tài khoản đó.'
-              : 'Sign in with the Google account you want to receive the imported fund. Right after signing in, you can select any legacy fund to import into that account.'}
+              ? 'Đăng nhập bằng tài khoản Google mà bạn muốn nhận quỹ. Ngay sau khi đăng nhập, bạn có thể chọn tệp sao lưu quỹ cũ bất kỳ để chuyển dữ liệu vào tài khoản này.'
+              : 'Sign in with the Google account you want to receive the fund. Right after signing in, you can choose any backup file to restore into that account.'}
           </p>
 
           <button
@@ -666,8 +666,8 @@ export default function App() {
             {signingIn
               ? t.signingIn
               : lang === 'vi'
-                ? 'Đăng nhập Google để Import vào tài khoản này'
-                : 'Sign in with Google to Import'}
+                ? 'Đăng nhập Google để khôi phục quỹ'
+                : 'Sign in with Google to Restore'}
           </button>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
@@ -745,11 +745,11 @@ export default function App() {
                   },
                   {
                     title: t.modes.GROUP,
-                    desc: lang === 'vi' ? 'Chia tiền số nguyên, VietQR, Zalo Magic Link.' : 'Exact splits, VietQR & Zalo links.',
+                    desc: lang === 'vi' ? 'Chia tiền chính xác, tạo mã VietQR, gửi link nhanh qua Zalo.' : 'Exact splits, VietQR & quick share links.',
                   },
                   {
                     title: t.modes.ORGANIZATION,
-                    desc: lang === 'vi' ? 'Duyệt chi, tạm ứng, HĐĐT, gói kiểm toán SHA-256.' : 'Approvals, advances & SHA-256 audits.',
+                    desc: lang === 'vi' ? 'Duyệt chi, tạm ứng, lưu hóa đơn và xuất báo cáo minh bạch.' : 'Approvals, advances, invoices & verifiable reports.',
                   },
                 ].map((card) => (
                   <div key={card.title} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-1">
@@ -1445,7 +1445,7 @@ export default function App() {
                   />
                 )}
                 <BookOpen className="w-5 h-5" />
-                <span>{lang === 'vi' ? 'Sổ cái' : 'Ledger'}</span>
+                <span>{lang === 'vi' ? 'Sổ thu chi' : 'Transactions'}</span>
               </button>
 
               <button
@@ -1649,7 +1649,7 @@ export default function App() {
                     className="min-h-[48px] px-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-semibold flex items-center gap-2"
                   >
                     <Database className="w-4 h-4 shrink-0 text-slate-500" />
-                    <span className="truncate">{lang === 'vi' ? 'Import dữ liệu' : 'Import Backup'}</span>
+                    <span className="truncate">{lang === 'vi' ? 'Khôi phục quỹ cũ' : 'Restore Backup'}</span>
                   </button>
                   <button
                     type="button"
@@ -1730,7 +1730,7 @@ export default function App() {
                     className="w-full min-h-[44px] px-3 rounded-xl border border-amber-200 bg-amber-50 text-xs font-semibold text-amber-900 inline-flex items-center justify-center gap-1.5"
                   >
                     <Wifi className="w-4 h-4 text-amber-700" />
-                    <span>{lang === 'vi' ? 'Tắt giả lập mất mạng' : 'Exit Offline Simulation'}</span>
+                    <span>{lang === 'vi' ? 'Tắt chế độ thử mất mạng' : 'Exit Offline Test'}</span>
                   </button>
                 )}
               </div>
@@ -1774,7 +1774,7 @@ export default function App() {
 
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">
-                {lang === 'vi' ? 'Tên không gian / Quỹ' : 'Workspace Name'}
+                {lang === 'vi' ? 'Tên quỹ' : 'Fund Name'}
               </label>
               <input
                 type="text"
@@ -1788,7 +1788,7 @@ export default function App() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Chế độ hoạt động' : 'Mode'}</label>
+                <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Loại quỹ' : 'Fund Type'}</label>
                 <select
                   value={newWsMode}
                   onChange={(e) => setNewWsMode(e.target.value as WorkspaceMode)}
@@ -1800,7 +1800,7 @@ export default function App() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Tiền tệ gốc' : 'Base Currency'}</label>
+                <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Đơn vị tiền tệ' : 'Currency'}</label>
                 <select
                   value={newWsCurrency}
                   onChange={(e) => setNewWsCurrency(e.target.value)}
@@ -1824,7 +1824,7 @@ export default function App() {
                 }}
                 className="text-xs font-semibold text-emerald-700 hover:underline"
               >
-                {lang === 'vi' ? 'Hoặc tạo 3 mẫu VN' : 'Or seed 3 samples'}
+                {lang === 'vi' ? 'Hoặc tạo thử 3 quỹ mẫu' : 'Or create 3 sample funds'}
               </button>
               <div className="flex gap-2">
                 <button

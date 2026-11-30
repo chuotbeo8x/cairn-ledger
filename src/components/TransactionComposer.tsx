@@ -14,7 +14,14 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { calculateSplits, computeBaseAmount, formatCurrency, generateId } from '../core/ledgerMath.ts';
+import {
+  calculateSplits,
+  computeBaseAmount,
+  formatCurrency,
+  generateId,
+  getLocalTodayIso,
+  toLocalDateKey,
+} from '../core/ledgerMath.ts';
 import { parseVietnameseEInvoiceXml } from '../core/exportEngine.ts';
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import {
@@ -209,8 +216,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const [taxCode, setTaxCode] = useState(editingTx?.e_invoice_tax_code || '');
   const [invoiceNo, setInvoiceNo] = useState(editingTx?.e_invoice_number || '');
   const [receiptFile, setReceiptFile] = useState(editingTx?.receipt_filename || '');
-  const [occurredAt, setOccurredAt] = useState(
-    editingTx?.occurred_at?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+  const [occurredAt, setOccurredAt] = useState(() =>
+    editingTx?.occurred_at ? toLocalDateKey(editingTx.occurred_at) : getLocalTodayIso(),
   );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -299,7 +306,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         if (parsed.taxCode) setTaxCode(parsed.taxCode);
         if (parsed.invoiceNumber) setInvoiceNo(parsed.invoiceNumber);
         if (parsed.totalAmount > 0) setOriginalAmount(parsed.totalAmount);
-        if (parsed.vendorName && !title) setTitle(`HĐĐT ${parsed.vendorName}`);
+        if (parsed.vendorName && !title) setTitle(`Hóa đơn ${parsed.vendorName}`);
         if (parsed.issueDate) setOccurredAt(parsed.issueDate.slice(0, 10));
       } catch (err) {
         setErrorMsg((err as Error).message);
@@ -449,11 +456,11 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       onSuccess(
         created.status === 'PENDING'
           ? lang === 'vi'
-            ? `Đã gửi ${t.txTypes[txType]} vào hàng đợi Chờ duyệt · ${formatCurrency(baseAmount, workspace.base_currency)}`
+            ? `Đã gửi ${t.txTypes[txType]} (đang chờ duyệt) · ${formatCurrency(baseAmount, workspace.base_currency)}`
             : `Submitted ${t.txTypes[txType]} for approval · ${formatCurrency(baseAmount, workspace.base_currency)}`
           : lang === 'vi'
-            ? `Đã ghi sổ ${t.txTypes[txType]} · ${formatCurrency(baseAmount, workspace.base_currency)}`
-            : `Posted ${t.txTypes[txType]} · ${formatCurrency(baseAmount, workspace.base_currency)}`,
+            ? `Đã lưu ${t.txTypes[txType]} · ${formatCurrency(baseAmount, workspace.base_currency)}`
+            : `Saved ${t.txTypes[txType]} · ${formatCurrency(baseAmount, workspace.base_currency)}`,
       );
       onClose();
     } catch (err) {
@@ -518,13 +525,13 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                           ? 'Hoàn tác chuyển quỹ nội bộ'
                           : 'Reverse Internal Transfer'
                         : lang === 'vi'
-                          ? 'Nhập Thu / Chi nhanh'
-                          : 'Quick Ledger Entry'}
+                          ? 'Ghi Thu / Chi'
+                          : 'Record Transaction'}
             </h3>
             <p className="text-xs text-slate-500 truncate">
               {workspace.name} · {cycle?.name || '—'}
               {isOffline && (
-                <span className="text-amber-700 font-semibold"> · {lang === 'vi' ? 'Đang ngoại tuyến' : 'Offline'}</span>
+                <span className="text-amber-700 font-semibold"> · {lang === 'vi' ? 'Đang mất mạng' : 'Offline'}</span>
               )}
             </p>
           </div>
@@ -556,7 +563,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
               <WifiOff className="w-4 h-4 shrink-0" />
               <span>
                 {lang === 'vi'
-                  ? 'Bạn đang ngoại tuyến: giao dịch sẽ được lưu an toàn trên thiết bị và đồng bộ khi có mạng.'
+                  ? 'Đang mất mạng: giao dịch sẽ được lưu tạm an toàn trên máy và tự cập nhật khi có mạng lại.'
                   : 'Offline: entry will be saved locally on this device and synced when online.'}
               </span>
             </div>
@@ -579,15 +586,15 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
               <span>
                 {editingTx
                   ? lang === 'vi'
-                    ? 'Phiếu đang ở trạng thái Chờ duyệt nên bạn có thể sửa thoải mái. Lưu thay đổi vẫn giữ trạng thái Chờ duyệt cho đến khi được phê duyệt.'
+                    ? 'Phiếu đang chờ duyệt nên bạn có thể chỉnh sửa thoải mái. Lưu thay đổi vẫn giữ trạng thái chờ duyệt cho đến khi được xác nhận.'
                     : 'This entry is still Pending, so edits are allowed. Saving keeps it Pending until approved.'
                   : willRequireApproval
                     ? lang === 'vi'
-                      ? 'Giao dịch này sẽ vào hàng đợi Chờ duyệt trước khi tính vào số dư chính thức.'
-                      : 'This entry will enter the Pending approval queue before affecting official balances.'
+                      ? 'Giao dịch này sẽ được chuyển sang mục Chờ duyệt trước khi tính vào số dư chính thức.'
+                      : 'This entry will wait for approval before affecting official balances.'
                     : lang === 'vi'
-                      ? 'Giao dịch này sẽ được tự động xác nhận và ghi sổ ngay lập tức.'
-                      : 'This entry will be auto-confirmed and posted immediately.'}
+                      ? 'Giao dịch này sẽ được xác nhận và cập nhật vào sổ ngay lập tức.'
+                      : 'This entry will be confirmed and saved immediately.'}
               </span>
             </div>
           )}
@@ -852,8 +859,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                       ? 'Nhân viên nhận tạm ứng'
                       : 'Advance Recipient'
                     : lang === 'vi'
-                      ? 'Phân bổ chia tiền (Số nguyên chính xác)'
-                      : 'Exact Integer Split Allocation'}
+                      ? 'Chia tiền cho thành viên'
+                      : 'Split Among Members'}
                 </span>
                 {txType !== 'ADVANCE' && (
                   <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
@@ -872,8 +879,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                             : 'Equal'
                           : mode === 'WEIGHTED'
                             ? lang === 'vi'
-                              ? 'Trọng số'
-                              : 'Weighted'
+                              ? 'Số suất'
+                              : 'Shares'
                             : mode === 'EXACT_AMOUNT'
                               ? lang === 'vi'
                                 ? 'Số tiền'
@@ -921,7 +928,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                               onChange={(e) =>
                                 setWeightMap((prev) => ({ ...prev, [m.id]: e.target.value }))
                               }
-                              aria-label={lang === 'vi' ? `Trọng số của ${m.display_name}` : `Weight for ${m.display_name}`}
+                              aria-label={lang === 'vi' ? `Số suất của ${m.display_name}` : `Shares for ${m.display_name}`}
                               className="w-16 h-8 rounded-lg border border-slate-200 px-2 text-right font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
                             />
                           </div>
@@ -966,7 +973,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
               {splitMode === 'WEIGHTED' && txType !== 'ADVANCE' && (
                 <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">
                   <span className="font-mono tabular-nums">
-                    {lang === 'vi' ? 'Tổng trọng số:' : 'Total weight:'}{' '}
+                    {lang === 'vi' ? 'Tổng số suất:' : 'Total shares:'}{' '}
                     <strong className="text-slate-800">
                       {Math.round(
                         splitPreview.splits.reduce((acc, s) => acc + s.weight, 0) * 100,
@@ -991,8 +998,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
               {splitPreview.remainderAmount !== 0 && splitPreview.remainderAssignedTo && (
                 <p className="text-[11px] text-emerald-700">
                   {lang === 'vi'
-                    ? `Phân bổ tiền lẻ xác định: +${splitPreview.remainderAmount} ₫ đã cộng cho ${memberName(splitPreview.remainderAssignedTo)} để tổng chia khớp 100%.`
-                    : `Penny remainder +${splitPreview.remainderAmount} deterministically allocated to ${memberName(splitPreview.remainderAssignedTo)}.`}
+                    ? `Tiền lẻ +${splitPreview.remainderAmount} ₫ đã tự cộng cho ${memberName(splitPreview.remainderAssignedTo)} để tổng chia vừa tròn.`
+                    : `Rounding remainder +${splitPreview.remainderAmount} added to ${memberName(splitPreview.remainderAssignedTo)} so the total matches evenly.`}
                 </p>
               )}
               {splitPreview.error && <p className="text-xs text-red-600 font-medium">{splitPreview.error}</p>}
@@ -1004,11 +1011,11 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
             <div className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-slate-50/60">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-900">
-                  {lang === 'vi' ? 'Hóa đơn điện tử (Chống trùng MST + Số HĐ)' : 'E-Invoice Compliance (Duplicate Guard)'}
+                  {lang === 'vi' ? 'Thông tin hóa đơn (tự kiểm tra trùng)' : 'Invoice Details (Duplicate Check)'}
                 </span>
                 <label className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 cursor-pointer hover:underline">
                   <FileCode2 className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Đọc file .XML / .PDF' : 'Attach .XML / .PDF'}</span>
+                  <span>{lang === 'vi' ? 'Tải hóa đơn (.XML / .PDF)' : 'Upload Invoice (.XML / .PDF)'}</span>
                   <input type="file" accept=".xml,.pdf,.png,.jpg" onChange={handleXmlUpload} className="hidden" />
                 </label>
               </div>
@@ -1017,14 +1024,14 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                   type="text"
                   value={taxCode}
                   onChange={(e) => setTaxCode(e.target.value)}
-                  placeholder={lang === 'vi' ? 'MST nhà cung cấp' : 'Vendor Tax Code'}
+                  placeholder={lang === 'vi' ? 'Mã số thuế' : 'Vendor Tax Code'}
                   className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono"
                 />
                 <input
                   type="text"
                   value={invoiceNo}
                   onChange={(e) => setInvoiceNo(e.target.value)}
-                  placeholder={lang === 'vi' ? 'Số hóa đơn (SHDon)' : 'Invoice Number'}
+                  placeholder={lang === 'vi' ? 'Số hóa đơn' : 'Invoice Number'}
                   className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono"
                 />
               </div>

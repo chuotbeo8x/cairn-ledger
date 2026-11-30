@@ -96,41 +96,41 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                   <h2 className="text-base font-bold text-slate-900">1. Dữ liệu chúng tôi thu thập</h2>
                   <p>
                     Khi bạn đăng nhập FundHub bằng tài khoản Google, chúng tôi chỉ tiếp nhận thông tin cơ bản phục vụ định danh gồm:
-                    <strong> mã định danh người dùng (UID), tên hiển thị, địa chỉ email và ảnh đại diện</strong>.
+                    <strong> mã tài khoản, tên hiển thị, địa chỉ email và ảnh đại diện</strong>.
                   </p>
                   <p>
-                    Ngoài ra, ứng dụng lưu trữ các dữ liệu nghiệp vụ do bạn và thành viên trong quỹ chủ động nhập như: tên quỹ,
-                    danh sách thành viên, các giao dịch thu/chi/tạm ứng, thông tin tài khoản nhận chuyển khoản VietQR và nhật ký kiểm toán.
+                    Ngoài ra, ứng dụng lưu trữ các dữ liệu do bạn và thành viên trong quỹ chủ động nhập như: tên quỹ,
+                    danh sách thành viên, các giao dịch thu/chi/tạm ứng, thông tin tài khoản nhận chuyển khoản VietQR và lịch sử hoạt động.
                   </p>
                 </section>
 
                 <section className="space-y-2">
                   <h2 className="text-base font-bold text-slate-900">2. Mục đích sử dụng dữ liệu</h2>
                   <ul className="list-disc pl-5 space-y-1">
-                    <li>Xác thực quyền truy cập và phân quyền thành viên trong từng không gian quỹ.</li>
-                    <li>Đồng bộ sổ cái thu chi theo thời gian thực giữa các thiết bị và hỗ trợ lưu tạm ngoại tuyến (IndexedDB / PWA).</li>
-                    <li>Tạo mã VietQR thanh toán, liên kết xem công khai theo kỳ và xuất báo cáo đối soát, kiểm toán SHA-256.</li>
+                    <li>Xác thực quyền truy cập và phân quyền thành viên trong từng quỹ.</li>
+                    <li>Đồng bộ sổ thu chi theo thời gian thực giữa các thiết bị và hỗ trợ lưu tạm khi mất mạng.</li>
+                    <li>Tạo mã VietQR thanh toán, liên kết xem công khai theo kỳ và xuất báo cáo thu chi minh bạch.</li>
                   </ul>
                 </section>
 
                 <section className="space-y-2">
                   <h2 className="text-base font-bold text-slate-900">3. Lưu trữ, bảo mật & chia sẻ</h2>
                   <p>
-                    Dữ liệu được lưu trữ trên hạ tầng Google Firebase (Authentication & Cloud Firestore) với cơ chế kiểm soát truy cập
-                    theo từng quỹ (`firestore.rules`). Chúng tôi <strong>không bán, không cho thuê và không chia sẻ</strong> dữ liệu tài chính
+                    Dữ liệu được lưu trữ an toàn trên hạ tầng đám mây Google Firebase với cơ chế phân quyền chặt chẽ
+                    theo từng quỹ. Chúng tôi <strong>không bán, không cho thuê và không chia sẻ</strong> dữ liệu tài chính
                     của bạn cho bên thứ ba phục vụ mục đích quảng cáo.
                   </p>
                   <p>
-                    Khi bạn chủ động tạo liên kết chia sẻ công khai theo chu kỳ (`/p/...`), chỉ các thông tin tổng hợp của chu kỳ đó được hiển thị
-                    (và có thể bật chế độ che tên/số tài khoản để bảo vệ quyền riêng tư).
+                    Khi bạn chủ động tạo liên kết chia sẻ công khai theo kỳ quỹ, chỉ các thông tin tổng hợp của kỳ đó được hiển thị
+                    (và bạn có thể bật chế độ ẩn tên/số tài khoản để bảo vệ quyền riêng tư).
                   </p>
                 </section>
 
                 <section className="space-y-2">
                   <h2 className="text-base font-bold text-slate-900">4. Quyền của người dùng</h2>
                   <p>
-                    Bạn có toàn quyền xuất toàn bộ dữ liệu sổ quỹ (Excel/JSON), chỉnh sửa hồ sơ cá nhân, ẩn danh thành viên hoặc lưu trữ/xóa
-                    không gian quỹ do mình làm chủ bất cứ lúc nào ngay trong phần <strong>Cài đặt</strong> của ứng dụng.
+                    Bạn có toàn quyền xuất toàn bộ dữ liệu sổ quỹ (Excel/JSON), chỉnh sửa hồ sơ cá nhân, ẩn danh thành viên hoặc lưu trữ
+                    quỹ do mình làm chủ bất cứ lúc nào ngay trong phần <strong>Cài đặt</strong> của ứng dụng.
                   </p>
                 </section>
               </div>
@@ -140,27 +140,27 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                   <h2 className="text-base font-bold text-slate-900">1. Information We Collect</h2>
                   <p>
                     When you sign in to FundHub with Google, we only collect basic identity details: your{' '}
-                    <strong>user ID (UID), display name, email address, and profile avatar</strong>.
+                    <strong>account ID, display name, email address, and profile avatar</strong>.
                   </p>
                   <p>
-                    We also store ledger data you and your workspace members actively enter, including fund names, member rosters,
-                    income/expense/advance entries, VietQR payout details, and audit trails.
+                    We also store fund records you and your members actively enter, including fund names, member rosters,
+                    income/expense/advance entries, VietQR payout details, and activity history.
                   </p>
                 </section>
 
                 <section className="space-y-2">
                   <h2 className="text-base font-bold text-slate-900">2. How We Use Your Data</h2>
                   <ul className="list-disc pl-5 space-y-1">
-                    <li>Authenticate users and enforce role-based access within each workspace.</li>
-                    <li>Sync ledger records in real time across devices and support offline queueing (IndexedDB / PWA).</li>
-                    <li>Generate VietQR payment codes, public cycle share views, and SHA-256 verifiable audit exports.</li>
+                    <li>Authenticate users and manage member permissions within each fund.</li>
+                    <li>Sync transactions in real time across devices and support offline draft saving.</li>
+                    <li>Generate VietQR payment codes, public cycle summaries, and verifiable financial reports.</li>
                   </ul>
                 </section>
 
                 <section className="space-y-2">
                   <h2 className="text-base font-bold text-slate-900">3. Storage, Security & Sharing</h2>
                   <p>
-                    Data is hosted on Google Firebase (Authentication & Cloud Firestore) protected by workspace-scoped security rules.
+                    Data is securely hosted on Google Firebase cloud infrastructure with per-fund access controls.
                     We <strong>never sell, rent, or share</strong> your financial data with third parties for advertising.
                   </p>
                 </section>
@@ -168,7 +168,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                 <section className="space-y-2">
                   <h2 className="text-base font-bold text-slate-900">4. Your Rights</h2>
                   <p>
-                    You can export your ledger data (Excel/JSON), update your profile, anonymize member records, or archive workspaces
+                    You can export your fund records (Excel/JSON), update your profile, anonymize member records, or archive funds
                     you own at any time from the <strong>Settings</strong> view.
                   </p>
                 </section>
@@ -187,9 +187,9 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               <section className="space-y-2">
                 <h2 className="text-base font-bold text-slate-900">2. Trách nhiệm về dữ liệu & giao dịch</h2>
                 <ul className="list-disc pl-5 space-y-1">
-                  <li>FundHub chỉ ghi nhận sổ sách kế toán nội bộ và tạo mã VietQR chuẩn NAPAS; nền tảng không trực tiếp giữ tiền hoặc thực hiện chuyển khoản hộ người dùng.</li>
+                  <li>FundHub chỉ ghi nhận sổ sách thu chi nội bộ và tạo mã VietQR chuyển khoản ngân hàng; nền tảng không trực tiếp giữ tiền hoặc thực hiện chuyển khoản hộ người dùng.</li>
                   <li>Chủ quỹ và thành viên tự chịu trách nhiệm về tính chính xác của số tiền, nội dung giao dịch và tài khoản ngân hàng đã khai báo.</li>
-                  <li>Để đảm bảo tính minh bạch, các giao dịch đã ghi sổ (`APPROVED`) được khóa chỉnh sửa trực tiếp và điều chỉnh bằng bút toán hoàn tác/hoàn tiền.</li>
+                  <li>Để đảm bảo tính minh bạch, các giao dịch đã xác nhận không thể chỉnh sửa trực tiếp mà sẽ được điều chỉnh thông qua giao dịch hoàn tiền hoặc điều chỉnh liên kết.</li>
                 </ul>
               </section>
 
@@ -197,7 +197,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                 <h2 className="text-base font-bold text-slate-900">3. Hành vi bị nghiêm cấm</h2>
                 <p>
                   Người dùng không được sử dụng FundHub cho các hoạt động vi phạm pháp luật, gian lận tài chính, phát tán mã độc hoặc
-                  cố tình can thiệp trái phép vào hệ thống cơ sở dữ liệu và quyền truy cập của quỹ khác.
+                  cố tình truy cập trái phép vào dữ liệu của quỹ khác.
                 </p>
               </section>
 
@@ -205,7 +205,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                 <h2 className="text-base font-bold text-slate-900">4. Thay đổi & giới hạn trách nhiệm</h2>
                 <p>
                   Chúng tôi luôn nỗ lực duy trì dịch vụ ổn định và sao lưu an toàn, đồng thời khuyến khích các quỹ định kỳ xuất lưu trữ
-                  báo cáo kiểm toán (Excel/JSON) trong tab Kiểm toán. Điều khoản này có thể được cập nhật khi tính năng mới được bổ sung.
+                  báo cáo thu chi (Excel/JSON) trong mục Lịch sử & Xuất báo cáo. Điều khoản này có thể được cập nhật khi tính năng mới được bổ sung.
                 </p>
               </section>
             </div>
@@ -224,14 +224,14 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                 <ul className="list-disc pl-5 space-y-1">
                   <li>FundHub is a bookkeeping and VietQR generation platform; it does not custody funds or execute bank transfers on your behalf.</li>
                   <li>Workspace owners and members are responsible for verifying transaction amounts, bank account numbers, and settlement transfers.</li>
-                  <li>Approved ledger entries are append-only to preserve audit integrity and are adjusted via counter-transactions/reversals.</li>
+                  <li>Confirmed entries are locked to preserve transparency and are adjusted via linked refund or correction transactions.</li>
                 </ul>
               </section>
 
               <section className="space-y-2">
                 <h2 className="text-base font-bold text-slate-900">3. Prohibited Conduct</h2>
                 <p>
-                  You agree not to use FundHub for unlawful activities, financial fraud, or unauthorized attempts to access other workspaces
+                  You agree not to use FundHub for unlawful activities, financial fraud, or unauthorized attempts to access other funds
                   or bypass security controls.
                 </p>
               </section>
@@ -239,7 +239,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               <section className="space-y-2">
                 <h2 className="text-base font-bold text-slate-900">4. Service Availability & Backups</h2>
                 <p>
-                  While we strive for high availability, we recommend periodically exporting your audit bundles (Excel/JSON) from the Audit tab.
+                  While we strive for high availability, we recommend periodically exporting your reports (Excel/JSON) from the History & Reports tab.
                   These terms may be updated as new features are introduced.
                 </p>
               </section>

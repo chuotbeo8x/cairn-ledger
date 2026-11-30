@@ -12,14 +12,9 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   static getDerivedStateFromError(error: Error): State {
-    let readable = error.message || 'Đã xảy ra lỗi ngoài ý muốn.';
-    try {
-      const parsed = JSON.parse(error.message);
-      if (parsed?.error) {
-        readable = `${parsed.operationType?.toUpperCase() || 'DB'} · ${parsed.path || ''}: ${parsed.error}`;
-      }
-    } catch {
-      // Plain message
+    let readable = 'Đã xảy ra sự cố nhỏ khi tải dữ liệu. Vui lòng thử tải lại trang.';
+    if (error.message && !error.message.trim().startsWith('{') && error.message.length < 180) {
+      readable = error.message;
     }
     return { hasError: true, message: readable };
   }
@@ -33,8 +28,8 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       return (
         <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <h2 className="text-lg font-bold text-slate-900">Đã tạm dừng do lỗi thao tác</h2>
-            <p className="text-sm text-slate-600 break-words font-mono">{this.state.message}</p>
+            <h2 className="text-lg font-bold text-slate-900">Có sự cố nhỏ khi hiển thị</h2>
+            <p className="text-sm text-slate-600 break-words leading-relaxed">{this.state.message}</p>
             <button
               onClick={() => {
                 this.setState({ hasError: false, message: '' });
@@ -42,7 +37,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
               }}
               className="w-full h-11 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand-hover transition-colors"
             >
-              Tải lại ứng dụng
+              Tải lại trang
             </button>
           </div>
         </div>

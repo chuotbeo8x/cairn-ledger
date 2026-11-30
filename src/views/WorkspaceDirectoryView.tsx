@@ -11,6 +11,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
+import { formatDate } from '../core/ledgerMath.ts';
 import { useDict } from '../i18n/translations.ts';
 
 interface WorkspaceDirectoryViewProps {
@@ -112,8 +113,8 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           </h2>
           <p className="text-sm text-slate-600">
             {lang === 'vi'
-              ? 'Tạo quỹ mới hoặc khởi tạo nhanh 3 không gian mẫu để trải nghiệm.'
-              : 'Create a new fund or seed 3 sample workspaces to get started.'}
+              ? 'Tạo quỹ mới hoặc dùng thử nhanh 3 quỹ mẫu để trải nghiệm.'
+              : 'Create a new fund or try 3 sample funds to get started.'}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
@@ -152,8 +153,8 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             {lang === 'vi'
-              ? 'Chọn một quỹ để xem sổ cái chi tiết, hoặc tạo quỹ mới.'
-              : 'Select a fund to view its ledger, or create a new fund.'}
+              ? 'Chọn một quỹ để xem sổ thu chi chi tiết, hoặc tạo quỹ mới.'
+              : 'Select a fund to view its transactions, or create a new fund.'}
           </p>
         </div>
 
@@ -248,7 +249,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
 
                   <div className="w-full pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
                     <span className="font-mono text-slate-400">
-                      {w.updated_at ? w.updated_at.slice(0, 10) : ''}
+                      {w.updated_at ? formatDate(w.updated_at) : ''}
                     </span>
                     <span className="font-bold text-brand inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
                       <span>{lang === 'vi' ? 'Mở quỹ' : 'Open'}</span>

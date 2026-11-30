@@ -17,7 +17,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDateTime } from '../core/ledgerMath.ts';
 import { removeOfflineTx } from '../core/offlineDb.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import {
@@ -72,8 +72,8 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
     if (simulatedOffline) {
       onToast(
         lang === 'vi'
-          ? 'Hãy tắt "Giả lập mất mạng" trước khi đồng bộ lên máy chủ.'
-          : 'Turn off Simulated Offline before syncing to server.',
+          ? 'Hãy tắt chế độ thử mất mạng trước khi đồng bộ lên hệ thống.'
+          : 'Turn off offline test mode before syncing.',
       );
       return;
     }
@@ -88,8 +88,8 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
       onRefreshQueue();
       onToast(
         lang === 'vi'
-          ? `Đồng bộ hoàn tất: ${res.synced} ghi sổ thành công · ${res.quarantined} cách ly SYNC_CONFLICT.`
-          : `Sync complete: ${res.synced} posted, ${res.quarantined} quarantined.`,
+          ? `Đồng bộ xong: ${res.synced} đã lưu · ${res.quarantined} cần xử lý vì kỳ đã khóa.`
+          : `Sync complete: ${res.synced} saved, ${res.quarantined} need review.`,
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -100,27 +100,27 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Offline Simulator & IndexedDB Status */}
+      {/* Offline Mode & Local Queue */}
       <section className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           {advancedMode && (
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <Database className="w-4 h-4 text-emerald-600" />
-              <span className="font-semibold text-slate-900">IndexedDB (`cairn_ledger_offline_v1`)</span>
-              <span>·</span>
-              <span>{lang === 'vi' ? platform.labelVi : platform.labelEn}</span>
+              <span className="font-semibold text-slate-900">
+                {lang === 'vi' ? 'Bộ nhớ tạm trên thiết bị' : 'On-device Local Storage'}
+              </span>
             </div>
           )}
           <h3 className="text-base font-bold text-slate-900">
-            {lang === 'vi' ? 'Đồng bộ Giao dịch Ngoại tuyến' : 'Offline Transaction Sync'}
+            {lang === 'vi' ? 'Giao dịch lưu tạm khi mất mạng' : 'Offline Saved Transactions'}
           </h3>
           <p className="text-xs text-slate-500">
             {advancedMode
               ? lang === 'vi'
-                ? 'Bật chế độ giả lập mất mạng → Ghi giao dịch (lưu thật vào IndexedDB) → Khóa kỳ → Đồng bộ lại để kiểm chứng cơ chế cách ly.'
-                : 'Toggle offline simulator, queue entries in IndexedDB, then flush to test conflict quarantine.'
+                ? 'Bật thử mất mạng → Ghi thử giao dịch → Khóa kỳ → Bật mạng lại để xem cách xử lý giao dịch lệch kỳ.'
+                : 'Enable offline test mode, record an entry, then sync back to test off-cycle handling.'
               : lang === 'vi'
-                ? 'Các giao dịch ghi khi mất mạng được lưu an toàn trên thiết bị này và tự động gửi lên khi bạn bấm Đồng bộ.'
+                ? 'Các giao dịch ghi lúc mất mạng được lưu an toàn ngay trên máy này và tự gửi lên khi bạn bấm Đồng bộ.'
                 : 'Entries recorded while offline are stored safely on this device until synced.'}
           </p>
         </div>
@@ -140,8 +140,8 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
               <span>
                 {simulatedOffline
                   ? lang === 'vi'
-                    ? 'Đang giả lập Mất mạng (Nhấn để nối mạng)'
-                    : 'Simulated Offline (Go Online)'
+                    ? 'Đang thử mất mạng (Bấm để nối mạng lại)'
+                    : 'Offline Test Active (Go Online)'
                   : t.offlineModeSim}
               </span>
             </button>
@@ -189,16 +189,19 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
             return (
               <div key={item.client_tx_id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs text-slate-500 font-mono">
-                    {item.client_tx_id} · {t.txTypes[item.tx_type]} ·{' '}
-                    {targetCycle ? `${targetCycle.name} (${targetCycle.status})` : item.cycle_id}
+                  <div className="text-xs text-slate-500">
+                    {t.txTypes[item.tx_type]} ·{' '}
+                    {targetCycle ? `${targetCycle.name} (${t.cycleStatuses[targetCycle.status]})` : ''}
                     {willConflict && (
-                      <span className="text-amber-700 font-semibold"> · Dự báo SYNC_CONFLICT</span>
+                      <span className="text-amber-700 font-semibold">
+                        {' '}
+                        · {lang === 'vi' ? 'Kỳ này đã khóa, cần chuyển sang kỳ mở khi đồng bộ' : 'Cycle locked — needs reassignment'}
+                      </span>
                     )}
                   </div>
                   <div className="text-sm font-semibold text-slate-900 mt-0.5">{item.title}</div>
                   <div className="text-xs text-slate-500">
-                    {lang === 'vi' ? 'Lưu lúc' : 'Queued'}: {item.queued_at.slice(0, 19).replace('T', ' ')}
+                    {lang === 'vi' ? 'Lưu lúc' : 'Saved'}: <span className="font-mono tabular-nums">{formatDateTime(item.queued_at)}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
@@ -210,7 +213,7 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                     onClick={async () => {
                       await removeOfflineTx(item.client_tx_id);
                       onRefreshQueue();
-                      onToast(lang === 'vi' ? 'Đã xóa khỏi hàng đợi IndexedDB.' : 'Removed from offline queue.');
+                      onToast(lang === 'vi' ? 'Đã xóa khỏi danh sách chờ trên máy.' : 'Removed from offline queue.');
                     }}
                     className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-red-600"
                   >
@@ -223,19 +226,19 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
           {workspaceQueue.length === 0 && (
             <div className="p-8 text-center text-xs text-slate-500">
               {lang === 'vi'
-                ? 'Hàng đợi IndexedDB đang trống. Bật "Giả lập mất mạng" và ghi thử một khoản chi để kiểm tra.'
-                : 'IndexedDB queue is empty. Enable Simulate Offline and log a transaction to test.'}
+                ? 'Chưa có giao dịch nào đang chờ đồng bộ trên máy.'
+                : 'No offline entries waiting to sync.'}
             </div>
           )}
         </div>
       </section>
 
-      {/* SYNC_CONFLICT Quarantine */}
+      {/* Off-Cycle Held Entries */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <span>{lang === 'vi' ? 'Khu vực Cách ly Xung đột (SYNC_CONFLICT Quarantine)' : 'SYNC_CONFLICT Quarantine'}</span>
+            <span>{lang === 'vi' ? 'Giao dịch cần xử lý (kỳ đã khóa)' : 'Entries Needing Review (Locked Cycle)'}</span>
           </h4>
           <span className="font-mono text-xs text-amber-700 font-semibold">{activeQuarantine.length}</span>
         </div>
@@ -319,7 +322,7 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                       className="min-h-[38px] px-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>{lang === 'vi' ? 'Mở lại Kỳ N & Ghi sổ' : 'Reopen & Post'}</span>
+                      <span>{lang === 'vi' ? 'Mở lại kỳ cũ & Lưu giao dịch' : 'Reopen & Save'}</span>
                     </button>
                   )}
 
@@ -337,14 +340,14 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                           members,
                           actor: actorMember,
                         });
-                        onToast(lang === 'vi' ? 'Đã hủy bản ghi cách ly.' : 'Discarded quarantined entry.');
+                        onToast(lang === 'vi' ? 'Đã hủy giao dịch lưu tạm.' : 'Discarded saved entry.');
                       } finally {
                         setBusyId('');
                       }
                     }}
                     className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs text-slate-600 hover:text-red-600"
                   >
-                    {lang === 'vi' ? 'Hủy bản ghi' : 'Discard'}
+                    {lang === 'vi' ? 'Hủy bỏ' : 'Discard'}
                   </button>
                 </div>
               </div>
@@ -352,42 +355,54 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
           })}
           {activeQuarantine.length === 0 && (
             <div className="p-8 text-center text-xs text-slate-500">
-              {lang === 'vi' ? 'Không có bản ghi xung đột nào bị cách ly.' : 'No quarantined sync conflicts.'}
+              {lang === 'vi' ? 'Không có giao dịch nào bị lệch kỳ cần xử lý.' : 'No off-cycle entries needing review.'}
             </div>
           )}
         </div>
       </section>
 
-      {/* PlatformBridge Single-Codebase Readiness Card (Advanced Mode Only) */}
+      {/* Device Capabilities Card (Advanced Mode Only) */}
       {advancedMode && (
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
           <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Smartphone className="w-4 h-4 text-emerald-600" />
-            <span>{lang === 'vi' ? 'Trạng thái Cầu nối Đa nền tảng (PWA + Capacitor Bridge)' : 'PlatformBridge Runtime Capabilities'}</span>
+            <span>{lang === 'vi' ? 'Thiết bị & Tính năng hỗ trợ' : 'Device & Supported Features'}</span>
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-              <div className="text-slate-500">{lang === 'vi' ? 'Môi trường chạy' : 'Runtime'}</div>
-              <div className="font-semibold text-slate-900 mt-0.5">{lang === 'vi' ? platform.labelVi : platform.labelEn}</div>
-            </div>
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-              <div className="text-slate-500">Share Bridge</div>
+              <div className="text-slate-500">{lang === 'vi' ? 'Đang dùng trên' : 'Platform'}</div>
               <div className="font-semibold text-slate-900 mt-0.5">
                 {platform.isNativeCapacitor
-                  ? 'Capacitor Native Share'
-                  : platform.supportsWebShare
-                    ? 'Web Share API Level 2'
-                    : 'PNG Download + Clipboard'}
+                  ? lang === 'vi'
+                    ? 'Ứng dụng di động'
+                    : 'Mobile App'
+                  : lang === 'vi'
+                    ? 'Trình duyệt web'
+                    : 'Web Browser'}
               </div>
             </div>
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-              <div className="text-slate-500">Camera QR Bridge</div>
+              <div className="text-slate-500">{lang === 'vi' ? 'Chia sẻ ảnh & link' : 'Share Photos & Links'}</div>
               <div className="font-semibold text-slate-900 mt-0.5">
-                {platform.isNativeCapacitor
-                  ? 'Capacitor BarcodeScanner'
-                  : platform.supportsBarcodeDetector
-                    ? 'Web Camera + BarcodeDetector'
-                    : 'Web Camera + EMVCo Parser'}
+                {platform.isNativeCapacitor || platform.supportsWebShare
+                  ? lang === 'vi'
+                    ? 'Chia sẻ trực tiếp trên máy'
+                    : 'Direct Device Sharing'
+                  : lang === 'vi'
+                    ? 'Tải ảnh & chép link'
+                    : 'Download & Copy Link'}
+              </div>
+            </div>
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+              <div className="text-slate-500">{lang === 'vi' ? 'Quét mã QR' : 'QR Scanner'}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {platform.isNativeCapacitor || platform.supportsBarcodeDetector
+                  ? lang === 'vi'
+                    ? 'Hỗ trợ quét trực tiếp bằng camera'
+                    : 'Live Camera Scan Supported'
+                  : lang === 'vi'
+                    ? 'Hỗ trợ dán mã VietQR'
+                    : 'Paste VietQR Supported'}
               </div>
             </div>
           </div>

@@ -11,7 +11,6 @@ import {
   MicOff,
   QrCode,
   RotateCcw,
-  Sparkles,
   Tag,
   Users,
   Wallet,
@@ -30,7 +29,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { calculateSplits, formatCurrency, generateId } from '../core/ledgerMath.ts';
+import { calculateSplits, formatCurrency, formatDate, generateId, getLocalTodayIso } from '../core/ledgerMath.ts';
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import { postLedgerTransaction } from '../services/ledgerService.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
@@ -168,7 +167,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const [showSplitPicker, setShowSplitPicker] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
-  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalTodayIso());
   const [category, setCategory] = useState<string>('Ăn uống');
   const [reusedTxId, setReusedTxId] = useState<string>('');
   const [listening, setListening] = useState(false);
@@ -244,12 +243,11 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const QUICK_CATEGORIES = ['Ăn uống', 'Di chuyển', 'Mua sắm', 'Giải trí', 'Sinh hoạt', 'Khác'];
 
   const dateLabel = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const today = getLocalTodayIso();
+    const yesterday = getLocalTodayIso(-1);
     if (selectedDate === today) return lang === 'vi' ? 'Hôm nay' : 'Today';
     if (selectedDate === yesterday) return lang === 'vi' ? 'Hôm qua' : 'Yesterday';
-    const parts = selectedDate.split('-');
-    return parts.length === 3 ? `${parts[2]}/${parts[1]}` : selectedDate;
+    return formatDate(selectedDate);
   }, [selectedDate, lang]);
 
   const splitSummaryText = useMemo(() => {
@@ -427,7 +425,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     const splits = splitResult.splits;
 
     const finalNotes = txType === 'EXPENSE' && category ? `[${category}]` : '';
-    const todayIsoDate = new Date().toISOString().slice(0, 10);
+    const todayIsoDate = getLocalTodayIso();
     const occurredAtIso =
       selectedDate === todayIsoDate ? new Date().toISOString() : `${selectedDate}T12:00:00.000Z`;
 
@@ -461,13 +459,15 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
         };
         await enqueueOfflineTx(queued);
         onOfflineQueued();
-        onSuccess(lang === 'vi' ? 'Đã lưu nháp ngoại tuyến.' : 'Saved offline draft.');
+        onSuccess(lang === 'vi' ? 'Đã lưu tạm trên máy.' : 'Saved locally on device.');
         resetAndClose();
         return;
       }
 
       if (!actorMember) {
-        throw new Error(lang === 'vi' ? 'Không xác định được thành viên thao tác.' : 'Actor member not found.');
+        throw new Error(
+          lang === 'vi' ? 'Chưa tìm thấy thông tin thành viên của bạn.' : 'Could not identify your member profile.',
+        );
       }
 
       await postLedgerTransaction({
@@ -617,7 +617,9 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                   {isOffline && (
                     <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium flex items-center gap-2">
                       <WifiOff className="w-4 h-4 shrink-0" />
-                      <span>{lang === 'vi' ? 'Đang ngoại tuyến — xếp hàng đợi.' : 'Offline — queued.'}</span>
+                      <span>
+                        {lang === 'vi' ? 'Đang mất mạng — sẽ lưu tạm trên máy.' : 'Offline — will save locally.'}
+                      </span>
                     </div>
                   )}
 
@@ -915,7 +917,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedDate(new Date().toISOString().slice(0, 10));
+                              setSelectedDate(getLocalTodayIso());
                               setShowDatePicker(false);
                             }}
                             className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
@@ -925,7 +927,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedDate(new Date(Date.now() - 86400000).toISOString().slice(0, 10));
+                              setSelectedDate(getLocalTodayIso(-1));
                               setShowDatePicker(false);
                             }}
                             className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
@@ -1059,13 +1061,29 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 : 'bg-gradient-to-r from-sky-50/75 via-white to-white'
             }`}
           >
-            <span
-              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
-                txType === 'CONTRIBUTION' ? 'bg-emerald-600 text-white' : 'bg-brand text-white'
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              aria-label={lang === 'vi' ? 'Nhập bằng giọng nói' : 'Voice input'}
+              title={
+                listening
+                  ? lang === 'vi'
+                    ? 'Đang nghe... bấm để dừng'
+                    : 'Listening... tap to stop'
+                  : lang === 'vi'
+                    ? 'Nói nhanh (VD: 50 nghìn trà đá)'
+                    : 'Voice input'
+              }
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-all ${
+                listening
+                  ? 'bg-rose-500 text-white animate-pulse shadow-sm shadow-rose-500/30'
+                  : txType === 'CONTRIBUTION'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                    : 'bg-brand hover:bg-brand-hover text-white shadow-xs'
               }`}
             >
-              <Sparkles className="w-4 h-4" />
-            </span>
+              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
             <input
               type="text"
               spellCheck={false}
@@ -1092,27 +1110,6 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               }
               className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-500 placeholder:font-medium focus:outline-none"
             />
-            <button
-              type="button"
-              onClick={handleToggleVoice}
-              aria-label={lang === 'vi' ? 'Nhập bằng giọng nói' : 'Voice input'}
-              title={
-                listening
-                  ? lang === 'vi'
-                    ? 'Đang nghe... bấm để dừng'
-                    : 'Listening... tap to stop'
-                  : lang === 'vi'
-                    ? 'Nói nhanh (VD: 50 nghìn trà đá)'
-                    : 'Voice input'
-              }
-              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-all ${
-                listening
-                  ? 'bg-rose-500 text-white animate-pulse shadow-sm shadow-rose-500/30'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            </button>
             <button
               type="button"
               onClick={() => setQrOpen(true)}

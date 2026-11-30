@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Cycle, Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
+import { formatDate } from '../core/ledgerMath.ts';
 import { useDict } from '../i18n/translations.ts';
 
 interface WorkspaceCycleSwitcherProps {
@@ -372,8 +373,8 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                             <span className="text-sm font-bold text-slate-900 truncate">{c.name}</span>
                             {cycleStatusBadge(c.status, t.cycleStatuses[c.status])}
                           </div>
-                          <div className="text-xs font-mono text-slate-500">
-                            {c.code} · {c.start_date} → {c.end_date || '...'}
+                          <div className="text-xs font-mono tabular-nums text-slate-500">
+                            {c.code} · {formatDate(c.start_date)} → {c.end_date ? formatDate(c.end_date) : '...'}
                           </div>
                         </div>
                         {isActive && (
@@ -610,8 +611,8 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                           <div className="flex items-center gap-1.5">
                             <span className="text-xs font-semibold truncate">{c.name}</span>
                           </div>
-                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                            {c.code} · {c.start_date}
+                          <div className="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5">
+                            {c.code} · {formatDate(c.start_date)}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">

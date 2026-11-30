@@ -10,7 +10,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { computeCycleMetrics, formatCurrency } from '../core/ledgerMath.ts';
+import { computeCycleMetrics, formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { reviewPendingTransaction, updateWorkspaceSettings } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
@@ -61,7 +61,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
       onToast(
         decision === 'APPROVED'
           ? lang === 'vi'
-            ? `Đã phê duyệt giao dịch #${tx.server_seq} (trở thành bất biến).`
+            ? `Đã phê duyệt giao dịch #${tx.server_seq} và khóa bảo vệ số liệu.`
             : `Approved #${tx.server_seq}.`
           : lang === 'vi'
             ? `Đã từ chối giao dịch #${tx.server_seq}.`
@@ -126,8 +126,8 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
               <div key={tx.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-xs text-slate-500">
-                    <span className="font-mono">#{tx.server_seq}</span> · {t.txTypes[tx.tx_type]} · {tx.occurred_at.slice(0, 10)}
-                    {tx.e_invoice_number && ` · HĐĐT ${tx.e_invoice_tax_code}/${tx.e_invoice_number}`}
+                    <span className="font-mono">#{tx.server_seq}</span> · {t.txTypes[tx.tx_type]} · {formatDate(tx.occurred_at)}
+                    {tx.e_invoice_number && ` · ${lang === 'vi' ? 'Hóa đơn' : 'Invoice'} ${tx.e_invoice_tax_code}/${tx.e_invoice_number}`}
                   </div>
                   <div className="text-sm font-semibold text-slate-900">{tx.title}</div>
                   <div className="text-xs text-slate-500">
@@ -140,11 +140,11 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                     <div className="text-[11px] text-amber-700 mt-0.5">
                       {makerCheckerBlocked
                         ? lang === 'vi'
-                          ? 'Kiểm soát 2 người (Maker-Checker): Bạn là người lập phiếu nên cần quản trị viên/người duyệt khác phê duyệt.'
-                          : 'Maker-Checker enforced: Another approver must review your submission.'
+                          ? 'Bạn là người tạo đề nghị này nên cần một người duyệt khác xác nhận.'
+                          : 'Another approver must review your submission.'
                         : lang === 'vi'
-                          ? 'Bạn là người lập phiếu này — ưu tiên để quản trị viên khác duyệt (kiểm soát 2 người).'
-                          : 'You created this entry — prefer another approver to sign off (Maker-Checker).'}
+                          ? 'Bạn là người tạo phiếu này — nên để quản trị viên khác duyệt giúp minh bạch hơn.'
+                          : 'You created this entry — prefer another approver to sign off.'}
                     </div>
                   )}
                 </div>
@@ -216,7 +216,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
               <div key={adv.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="text-xs text-slate-500 font-mono">
-                    #{adv.server_seq} · {adv.occurred_at.slice(0, 10)}
+                    #{adv.server_seq} · {formatDate(adv.occurred_at)}
                   </div>
                   <div className="text-sm font-semibold text-slate-900">{adv.title}</div>
                   <div className="text-xs text-slate-500">
@@ -250,7 +250,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
           <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <FileCode2 className="w-4 h-4 text-emerald-600" />
-            <span>{lang === 'vi' ? 'Sổ Hóa đơn Điện tử (Chống trùng MST + Số HĐ)' : 'E-Invoice Duplicate Guard Registry'}</span>
+            <span>{lang === 'vi' ? 'Danh sách hóa đơn đã lưu (tự kiểm tra trùng)' : 'Saved Invoices (Duplicate Check)'}</span>
           </h4>
           <div className="divide-y divide-slate-100 text-xs">
             {einvoiceTxs.map((tx) => (
@@ -324,8 +324,8 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                 className="w-full"
                 options={[
                   { value: 'POOL_ONLY', label: lang === 'vi' ? 'Tập trung qua Quỹ chung' : 'Shared Pool Only' },
-                  { value: 'P2P_ONLY', label: lang === 'vi' ? 'Chia trực tiếp giữa thành viên' : 'Direct P2P Only' },
-                  { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ chung & P2P' : 'Hybrid' },
+                  { value: 'P2P_ONLY', label: lang === 'vi' ? 'Chuyển trực tiếp giữa thành viên' : 'Direct Member Transfers' },
+                  { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ chung & Chi hộ' : 'Pool & Direct Combined' },
                 ]}
               />
             </div>

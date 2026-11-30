@@ -331,15 +331,15 @@ export async function renderSettlementCardPng(params: {
   ctx.fillRect(0, 0, width, 152);
 
   ctx.fillStyle = '#9BF6B9';
-  ctx.font = '600 16px "Plus Jakarta Sans", sans-serif';
+  ctx.font = '600 16px "Google Sans", sans-serif';
   ctx.fillText('FUNDHUB · YOUR FUNDS, ONE PLACE · QUYẾT TOÁN KỲ', 40, 48);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 30px "Plus Jakarta Sans", sans-serif';
+  ctx.font = '700 30px "Google Sans", sans-serif';
   ctx.fillText(params.workspaceName.slice(0, 36), 40, 92);
 
   ctx.fillStyle = '#E0F2FE';
-  ctx.font = '500 17px "DM Sans", sans-serif';
+  ctx.font = '500 17px "Google Sans", sans-serif';
   ctx.fillText(`${params.cycleName} (${params.cycleCode}) · Trạng thái: ${params.cycleStatus}`, 40, 126);
 
   // KPI strip
@@ -350,7 +350,7 @@ export async function renderSettlementCardPng(params: {
   ctx.strokeRect(36, 174, width - 72, 92);
 
   ctx.fillStyle = '#64748B';
-  ctx.font = '500 14px "DM Sans", sans-serif';
+  ctx.font = '500 14px "Google Sans", sans-serif';
   ctx.fillText('TỔNG CHI TIÊU KỲ', 60, 206);
   ctx.fillText('SỐ DƯ QUỸ CHUNG (POOL)', 400, 206);
 
@@ -363,7 +363,7 @@ export async function renderSettlementCardPng(params: {
   // Member net positions
   let y = 304;
   ctx.fillStyle = '#0F172A';
-  ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
+  ctx.font = '700 17px "Google Sans", sans-serif';
   ctx.fillText('Vị thế ròng từng thành viên (Net Position)', 40, y);
   y += 20;
 
@@ -377,7 +377,7 @@ export async function renderSettlementCardPng(params: {
     ctx.stroke();
 
     ctx.fillStyle = '#0F172A';
-    ctx.font = '500 15px "DM Sans", sans-serif';
+    ctx.font = '500 15px "Google Sans", sans-serif';
     ctx.fillText(m.name.slice(0, 34), 52, y + 24);
 
     ctx.fillStyle = m.net > 0 ? '#059669' : m.net < 0 ? '#DC2626' : '#64748B';
@@ -392,7 +392,7 @@ export async function renderSettlementCardPng(params: {
   if (params.transfers.length > 0) {
     y += 22;
     ctx.fillStyle = '#0F172A';
-    ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '700 17px "Google Sans", sans-serif';
     ctx.fillText('Lệnh chuyển khoản quyết toán', 40, y);
     y += 18;
 
@@ -400,7 +400,7 @@ export async function renderSettlementCardPng(params: {
       ctx.fillStyle = '#F1F5F9';
       ctx.fillRect(36, y, width - 72, 38);
       ctx.fillStyle = '#0F172A';
-      ctx.font = '500 14px "DM Sans", sans-serif';
+      ctx.font = '500 14px "Google Sans", sans-serif';
       ctx.fillText(`${tr.from.slice(0, 20)}  →  ${tr.to.slice(0, 20)}`, 52, y + 24);
       ctx.fillStyle = '#0F172A';
       ctx.font = '700 15px "JetBrains Mono", monospace';
@@ -435,21 +435,21 @@ export async function renderSettlementCardPng(params: {
 
       ctx.drawImage(img, 56, y + 14, 196, 196);
       ctx.fillStyle = '#059669';
-      ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
+      ctx.font = '700 14px "Google Sans", sans-serif';
       ctx.fillText('VIETQR · NAPAS 247 TỰ ĐỘNG', 278, y + 52);
 
       ctx.fillStyle = '#0F172A';
-      ctx.font = '700 20px "Plus Jakarta Sans", sans-serif';
+      ctx.font = '700 20px "Google Sans", sans-serif';
       ctx.fillText(`${params.vietQr.bankName} · ${params.vietQr.accountNumber}`, 278, y + 88);
 
       ctx.fillStyle = '#475569';
-      ctx.font = '500 15px "DM Sans", sans-serif';
+      ctx.font = '500 15px "Google Sans", sans-serif';
       ctx.fillText(`Chủ TK: ${params.vietQr.accountHolder}`, 278, y + 120);
       if (params.vietQr.purpose) {
         ctx.fillText(`Nội dung CK: ${params.vietQr.purpose}`, 278, y + 150);
       }
       ctx.fillStyle = '#64748B';
-      ctx.font = '400 13px "DM Sans", sans-serif';
+      ctx.font = '400 13px "Google Sans", sans-serif';
       ctx.fillText('Quét bằng mọi ứng dụng ngân hàng Việt Nam hoặc Momo / ZaloPay.', 278, y + 186);
     }
   }

@@ -41,6 +41,7 @@ import {
 } from '../types/ledger.ts';
 import {
   formatCurrency,
+  formatDate,
   isGlobalPrivacyDisplayMaskEnabled,
   maskBankAccount,
   maskDisplayName,
@@ -652,7 +653,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
               </div>
               <div className="sm:col-span-4 space-y-1.5">
                 <label className="text-xs font-medium text-slate-600">
-                  {lang === 'vi' ? 'Trọng số mặc định' : 'Default Weight'}
+                  {lang === 'vi' ? 'Số suất chia mặc định' : 'Default Shares'}
                 </label>
                 <input
                   type="number"
@@ -937,7 +938,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       <span aria-hidden="true">·</span>
                       <span>
                         {lang === 'vi' ? 'Tạo ngày:' : 'Created:'}{' '}
-                        <span className="font-mono tabular-nums">{workspace.created_at.slice(0, 10)}</span>
+                        <span className="font-mono tabular-nums">{formatDate(workspace.created_at)}</span>
                       </span>
                       {workspace.archived && (
                         <>
@@ -1208,8 +1209,8 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                           : 'Update cycle name, target end date, settlement, and rollover rules before closing.'}
                       </p>
                     </div>
-                    <span className="text-xs font-mono font-semibold text-emerald-700 shrink-0">
-                      {cycle.status}
+                    <span className="text-xs font-semibold text-emerald-700 shrink-0">
+                      {t.cycleStatuses[cycle.status]}
                     </span>
                   </div>
 
@@ -1386,7 +1387,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                     className="w-full h-11 text-sm"
                     options={[
                       { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều' : 'Equal Split' },
-                      { value: 'WEIGHTED', label: lang === 'vi' ? 'Chia theo trọng số' : 'Weighted Split' },
+                      { value: 'WEIGHTED', label: lang === 'vi' ? 'Chia theo số suất' : 'By Shares' },
                       { value: 'EXACT_AMOUNT', label: lang === 'vi' ? 'Nhập số tiền cụ thể' : 'Exact Amounts' },
                       { value: 'PERCENTAGE', label: lang === 'vi' ? 'Chia theo phần trăm (%)' : 'Percentage (%)' },
                     ]}
@@ -1401,7 +1402,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <EyeOff className="w-4 h-4 text-slate-500" />
-                    <span>{lang === 'vi' ? 'Chế độ riêng tư (Privacy Mode)' : 'Privacy Mode'}</span>
+                    <span>{lang === 'vi' ? 'Chế độ riêng tư' : 'Privacy Mode'}</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {lang === 'vi'
@@ -1453,8 +1454,8 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                     </div>
                     <div className="text-xs text-slate-500">
                       {lang === 'vi'
-                        ? 'Rút gọn tên thành viên thành dạng chữ cái đầu (VD: N••• A••) trên tổng quan, sổ cái và danh sách.'
-                        : 'Mask member names into initials (e.g. N••• A••) on overview, ledger, and directory views.'}
+                        ? 'Rút gọn tên thành viên thành dạng chữ cái đầu (VD: N••• A••) trên tổng quan, sổ thu chi và danh sách.'
+                        : 'Mask member names into initials (e.g. N••• A••) on overview, transactions, and directory views.'}
                     </div>
                   </div>
                   <button
@@ -1904,8 +1905,8 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                         ? 'Không gian này đang ở trạng thái lưu trữ. Bạn có thể mở lại bất kỳ lúc nào.'
                         : 'This workspace is currently archived. You can restore it anytime.'
                       : lang === 'vi'
-                        ? 'Đánh dấu lưu trữ khi chuyến đi hoặc dự án đã kết thúc. Toàn bộ lịch sử sổ cái vẫn được bảo toàn để tra cứu.'
-                        : 'Archive completed trips or projects while keeping full read-only audit history.'}
+                        ? 'Đánh dấu lưu trữ khi chuyến đi hoặc dự án đã kết thúc. Toàn bộ lịch sử sổ thu chi vẫn được giữ nguyên để xem lại.'
+                        : 'Archive completed trips or projects while keeping full read-only history.'}
                   </p>
                   <button
                     type="button"
@@ -1967,7 +1968,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 <div>
                   <div className="text-slate-500">{lang === 'vi' ? 'Nền tảng' : 'Platform'}</div>
                   <div className="font-semibold text-slate-900 mt-0.5">
-                    Web · PWA (iOS / Android Ready)
+                    {lang === 'vi' ? 'Web & Ứng dụng di động (iOS / Android)' : 'Web & Mobile App (iOS / Android)'}
                   </div>
                 </div>
                 <div>
@@ -2046,23 +2047,23 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
             <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <Database className="w-4 h-4 text-emerald-600" />
-                <span>{lang === 'vi' ? 'Bảo vệ toàn vẹn sổ cái' : 'Ledger Integrity Policy'}</span>
+                <span>{lang === 'vi' ? 'Bảo vệ tính minh bạch sổ quỹ' : 'Transparency & Data Protection'}</span>
               </div>
               <ul className="space-y-2 text-xs text-slate-600">
                 <li className="flex items-start gap-2">
                   <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                   <span>
                     {lang === 'vi'
-                      ? 'Giao dịch đã xác nhận không thể bị sửa số tiền hoặc xóa ngầm; mọi điều chỉnh đều tạo bút toán hoàn tiền/đối ứng có truy vết.'
-                      : 'Confirmed transactions cannot be altered or deleted; corrections always append linked counter-entries.'}
+                      ? 'Giao dịch đã xác nhận không thể bị sửa số tiền hoặc xóa ngầm; mọi điều chỉnh đều tạo giao dịch hoàn tiền hoặc điều chỉnh có ghi nhận rõ ràng.'
+                      : 'Confirmed transactions cannot be silently altered or deleted; adjustments always record linked refund or correction entries.'}
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                   <span>
                     {lang === 'vi'
-                      ? 'Nhật ký hoạt động chỉ cho phép ghi thêm, đảm bảo minh bạch tuyệt đối khi đối soát.'
-                      : 'Audit logs are strictly append-only for full reconciliation transparency.'}
+                      ? 'Lịch sử hoạt động luôn được lưu giữ đầy đủ, giúp mọi người dễ dàng kiểm tra lại.'
+                      : 'Activity history is always preserved so everyone can review changes clearly.'}
                   </span>
                 </li>
               </ul>
@@ -2074,20 +2075,20 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 <ShieldAlert className="w-4 h-4 text-slate-500" />
                 <span>
                   {lang === 'vi'
-                    ? 'Chế độ kiểm thử & Công cụ nâng cao'
-                    : 'Testing & Advanced Sandbox'}
+                    ? 'Công cụ nâng cao & Thử nghiệm'
+                    : 'Advanced & Testing Tools'}
                 </span>
               </div>
               <p className="text-xs text-slate-500 leading-relaxed">
                 {lang === 'vi'
-                  ? 'Chỉ bật khi bạn muốn thử nghiệm các tình huống kỹ thuật như giả lập mất mạng, giả lập sao kê ngân hàng tự động hoặc kiểm tra khóa dữ liệu gốc. Tắt để giữ giao diện gọn gàng khi sử dụng hàng ngày.'
-                  : 'Enable only when testing offline sync queues, bank webhook simulation, or live immutability probes. Keep off for everyday use.'}
+                  ? 'Chỉ bật khi bạn muốn dùng thêm các tính năng nâng cao như thử chế độ mất mạng hoặc nhập sao kê ngân hàng mẫu. Tắt để giữ giao diện gọn gàng khi sử dụng hàng ngày.'
+                  : 'Enable only when trying advanced tools like offline simulation or sample bank statements. Keep off for everyday use.'}
               </p>
 
               <div className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs font-semibold text-slate-800">
-                    {lang === 'vi' ? 'Bật Chế độ kiểm thử' : 'Enable Advanced Tools'}
+                    {lang === 'vi' ? 'Bật công cụ nâng cao' : 'Enable Advanced Tools'}
                   </span>
                   <button
                     type="button"

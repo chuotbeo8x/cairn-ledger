@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertTriangle,
@@ -35,7 +35,11 @@ import {
   computeFundAndAccountBalances,
   computeSettlementPlan,
   formatCurrency,
+  formatDate,
+  formatShortDate,
+  getLocalTodayIso,
   maskDisplayName,
+  toLocalDateKey,
 } from '../core/ledgerMath.ts';
 import { renderSettlementCardPng } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
@@ -111,6 +115,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [newCycleCode, setNewCycleCode] = useState('');
   const [creatingCycle, setCreatingCycle] = useState(false);
   const [activeBarDay, setActiveBarDay] = useState<string | null>(null);
+  const chartScrollRef = useRef<HTMLDivElement | null>(null);
+  const barRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const todayIso = getLocalTodayIso();
 
   const metrics = computeCycleMetrics(cycle, members, transactions);
   const invariantOk = metrics.invariant_diff === 0;
@@ -121,13 +128,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   );
   const recentTxs = useMemo(() => cycleTxs.slice(0, 6), [cycleTxs]);
 
-  // Daily Cashflow Pulse bars (up to 7 most recent active days in this cycle)
+  // Daily Cashflow Pulse bars across the cycle (always includes today for open cycles so users see current position)
   const cashflowSeries = useMemo(() => {
     const byDay = new Map<string, { day: string; inflow: number; outflow: number }>();
     for (const tx of cycleTxs) {
       if (tx.status !== 'APPROVED') continue;
       if (tx.tx_type === 'TRANSFER') continue;
-      const day = tx.occurred_at.slice(0, 10);
+      const day = toLocalDateKey(tx.occurred_at);
+      if (!day) continue;
       const entry = byDay.get(day) || { day, inflow: 0, outflow: 0 };
       if (tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'REFUND') {
         entry.inflow += tx.base_amount;
@@ -136,15 +144,64 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       }
       byDay.set(day, entry);
     }
-    const list = Array.from(byDay.values())
-      .sort((a, b) => a.day.localeCompare(b.day))
-      .slice(-7);
+    if (byDay.size > 0 && (!cycle || cycle.status === 'OPEN') && !byDay.has(todayIso)) {
+      byDay.set(todayIso, { day: todayIso, inflow: 0, outflow: 0 });
+    }
+    const list = Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
     const maxVal = Math.max(
       1,
       ...list.map((d) => Math.max(d.inflow, d.outflow)),
     );
     return { list, maxVal };
-  }, [cycleTxs]);
+  }, [cycleTxs, cycle, todayIso]);
+
+  const defaultTargetDay = useMemo(() => {
+    const { list } = cashflowSeries;
+    if (list.length === 0) return null;
+    if (list.some((d) => d.day === todayIso)) return todayIso;
+    const pastOrToday = list.filter((d) => d.day <= todayIso);
+    if (pastOrToday.length > 0) return pastOrToday[pastOrToday.length - 1].day;
+    return list[0].day;
+  }, [cashflowSeries, todayIso]);
+
+  const scrollToDay = useCallback((day: string, behavior: ScrollBehavior = 'smooth') => {
+    const container = chartScrollRef.current;
+    const targetEl = barRefs.current.get(day);
+    if (!container || !targetEl) return;
+    const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+    const desiredLeft = targetEl.offsetLeft - (container.clientWidth - targetEl.offsetWidth) / 2;
+    const clampedLeft = Math.max(0, Math.min(maxScrollLeft, desiredLeft));
+    container.scrollTo({ left: clampedLeft, behavior });
+  }, []);
+
+  useEffect(() => {
+    if (!defaultTargetDay) return;
+    setActiveBarDay(defaultTargetDay);
+    const rafId = window.requestAnimationFrame(() => {
+      scrollToDay(defaultTargetDay, 'auto');
+    });
+    const timerId = window.setTimeout(() => {
+      scrollToDay(defaultTargetDay, 'auto');
+    }, 90);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [workspace.id, cycle?.id, defaultTargetDay, cashflowSeries.list.length, scrollToDay]);
+
+  useEffect(() => {
+    const container = chartScrollRef.current;
+    if (!container || !defaultTargetDay || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = container.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (container.clientWidth !== lastWidth) {
+        lastWidth = container.clientWidth;
+        scrollToDay(defaultTargetDay, 'auto');
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [defaultTargetDay, scrollToDay]);
 
   // Top funds utilization snapshot (cumulative fund balance across all cycles + current cycle cap usage)
   const fundHealth = useMemo(() => {
@@ -297,15 +354,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   const inspectedDay =
     cashflowSeries.list.find((d) => d.day === activeBarDay) ||
+    cashflowSeries.list.find((d) => d.day === defaultTargetDay) ||
     cashflowSeries.list[cashflowSeries.list.length - 1] ||
     null;
+
+  const hasTodayInChart = cashflowSeries.list.some((d) => d.day === todayIso);
 
   return (
     <div className="space-y-5">
       {/* HERO 2-COLUMN SPLIT: Obsidian Balance Anchor + Cashflow Pulse & Fund Health */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Obsidian Focal Balance Card */}
-        <div className="lg:col-span-7 hero-obsidian text-white rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative overflow-hidden">
+        <div className="lg:col-span-7 min-w-0 hero-obsidian text-white rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative overflow-hidden">
           <div className="space-y-4">
             {/* Header row: Prominent Fund Name + Metadata on left, Balance Check badge on right */}
             <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -343,7 +403,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <>
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-200" />
                     <span className="text-emerald-100">
-                      {lang === 'vi' ? 'Đối khớp 100%' : 'Balanced 100%'}
+                      {lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}
                     </span>
                   </>
                 ) : (
@@ -459,34 +519,54 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
 
         {/* Right: Cashflow Pulse Chart & Fund Budget Health */}
-        <div className="lg:col-span-5 app-surface rounded-3xl p-5 flex flex-col justify-between gap-4">
+        <div
+          data-chart="true"
+          className="analytical-chart lg:col-span-5 min-w-0 app-surface rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4 overflow-hidden"
+        >
           {/* Interactive Daily Cashflow Bars */}
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
+          <div className="space-y-3 min-w-0">
+            <div className="flex items-start justify-between gap-2 flex-wrap">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 <h3 className="text-sm font-bold text-slate-900">
                   {lang === 'vi' ? 'Nhịp dòng tiền trong kỳ' : 'Cycle Cashflow Pulse'}
                 </h3>
-                <p className="text-xs text-slate-500">
+                <div className="text-xs text-slate-500">
                   {inspectedDay ? (
-                    <span className="font-mono tabular-nums">
-                      {inspectedDay.day.slice(5)} ·{' '}
-                      <span className="text-emerald-700 font-semibold">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-[11px] sm:text-xs">
+                      <span className={`shrink-0 ${inspectedDay.day === todayIso ? 'text-brand font-semibold' : ''}`}>
+                        {inspectedDay.day === todayIso
+                          ? `${lang === 'vi' ? 'Hôm nay' : 'Today'} · ${formatDate(inspectedDay.day)}`
+                          : formatDate(inspectedDay.day)}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="text-emerald-700 font-semibold whitespace-nowrap">
                         +{formatCurrency(inspectedDay.inflow, workspace.base_currency)}
-                      </span>{' '}
-                      /{' '}
-                      <span className="text-slate-700 font-semibold">
+                      </span>
+                      <span aria-hidden="true" className="text-slate-300">/</span>
+                      <span className="text-slate-700 font-semibold whitespace-nowrap">
                         -{formatCurrency(inspectedDay.outflow, workspace.base_currency)}
                       </span>
-                    </span>
+                    </div>
                   ) : lang === 'vi' ? (
                     'Chưa có biến động đã duyệt trong kỳ'
                   ) : (
                     'No approved entries yet'
                   )}
-                </p>
+                </div>
               </div>
-              <div className="flex items-center gap-2.5 text-[11px] text-slate-500 shrink-0">
+              <div className="flex items-center gap-2 text-[11px] text-slate-500 shrink-0 pt-0.5">
+                {hasTodayInChart && inspectedDay?.day !== todayIso && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveBarDay(todayIso);
+                      scrollToDay(todayIso, 'smooth');
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-brand/10 text-brand hover:bg-brand/15 font-semibold transition-colors"
+                  >
+                    {lang === 'vi' ? 'Hôm nay' : 'Today'}
+                  </button>
+                )}
                 <span className="inline-flex items-center gap-1">
                   <span className="w-2 h-2 rounded-xs bg-emerald-500" />
                   {lang === 'vi' ? 'Thu' : 'In'}
@@ -499,29 +579,49 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
 
             {cashflowSeries.list.length > 0 ? (
-              <div className="h-28 flex items-end justify-between gap-2 pt-2 px-1">
+              <div
+                ref={chartScrollRef}
+                className="relative w-full max-w-full flex overflow-x-auto snap-x snap-mandatory items-end gap-1.5 sm:gap-2 pt-2 pb-1.5"
+              >
                 {cashflowSeries.list.map((d) => {
-                  const inH = Math.max(6, Math.round((d.inflow / cashflowSeries.maxVal) * 84));
-                  const outH = Math.max(6, Math.round((d.outflow / cashflowSeries.maxVal) * 84));
+                  const inH = Math.max(6, Math.round((d.inflow / cashflowSeries.maxVal) * 76));
+                  const outH = Math.max(6, Math.round((d.outflow / cashflowSeries.maxVal) * 76));
                   const isSelected = inspectedDay?.day === d.day;
+                  const isToday = d.day === todayIso;
                   return (
                     <button
                       key={d.day}
+                      ref={(el) => {
+                        if (el) {
+                          barRefs.current.set(d.day, el);
+                        } else {
+                          barRefs.current.delete(d.day);
+                        }
+                      }}
                       type="button"
                       onMouseEnter={() => setActiveBarDay(d.day)}
                       onFocus={() => setActiveBarDay(d.day)}
-                      onClick={() => setActiveBarDay(d.day)}
-                      className={`flex-1 flex flex-col items-center gap-1.5 rounded-xl py-1 px-1 transition-colors ${
-                        isSelected ? 'bg-slate-100/90' : 'hover:bg-slate-50'
+                      onClick={() => {
+                        setActiveBarDay(d.day);
+                        scrollToDay(d.day, 'smooth');
+                      }}
+                      className={`min-w-[58px] flex-1 shrink-0 snap-center flex flex-col items-center gap-1.5 rounded-xl py-1.5 px-1 transition-colors ${
+                        isSelected
+                          ? isToday
+                            ? 'bg-brand/10 ring-1 ring-brand/25'
+                            : 'bg-slate-100/90'
+                          : isToday
+                            ? 'bg-brand/5 hover:bg-brand/10'
+                            : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="w-full h-[84px] flex items-end justify-center gap-1">
+                      <div className="w-full h-[78px] flex items-end justify-center gap-1">
                         <motion.div
                           initial={{ scaleY: 0 }}
                           animate={{ scaleY: 1 }}
                           transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
                           style={{ height: d.inflow > 0 ? `${inH}px` : '4px', transformOrigin: 'bottom' }}
-                          className={`w-2.5 rounded-t-md ${
+                          className={`w-2.5 max-w-[42%] rounded-t-md ${
                             d.inflow > 0 ? 'bg-emerald-500' : 'bg-slate-200'
                           }`}
                         />
@@ -530,36 +630,41 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           animate={{ scaleY: 1 }}
                           transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
                           style={{ height: d.outflow > 0 ? `${outH}px` : '4px', transformOrigin: 'bottom' }}
-                          className={`w-2.5 rounded-t-md ${
+                          className={`w-2.5 max-w-[42%] rounded-t-md ${
                             d.outflow > 0 ? 'bg-brand' : 'bg-slate-200'
                           }`}
                         />
                       </div>
-                      <span className="text-[10px] font-mono text-slate-500 tabular-nums">
-                        {d.day.slice(8, 10)}/{d.day.slice(5, 7)}
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10.5px] leading-none font-mono tabular-nums whitespace-nowrap ${
+                          isToday ? 'text-brand font-bold' : 'text-slate-500'
+                        }`}
+                      >
+                        {isToday && <span className="w-1.5 h-1.5 rounded-full bg-brand shrink-0" />}
+                        {formatShortDate(d.day)}
                       </span>
                     </button>
                   );
                 })}
               </div>
             ) : (
-              <div className="h-24 rounded-2xl bg-slate-50/80 border border-dashed border-slate-200 flex items-center justify-center text-xs text-slate-400">
+              <div className="h-24 rounded-2xl bg-slate-50/80 border border-dashed border-slate-200 flex items-center justify-center text-xs text-slate-400 px-3 text-center">
                 {lang === 'vi' ? 'Ghi nhận giao dịch để xem biểu đồ dòng tiền' : 'Log transactions to visualize cashflow'}
               </div>
             )}
           </div>
 
           {/* Top Funds Utilization Snapshot */}
-          <div className="pt-3.5 border-t border-slate-100 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-slate-400" />
-                <span>{lang === 'vi' ? 'Sức khỏe các Quỹ mục đích' : 'Purpose Funds Health'}</span>
+          <div className="pt-3.5 border-t border-slate-100 space-y-2.5 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 min-w-0">
+                <Wallet className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">{lang === 'vi' ? 'Sức khỏe các Quỹ mục đích' : 'Purpose Funds Health'}</span>
               </span>
               <button
                 type="button"
                 onClick={() => onNavigate('funds')}
-                className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
+                className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 shrink-0"
               >
                 {lang === 'vi' ? 'Xem tất cả' : 'View all'}
               </button>
@@ -635,7 +740,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
             <div className="sm:w-36 space-y-1">
               <label className="text-xs font-medium text-slate-600">
-                {lang === 'vi' ? 'Mã đối soát' : 'Cycle Code'}
+                {lang === 'vi' ? 'Mã viết tắt' : 'Cycle Code'}
               </label>
               <input
                 type="text"
@@ -650,7 +755,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               disabled={creatingCycle}
               className="h-11 px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover whitespace-nowrap"
             >
-              {creatingCycle ? '...' : lang === 'vi' ? 'Tạo kỳ OPEN' : 'Create Cycle'}
+              {creatingCycle ? '...' : lang === 'vi' ? 'Tạo kỳ mới' : 'Create Cycle'}
             </button>
           </motion.form>
         )}
@@ -688,7 +793,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
             <div className="text-[11px] text-slate-500 truncate">
               {metrics.total_advances_outstanding > 0
-                ? `${lang === 'vi' ? 'Tạm ứng mở' : 'Open advances'}: ${formatCurrency(metrics.total_advances_outstanding, workspace.base_currency)}`
+                ? `${lang === 'vi' ? 'Tạm ứng chưa hoàn' : 'Open advances'}: ${formatCurrency(metrics.total_advances_outstanding, workspace.base_currency)}`
                 : lang === 'vi'
                   ? 'Chi tiêu thực tế trong kỳ'
                   : 'Actual cycle expenses'}
@@ -752,7 +857,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       {/* Main 2-column grid: Member Net Positions + Recent Ledger */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {/* Member Net Positions Table */}
-        <section className="xl:col-span-7 app-surface rounded-3xl overflow-hidden">
+        <section data-table="true" className="xl:col-span-7 min-w-0 app-surface rounded-3xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
@@ -903,14 +1008,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             )}
           </ul>
 
-          <div className="hidden md:block overflow-x-auto">
+          <div className="hidden md:block overflow-x-auto snap-x snap-mandatory">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] font-semibold text-slate-500">
-                  <th className="py-3 px-4">{lang === 'vi' ? 'Thành viên' : 'Member'}</th>
-                  <th className="py-3 px-3 text-right">{lang === 'vi' ? 'Đã đóng / Ứng' : 'Paid'}</th>
-                  <th className="py-3 px-3 text-right">{lang === 'vi' ? 'Phần chi' : 'Share'}</th>
-                  <th className="py-3 px-4 text-right">{lang === 'vi' ? 'Chênh lệch' : 'Balance'}</th>
+                  <th className="py-3 px-4 snap-start">{lang === 'vi' ? 'Thành viên' : 'Member'}</th>
+                  <th className="py-3 px-3 text-right snap-start">{lang === 'vi' ? 'Đã đóng / Ứng' : 'Paid'}</th>
+                  <th className="py-3 px-3 text-right snap-start">{lang === 'vi' ? 'Phần chi' : 'Share'}</th>
+                  <th className="py-3 px-4 text-right snap-start">{lang === 'vi' ? 'Chênh lệch' : 'Balance'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -1003,14 +1108,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <section className="xl:col-span-5 app-surface rounded-3xl overflow-hidden flex flex-col">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900">
-              {lang === 'vi' ? 'Giao dịch gần nhất' : 'Recent Ledger Entries'}
+              {lang === 'vi' ? 'Giao dịch gần nhất' : 'Recent Transactions'}
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('ledger')}
               className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1"
             >
-              <span>{lang === 'vi' ? 'Xem sổ cái' : 'Full ledger'}</span>
+              <span>{lang === 'vi' ? 'Xem sổ thu chi' : 'View all'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -1055,7 +1160,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         <span>·</span>
                         <span className="truncate">{memberName(tx.payer_member_id)}</span>
                         <span>·</span>
-                        <span className="font-mono">{tx.occurred_at.slice(5, 10)}</span>
+                        <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
                         {tx.status !== 'APPROVED' && (
                           <>
                             <span>·</span>

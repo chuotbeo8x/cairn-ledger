@@ -676,7 +676,7 @@ export async function postLedgerTransaction(params: {
   const uid = requireUid();
   if (params.cycle.status !== 'OPEN' && !params.transferTag?.startsWith('CARRY_OVER')) {
     throw new Error(
-      `Kỳ quỹ "${params.cycle.name}" đang ở trạng thái ${params.cycle.status}. Không thể ghi thêm giao dịch sổ cái.`,
+      `Kỳ quỹ "${params.cycle.name}" đã khóa sổ nên không thể thêm giao dịch mới.`,
     );
   }
 
@@ -845,7 +845,7 @@ export async function reviewPendingTransaction(params: {
   approver: WorkspaceMember;
 }): Promise<void> {
   if (params.tx.status !== 'PENDING') {
-    throw new Error('Chỉ có thể duyệt hoặc từ chối giao dịch ở trạng thái PENDING.');
+    throw new Error('Chỉ có thể duyệt hoặc từ chối giao dịch đang chờ duyệt.');
   }
   const path = `workspaces/${params.workspaceId}/transactions/${params.tx.id}`;
   try {
@@ -892,7 +892,7 @@ export async function updatePendingTransaction(params: {
   occurredAt?: string;
 }): Promise<void> {
   if (params.tx.status !== 'PENDING') {
-    throw new Error('Chỉ có thể chỉnh sửa giao dịch khi còn ở trạng thái Chờ duyệt (PENDING).');
+    throw new Error('Chỉ có thể chỉnh sửa giao dịch khi còn ở trạng thái Chờ duyệt.');
   }
   const cleanTitle = params.title.trim().slice(0, 200);
   if (!cleanTitle) {
@@ -1744,7 +1744,7 @@ export async function executeRecurringRule(params: {
   actor: WorkspaceMember;
 }): Promise<{ createdCount: number; summary: string }> {
   if (params.cycle.status !== 'OPEN') {
-    throw new Error('Chỉ có thể kích hoạt lịch định kỳ vào kỳ quỹ đang MỞ (OPEN).');
+    throw new Error('Chỉ có thể kích hoạt lịch định kỳ vào kỳ quỹ đang mở.');
   }
   const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
   const today = nowIso().slice(0, 10);
@@ -1817,7 +1817,7 @@ export async function executeRecurringRule(params: {
     actorMember: params.actor,
     txType: 'EXPENSE',
     title: `${params.rule.title} (Định kỳ ${today})`,
-    notes: `Tự động sinh từ quy tắc định kỳ ${params.rule.id}`,
+    notes: `Tự động ghi từ lịch định kỳ "${params.rule.title}"`,
     payerMemberId: params.rule.payer_member_id || SYSTEM_POOL_ID,
     fundId: params.rule.fund_id,
     paymentAccountId: params.rule.payment_account_id,
@@ -1993,7 +1993,7 @@ export async function ingestBankWebhook(params: {
 }): Promise<{ matched: boolean; duplicate?: boolean; message: string }> {
   const cleanExtId = params.externalTxId.trim().slice(0, 128);
   if (params.existingUnmatched.some((u) => u.external_tx_id === cleanExtId)) {
-    return { matched: false, duplicate: true, message: `Bỏ qua giao dịch trùng idempotency (${cleanExtId}).` };
+    return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
   }
 
   const normalizedContent = params.transferContent.toUpperCase();
@@ -2017,7 +2017,7 @@ export async function ingestBankWebhook(params: {
     });
     return {
       matched: true,
-      message: `Webhook ${params.provider} khớp tự động mã [${matchedReq.reference_code}] và đã ghi sổ CONTRIBUTION.`,
+      message: `Đã tự động khớp mã [${matchedReq.reference_code}] và ghi nhận đóng quỹ.`,
     };
   }
 
@@ -2048,7 +2048,7 @@ export async function ingestBankWebhook(params: {
   });
   return {
     matched: false,
-    message: `Không tìm thấy mã đối soát phù hợp — đã đưa vào hàng đợi UNMATCHED_INCOMING để Thủ quỹ phân bổ 1-nhiều.`,
+    message: `Chưa nhận diện được người gửi — đã chuyển sang mục Chờ phân loại để thủ quỹ chia cho thành viên.`,
   };
 }
 
@@ -2311,8 +2311,13 @@ export async function executeInterCycleRollover(params: {
       cycle: params.sourceCycle,
       actorMember: params.actor,
       txType: 'TRANSFER',
-      title: `Kết chuyển tồn quỹ sang ${nextCycle.name} (CARRY_OVER_OUT)`,
-      notes: `Chế độ: ${params.rolloverMode}`,
+      title: `Chuyển số dư quỹ sang ${nextCycle.name}`,
+      notes:
+        params.rolloverMode === 'FULL_ROLLOVER'
+          ? 'Chuyển toàn bộ số dư'
+          : params.rolloverMode === 'POOL_ONLY_ROLLOVER'
+            ? 'Chỉ chuyển số dư quỹ chung'
+            : 'Chuyển một phần số dư',
       payerMemberId: SYSTEM_POOL_ID,
       fundId: params.defaultFundId,
       paymentAccountId: params.defaultAccountId,
@@ -2365,8 +2370,13 @@ export async function executeInterCycleRollover(params: {
       cycle: nextCycle,
       actorMember: params.actor,
       txType: 'TRANSFER',
-      title: `Nhận kết chuyển đầu kỳ từ ${params.sourceCycle.name} (CARRY_OVER_IN)`,
-      notes: `Chế độ: ${params.rolloverMode}`,
+      title: `Nhận kết chuyển đầu kỳ từ ${params.sourceCycle.name}`,
+      notes:
+        params.rolloverMode === 'FULL_ROLLOVER'
+          ? 'Chuyển toàn bộ số dư'
+          : params.rolloverMode === 'POOL_ONLY_ROLLOVER'
+            ? 'Chỉ chuyển số dư quỹ chung'
+            : 'Chuyển một phần số dư',
       payerMemberId: SYSTEM_POOL_ID,
       fundId: params.defaultFundId,
       paymentAccountId: params.defaultAccountId,
@@ -2462,7 +2472,9 @@ export async function flushOfflineQueueToServer(params: {
         payer_member_id: item.payer_member_id,
         fund_id: item.fund_id,
         payment_account_id: item.payment_account_id,
-        reason: `Kỳ quỹ mục tiêu đã chuyển sang trạng thái ${targetCycle?.status ?? 'KHÔNG TỒN TẠI'} khi thiết bị ngoại tuyến.`,
+        reason: targetCycle
+          ? `Kỳ quỹ đã ${targetCycle.status === 'CLOSED' ? 'khóa sổ' : 'chuyển sang quyết toán'} trong lúc thiết bị mất mạng.`
+          : 'Kỳ quỹ không còn tồn tại trong lúc thiết bị mất mạng.',
         status: 'QUARANTINED',
         created_at: nowIso(),
       };
@@ -2485,7 +2497,7 @@ export async function flushOfflineQueueToServer(params: {
         actorMember: params.actor,
         txType: item.tx_type,
         title: item.title,
-        notes: `${item.notes ? item.notes + ' · ' : ''}Đồng bộ từ hàng đợi Offline IndexedDB`,
+        notes: `${item.notes ? item.notes + ' · ' : ''}Đồng bộ từ giao dịch lưu tạm khi mất mạng`,
         payerMemberId: item.payer_member_id,
         fundId: item.fund_id,
         paymentAccountId: item.payment_account_id,
@@ -2533,7 +2545,7 @@ export async function resolveQuarantinedItem(params: {
       actorMember: params.actor,
       txType: (params.quarantined.tx_type as TxType) || 'EXPENSE',
       title: params.quarantined.title,
-      notes: `Chuyển từ hàng đợi cách ly SYNC_CONFLICT (${params.quarantined.id})`,
+      notes: `Chuyển từ giao dịch lưu tạm khi kỳ cũ đã khóa`,
       payerMemberId: params.quarantined.payer_member_id,
       fundId: params.quarantined.fund_id,
       paymentAccountId: params.quarantined.payment_account_id,

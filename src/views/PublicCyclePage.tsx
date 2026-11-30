@@ -8,7 +8,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { Lang, PublicCycleProjection } from '../types/ledger.ts';
-import { formatCurrency } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { renderSettlementCardPng } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import {
@@ -169,7 +169,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
           </h2>
           <p className="text-xs text-slate-500">
             {lang === 'vi'
-              ? 'Thủ quỹ cần nhấn "Mở trang Công khai (Zalo)" trong ứng dụng để đồng bộ dữ liệu kỳ quỹ này.'
+              ? 'Thủ quỹ cần nhấn "Xem trang chia sẻ" trong ứng dụng để cập nhật dữ liệu kỳ quỹ này.'
               : 'The workspace treasurer needs to publish this cycle snapshot first.'}
           </p>
           <button
@@ -212,7 +212,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
         {/* Cycle Hero Card */}
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
           <div className="text-xs text-slate-500">
-            {t.modes[data.workspace_mode]} · {data.privacy_masked ? 'Chế độ ẩn tên (Masked)' : 'Công khai minh bạch'}
+            {t.modes[data.workspace_mode]} · {data.privacy_masked ? 'Đang ẩn tên thành viên' : 'Công khai minh bạch'}
           </div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">{data.workspace_name}</h1>
           <div className="flex items-center justify-between pt-2 border-t border-slate-100">
@@ -237,7 +237,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                 <h2 className="text-lg font-bold text-slate-900">{highlightedMember.display_name}</h2>
               </div>
               <div className="text-right">
-                <div className="text-[11px] text-slate-500">{lang === 'vi' ? 'Vị thế ròng' : 'Net Position'}</div>
+                <div className="text-[11px] text-slate-500">{lang === 'vi' ? 'Chênh lệch của bạn' : 'Your Balance'}</div>
                 <div
                   className={`font-mono text-lg font-bold tabular-nums ${
                     highlightedMember.net_position >= 0 ? 'text-emerald-700' : 'text-red-600'
@@ -262,7 +262,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">{lang === 'vi' ? 'Mã đối soát' : 'Ref Code'}</div>
+                <div className="text-slate-500">{lang === 'vi' ? 'Nội dung chuyển khoản' : 'Transfer Note'}</div>
                 <div className="font-mono font-semibold text-slate-900">{highlightedMember.reference_code}</div>
               </div>
             </div>
@@ -318,14 +318,14 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
         {/* Approved Recent Transactions */}
         <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 text-xs font-bold text-slate-900">
-            {lang === 'vi' ? 'Sổ cái công khai (Đã duyệt)' : 'Public Approved Ledger'}
+            {lang === 'vi' ? 'Các giao dịch gần đây' : 'Recent Transactions'}
           </div>
           <div className="divide-y divide-slate-100 text-sm">
             {data.recent_transactions.map((tx) => (
               <div key={tx.id} className="px-4 py-3 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs text-slate-500">
-                    <span className="font-mono">#{tx.server_seq}</span> · {t.txTypes[tx.tx_type]} · {tx.occurred_at.slice(0, 10)}
+                    <span className="font-mono">#{tx.server_seq}</span> · {t.txTypes[tx.tx_type]} · {formatDate(tx.occurred_at)}
                   </div>
                   <div className="font-medium text-slate-900 truncate">{tx.title}</div>
                   <div className="text-xs text-slate-500">{tx.payer_name}</div>
@@ -348,7 +348,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
             className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5"
           >
             <Share2 className="w-4 h-4 text-emerald-600" />
-            <span>{lang === 'vi' ? 'Chia sẻ PNG' : 'Share PNG'}</span>
+            <span>{lang === 'vi' ? 'Chia sẻ ảnh' : 'Share Image'}</span>
           </button>
 
           <button

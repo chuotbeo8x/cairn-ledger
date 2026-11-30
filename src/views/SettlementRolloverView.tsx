@@ -31,6 +31,7 @@ import {
   computeSettlementPlan,
   evaluateCyclePreFlightGuards,
   formatCurrency,
+  formatDate,
 } from '../core/ledgerMath.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import {
@@ -132,7 +133,11 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   const handleTransition = async (target: 'OPEN' | 'SETTLING' | 'CLOSED') => {
     if (!cycle || !actorMember) return;
     if (target === 'SETTLING' && !guards.canTransitionToSettling) {
-      onToast(lang === 'vi' ? 'Chưa đạt đủ điều kiện Pre-flight Guards!' : 'Pre-flight guards failed.');
+      onToast(
+        lang === 'vi'
+          ? 'Cần xử lý xong các mục đang chờ trước khi bắt đầu quyết toán.'
+          : 'Please resolve all pending items before starting settlement.',
+      );
       return;
     }
     setBusy(true);
@@ -150,7 +155,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       onToast(
         lang === 'vi'
           ? `Đã chuyển kỳ ${cycle.name} sang trạng thái ${t.cycleStatuses[target]}.`
-          : `Cycle transitioned to ${target}.`,
+          : `Cycle moved to ${t.cycleStatuses[target]}.`,
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -163,7 +168,11 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
     e.preventDefault();
     if (!cycle || !actorMember) return;
     if (!guards.canTransitionToSettling) {
-      onToast(lang === 'vi' ? 'Hãy xử lý hết các mục chặn (Pre-flight Guards) trước khi kết chuyển.' : 'Resolve blockers first.');
+      onToast(
+        lang === 'vi'
+          ? 'Hãy xử lý hết các mục đang chờ trước khi chuyển sang kỳ mới.'
+          : 'Please resolve pending items before rolling over.',
+      );
       return;
     }
     setBusy(true);
@@ -171,7 +180,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       const next = await executeInterCycleRollover({
         workspace,
         sourceCycle: cycle,
-        nextCycleName: nextCycleName.trim() || `${cycle.name} (N+1)`,
+        nextCycleName: nextCycleName.trim() || `${cycle.name} (${lang === 'vi' ? 'Kỳ mới' : 'Next'})`,
         nextCycleCode: nextCycleCode.trim() || `${cycle.code}2`,
         rolloverMode,
         exitingMemberIds: exitingIds,
@@ -185,8 +194,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       onSelectCycle(next.id);
       onToast(
         lang === 'vi'
-          ? `Đã đóng ${cycle.name} và kết chuyển sang ${next.name} (CARRY_OVER_OUT / CARRY_OVER_IN).`
-          : `Rolled over to ${next.name}.`,
+          ? `Đã chốt ${cycle.name} và chuyển số dư sang ${next.name}.`
+          : `Closed ${cycle.name} and carried balances to ${next.name}.`,
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -204,7 +213,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Vòng đời Kỳ quỹ' : 'Cycle Lifecycle'} · <span className="font-mono">{cycle.code}</span>
+              {lang === 'vi' ? 'Trạng thái kỳ quỹ' : 'Cycle Status'} · <span className="font-mono">{cycle.code}</span>
             </div>
             <h3 className="text-lg font-bold text-slate-900">
               {cycle.name} —{' '}
@@ -268,8 +277,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>
                 {lang === 'vi'
-                  ? 'Tất cả điều kiện an toàn đã đạt: 0 giao dịch chờ duyệt, 0 tạm ứng chưa hoàn, 0 sao kê chưa định danh.'
-                  : 'All pre-flight checks passed: 0 pending approvals, 0 open advances, 0 unmatched transfers.'}
+                  ? 'Sẵn sàng quyết toán: không còn giao dịch chờ duyệt, tạm ứng chưa hoàn hay khoản chuyển khoản chưa rõ người gửi.'
+                  : 'Ready to settle: no pending approvals, open advances, or unmatched transfers.'}
               </span>
             </div>
           ) : (
@@ -304,12 +313,12 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              {lang === 'vi' ? 'Thuật toán Quyết toán & Thanh toán' : 'Settlement Plan & Algorithms'}
+              {lang === 'vi' ? 'Cách tính & Lệnh thanh toán' : 'Settlement Plan & Transfers'}
             </h3>
             <p className="text-xs text-slate-500">
               {lang === 'vi'
-                ? 'So sánh Quyết toán qua Quỹ chung và Thuật toán P2P tối giản (≤ N-1 lệnh), hỗ trợ Gộp bảo lãnh (Roll-up Billing).'
-                : 'Compare Pool Settlement vs Greedy P2P Minimum Transfers with Separate or Sponsor Roll-up billing.'}
+                ? 'Chọn thanh toán qua Quỹ chung hoặc chuyển trực tiếp giữa thành viên (tự tối ưu ít lượt chuyển nhất), hỗ trợ gộp phần của khách vào người bảo lãnh.'
+                : 'Choose between settling via the shared pool or minimal direct transfers, with optional sponsor roll-up for guests.'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -336,93 +345,166 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
         {/* Live Preview when OPEN or Persisted Items when SETTLING/CLOSED */}
         {cycleSettlements.length > 0 ? (
-          <div className="space-y-3">
-            {qrSettlement && bankAcc && (
-              <VietQrCard
-                bankBin={bankAcc.bank_bin}
-                bankName={bankAcc.bank_name}
-                accountNumber={bankAcc.account_number}
-                accountHolder={bankAcc.account_holder}
-                amount={qrSettlement.amount}
-                purpose={qrSettlement.reference_code}
-                cycleStatus={cycle.status}
-                lang={lang}
-                compact
-              />
-            )}
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
-              {cycleSettlements.map((st) => (
-                <div key={st.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs text-slate-500 font-mono">
-                      {st.reference_code} · {st.algorithm} ·{' '}
-                      <span className={st.status === 'PAID' ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
-                        {st.status}
+          <div data-table="true" className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {cycleSettlements.map((st) => {
+              const isQrOpen = qrSettlement?.id === st.id;
+              const isPaid = st.status === 'PAID';
+              return (
+                <article
+                  key={st.id}
+                  className={`rounded-2xl border border-slate-200 bg-slate-50/40 p-4 space-y-3 min-w-0 ${
+                    isQrOpen ? 'md:col-span-2 bg-white border-brand/30 shadow-xs' : ''
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-xs text-slate-500 font-mono break-all">
+                        {st.reference_code} ·{' '}
+                        <span className="font-sans">
+                          {st.algorithm === 'P2P_MIN_TRANSFERS'
+                            ? lang === 'vi'
+                              ? 'Chuyển trực tiếp'
+                              : 'Direct transfer'
+                            : lang === 'vi'
+                              ? 'Qua quỹ chung'
+                              : 'Via shared pool'}
+                        </span>
+                      </div>
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-lg border text-xs font-semibold ${
+                          isPaid
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                        }`}
+                      >
+                        {isPaid
+                          ? lang === 'vi'
+                            ? 'Đã thanh toán'
+                            : 'Paid'
+                          : lang === 'vi'
+                            ? 'Chờ thanh toán'
+                            : 'Pending'}
                       </span>
                     </div>
-                    <div className="text-sm font-semibold text-slate-900 flex items-center gap-2 mt-0.5">
-                      <span>{memberName(st.from_member_id)}</span>
-                      <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{memberName(st.to_member_id)}</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                    <span className="font-mono text-lg font-bold text-slate-900 tabular-nums shrink-0">
                       {formatCurrency(st.amount, workspace.base_currency)}
                     </span>
-                    {st.status === 'PENDING' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setQrSettlement(qrSettlement?.id === st.id ? null : st)}
-                          className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs font-medium inline-flex items-center gap-1"
-                        >
-                          <QrCode className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>QR</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={async () => {
-                            if (!actorMember) return;
-                            setBusy(true);
-                            try {
-                              await confirmSettlementItemPaid(workspace.id, st, actorMember);
-                              onToast(lang === 'vi' ? 'Đã xác nhận thanh toán lệnh quyết toán.' : 'Marked settlement PAID.');
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
-                          className="min-h-[36px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
-                        >
-                          {lang === 'vi' ? 'Xác nhận xong' : 'Mark Paid'}
-                        </button>
-                      </>
-                    )}
                   </div>
-                </div>
-              ))}
-            </div>
+
+                  <div className="rounded-xl bg-white border border-slate-200/80 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
+                    <span className="break-words">{memberName(st.from_member_id)}</span>
+                    <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className="break-words">{memberName(st.to_member_id)}</span>
+                  </div>
+
+                  {st.status === 'PENDING' && (
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setQrSettlement(isQrOpen ? null : st)}
+                        className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                          isQrOpen
+                            ? 'border-brand bg-sky-50 text-brand'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <QrCode className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          {isQrOpen
+                            ? lang === 'vi'
+                              ? 'Ẩn mã QR'
+                              : 'Hide QR'
+                            : lang === 'vi'
+                              ? 'Xem mã QR'
+                              : 'Show QR'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          if (!actorMember) return;
+                          setBusy(true);
+                          try {
+                            await confirmSettlementItemPaid(workspace.id, st, actorMember);
+                            if (isQrOpen) setQrSettlement(null);
+                            onToast(lang === 'vi' ? 'Đã xác nhận thanh toán lệnh quyết toán.' : 'Marked settlement PAID.');
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center justify-center"
+                      >
+                        {lang === 'vi' ? 'Xác nhận xong' : 'Mark Paid'}
+                      </button>
+                    </div>
+                  )}
+
+                  {isQrOpen && (
+                    <div className="pt-1">
+                      {bankAcc ? (
+                        <VietQrCard
+                          bankBin={bankAcc.bank_bin}
+                          bankName={bankAcc.bank_name}
+                          accountNumber={bankAcc.account_number}
+                          accountHolder={bankAcc.account_holder}
+                          amount={st.amount}
+                          purpose={st.reference_code}
+                          cycleStatus={cycle.status}
+                          lang={lang}
+                          compact
+                          onClose={() => setQrSettlement(null)}
+                        />
+                      ) : (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            {lang === 'vi'
+                              ? 'Chưa cấu hình tài khoản ngân hàng nhận quỹ để tạo mã VietQR.'
+                              : 'No bank account configured for VietQR generation.'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onNavigate('funds')}
+                            className="font-semibold underline text-amber-950 shrink-0"
+                          >
+                            {lang === 'vi' ? 'Thêm tài khoản ngay' : 'Add account'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
-            {previewPlan.map((tr, i) => (
-              <div key={i} className="p-3.5 flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <span>{memberName(tr.from_member_id)}</span>
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{memberName(tr.to_member_id)}</span>
-                  </div>
-                  <div className="text-xs text-slate-500">{tr.note}</div>
-                </div>
-                <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                  {formatCurrency(tr.amount, workspace.base_currency)}
-                </span>
+          <div data-table="true">
+            {previewPlan.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {previewPlan.map((tr, i) => (
+                  <article
+                    key={i}
+                    className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 space-y-2.5 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                        {lang === 'vi' ? `Lệnh dự kiến #${i + 1}` : `Proposed #${i + 1}`}
+                      </span>
+                      <span className="font-mono text-lg font-bold text-slate-900 tabular-nums shrink-0">
+                        {formatCurrency(tr.amount, workspace.base_currency)}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-white border border-slate-200/80 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
+                      <span className="break-words">{memberName(tr.from_member_id)}</span>
+                      <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                      <span className="break-words">{memberName(tr.to_member_id)}</span>
+                    </div>
+                    {tr.note && <p className="text-xs text-slate-600">{tr.note}</p>}
+                  </article>
+                ))}
               </div>
-            ))}
-            {previewPlan.length === 0 && (
-              <div className="p-6 text-center text-xs text-slate-500">
+            ) : (
+              <div className="p-6 text-center text-xs text-slate-500 border border-slate-200 rounded-xl bg-slate-50/50">
                 {lang === 'vi' ? 'Mọi thành viên đều đã cân bằng 0 ₫.' : 'All member balances are already settled at 0.'}
               </div>
             )}
@@ -432,7 +514,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
       {/* Historical Settlements Across Previous Cycles */}
       {pastSettlements.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-base font-bold text-slate-900">
@@ -447,35 +529,56 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               </p>
             </div>
           </div>
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+          <div data-table="true" className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {pastSettlements.map((st) => {
               const stCycleName = cycleNameById.get(st.cycle_id);
+              const isPaid = st.status === 'PAID';
               return (
-                <div key={st.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs text-slate-500 font-mono flex flex-wrap items-center gap-1.5">
-                      <span>{st.reference_code}</span>
-                      <span>·</span>
-                      <span className={st.status === 'PAID' ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
-                        {st.status}
-                      </span>
-                      {stCycleName && (
-                        <span className="font-sans px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
-                          {stCycleName}
+                <article
+                  key={st.id}
+                  className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 space-y-2.5 min-w-0"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-xs text-slate-500 font-mono flex flex-wrap items-center gap-1.5">
+                        <span>{st.reference_code}</span>
+                        {stCycleName && (
+                          <span className="font-sans px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 text-[11px] font-medium">
+                            {stCycleName}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-lg border text-xs font-semibold ${
+                            isPaid
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}
+                        >
+                          {isPaid
+                            ? lang === 'vi'
+                              ? 'Đã thanh toán'
+                              : 'PAID'
+                            : lang === 'vi'
+                              ? 'Chờ thanh toán'
+                              : 'PENDING'}
                         </span>
-                      )}
-                      {st.paid_at && <span>· {st.paid_at.slice(0, 10)}</span>}
+                        {st.paid_at && (
+                          <span className="text-xs text-slate-500 font-mono tabular-nums">{formatDate(st.paid_at)}</span>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-sm font-semibold text-slate-900 flex items-center gap-2 mt-0.5">
-                      <span>{memberName(st.from_member_id)}</span>
-                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>{memberName(st.to_member_id)}</span>
-                    </div>
+                    <span className="font-mono text-lg font-bold text-slate-900 tabular-nums shrink-0">
+                      {formatCurrency(st.amount, workspace.base_currency)}
+                    </span>
                   </div>
-                  <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                    {formatCurrency(st.amount, workspace.base_currency)}
-                  </span>
-                </div>
+                  <div className="rounded-xl bg-white border border-slate-200/80 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-base font-semibold text-slate-900">
+                    <span className="break-words">{memberName(st.from_member_id)}</span>
+                    <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className="break-words">{memberName(st.to_member_id)}</span>
+                  </div>
+                </article>
               );
             })}
           </div>
@@ -493,7 +596,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
           </div>
           <p className="text-xs text-slate-500">
             {lang === 'vi'
-              ? 'Khóa sổ kỳ hiện tại và tự động chuyển tiền tồn quỹ cùng công nợ sang kỳ tiếp theo. Thành viên rời nhóm còn nợ sẽ được theo dõi tại Sổ Công Nợ Quá Hạn.'
+              ? 'Khóa sổ kỳ hiện tại và tự động chuyển tiền tồn quỹ cùng công nợ sang kỳ tiếp theo. Thành viên rời nhóm còn nợ sẽ được theo dõi tại Danh sách công nợ quá hạn.'
               : 'Closes this cycle and carries forward remaining pool funds and member balances to the next cycle.'}
           </p>
 
@@ -536,8 +639,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-slate-600">
               {lang === 'vi'
-                ? 'Đánh dấu thành viên rời nhóm (nếu còn dư nợ sẽ ghi vào Sổ Công Nợ Quá Hạn):'
-                : 'Select exiting members (unpaid debtors move to Overdue Debt Registry):'}
+                ? 'Đánh dấu thành viên rời nhóm (nếu còn dư nợ sẽ lưu vào Danh sách công nợ quá hạn):'
+                : 'Select leaving members (unpaid balances move to Overdue Balances):'}
             </div>
             <div className="flex flex-wrap gap-2">
               {metrics.member_positions.map((pos) => {
@@ -569,39 +672,58 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             disabled={busy || !guards.canTransitionToSettling}
             className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
           >
-            {busy ? '...' : lang === 'vi' ? 'Thực hiện Kết chuyển & Mở Kỳ N+1' : 'Execute Rollover & Open Cycle N+1'}
+            {busy ? '...' : lang === 'vi' ? 'Chốt kỳ & Mở kỳ tiếp theo' : 'Close & Start Next Cycle'}
           </button>
         </form>
       )}
 
       {/* Global Overdue Debt Registry */}
       {overdueDebts.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-red-600" />
-            <h3 className="text-sm font-bold text-slate-900">
-              {lang === 'vi' ? 'Sổ Công Nợ Quá Hạn (Overdue Debt Registry)' : 'Overdue Debt Registry'}
+            <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+            <h3 className="text-base font-bold text-slate-900">
+              {lang === 'vi' ? 'Danh sách công nợ quá hạn' : 'Overdue Balances'}
             </h3>
           </div>
-          <div className="divide-y divide-slate-100">
-            {overdueDebts.map((d) => (
-              <div key={d.id} className="py-3 flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">{d.member_name}</div>
-                  <div className="text-xs text-slate-500">
-                    {d.status === 'OPEN' ? (
-                      <span className="text-red-600 font-semibold">OPEN</span>
-                    ) : (
-                      <span className="text-emerald-700 font-semibold">SETTLED</span>
-                    )}{' '}
-                    · {d.created_at.slice(0, 10)}
+          <div data-table="true" className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {overdueDebts.map((d) => {
+              const isOpen = d.status === 'OPEN';
+              return (
+                <article
+                  key={d.id}
+                  className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 space-y-3 min-w-0"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-base font-bold text-slate-900 break-words">
+                        {d.member_name}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-lg border font-semibold ${
+                            isOpen
+                              ? 'bg-rose-50 border-rose-200 text-rose-700'
+                              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          }`}
+                        >
+                          {isOpen
+                            ? lang === 'vi'
+                              ? 'Chưa thu'
+                              : 'OPEN'
+                            : lang === 'vi'
+                              ? 'Đã tất toán'
+                              : 'SETTLED'}
+                        </span>
+                        <span className="font-mono tabular-nums">{formatDate(d.created_at)}</span>
+                      </div>
+                    </div>
+                    <span className="font-mono text-lg font-bold text-slate-900 tabular-nums shrink-0">
+                      {formatCurrency(d.amount, workspace.base_currency)}
+                    </span>
                   </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-sm font-bold text-slate-900">
-                    {formatCurrency(d.amount, workspace.base_currency)}
-                  </span>
-                  {d.status === 'OPEN' && (
+
+                  {isOpen && (
                     <button
                       type="button"
                       disabled={busy}
@@ -615,14 +737,14 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                           setBusy(false);
                         }
                       }}
-                      className="min-h-[36px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                      className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50"
                     >
                       {lang === 'vi' ? 'Đã thu nợ' : 'Mark Settled'}
                     </button>
                   )}
-                </div>
-              </div>
-            ))}
+                </article>
+              );
+            })}
           </div>
         </section>
       )}

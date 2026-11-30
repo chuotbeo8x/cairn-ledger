@@ -12,7 +12,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDate, getLocalTodayIso } from '../core/ledgerMath.ts';
 import {
   createRecurringRule,
   deleteRecurringRule,
@@ -55,7 +55,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   const [splitMode, setSplitMode] = useState<'EQUAL' | 'WEIGHTED' | 'NONE'>('WEIGHTED');
   const [cadence, setCadence] = useState<RecurringCadence>('MONTHLY');
   const [dayOfPeriod, setDayOfPeriod] = useState<number>(5);
-  const [nextRunAt, setNextRunAt] = useState(new Date().toISOString().slice(0, 10));
+  const [nextRunAt, setNextRunAt] = useState(() => getLocalTodayIso());
   const [busyId, setBusyId] = useState<string>('');
 
   // Inline Edit state
@@ -65,7 +65,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   const [editCadence, setEditCadence] = useState<RecurringCadence>('MONTHLY');
   const [editNextRunAt, setEditNextRunAt] = useState('');
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayIso();
   const dueRules = rules.filter((r) => r.is_active && r.next_run_at <= today);
 
   const startEdit = (r: RecurringRule) => {
@@ -130,7 +130,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
 
   const handleRunRule = async (rule: RecurringRule) => {
     if (!actorMember || !cycle) {
-      onToast(lang === 'vi' ? 'Vui lòng chọn kỳ quỹ đang OPEN.' : 'Select an OPEN cycle first.');
+      onToast(lang === 'vi' ? 'Vui lòng chọn kỳ quỹ đang mở.' : 'Select an open cycle first.');
       return;
     }
     setBusyId(rule.id);
@@ -182,8 +182,8 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
           </h3>
           <p className="text-xs text-slate-500">
             {lang === 'vi'
-              ? 'Tự động phát hành yêu cầu đóng quỹ (nhân trọng số thành viên) hoặc ghi nhận chi phí định kỳ vào kỳ OPEN.'
-              : 'Schedule automated contribution calls (weight-aware) or recurring fixed expense entries.'}
+              ? 'Tự động tạo yêu cầu đóng quỹ (theo số suất từng thành viên) hoặc ghi nhận khoản chi định kỳ vào kỳ đang mở.'
+              : 'Schedule automated contribution calls (by member shares) or recurring fixed expenses.'}
           </p>
         </div>
 
@@ -286,8 +286,8 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                     <span>
                       {r.split_mode === 'WEIGHTED'
                         ? lang === 'vi'
-                          ? 'Theo trọng số'
-                          : 'Weighted'
+                          ? 'Theo số suất'
+                          : 'By shares'
                         : r.split_mode === 'EQUAL'
                           ? lang === 'vi'
                             ? 'Chia đều'
@@ -310,8 +310,8 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                   <div className="text-sm font-bold text-slate-900">{r.title}</div>
                   <div className="text-xs text-slate-500 font-mono">
                     {formatCurrency(r.amount, r.currency)} · {funds.find((f) => f.id === r.fund_id)?.name || '—'} ·{' '}
-                    {lang === 'vi' ? 'Kỳ chạy kế tiếp' : 'Next run'}: {r.next_run_at}
-                    {r.last_run_at && ` · ${lang === 'vi' ? 'Lần cuối' : 'Last'}: ${r.last_run_at}`}
+                    {lang === 'vi' ? 'Kỳ chạy kế tiếp' : 'Next run'}: {formatDate(r.next_run_at)}
+                    {r.last_run_at && ` · ${lang === 'vi' ? 'Lần cuối' : 'Last'}: ${formatDate(r.last_run_at)}`}
                   </div>
                 </div>
 
@@ -383,8 +383,8 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
               onChange={(val) => setRuleKind(val as RecurringRuleKind)}
               className="w-full h-11"
               options={[
-                { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu quỹ định kỳ (Sinh yêu cầu đóng)' : 'Contribution Call' },
-                { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi cố định định kỳ (Ghi sổ EXPENSE)' : 'Fixed Expense' },
+                { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu quỹ định kỳ (Tạo yêu cầu đóng)' : 'Contribution Call' },
+                { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi cố định định kỳ (Tự động ghi chi)' : 'Fixed Expense' },
               ]}
             />
           </div>
@@ -436,8 +436,8 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
               onChange={(val) => setSplitMode(val as 'EQUAL' | 'WEIGHTED' | 'NONE')}
               className="w-full"
               options={[
-                { value: 'WEIGHTED', label: lang === 'vi' ? 'Nhân trọng số (WEIGHTED)' : 'Weighted' },
-                { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều (EQUAL)' : 'Equal' },
+                { value: 'WEIGHTED', label: lang === 'vi' ? 'Theo số suất từng người' : 'By shares' },
+                { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều mọi người' : 'Equal' },
               ]}
             />
           </div>

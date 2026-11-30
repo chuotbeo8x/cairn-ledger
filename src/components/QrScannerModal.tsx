@@ -49,8 +49,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraMsg(
         lang === 'vi'
-          ? 'Trình duyệt không hỗ trợ camera trực tiếp. Bạn có thể dán chuỗi VietQR EMVCo bên dưới.'
-          : 'Camera unavailable in this browser. Paste an EMVCo VietQR string below.',
+          ? 'Trình duyệt này chưa hỗ trợ mở camera trực tiếp. Bạn có thể dán nội dung mã VietQR bên dưới.'
+          : 'Camera is unavailable in this browser. You can paste a VietQR code below.',
       );
       return;
     }
@@ -66,10 +66,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
         platform.supportsBarcodeDetector
           ? lang === 'vi'
             ? 'Đang quét mã VietQR bằng camera...'
-            : 'Scanning VietQR via camera...'
+            : 'Scanning VietQR with camera...'
           : lang === 'vi'
-            ? 'Camera đã bật (trình duyệt này chưa bật BarcodeDetector — hãy bấm thử mã mẫu hoặc dán chuỗi VietQR).'
-            : 'Camera active (BarcodeDetector unavailable — paste VietQR string or load sample).',
+            ? 'Camera đã bật nhưng trình duyệt này chưa hỗ trợ tự nhận diện mã QR — bạn có thể bấm dùng mã mẫu hoặc dán mã VietQR bên dưới.'
+            : 'Camera is on, but auto-scan is not supported in this browser — try the sample QR or paste a VietQR code below.',
       );
 
       if ('BarcodeDetector' in window) {
@@ -125,10 +125,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              {lang === 'vi' ? 'Quét mã VietQR (PlatformBridge)' : 'Scan VietQR (PlatformBridge)'}
+              {lang === 'vi' ? 'Quét mã VietQR' : 'Scan VietQR'}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              {lang === 'vi' ? platform.labelVi : platform.labelEn} · EMVCo / NAPAS 247
+              {lang === 'vi' ? 'Quét nhanh thông tin chuyển khoản ngân hàng' : 'Quickly read bank transfer details'}
             </p>
           </div>
           <button
@@ -149,8 +149,8 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
               <QrCode className="w-10 h-10 text-emerald-400 mx-auto" />
               <p className="text-xs text-slate-300 max-w-xs mx-auto">
                 {lang === 'vi'
-                  ? 'Tự động gọi Camera gốc trên Capacitor iOS/Android hoặc Web Camera trên trình duyệt.'
-                  : 'Invokes native Capacitor scanner on iOS/Android or Web Camera in browser.'}
+                  ? 'Hướng camera vào mã VietQR để tự động điền thông tin giao dịch.'
+                  : 'Point your camera at a VietQR code to fill in transfer details automatically.'}
               </p>
               <div className="flex items-center justify-center gap-2">
                 <button
@@ -177,13 +177,13 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
 
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-slate-700">
-            {lang === 'vi' ? 'Hoặc dán chuỗi EMVCo VietQR TLV' : 'Or paste EMVCo VietQR TLV string'}
+            {lang === 'vi' ? 'Hoặc dán nội dung mã VietQR vào đây' : 'Or paste VietQR code text here'}
           </label>
           <textarea
             rows={2}
             value={rawInput}
             onChange={(e) => handleDecode(e.target.value)}
-            placeholder="00020101021238570010A000000727..."
+            placeholder={lang === 'vi' ? 'Dán chuỗi mã VietQR...' : 'Paste VietQR string...'}
             className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand/30"
           />
         </div>
@@ -195,14 +195,14 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
                 <CheckCircle2 className={`w-4 h-4 ${decoded.valid ? 'text-emerald-600' : 'text-amber-600'}`} />
                 {decoded.valid
                   ? lang === 'vi'
-                    ? 'Giải mã VietQR hợp lệ'
-                    : 'Valid VietQR Decoded'
+                    ? 'Đọc mã VietQR thành công'
+                    : 'VietQR read successfully'
                   : lang === 'vi'
-                    ? 'Chuỗi chưa đúng chuẩn VietQR'
-                    : 'Unrecognized VietQR payload'}
+                    ? 'Mã chưa đúng định dạng VietQR'
+                    : 'Unrecognized VietQR code'}
               </span>
-              <span className={`font-mono ${decoded.crcOk ? 'text-emerald-700' : 'text-amber-700'}`}>
-                CRC16: {decoded.crcOk ? 'OK' : 'WARN'}
+              <span className={`font-medium ${decoded.crcOk ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {decoded.crcOk ? (lang === 'vi' ? 'Hợp lệ' : 'Valid') : lang === 'vi' ? 'Cần kiểm tra lại' : 'Check code'}
               </span>
             </div>
             {decoded.valid && (
@@ -211,10 +211,14 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
                   <span className="text-slate-500">{lang === 'vi' ? 'Ngân hàng:' : 'Bank:'}</span> {decoded.bankName}
                 </div>
                 <div className="font-mono">
-                  <span className="text-slate-500">STK:</span> {decoded.accountNumber}
+                  <span className="text-slate-500">{lang === 'vi' ? 'Số TK:' : 'Acct:'}</span> {decoded.accountNumber}
                 </div>
                 <div className="font-mono font-semibold text-slate-900">
-                  {decoded.amount > 0 ? formatCurrency(decoded.amount) : lang === 'vi' ? 'QR tĩnh' : 'Static QR'}
+                  {decoded.amount > 0
+                    ? formatCurrency(decoded.amount)
+                    : lang === 'vi'
+                      ? 'Chưa có số tiền sẵn'
+                      : 'Open amount'}
                 </div>
                 <div className="truncate">
                   <span className="text-slate-500">{lang === 'vi' ? 'Nội dung:' : 'Note:'}</span> {decoded.purpose || '—'}

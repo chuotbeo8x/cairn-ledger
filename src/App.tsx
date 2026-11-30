@@ -4,11 +4,9 @@ import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   BookOpen,
   CalendarClock,
-  CheckCircle2,
   Database,
   Eye,
   EyeOff,
-  Globe,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -77,6 +75,7 @@ import { WorkspaceDirectoryView } from './views/WorkspaceDirectoryView.tsx';
 import { ViewChunkSkeleton, WorkspaceOverviewSkeleton } from './components/LoadingSkeletons.tsx';
 import { CreateWorkspaceModal } from './components/CreateWorkspaceModal.tsx';
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
+import { LandingPageView } from './views/LandingPageView.tsx';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
 import type { LegalPageType } from './views/LegalPageView.tsx';
 import type { ShareScenario } from './components/ShareSheetModal.tsx';
@@ -903,146 +902,26 @@ export default function App() {
     );
   }
 
-  // 3. Crisp Fintech Light Sign-In Screen
+  // 3. Redesigned FundHub Landing & Sign-In Experience
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
-        <header className="px-4 sm:px-6 py-4 flex items-center justify-between gap-2 max-w-6xl w-full mx-auto">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-9 h-9 object-contain shrink-0" />
-            <div className="leading-tight min-w-0">
-              <div className="text-base font-extrabold text-slate-900 tracking-tight truncate">{t.brand}</div>
-              <div className="hidden sm:block text-[11px] font-medium text-slate-500">{t.tagline}</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton lang={lang} />
-            <button
-              type="button"
-              onClick={handleToggleLang}
-              className="min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Globe className="w-3.5 h-3.5 shrink-0" />
-              <span className="sm:hidden">{lang === 'vi' ? 'VI' : 'EN'}</span>
-              <span className="hidden sm:inline">{lang === 'vi' ? 'VI / EN' : 'EN / VI'}</span>
-            </button>
-          </div>
-        </header>
-
-        <main className="flex-1 flex items-center justify-center px-6 py-10">
-          <div className="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7 space-y-5">
-              <div className="text-xs font-semibold text-emerald-700 tracking-wide uppercase">
-                {t.tagline}
-              </div>
-              <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
-                {t.loginTitle}
-              </h1>
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">{t.loginSubtitle}</p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                {[
-                  {
-                    title: t.modes.PERSONAL,
-                    desc: lang === 'vi' ? 'Quản lý quỹ sinh hoạt, thu chi định kỳ đa tiền tệ.' : 'Personal budgets & recurring rules.',
-                  },
-                  {
-                    title: t.modes.GROUP,
-                    desc: lang === 'vi' ? 'Chia tiền chính xác, tạo mã VietQR, gửi link nhanh qua Zalo.' : 'Exact splits, VietQR & quick share links.',
-                  },
-                  {
-                    title: t.modes.ORGANIZATION,
-                    desc: lang === 'vi' ? 'Duyệt chi, tạm ứng, lưu hóa đơn và xuất báo cáo minh bạch.' : 'Approvals, advances, invoices & verifiable reports.',
-                  },
-                ].map((card) => (
-                  <div key={card.title} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-1">
-                    <div className="text-xs font-bold text-slate-900">{card.title}</div>
-                    <div className="text-xs text-slate-500 leading-snug">{card.desc}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="lg:col-span-5">
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 space-y-5">
-                <div className="space-y-1">
-                  <h2 className="text-lg font-bold text-slate-900">
-                    {lang === 'vi' ? 'Bắt đầu với Sổ quỹ của bạn' : 'Sign in to your ledger'}
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    {lang === 'vi'
-                      ? 'Đồng bộ tức thời trên máy tính và điện thoại, dùng mượt ngay cả khi mất mạng.'
-                      : 'Real-time sync across desktop and mobile, even while offline.'}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={signingIn}
-                  onClick={async () => {
-                    setSigningIn(true);
-                    try {
-                      await signInWithGoogle();
-                    } catch (err) {
-                      showToast((err as Error).message);
-                    } finally {
-                      setSigningIn(false);
-                    }
-                  }}
-                  className="w-full min-h-[48px] px-4 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand-hover shadow-sm shadow-brand/20 disabled:opacity-50 transition-colors"
-                >
-                  {signingIn ? t.signingIn : t.signInGoogle}
-                </button>
-
-                <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-500">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>{lang === 'vi' ? 'Bảo toàn lịch sử giao dịch, không thể sửa xóa ngầm' : 'Tamper-proof financial history'}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>{lang === 'vi' ? 'Cài đặt thành ứng dụng trực tiếp trên điện thoại & máy tính' : 'Installable app experience on mobile & desktop'}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </main>
-
-        <footer className="px-6 py-5 border-t border-slate-200/80 bg-white/60">
-          <div className="max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-            <div>© 2026 FundHub. All rights reserved.</div>
-            <div className="flex items-center gap-4">
-              <a
-                href="/privacy/"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateLegal('/privacy/');
-                }}
-                className="hover:text-slate-900 transition-colors"
-              >
-                {lang === 'vi' ? 'Chính sách bảo mật' : 'Privacy Policy'}
-              </a>
-              <a
-                href="/terms/"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateLegal('/terms/');
-                }}
-                className="hover:text-slate-900 transition-colors"
-              >
-                {lang === 'vi' ? 'Điều khoản dịch vụ' : 'Terms of Service'}
-              </a>
-            </div>
-          </div>
-        </footer>
-
-        {toast && (
-          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs px-4 py-2.5 rounded-xl shadow-lg">
-            {toast}
-          </div>
-        )}
-      </div>
+      <LandingPageView
+        lang={lang}
+        signingIn={signingIn}
+        toast={toast}
+        onSignIn={async () => {
+          setSigningIn(true);
+          try {
+            await signInWithGoogle();
+          } catch (err) {
+            showToast((err as Error).message);
+          } finally {
+            setSigningIn(false);
+          }
+        }}
+        onToggleLang={handleToggleLang}
+        onNavigateLegal={navigateLegal}
+      />
     );
   }
 

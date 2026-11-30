@@ -47,6 +47,7 @@ interface DatabaseImportModalProps {
 export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   isOpen,
   userUid,
+  userEmail,
   userProfile,
   activeWorkspace,
   activeMembers = [],
@@ -88,23 +89,18 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
 
     setCustomWsName(fund.name);
 
-    // Auto find "Chuột Béo" or current user or admin
-    const chuotBeo = fund.members.find((m) => {
-      const n = m.name.toLowerCase();
-      return n.includes('chuột') || n.includes('chuot');
-    });
+    const cleanEmail = (userEmail || '').trim().toLowerCase();
+    const byEmail = cleanEmail
+      ? fund.members.find((m) => (m.email || '').trim().toLowerCase() === cleanEmail)
+      : undefined;
 
-    if (chuotBeo) {
-      setSelectedMemberForOwner(chuotBeo.id);
+    if (byEmail) {
+      setSelectedMemberForOwner(byEmail.id);
     } else {
-      const admin = fund.members.find((m) => m.role === 'admin' || m.role === 'treasurer');
-      if (admin) {
-        setSelectedMemberForOwner(admin.id);
-      } else if (fund.members.length > 0) {
-        setSelectedMemberForOwner(fund.members[0].id);
-      }
+      // Not a member of this fund -> restore for original members without hijacking anyone
+      setSelectedMemberForOwner('__MIGRATOR__');
     }
-  }, [selectedFundId, inspection]);
+  }, [selectedFundId, inspection, userEmail]);
 
   if (!isOpen) return null;
 
@@ -215,6 +211,63 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
         totalItems: 0,
       });
       onToast(`Lỗi khi import: ${(err as Error).message}`);
+    }
+  };
+
+  // Bulk restore all funds in the JSON for their original members/emails
+  const handleBulkImportAll = async () => {
+    if (!rawDbData || !inspection || inspection.funds.length === 0) return;
+    setStep('IMPORTING');
+    const cleanEmail = (userEmail || '').trim().toLowerCase();
+    let totalTx = 0;
+    let totalMembers = 0;
+    let lastResult: ImportFundResult | null = null;
+
+    try {
+      for (let i = 0; i < inspection.funds.length; i++) {
+        const fund = inspection.funds[i];
+        const byEmail = cleanEmail
+          ? fund.members.find((m) => (m.email || '').trim().toLowerCase() === cleanEmail)
+          : undefined;
+
+        const res = await importFundToWorkspace({
+          database: rawDbData,
+          fundId: fund.id,
+          ownerUid: userUid,
+          ownerDisplayName: userProfile?.display_name || 'Chủ quỹ',
+          selectedMemberIdForOwner: byEmail ? byEmail.id : '__MIGRATOR__',
+          targetWorkspaceName: fund.name,
+          onProgress: (p) =>
+            setProgress({
+              ...p,
+              message: `[${i + 1}/${inspection.funds.length}] ${fund.name}: ${p.message}`,
+              percent: Math.round(((i + p.percent / 100) / inspection.funds.length) * 100),
+            }),
+        });
+        totalTx += res.transactionsImported;
+        totalMembers += res.membersImported;
+        lastResult = res;
+      }
+
+      if (lastResult) {
+        setImportResult({
+          ...lastResult,
+          workspaceName: `${inspection.funds.length} Quỹ đã khôi phục`,
+          transactionsImported: totalTx,
+          membersImported: totalMembers,
+        });
+      }
+      setStep('SUCCESS');
+      onToast(`Đã khôi phục toàn bộ ${inspection.funds.length} Quỹ (${totalTx} giao dịch)!`);
+    } catch (err) {
+      setProgress({
+        phase: 'ERROR',
+        message: (err as Error).message,
+        percent: 0,
+        itemsProcessed: 0,
+        totalItems: 0,
+      });
+      onToast(`Lỗi khi khôi phục hàng loạt: ${(err as Error).message}`);
     }
   };
 
@@ -440,13 +493,19 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                         value={selectedMemberForOwner}
                         onChange={setSelectedMemberForOwner}
                         className="w-full"
-                        options={selectedFund.members.map((m) => ({
-                          value: m.id,
-                          label: `${m.name} (${m.role})`,
-                        }))}
+                        options={[
+                          {
+                            value: '__MIGRATOR__',
+                            label: 'Khôi phục hộ — Giữ nguyên thành viên gốc (tự nhận qua Email)',
+                          },
+                          ...selectedFund.members.map((m) => ({
+                            value: m.id,
+                            label: `${m.name} (${m.role})${m.email ? ` · ${m.email}` : ''}`,
+                          })),
+                        ]}
                       />
                       <p className="text-[11px] text-slate-500 mt-1">
-                        Thành viên này sẽ nhận quyền OWNER trong Workspace mới.
+                        Chọn "Khôi phục hộ" nếu bạn đang migrate giúp quỹ của người khác — toàn bộ thành viên gốc và email nhận quỹ sẽ được giữ nguyên.
                       </p>
                     </div>
                   </div>
@@ -499,6 +558,17 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   >
                     {syncingGoogle ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserCheck className="w-4 h-4" />}
                     <span>Đồng bộ TK Google vào "{activeWorkspace.name}"</span>
+                  </button>
+                )}
+                {inspection.funds.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleBulkImportAll}
+                    disabled={syncingGoogle}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 disabled:opacity-50 rounded-lg transition-all"
+                  >
+                    <Database className="w-4 h-4" />
+                    <span>Khôi phục tất cả {inspection.funds.length} Quỹ</span>
                   </button>
                 )}
                 <button

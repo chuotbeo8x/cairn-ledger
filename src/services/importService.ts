@@ -280,11 +280,12 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
   const createdMembers: WorkspaceMember[] = [];
   let ownerMemberId = '';
 
-  // Determine owner member
+  // Determine owner member ('__MIGRATOR__' = restore for original members without overwriting any member with currentUid)
+  const isMigratorMode = options.selectedMemberIdForOwner === '__MIGRATOR__';
   let targetOwnerOldId = options.selectedMemberIdForOwner || '';
   if (!targetOwnerOldId) {
-    // Try to match by "Chuột Béo" or current user name or admin role
-    const ownerCandidate = memberEntries.find(([mid, m]) => {
+    // Try to match by admin/owner role
+    const ownerCandidate = memberEntries.find(([, m]) => {
       const name = String(m.name || '').toLowerCase();
       return name.includes('chuột') || name.includes('chuot') || name.includes('thủ quỹ') || m.role === 'admin' || m.role === 'owner';
     });
@@ -299,13 +300,13 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
     const memId = generateId('mem');
     memberIdMap.set(oldId, memId);
 
-    const isOwner = oldId === targetOwnerOldId;
+    const isOwner = !isMigratorMode && oldId === targetOwnerOldId;
     if (isOwner) {
       ownerMemberId = memId;
     }
 
     const rawRole = String(m.role || 'member').toLowerCase();
-    const baseRole = isOwner
+    const baseRole = isOwner || (isMigratorMode && rawRole === 'owner')
       ? 'OWNER'
       : (rawRole === 'admin' || rawRole === 'treasurer' ? 'ADMIN' : 'MEMBER');
 
@@ -367,10 +368,15 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
     };
     createdMembers.push(defaultOwner);
   } else if (!ownerMemberId) {
-    ownerMemberId = createdMembers[0].id;
-    createdMembers[0].base_role = 'OWNER';
-    createdMembers[0].user_id = currentUid;
-    createdMembers[0].member_kind = 'REAL';
+    if (isMigratorMode) {
+      const originalOwner = createdMembers.find((m) => m.base_role === 'OWNER') || createdMembers[0];
+      ownerMemberId = originalOwner.id;
+    } else {
+      ownerMemberId = createdMembers[0].id;
+      createdMembers[0].base_role = 'OWNER';
+      createdMembers[0].user_id = currentUid;
+      createdMembers[0].member_kind = 'REAL';
+    }
   }
 
   // Include all existing Google UIDs & emails from old members so they can access immediately (even on a new Firebase project)

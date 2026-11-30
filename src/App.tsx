@@ -138,7 +138,9 @@ export default function App() {
     const onPopState = () => {
       setPublicRoute(parsePublicRoute());
       setLegalRoute(parseLegalRoute());
-      setImportDbModalOpen(/^\/import\/?$/.test(window.location.pathname));
+      const onImport = /^\/import\/?$/.test(window.location.pathname);
+      setIsImportRoute(onImport);
+      setImportDbModalOpen(onImport);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -172,6 +174,9 @@ export default function App() {
   const [composerParentTx, setComposerParentTx] = useState<LedgerTransaction | null>(null);
   const [composerEditingTx, setComposerEditingTx] = useState<LedgerTransaction | null>(null);
   const [newWsModalOpen, setNewWsModalOpen] = useState(false);
+  const [isImportRoute, setIsImportRoute] = useState(() =>
+    /^\/import\/?$/.test(window.location.pathname),
+  );
   const [importDbModalOpen, setImportDbModalOpen] = useState(() =>
     /^\/import\/?$/.test(window.location.pathname),
   );
@@ -576,6 +581,83 @@ export default function App() {
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center gap-3 text-sm text-slate-500">
         <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-10 h-10 object-contain" />
         <span>{lang === 'vi' ? 'Đang kết nối FundHub...' : 'Connecting FundHub...'}</span>
+      </div>
+    );
+  }
+
+  // 3a. Dedicated /import route when NOT signed in: let any Google account sign in to import into their own account
+  if (!user && isImportRoute) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center px-6 py-10">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-5">
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/logo-fundhub_9886d8fa.svg"
+              alt="FundHub"
+              className="w-10 h-10 object-contain shrink-0"
+            />
+            <div>
+              <h1 className="text-lg font-extrabold text-slate-900">
+                {lang === 'vi' ? 'Cổng Import Quỹ Cũ' : 'Legacy Fund Import Portal'}
+              </h1>
+              <p className="text-xs text-slate-500">FundHub — Your Funds, One Place</p>
+            </div>
+          </div>
+
+          <p className="text-sm text-slate-600 leading-relaxed">
+            {lang === 'vi'
+              ? 'Đăng nhập bằng tài khoản Google mà bạn muốn nhận quỹ. Ngay sau khi đăng nhập, bạn có thể chọn quỹ cũ bất kỳ để import trực tiếp vào tài khoản đó.'
+              : 'Sign in with the Google account you want to receive the imported fund. Right after signing in, you can select any legacy fund to import into that account.'}
+          </p>
+
+          <button
+            type="button"
+            disabled={signingIn}
+            onClick={async () => {
+              setSigningIn(true);
+              try {
+                await signInWithGoogle();
+              } catch (err) {
+                showToast((err as Error).message);
+              } finally {
+                setSigningIn(false);
+              }
+            }}
+            className="w-full min-h-[48px] px-4 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand-hover shadow-sm shadow-brand/20 disabled:opacity-50 transition-colors"
+          >
+            {signingIn
+              ? t.signingIn
+              : lang === 'vi'
+                ? 'Đăng nhập Google để Import vào tài khoản này'
+                : 'Sign in with Google to Import'}
+          </button>
+
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+            <button
+              type="button"
+              onClick={() => {
+                window.history.replaceState({}, '', '/');
+                setIsImportRoute(false);
+                setImportDbModalOpen(false);
+              }}
+              className="hover:text-slate-900 font-medium"
+            >
+              ← {lang === 'vi' ? 'Về trang chủ' : 'Back to Home'}
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleLang}
+              className="hover:text-slate-900 font-semibold"
+            >
+              {lang === 'vi' ? 'VI / EN' : 'EN / VI'}
+            </button>
+          </div>
+        </div>
+        {toast && (
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs px-4 py-2.5 rounded-xl shadow-lg">
+            {toast}
+          </div>
+        )}
       </div>
     );
   }
@@ -1677,6 +1759,7 @@ export default function App() {
           lang={lang}
           onClose={() => {
             setImportDbModalOpen(false);
+            setIsImportRoute(false);
             if (/^\/import\/?$/.test(window.location.pathname)) {
               window.history.replaceState({}, '', '/');
             }

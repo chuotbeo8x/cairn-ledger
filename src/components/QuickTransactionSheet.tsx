@@ -61,10 +61,6 @@ interface QuickTransactionSheetProps {
   onOfflineQueued: () => void;
 }
 
-const QUICK_AMOUNTS = [20000, 50000, 100000, 200000, 500000];
-const QUICK_TITLES_EXPENSE = ['Trà đá', 'Cà phê', 'Ăn trưa', 'Ăn nhậu', 'Mua đồ'];
-const QUICK_TITLES_CONTRIB = ['Đóng quỹ tháng', 'Nộp bổ sung', 'Quyết toán quỹ'];
-
 const VI_DIGIT_WORDS: Record<string, number> = {
   không: 0,
   linh: 0,
@@ -583,7 +579,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
       if (seen.has(key)) continue;
       seen.add(key);
       list.push(tx);
-      if (list.length >= 6) break;
+      if (list.length >= 3) break;
     }
     return list;
   }, [recentTransactions]);
@@ -831,8 +827,6 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     onOpenChange(false);
   }
 
-  const quickTitles = txType === 'CONTRIBUTION' ? QUICK_TITLES_CONTRIB : QUICK_TITLES_EXPENSE;
-
   if (hideDockedBar) return null;
 
   return (
@@ -941,9 +935,9 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     <div className="space-y-1">
                       <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
                         <RotateCcw className="w-3 h-3" />
-                        <span>{lang === 'vi' ? 'Dùng lại lần ghi gần đây' : 'Reuse recent'}</span>
+                        <span>{lang === 'vi' ? 'Dùng lại gần đây' : 'Reuse recent'}</span>
                       </div>
-                      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {reusableTxs.map((tx) => {
                           const active = reusedTxId === tx.id;
                           const amtLabel =
@@ -957,14 +951,14 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                               key={tx.id}
                               type="button"
                               onClick={() => handleReuseTx(tx)}
-                              className={`px-2.5 py-1 rounded-xl border text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all ${
+                              className={`px-2.5 py-1 rounded-xl border text-xs min-w-0 max-w-full inline-flex items-center gap-1.5 transition-all ${
                                 active
                                   ? 'border-brand bg-sky-50 text-brand font-bold shadow-xs'
                                   : 'border-slate-200 bg-slate-50/80 text-slate-700 hover:bg-slate-100'
                               }`}
                             >
-                              <span className="max-w-[100px] truncate font-medium">{tx.title}</span>
-                              <span className={`font-mono text-[11px] font-bold ${tx.tx_type === 'CONTRIBUTION' ? 'text-emerald-600' : 'text-slate-500'}`}>
+                              <span className="max-w-[130px] truncate font-medium">{tx.title}</span>
+                              <span className={`font-mono text-[11px] font-bold shrink-0 ${tx.tx_type === 'CONTRIBUTION' ? 'text-emerald-600' : 'text-slate-500'}`}>
                                 {amtLabel}
                               </span>
                             </button>
@@ -973,46 +967,6 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       </div>
                     </div>
                   )}
-
-                  {/* Quick Amount + Title Chips */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    {QUICK_AMOUNTS.map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() => {
-                          setAmountInput(String(amt));
-                          setSmartInput(`${formatCompactAmt(amt)} ${title}`.trim());
-                          setError('');
-                        }}
-                        className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                          numericAmount === amt
-                            ? 'border-brand bg-sky-50 text-brand'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {amt >= 1000000 ? `${amt / 1000000}tr` : `${amt / 1000}k`}
-                      </button>
-                    ))}
-                    <span className="text-slate-300 px-0.5">|</span>
-                    {quickTitles.map((qt) => (
-                      <button
-                        key={qt}
-                        type="button"
-                        onClick={() => {
-                          setTitle(qt);
-                          setSmartInput(numericAmount > 0 ? `${formatCompactAmt(numericAmount)} ${qt}` : qt);
-                        }}
-                        className={`px-2.5 py-1 rounded-full border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                          title === qt
-                            ? 'border-brand bg-sky-50 text-brand font-semibold'
-                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                        }`}
-                      >
-                        {qt}
-                      </button>
-                    ))}
-                  </div>
 
               {/* Collapsible Mockup-Style Controls: Chia cho (full width) + Quỹ trả / Hôm nay / Danh mục pills */}
               {txType === 'EXPENSE' ? (

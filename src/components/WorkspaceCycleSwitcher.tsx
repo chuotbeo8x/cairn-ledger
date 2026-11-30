@@ -334,34 +334,21 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                       </button>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2 pt-2">
-                      {onViewAllWorkspaces && (
+                    {onViewAllWorkspaces && (
+                      <div className="pt-2">
                         <button
                           type="button"
                           onClick={() => {
                             setMobileSheetOpen(false);
                             onViewAllWorkspaces();
                           }}
-                          className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5"
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5"
                         >
                           <LayoutGrid className="w-4 h-4" />
                           <span>{lang === 'vi' ? 'Danh sách Quỹ' : 'All Funds'}</span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileSheetOpen(false);
-                          onOpenImportDb();
-                        }}
-                        className={`min-h-[44px] px-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-700 inline-flex items-center justify-center gap-1.5 ${
-                          !onViewAllWorkspaces ? 'col-span-2' : ''
-                        }`}
-                      >
-                        <Database className="w-4 h-4" />
-                        <span>{lang === 'vi' ? 'Import DB cũ' : 'Import DB'}</span>
-                      </button>
-                    </div>
+                      </div>
+                    )}
                   </>
                 ) : (
                   orderedCycles.map((c) => {

@@ -112,8 +112,8 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           </h2>
           <p className="text-sm text-slate-600">
             {lang === 'vi'
-              ? 'Tạo quỹ mới, import từ cơ sở dữ liệu cũ, hoặc khởi tạo nhanh 3 không gian mẫu.'
-              : 'Create a new fund, import from a legacy database, or seed 3 sample workspaces.'}
+              ? 'Tạo quỹ mới hoặc khởi tạo nhanh 3 không gian mẫu để trải nghiệm.'
+              : 'Create a new fund or seed 3 sample workspaces to get started.'}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
@@ -124,14 +124,6 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           >
             <Plus className="w-4 h-4" />
             <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onImportDb}
-            className="min-h-[48px] px-5 rounded-xl border border-blue-200 bg-blue-50 text-blue-800 text-sm font-semibold hover:bg-blue-100 inline-flex items-center justify-center gap-2"
-          >
-            <Database className="w-4 h-4" />
-            <span>{lang === 'vi' ? 'Import dữ liệu cũ' : 'Import Legacy DB'}</span>
           </button>
           <button
             type="button"
@@ -166,14 +158,6 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onImportDb}
-            className="min-h-[44px] px-4 rounded-xl border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-blue-700 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
-          >
-            <Database className="w-4 h-4" />
-            <span>{lang === 'vi' ? 'Import DB cũ' : 'Import DB'}</span>
-          </button>
           <button
             type="button"
             onClick={onCreateWorkspace}

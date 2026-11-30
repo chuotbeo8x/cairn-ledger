@@ -2010,16 +2010,6 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>{seeding ? t.seedingDemo : t.seedDemoBtn}</span>
                 </button>
-                {onOpenImportDbModal && (
-                  <button
-                    type="button"
-                    onClick={onOpenImportDbModal}
-                    className="min-h-[40px] px-4 rounded-xl border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 inline-flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Database className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'Import cơ sở dữ liệu cũ' : 'Import Legacy Database'}</span>
-                  </button>
-                )}
               </div>
             </div>
           </div>

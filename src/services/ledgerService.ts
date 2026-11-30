@@ -147,25 +147,97 @@ export function subscribeUserWorkspaces(
   uid: string,
   onData: (workspaces: Workspace[]) => void,
   onError: (err: Error) => void,
+  email?: string,
 ) {
-  const q = query(collection(db, 'workspaces'), where('member_uids', 'array-contains', uid));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs
-        .map((d) => d.data() as Workspace)
-        .filter((w) => !w.archived)
-        .sort((a, b) => b.created_at.localeCompare(a.created_at));
-      onData(list);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'workspaces');
-      } catch (wrapped) {
-        onError(wrapped as Error);
-      }
-    },
+  const byUid = new Map<string, Workspace>();
+  const byEmail = new Map<string, Workspace>();
+
+  const emit = () => {
+    const merged = new Map<string, Workspace>([...byEmail, ...byUid]);
+    const list = Array.from(merged.values())
+      .filter((w) => !w.archived)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    onData(list);
+  };
+
+  const unsubs: Array<() => void> = [];
+
+  const qUid = query(collection(db, 'workspaces'), where('member_uids', 'array-contains', uid));
+  unsubs.push(
+    onSnapshot(
+      qUid,
+      (snap) => {
+        byUid.clear();
+        for (const d of snap.docs) {
+          const w = d.data() as Workspace;
+          byUid.set(w.id, w);
+        }
+        emit();
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'workspaces');
+        } catch (wrapped) {
+          onError(wrapped as Error);
+        }
+      },
+    ),
   );
+
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (cleanEmail) {
+    const qEmail = query(collection(db, 'workspaces'), where('member_emails', 'array-contains', cleanEmail));
+    unsubs.push(
+      onSnapshot(
+        qEmail,
+        (snap) => {
+          byEmail.clear();
+          for (const d of snap.docs) {
+            const w = d.data() as Workspace;
+            byEmail.set(w.id, w);
+          }
+          emit();
+        },
+        () => {
+          // Non-fatal if rule/index not yet deployed
+        },
+      ),
+    );
+  }
+
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
+
+/** Auto-link a signed-in user's current Firebase UID to a workspace matched by verified email. */
+export async function claimWorkspaceByEmail(
+  workspaceId: string,
+  uid: string,
+  email: string,
+): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !uid) return;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId), {
+      member_uids: arrayUnion(uid),
+      updated_at: nowIso(),
+    });
+    const memSnap = await getDocs(
+      query(collection(db, 'workspaces', workspaceId, 'members'), where('email', '==', cleanEmail)),
+    );
+    for (const mDoc of memSnap.docs) {
+      const m = mDoc.data() as WorkspaceMember;
+      if (m.user_id !== uid) {
+        await updateDoc(mDoc.ref, {
+          user_id: uid,
+          member_kind: 'REAL',
+        });
+      }
+    }
+  } catch {
+    // Non-fatal background claim
+  }
 }
 
 export interface WorkspaceHydratedData {

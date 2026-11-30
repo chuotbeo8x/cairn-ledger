@@ -42,6 +42,7 @@ import {
   testFirestoreConnection,
 } from './lib/firebase.ts';
 import {
+  claimWorkspaceByEmail,
   createWorkspace,
   subscribeUserWorkspaces,
   subscribeWorkspaceAuditData,
@@ -137,6 +138,7 @@ export default function App() {
     const onPopState = () => {
       setPublicRoute(parsePublicRoute());
       setLegalRoute(parseLegalRoute());
+      setImportDbModalOpen(/^\/import\/?$/.test(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -170,7 +172,9 @@ export default function App() {
   const [composerParentTx, setComposerParentTx] = useState<LedgerTransaction | null>(null);
   const [composerEditingTx, setComposerEditingTx] = useState<LedgerTransaction | null>(null);
   const [newWsModalOpen, setNewWsModalOpen] = useState(false);
-  const [importDbModalOpen, setImportDbModalOpen] = useState(false);
+  const [importDbModalOpen, setImportDbModalOpen] = useState(() =>
+    /^\/import\/?$/.test(window.location.pathname),
+  );
   const [newWsName, setNewWsName] = useState('');
   const [newWsMode, setNewWsMode] = useState<WorkspaceMode>('GROUP');
   const [newWsCurrency, setNewWsCurrency] = useState('VND');
@@ -315,8 +319,17 @@ export default function App() {
           if (prev && list.some((w) => w.id === prev)) return prev;
           return '';
         });
+        // Auto-link current UID if workspace was matched via member_emails
+        if (user.email) {
+          for (const w of list) {
+            if (!w.member_uids.includes(user.uid)) {
+              void claimWorkspaceByEmail(w.id, user.uid, user.email);
+            }
+          }
+        }
       },
       (err) => showToast(err.message),
+      user.email || undefined,
     );
     return () => unsub();
   }, [user, showToast]);
@@ -1662,7 +1675,12 @@ export default function App() {
           activeWorkspace={activeWorkspace}
           activeMembers={wsData.members}
           lang={lang}
-          onClose={() => setImportDbModalOpen(false)}
+          onClose={() => {
+            setImportDbModalOpen(false);
+            if (/^\/import\/?$/.test(window.location.pathname)) {
+              window.history.replaceState({}, '', '/');
+            }
+          }}
           onSelectWorkspace={(newWsId) => {
             setActiveWorkspaceId(newWsId);
             setActiveTab('overview');

@@ -317,6 +317,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
     const resolvedAccNo = String(m.paymentAccountNo || mBankCfg.accountNo || '').slice(0, 32);
     const resolvedAccName = String(m.paymentAccountName || mBankCfg.accountName || '').slice(0, 120);
     const resolvedAvatar = String(m.avatar || '').trim().slice(0, 500);
+    const resolvedEmail = String(m.email || '').trim().toLowerCase().slice(0, 200);
     const isLinkedGoogle = isOwner || Boolean(m.userId);
 
     const memberDoc: WorkspaceMember = {
@@ -335,6 +336,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
       payment_bank_bin: resolvedBankBin.slice(0, 16),
       payment_account_no: resolvedAccNo,
       payment_account_name: resolvedAccName,
+      ...(resolvedEmail ? { email: resolvedEmail } : {}),
       ...(resolvedAvatar ? { avatar_url: resolvedAvatar } : {}),
       created_at: parseIso(m.joinedAt, fundCreatedAt),
     };
@@ -371,14 +373,21 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
     createdMembers[0].member_kind = 'REAL';
   }
 
-  // Include all existing Google UIDs from old members in ws.member_uids so they can access immediately
+  // Include all existing Google UIDs & emails from old members so they can access immediately (even on a new Firebase project)
   const memberUidSet = new Set<string>([currentUid]);
+  const memberEmailSet = new Set<string>();
   for (const m of createdMembers) {
     if (m.user_id && /^[a-zA-Z0-9_\-]+$/.test(m.user_id) && m.user_id.length <= 128) {
       memberUidSet.add(m.user_id);
     }
+    if (m.email && m.email.includes('@')) {
+      memberEmailSet.add(m.email.toLowerCase());
+    }
   }
   ws.member_uids = Array.from(memberUidSet).slice(0, 50);
+  if (memberEmailSet.size > 0) {
+    ws.member_emails = Array.from(memberEmailSet).slice(0, 50);
+  }
 
   // 3. Fund (Sub-fund)
   const mainFundId = generateId('fund');
@@ -1122,6 +1131,8 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
   let updatedMembers = 0;
   const nextMemberUids = new Set<string>(params.targetWorkspace.member_uids || []);
   const beforeUidCount = nextMemberUids.size;
+  const nextMemberEmails = new Set<string>(params.targetWorkspace.member_emails || []);
+  const beforeEmailCount = nextMemberEmails.size;
 
   for (const curMem of params.targetMembers) {
     const oldMem = oldByName.get(curMem.display_name.trim().toLowerCase());
@@ -1136,12 +1147,16 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
     const accNo = String(oldMem.paymentAccountNo || mBankCfg.accountNo || curMem.payment_account_no || '').slice(0, 32);
     const accName = String(oldMem.paymentAccountName || mBankCfg.accountName || curMem.payment_account_name || '').slice(0, 120);
     const avatarUrl = String(oldMem.avatar || curMem.avatar_url || '').trim().slice(0, 500);
+    const memberEmail = String(oldMem.email || curMem.email || '').trim().toLowerCase().slice(0, 200);
 
     const nextUserId = (oldUid && /^[a-zA-Z0-9_\-]+$/.test(oldUid) ? oldUid : curMem.user_id).slice(0, 128);
     const nextKind = nextUserId ? 'REAL' : curMem.member_kind;
 
     if (nextUserId && /^[a-zA-Z0-9_\-]+$/.test(nextUserId)) {
       nextMemberUids.add(nextUserId);
+    }
+    if (memberEmail && memberEmail.includes('@')) {
+      nextMemberEmails.add(memberEmail);
     }
 
     const changed =
@@ -1150,6 +1165,7 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
       bankBin.slice(0, 16) !== curMem.payment_bank_bin ||
       accNo !== curMem.payment_account_no ||
       accName !== curMem.payment_account_name ||
+      (memberEmail && memberEmail !== (curMem.email || '')) ||
       (avatarUrl && avatarUrl !== (curMem.avatar_url || ''));
 
     if (changed) {
@@ -1159,6 +1175,7 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
         payment_bank_bin: bankBin.slice(0, 16),
         payment_account_no: accNo,
         payment_account_name: accName,
+        ...(memberEmail ? { email: memberEmail } : {}),
         ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
       });
       updatedMembers++;
@@ -1167,9 +1184,12 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
 
   const uidArray = Array.from(nextMemberUids).slice(0, 50);
   const addedUids = uidArray.length - beforeUidCount;
-  if (addedUids > 0) {
+  const emailArray = Array.from(nextMemberEmails).slice(0, 50);
+  const addedEmails = emailArray.length - beforeEmailCount;
+  if (addedUids > 0 || addedEmails > 0) {
     batch.update(doc(db, 'workspaces', params.targetWorkspace.id), {
       member_uids: uidArray,
+      ...(emailArray.length > 0 ? { member_emails: emailArray } : {}),
       updated_at: nowIso(),
     });
   }
@@ -1202,7 +1222,7 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
     }
   }
 
-  if (updatedMembers > 0 || addedUids > 0 || updatedAccounts > 0) {
+  if (updatedMembers > 0 || addedUids > 0 || addedEmails > 0 || updatedAccounts > 0) {
     await batch.commit();
   }
 

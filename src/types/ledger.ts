@@ -57,6 +57,7 @@ export interface Workspace {
   default_rollover_mode: RolloverMode;
   owner_uid: string;
   member_uids: string[];
+  member_emails?: string[];
   next_server_seq: number;
   last_claimed_member_id: string;
   archived: boolean;
@@ -90,6 +91,7 @@ export interface WorkspaceMember {
   payment_bank_bin: string;
   payment_account_no: string;
   payment_account_name: string;
+  email?: string;
   avatar_url?: string;
   created_at: string;
 }

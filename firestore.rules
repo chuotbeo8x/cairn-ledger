@@ -31,8 +31,16 @@ service cloud.firestore {
       let ws = get(/databases/$(database)/documents/workspaces/$(workspaceId));
       return isSignedIn() && ws != null && (
         ws.data.owner_uid == request.auth.uid ||
-        request.auth.uid in ws.data.member_uids
+        request.auth.uid in ws.data.member_uids ||
+        ('member_emails' in ws.data && request.auth.token.email.lower() in ws.data.member_emails)
       );
+    }
+
+    function isWorkspaceEmailMember(wsData) {
+      return isSignedIn() &&
+        'member_emails' in wsData &&
+        wsData.member_emails is list &&
+        request.auth.token.email.lower() in wsData.member_emails;
     }
 
     function isWorkspaceOwner(workspaceId) {
@@ -62,7 +70,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'name', 'mode', 'base_currency', 'approval_required',
           'default_settlement_mode', 'default_rollover_mode', 'owner_uid',
-          'member_uids', 'next_server_seq', 'last_claimed_member_id', 'archived', 'created_at', 'updated_at'
+          'member_uids', 'member_emails', 'next_server_seq', 'last_claimed_member_id', 'archived', 'created_at', 'updated_at'
         ]) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -73,6 +81,7 @@ service cloud.firestore {
         data.default_rollover_mode in ['FULL_ROLLOVER', 'POOL_ONLY_ROLLOVER', 'PARTIAL_ROLLOVER'] &&
         isValidId(data.owner_uid) &&
         data.member_uids is list && data.member_uids.size() >= 1 && data.member_uids.size() <= 50 && data.member_uids[0] is string &&
+        (!('member_emails' in data) || (data.member_emails is list && data.member_emails.size() <= 50)) &&
         data.next_server_seq is int && data.next_server_seq >= 0 &&
         data.last_claimed_member_id is string && data.last_claimed_member_id.size() <= 128 &&
         data.archived is bool &&
@@ -103,7 +112,7 @@ service cloud.firestore {
           'id', 'workspace_id', 'user_id', 'display_name', 'member_kind', 'base_role',
           'default_weight', 'sponsored_by_member_id', 'sub_group_id', 'claim_token',
           'status', 'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
-          'payment_account_name', 'avatar_url', 'created_at'
+          'payment_account_name', 'email', 'avatar_url', 'created_at'
         ]) &&
         isValidId(data.id) &&
         data.workspace_id == workspaceId &&
@@ -120,6 +129,7 @@ service cloud.firestore {
         data.payment_bank_bin is string && data.payment_bank_bin.size() <= 16 &&
         data.payment_account_no is string && data.payment_account_no.size() <= 32 &&
         data.payment_account_name is string && data.payment_account_name.size() <= 120 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
         (!('avatar_url' in data) || (data.avatar_url is string && data.avatar_url.size() <= 500)) &&
         data.created_at is string && data.created_at.size() <= 64;
     }
@@ -528,11 +538,13 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(workspaceId) && (
         existing().owner_uid == request.auth.uid ||
         request.auth.uid in existing().member_uids ||
+        isWorkspaceEmailMember(existing()) ||
         isAppAdmin()
       );
       allow list: if isSignedIn() && (
         request.auth.uid in resource.data.member_uids ||
-        resource.data.owner_uid == request.auth.uid
+        resource.data.owner_uid == request.auth.uid ||
+        isWorkspaceEmailMember(resource.data)
       );
       allow create: if isSignedIn() && isValidId(workspaceId) &&
         isValidWorkspace(incoming()) &&
@@ -544,11 +556,11 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().created_at == existing().created_at && (
           // Action 1: Member updating operational workspace metadata or monotonic server_seq
-          ((existing().owner_uid == request.auth.uid || request.auth.uid in existing().member_uids) &&
+          ((existing().owner_uid == request.auth.uid || request.auth.uid in existing().member_uids || isWorkspaceEmailMember(existing())) &&
             incoming().owner_uid == existing().owner_uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'approval_required', 'default_settlement_mode', 'default_rollover_mode',
-              'member_uids', 'next_server_seq', 'archived', 'updated_at'
+              'member_uids', 'member_emails', 'next_server_seq', 'archived', 'updated_at'
             ])) ||
           // Action 2: Owner transferring ownership
           (existing().owner_uid == request.auth.uid &&
@@ -590,7 +602,7 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'user_id', 'display_name', 'member_kind', 'base_role', 'default_weight',
                 'sponsored_by_member_id', 'sub_group_id', 'status', 'merged_into_member_id',
-                'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'avatar_url'
+                'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'email', 'avatar_url'
               ])) ||
             // Self-Claim via valid claim_token converting VIRTUAL_* -> REAL
             (isSignedIn() && existing().member_kind != 'REAL' && existing().claim_token.size() >= 8 &&

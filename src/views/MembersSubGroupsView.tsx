@@ -423,7 +423,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             const sg = subGroups.find((s) => s.id === m.sub_group_id);
             const magicUrl =
               cycle && m.claim_token
-                ? `${window.location.origin}/p/${cycle.public_token}?m=${m.claim_token}`
+                ? `${window.location.origin}/p/${cycle.public_token}#m=${m.claim_token}`
                 : '';
             const isEditing = editingMemberId === m.id;
             const isConfirmingDelete = confirmDeleteMemberId === m.id;

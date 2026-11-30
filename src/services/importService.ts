@@ -317,7 +317,8 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
       findBankBinByName(String(mBankCfg.bankName || mBankCfg.bankId || ''));
     const resolvedAccNo = String(m.paymentAccountNo || mBankCfg.accountNo || '').slice(0, 32);
     const resolvedAccName = String(m.paymentAccountName || mBankCfg.accountName || '').slice(0, 120);
-    const resolvedAvatar = String(m.avatar || '').trim().slice(0, 500);
+    const rawAvatar = String(m.avatar || '').trim().slice(0, 500);
+    const resolvedAvatar = /^https:\/\//i.test(rawAvatar) ? rawAvatar : '';
     const resolvedEmail = String(m.email || '').trim().toLowerCase().slice(0, 200);
     const isLinkedGoogle = isOwner || Boolean(m.userId);
 
@@ -382,15 +383,22 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
   // Include all existing Google UIDs & emails from old members so they can access immediately (even on a new Firebase project)
   const memberUidSet = new Set<string>([currentUid]);
   const memberEmailSet = new Set<string>();
+  const memberRoles: Record<string, WorkspaceMember['base_role']> = {
+    [currentUid]: 'OWNER',
+  };
   for (const m of createdMembers) {
     if (m.user_id && /^[a-zA-Z0-9_\-]+$/.test(m.user_id) && m.user_id.length <= 128) {
       memberUidSet.add(m.user_id);
+      if (m.user_id !== currentUid && Object.keys(memberRoles).length < 50) {
+        memberRoles[m.user_id] = m.base_role;
+      }
     }
     if (m.email && m.email.includes('@')) {
       memberEmailSet.add(m.email.toLowerCase());
     }
   }
   ws.member_uids = Array.from(memberUidSet).slice(0, 50);
+  ws.member_roles = memberRoles;
   if (memberEmailSet.size > 0) {
     ws.member_emails = Array.from(memberEmailSet).slice(0, 50);
   }
@@ -1044,9 +1052,19 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
   writeQueue.push({ path: ['workspaces', ws.id, 'funds', mainFund.id], data: mainFund as unknown as Record<string, unknown> });
   writeQueue.push({ path: ['workspaces', ws.id, 'payment_accounts', mainAccount.id], data: mainAccount as unknown as Record<string, unknown> });
 
-  // Cycles
+  // Cycles — write as OPEN first so DB-layer closed-cycle immutability allows importing historical txs,
+  // then seal historical cycles to CLOSED in a final batch after all transactions are committed.
+  const cyclesToClose: Cycle[] = [];
   for (const c of createdCycles) {
-    writeQueue.push({ path: ['workspaces', ws.id, 'cycles', c.id], data: c as unknown as Record<string, unknown> });
+    if (c.status === 'CLOSED') {
+      cyclesToClose.push(c);
+      writeQueue.push({
+        path: ['workspaces', ws.id, 'cycles', c.id],
+        data: { ...c, status: 'OPEN', closed_at: '' } as unknown as Record<string, unknown>,
+      });
+    } else {
+      writeQueue.push({ path: ['workspaces', ws.id, 'cycles', c.id], data: c as unknown as Record<string, unknown> });
+    }
   }
 
   // Transactions
@@ -1069,10 +1087,10 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
 
   // Commit in chunks of up to 300 operations
   const BATCH_SIZE = 300;
-  const totalOps = writeQueue.length;
+  const totalOps = writeQueue.length + cyclesToClose.length;
   let committedOps = 0;
 
-  for (let i = 0; i < totalOps; i += BATCH_SIZE) {
+  for (let i = 0; i < writeQueue.length; i += BATCH_SIZE) {
     const chunk = writeQueue.slice(i, i + BATCH_SIZE);
     const batch = writeBatch(db);
 
@@ -1093,6 +1111,22 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
       itemsProcessed: committedOps,
       totalItems: totalOps,
     });
+  }
+
+  // Seal historical cycles to CLOSED now that all transactions have been written
+  if (cyclesToClose.length > 0) {
+    for (let i = 0; i < cyclesToClose.length; i += BATCH_SIZE) {
+      const chunk = cyclesToClose.slice(i, i + BATCH_SIZE);
+      const closeBatch = writeBatch(db);
+      for (const c of chunk) {
+        closeBatch.update(doc(db, 'workspaces', ws.id, 'cycles', c.id), {
+          status: 'CLOSED',
+          closed_at: c.closed_at || now,
+        });
+      }
+      await closeBatch.commit();
+      committedOps += chunk.length;
+    }
   }
 
   onProgress({
@@ -1155,7 +1189,8 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
       curMem.payment_bank_bin;
     const accNo = String(oldMem.paymentAccountNo || mBankCfg.accountNo || curMem.payment_account_no || '').slice(0, 32);
     const accName = String(oldMem.paymentAccountName || mBankCfg.accountName || curMem.payment_account_name || '').slice(0, 120);
-    const avatarUrl = String(oldMem.avatar || curMem.avatar_url || '').trim().slice(0, 500);
+    const rawAvatarUrl = String(oldMem.avatar || curMem.avatar_url || '').trim().slice(0, 500);
+    const avatarUrl = /^https:\/\//i.test(rawAvatarUrl) ? rawAvatarUrl : '';
     const memberEmail = String(oldMem.email || curMem.email || '').trim().toLowerCase().slice(0, 200);
 
     const nextUserId = (oldUid && /^[a-zA-Z0-9_\-]+$/.test(oldUid) ? oldUid : curMem.user_id).slice(0, 128);

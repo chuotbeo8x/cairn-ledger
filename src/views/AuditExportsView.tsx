@@ -113,7 +113,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
     if (!cycle || !actorMember) return;
     setBusyExport('xlsx');
     try {
-      const wb = buildLedgerWorkbook({
+      const wb = await buildLedgerWorkbook({
         workspace,
         cycle,
         members,

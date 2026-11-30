@@ -9,6 +9,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   where,
@@ -74,6 +75,16 @@ function requireUid(): string {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Chưa đăng nhập tài khoản.');
   return uid;
+}
+
+export async function hashClaimToken(token: string): Promise<string> {
+  const clean = token.trim();
+  if (!clean) return '';
+  const encoded = new TextEncoder().encode(clean);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 export async function upsertUserProfile(user: {
@@ -244,6 +255,7 @@ export async function claimWorkspaceByEmail(
         await updateDoc(mDoc.ref, {
           user_id: uid,
           member_kind: 'REAL',
+          claim_token: '',
         });
       }
     }
@@ -445,6 +457,7 @@ export async function createWorkspace(params: {
     default_rollover_mode: params.mode === 'ORGANIZATION' ? 'POOL_ONLY_ROLLOVER' : 'FULL_ROLLOVER',
     owner_uid: uid,
     member_uids: [uid],
+    member_roles: { [uid]: 'OWNER' },
     next_server_seq: 1,
     last_claimed_member_id: '',
     archived: false,
@@ -466,8 +479,8 @@ export async function createWorkspace(params: {
     claim_token: '',
     status: 'ACTIVE',
     merged_into_member_id: '',
-    payment_bank_bin: '970436',
-    payment_account_no: '0011001932418',
+    payment_bank_bin: '',
+    payment_account_no: '',
     payment_account_name: params.ownerDisplayName.toUpperCase().slice(0, 120),
     created_at: now,
   };
@@ -488,11 +501,11 @@ export async function createWorkspace(params: {
   const defaultAcc: PaymentAccount = {
     id: accId,
     workspace_id: wsId,
-    name: 'Tài khoản Vietcombank',
-    account_type: 'BANK',
-    bank_bin: '970436',
-    bank_name: 'Vietcombank',
-    account_number: '1018886668',
+    name: 'Tài khoản Quỹ chính',
+    account_type: 'CASH',
+    bank_bin: '',
+    bank_name: '',
+    account_number: '',
     account_holder: params.ownerDisplayName.toUpperCase().slice(0, 120),
     opening_balance: 0,
     currency: ws.base_currency,
@@ -598,10 +611,17 @@ export async function transferWorkspaceOwnership(params: {
     new Set([...params.workspace.member_uids, params.targetMember.user_id]),
   ).slice(0, 50);
 
+  const nextMemberRoles: Record<string, BaseRole> = {
+    ...(params.workspace.member_roles || {}),
+    [params.targetMember.user_id]: 'OWNER',
+    [uid]: 'ADMIN',
+  };
+
   try {
     await updateDoc(doc(db, 'workspaces', params.workspace.id), {
       owner_uid: params.targetMember.user_id,
       member_uids: nextMemberUids,
+      member_roles: nextMemberRoles,
       updated_at: nowIso(),
     });
     await updateDoc(
@@ -662,18 +682,10 @@ export async function postLedgerTransaction(params: {
 
   const cleanTax = (params.eInvoiceTaxCode ?? '').trim().slice(0, 32);
   const cleanInv = (params.eInvoiceNumber ?? '').trim().slice(0, 64);
-  let einvoiceLockKey = '';
-  if (cleanTax && cleanInv) {
-    einvoiceLockKey = `${cleanTax.replace(/[^a-zA-Z0-9]/g, '')}_${cleanInv.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 120);
-    const existingLock = await getDoc(
-      doc(db, 'workspaces', params.workspace.id, 'einvoice_index', einvoiceLockKey),
-    );
-    if (existingLock.exists()) {
-      throw new Error(
-        `Hóa đơn điện tử trùng lặp: MST ${cleanTax} · Số HĐ ${cleanInv} đã được thanh toán trước đó!`,
-      );
-    }
-  }
+  const einvoiceLockKey =
+    cleanTax && cleanInv
+      ? `${cleanTax.replace(/[^a-zA-Z0-9]/g, '')}_${cleanInv.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 120)
+      : '';
 
   // Verify integer split invariant
   const baseAmt = Math.max(0, Math.round(params.baseAmount));
@@ -684,10 +696,6 @@ export async function postLedgerTransaction(params: {
     }
   }
 
-  const wsRef = doc(db, 'workspaces', params.workspace.id);
-  const wsSnap = await getDoc(wsRef);
-  const currentSeq = wsSnap.exists() ? ((wsSnap.data() as Workspace).next_server_seq || 1) : params.workspace.next_server_seq;
-
   const needsApproval = doesTransactionRequireApproval({
     workspace: params.workspace,
     actorMember: params.actorMember,
@@ -696,64 +704,85 @@ export async function postLedgerTransaction(params: {
     forceApproved: params.forceApproved,
   });
 
+  const wsRef = doc(db, 'workspaces', params.workspace.id);
   const txId = generateId('tx');
+  const txRef = doc(db, 'workspaces', params.workspace.id, 'transactions', txId);
+  const einvoiceRef = einvoiceLockKey
+    ? doc(db, 'workspaces', params.workspace.id, 'einvoice_index', einvoiceLockKey)
+    : null;
   const now = nowIso();
-  const tx: LedgerTransaction = {
-    id: txId,
-    workspace_id: params.workspace.id,
-    cycle_id: params.cycle.id,
-    server_seq: currentSeq,
-    tx_type: params.txType,
-    status: needsApproval ? 'PENDING' : 'APPROVED',
-    title: params.title.trim().slice(0, 200),
-    notes: (params.notes ?? '').trim().slice(0, 500),
-    payer_member_id: params.payerMemberId || SYSTEM_POOL_ID,
-    fund_id: params.fundId || '',
-    to_fund_id: params.toFundId || '',
-    payment_account_id: params.paymentAccountId || '',
-    to_payment_account_id: params.toPaymentAccountId || '',
-    original_amount: Math.max(0, Math.round(params.originalAmount)),
-    original_currency: (params.originalCurrency || params.workspace.base_currency).slice(0, 8),
-    exchange_rate: Number(params.exchangeRate) > 0 ? Number(params.exchangeRate) : 1,
-    base_amount: baseAmt,
-    split_mode: params.splitMode,
-    splits: params.splits.slice(0, 50).map((s) => ({
-      member_id: s.member_id,
-      weight: Number.isFinite(Number(s.weight)) ? Math.max(0, Number(s.weight)) : 1,
-      amount: Math.round(s.amount),
-    })),
-    parent_transaction_id: params.parentTransactionId || '',
-    transfer_tag: params.transferTag || '',
-    e_invoice_tax_code: cleanTax,
-    e_invoice_number: cleanInv,
-    receipt_filename: (params.receiptFilename ?? '').slice(0, 200),
-    created_by_uid: uid,
-    created_by_member_id: params.actorMember.id,
-    approved_by_member_id: needsApproval ? '' : params.actorMember.id,
-    occurred_at: params.occurredAt || now.slice(0, 10),
-    created_at: now,
-    updated_at: now,
-  };
-
   const path = `workspaces/${params.workspace.id}/transactions/${txId}`;
+
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'workspaces', params.workspace.id, 'transactions', txId), tx);
-    batch.update(wsRef, {
-      next_server_seq: currentSeq + 1,
-      updated_at: now,
-    });
-    if (einvoiceLockKey) {
-      batch.set(doc(db, 'workspaces', params.workspace.id, 'einvoice_index', einvoiceLockKey), {
-        id: einvoiceLockKey,
+    const committedTx = await runTransaction(db, async (transaction) => {
+      const wsSnap = await transaction.get(wsRef);
+      const currentSeq = wsSnap.exists()
+        ? ((wsSnap.data() as Workspace).next_server_seq || 1)
+        : params.workspace.next_server_seq;
+
+      if (einvoiceRef) {
+        const existingLock = await transaction.get(einvoiceRef);
+        if (existingLock.exists()) {
+          throw new Error(
+            `Hóa đơn điện tử trùng lặp: MST ${cleanTax} · Số HĐ ${cleanInv} đã được thanh toán trước đó!`,
+          );
+        }
+      }
+
+      const tx: LedgerTransaction = {
+        id: txId,
         workspace_id: params.workspace.id,
-        tax_code: cleanTax,
-        invoice_number: cleanInv,
-        transaction_id: txId,
+        cycle_id: params.cycle.id,
+        server_seq: currentSeq,
+        tx_type: params.txType,
+        status: needsApproval ? 'PENDING' : 'APPROVED',
+        title: params.title.trim().slice(0, 200),
+        notes: (params.notes ?? '').trim().slice(0, 500),
+        payer_member_id: params.payerMemberId || SYSTEM_POOL_ID,
+        fund_id: params.fundId || '',
+        to_fund_id: params.toFundId || '',
+        payment_account_id: params.paymentAccountId || '',
+        to_payment_account_id: params.toPaymentAccountId || '',
+        original_amount: Math.max(0, Math.round(params.originalAmount)),
+        original_currency: (params.originalCurrency || params.workspace.base_currency).slice(0, 8),
+        exchange_rate: Number(params.exchangeRate) > 0 ? Number(params.exchangeRate) : 1,
+        base_amount: baseAmt,
+        split_mode: params.splitMode,
+        splits: params.splits.slice(0, 50).map((s) => ({
+          member_id: s.member_id,
+          weight: Number.isFinite(Number(s.weight)) ? Math.max(0, Number(s.weight)) : 1,
+          amount: Math.round(s.amount),
+        })),
+        parent_transaction_id: params.parentTransactionId || '',
+        transfer_tag: params.transferTag || '',
+        e_invoice_tax_code: cleanTax,
+        e_invoice_number: cleanInv,
+        receipt_filename: (params.receiptFilename ?? '').slice(0, 200),
+        created_by_uid: uid,
+        created_by_member_id: params.actorMember.id,
+        approved_by_member_id: needsApproval ? '' : params.actorMember.id,
+        occurred_at: params.occurredAt || now.slice(0, 10),
         created_at: now,
+        updated_at: now,
+      };
+
+      transaction.set(txRef, tx);
+      transaction.update(wsRef, {
+        next_server_seq: currentSeq + 1,
+        updated_at: now,
       });
-    }
-    await batch.commit();
+      if (einvoiceRef) {
+        transaction.set(einvoiceRef, {
+          id: einvoiceLockKey,
+          workspace_id: params.workspace.id,
+          tax_code: cleanTax,
+          invoice_number: cleanInv,
+          transaction_id: txId,
+          created_at: now,
+        });
+      }
+      return tx;
+    });
 
     await appendAuditLog({
       workspaceId: params.workspace.id,
@@ -762,11 +791,14 @@ export async function postLedgerTransaction(params: {
       action: `POST_${params.txType}`,
       entityType: 'TRANSACTION',
       entityId: txId,
-      newSummary: `#${currentSeq} ${tx.title} · ${tx.base_amount} ${params.workspace.base_currency} (${tx.status})`,
+      newSummary: `#${committedTx.server_seq} ${committedTx.title} · ${committedTx.base_amount} ${params.workspace.base_currency} (${committedTx.status})`,
     });
 
-    return tx;
+    return committedTx;
   } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Hóa đơn điện tử trùng lặp:')) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
@@ -1112,10 +1144,11 @@ export async function updateMemberProfile(params: {
   if (!cleanName) throw new Error('Tên hiển thị không được để trống.');
   const cleanWeight = Math.min(100, Math.max(0.1, Number(params.defaultWeight) || 1));
   const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
+  const isAdminActor = params.actor.base_role === 'OWNER' || params.actor.base_role === 'ADMIN';
   try {
     await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
       display_name: cleanName,
-      default_weight: cleanWeight,
+      ...(isAdminActor ? { default_weight: cleanWeight } : {}),
       payment_bank_bin: params.paymentBankBin.trim().slice(0, 16),
       payment_account_no: params.paymentAccountNo.trim().slice(0, 32),
       payment_account_name: params.paymentAccountName.trim().toUpperCase().slice(0, 120),
@@ -1128,7 +1161,7 @@ export async function updateMemberProfile(params: {
       entityType: 'MEMBER',
       entityId: params.member.id,
       oldSummary: `${params.member.display_name} (w=${params.member.default_weight})`,
-      newSummary: `${cleanName} (w=${cleanWeight})`,
+      newSummary: `${cleanName}${isAdminActor ? ` (w=${cleanWeight})` : ''}`,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1167,6 +1200,22 @@ export async function updateWorkspaceMember(params: {
         .toUpperCase()
         .slice(0, 120),
     });
+    // Sync DB-layer RBAC role map on workspace document when linked to a Firebase UID
+    if (params.member.user_id && nextRole !== params.member.base_role) {
+      const wsRef = doc(db, 'workspaces', params.workspaceId);
+      const wsSnap = await getDoc(wsRef);
+      if (wsSnap.exists()) {
+        const wsData = wsSnap.data() as Workspace;
+        const nextRoles: Record<string, BaseRole> = {
+          ...(wsData.member_roles || {}),
+          [params.member.user_id]: nextRole,
+        };
+        await updateDoc(wsRef, {
+          member_roles: nextRoles,
+          updated_at: nowIso(),
+        });
+      }
+    }
     await appendAuditLog({
       workspaceId: params.workspaceId,
       actorMemberId: params.actor.id,
@@ -2529,26 +2578,29 @@ export async function publishPublicCycleProjection(params: {
   const bankAcc = params.accounts.find((a) => a.account_type === 'BANK') || params.accounts[0];
   const memberMap = new Map(params.members.map((m) => [m.id, m]));
 
-  const membersSummary = metrics.member_positions.slice(0, 50).map((pos) => {
-    const m = memberMap.get(pos.member_id);
-    const req = params.contributionRequests.find(
-      (r) => r.cycle_id === params.cycle.id && r.member_id === pos.member_id,
-    );
-    return {
-      member_id: pos.member_id,
-      display_name: masked ? maskMemberName(pos.display_name) : pos.display_name,
-      member_kind: pos.member_kind,
-      default_weight: pos.default_weight,
-      sponsored_by_member_id: pos.sponsored_by_member_id,
-      claim_token: m?.claim_token || '',
-      contributions_paid: pos.contributions_paid,
-      p2p_paid: pos.p2p_expenses_paid,
-      expense_shares: pos.expense_shares,
-      unsettled_advances: pos.unsettled_advances,
-      net_position: pos.net_position,
-      reference_code: req?.reference_code || `${params.cycle.code} ${pos.member_id.slice(-4).toUpperCase()}`,
-    };
-  });
+  const membersSummary = await Promise.all(
+    metrics.member_positions.slice(0, 50).map(async (pos) => {
+      const m = memberMap.get(pos.member_id);
+      const req = params.contributionRequests.find(
+        (r) => r.cycle_id === params.cycle.id && r.member_id === pos.member_id,
+      );
+      const claimTokenHash = m?.claim_token ? await hashClaimToken(m.claim_token) : '';
+      return {
+        member_id: pos.member_id,
+        display_name: masked ? maskMemberName(pos.display_name) : pos.display_name,
+        member_kind: pos.member_kind,
+        default_weight: pos.default_weight,
+        sponsored_by_member_id: pos.sponsored_by_member_id,
+        claim_token_hash: claimTokenHash,
+        contributions_paid: pos.contributions_paid,
+        p2p_paid: pos.p2p_expenses_paid,
+        expense_shares: pos.expense_shares,
+        unsettled_advances: pos.unsettled_advances,
+        net_position: pos.net_position,
+        reference_code: req?.reference_code || `${params.cycle.code} ${pos.member_id.slice(-4).toUpperCase()}`,
+      };
+    }),
+  );
 
   const recentTxs = params.transactions
     .filter((t) => t.cycle_id === params.cycle.id && t.status === 'APPROVED')
@@ -2583,8 +2635,8 @@ export async function publishPublicCycleProjection(params: {
     base_currency: params.workspace.base_currency,
     privacy_masked: masked,
     pool_balance: metrics.pool_balance,
-    bank_bin: bankAcc?.bank_bin || '970436',
-    bank_name: bankAcc?.bank_name || 'Vietcombank',
+    bank_bin: bankAcc?.bank_bin || '',
+    bank_name: bankAcc?.bank_name || '',
     account_number: bankAcc?.account_number || '',
     account_holder: bankAcc?.account_holder || '',
     members_summary: membersSummary,
@@ -2608,10 +2660,16 @@ export async function claimVirtualMemberViaMagicLink(params: {
   claimToken: string;
 }): Promise<void> {
   const uid = requireUid();
+  const cleanToken = params.claimToken.trim();
+  if (cleanToken.length < 12) {
+    throw new Error('Mã xác thực liên kết tài khoản không hợp lệ.');
+  }
   const batch = writeBatch(db);
   batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.memberId), {
     user_id: uid,
     member_kind: 'REAL',
+    claim_token: '',
+    claimed_with_token: cleanToken,
   });
   batch.update(doc(db, 'workspaces', params.workspaceId), {
     member_uids: arrayUnion(uid),

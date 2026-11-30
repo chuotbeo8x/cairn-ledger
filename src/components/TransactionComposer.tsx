@@ -286,15 +286,24 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const handleXmlUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setReceiptFile(file.name);
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMsg(lang === 'vi' ? 'Tệp chứng từ vượt quá giới hạn 5 MB.' : 'Receipt file exceeds 5 MB limit.');
+      e.target.value = '';
+      return;
+    }
+    setReceiptFile(file.name.slice(0, 200));
     if (file.name.toLowerCase().endsWith('.xml')) {
-      const text = await file.text();
-      const parsed = parseVietnameseEInvoiceXml(text);
-      if (parsed.taxCode) setTaxCode(parsed.taxCode);
-      if (parsed.invoiceNumber) setInvoiceNo(parsed.invoiceNumber);
-      if (parsed.totalAmount > 0) setOriginalAmount(parsed.totalAmount);
-      if (parsed.vendorName && !title) setTitle(`HĐĐT ${parsed.vendorName}`);
-      if (parsed.issueDate) setOccurredAt(parsed.issueDate.slice(0, 10));
+      try {
+        const text = await file.text();
+        const parsed = parseVietnameseEInvoiceXml(text);
+        if (parsed.taxCode) setTaxCode(parsed.taxCode);
+        if (parsed.invoiceNumber) setInvoiceNo(parsed.invoiceNumber);
+        if (parsed.totalAmount > 0) setOriginalAmount(parsed.totalAmount);
+        if (parsed.vendorName && !title) setTitle(`HĐĐT ${parsed.vendorName}`);
+        if (parsed.issueDate) setOccurredAt(parsed.issueDate.slice(0, 10));
+      } catch (err) {
+        setErrorMsg((err as Error).message);
+      }
     }
   };
 
@@ -376,6 +385,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       if (isOffline) {
         const queued: OfflineQueuedTx = {
           client_tx_id: generateId('off'),
+          owner_uid: actorMember.user_id || '',
           workspace_id: workspace.id,
           cycle_id: cycle.id,
           tx_type: txType,

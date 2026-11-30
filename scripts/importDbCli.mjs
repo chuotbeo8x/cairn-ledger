@@ -1,12 +1,19 @@
 import fs from 'fs';
 import path from 'path';
 
-const defaultFile = path.resolve('public/assets/aistudio/all-database_d81caac4.json');
+const inputArg = process.argv[2];
 
 console.log('====================================================');
 console.log('   FUNDHUB / CAIRN LEDGER — LEGACY DB IMPORT TOOL   ');
 console.log('====================================================\n');
 
+if (!inputArg) {
+  console.error('Usage: npm run import:inspect -- /path/to/backup.json');
+  console.error('Note: Do NOT place production database backups inside public/ or commit them to Git.');
+  process.exit(1);
+}
+
+const defaultFile = path.resolve(inputArg);
 if (!fs.existsSync(defaultFile)) {
   console.error('File not found:', defaultFile);
   process.exit(1);

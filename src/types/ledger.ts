@@ -58,6 +58,7 @@ export interface Workspace {
   owner_uid: string;
   member_uids: string[];
   member_emails?: string[];
+  member_roles?: Record<string, BaseRole>;
   next_server_seq: number;
   last_claimed_member_id: string;
   migrated_pending_claim?: boolean;
@@ -87,6 +88,7 @@ export interface WorkspaceMember {
   sponsored_by_member_id: string;
   sub_group_id: string;
   claim_token: string;
+  claimed_with_token?: string;
   status: MemberStatus;
   merged_into_member_id: string;
   payment_bank_bin: string;
@@ -317,7 +319,7 @@ export interface PublicMemberSummary {
   member_kind: MemberKind;
   default_weight: number;
   sponsored_by_member_id: string;
-  claim_token: string;
+  claim_token_hash: string;
   contributions_paid: number;
   p2p_paid: number;
   expense_shares: number;
@@ -372,6 +374,7 @@ export interface PublicBundleHash {
 
 export interface OfflineQueuedTx {
   client_tx_id: string;
+  owner_uid?: string;
   workspace_id: string;
   cycle_id: string;
   tx_type: TxType;

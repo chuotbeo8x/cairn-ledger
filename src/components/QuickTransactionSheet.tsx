@@ -438,6 +438,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
       if (isOffline) {
         const queued: OfflineQueuedTx = {
           client_tx_id: generateId('off'),
+          owner_uid: actorMember?.user_id || '',
           workspace_id: workspace.id,
           cycle_id: cycle.id,
           tx_type: txType,

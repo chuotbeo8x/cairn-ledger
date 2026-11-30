@@ -14,6 +14,7 @@ import { PlatformBridge } from '../core/platformBridge.ts';
 import {
   claimVirtualMemberViaMagicLink,
   fetchPublicCycle,
+  hashClaimToken,
 } from '../services/ledgerService.ts';
 import { auth, signInWithGoogle } from '../lib/firebase.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
@@ -38,6 +39,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   const [claiming, setClaiming] = useState(false);
   const [claimedMsg, setClaimedMsg] = useState('');
   const [toast, setToast] = useState('');
+  const [claimTokenHash, setClaimTokenHash] = useState('');
 
   // Inject strict <meta name="robots" content="noindex" /> per specification
   useEffect(() => {
@@ -49,6 +51,24 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       document.head.removeChild(meta);
     };
   }, []);
+
+  // Hash claimToken in memory and scrub it from the browser address bar to prevent Referer/history leakage
+  useEffect(() => {
+    let active = true;
+    if (!claimToken) {
+      setClaimTokenHash('');
+      return;
+    }
+    if (window.location.search.includes('m=') || window.location.hash.includes('m=')) {
+      window.history.replaceState({}, '', `/p/${publicToken}`);
+    }
+    hashClaimToken(claimToken).then((h) => {
+      if (active) setClaimTokenHash(h);
+    });
+    return () => {
+      active = false;
+    };
+  }, [claimToken, publicToken]);
 
   useEffect(() => {
     let active = true;
@@ -66,8 +86,8 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   }, [publicToken]);
 
   const highlightedMember =
-    data && claimToken
-      ? data.members_summary.find((m) => m.claim_token === claimToken)
+    data && claimTokenHash
+      ? data.members_summary.find((m) => m.claim_token_hash === claimTokenHash)
       : undefined;
 
   const showToast = (msg: string) => {

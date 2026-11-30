@@ -1012,7 +1012,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             <label className="min-h-[44px] px-4 rounded-xl bg-brand text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer hover:bg-brand-hover">
               <Upload className="w-4 h-4" />
               <span>{lang === 'vi' ? 'Chọn file .CSV / .XLSX' : 'Upload .CSV / .XLSX'}</span>
-              <input type="file" accept=".csv,.xlsx,.xls" onChange={handleCsvUpload} className="hidden" />
+              <input type="file" accept=".csv,.xlsx" onChange={handleCsvUpload} className="hidden" />
             </label>
           </div>
 

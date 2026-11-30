@@ -37,7 +37,7 @@ export async function enqueueOfflineTx(item: OfflineQueuedTx): Promise<void> {
   });
 }
 
-export async function listOfflineQueue(workspaceId?: string): Promise<OfflineQueuedTx[]> {
+export async function listOfflineQueue(workspaceId?: string, ownerUid?: string): Promise<OfflineQueuedTx[]> {
   try {
     const db = await openOfflineDb();
     return await new Promise((resolve, reject) => {
@@ -45,7 +45,10 @@ export async function listOfflineQueue(workspaceId?: string): Promise<OfflineQue
       const store = tx.objectStore(STORE_QUEUE);
       const req = workspaceId ? store.index('by_workspace').getAll(workspaceId) : store.getAll();
       req.onsuccess = () => {
-        const items = (req.result as OfflineQueuedTx[]) || [];
+        let items = (req.result as OfflineQueuedTx[]) || [];
+        if (ownerUid) {
+          items = items.filter((item) => !item.owner_uid || item.owner_uid === ownerUid);
+        }
         items.sort((a, b) => a.queued_at.localeCompare(b.queued_at));
         resolve(items);
       };
@@ -122,4 +125,19 @@ export async function clearWorkspaceSnapshotCache(): Promise<void> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+export async function clearAllOfflineData(): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_CACHE, STORE_QUEUE], 'readwrite');
+      tx.objectStore(STORE_CACHE).clear();
+      tx.objectStore(STORE_QUEUE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Non-fatal cleanup
+  }
 }

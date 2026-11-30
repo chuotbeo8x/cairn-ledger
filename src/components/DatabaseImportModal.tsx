@@ -104,34 +104,16 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Load from static public asset
-  const handleLoadDefaultAsset = async () => {
-    setLoadingFile(true);
-    try {
-      const res = await fetch('/assets/aistudio/all-database_d81caac4.json');
-      if (!res.ok) {
-        throw new Error(`Không thể tải file all-database.json (HTTP ${res.status})`);
-      }
-      const data = await res.json();
-      setRawDbData(data);
-      const parsed = parseOldDatabase(data);
-      setInspection(parsed);
-      if (parsed.funds.length > 0) {
-        setSelectedFundId(parsed.funds[0].id);
-      }
-      setStep('SELECT');
-      onToast(`Đã nhận diện thành công ${parsed.totalFunds} Quỹ từ cơ sở dữ liệu cũ!`);
-    } catch (err) {
-      onToast(`Lỗi đọc file: ${(err as Error).message}`);
-    } finally {
-      setLoadingFile(false);
-    }
-  };
-
-  // Load from local file uploaded by user
+  // Load from local file uploaded by user (strict 20 MB limit to prevent browser memory DoS)
+  const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      onToast('Tệp JSON vượt quá giới hạn tối đa 20 MB.');
+      e.target.value = '';
+      return;
+    }
 
     setLoadingFile(true);
     const reader = new FileReader();
@@ -317,41 +299,9 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Option A: Default System File */}
-                <div
-                  onClick={!loadingFile ? handleLoadDefaultAsset : undefined}
-                  className="group relative p-6 rounded-xl border-2 border-dashed border-blue-300 dark:border-blue-700/60 hover:border-blue-500 bg-blue-50/40 dark:bg-blue-950/20 hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer transition-all flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="p-2.5 rounded-lg bg-blue-600 text-white shadow-sm">
-                        <Sparkles className="w-5 h-5" />
-                      </div>
-                      <span className="text-[11px] font-semibold tracking-wide uppercase px-2 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
-                        Khuyên dùng
-                      </span>
-                    </div>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-blue-600 transition-colors">
-                      File mẫu hệ thống sẵn có
-                    </h4>
-                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1 break-all">
-                      all-database_d81caac4.json
-                    </p>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">
-                      Chứa toàn bộ dữ liệu quỹ thực tế: <strong>Đồng Khói</strong> (240 khoản chi, 10 thành viên),{' '}
-                      <strong>CRABBIKE</strong>, <strong>Ăn nhậu</strong> và các đợt quyết toán.
-                    </p>
-                  </div>
-
-                  <div className="mt-5 pt-3 border-t border-blue-200 dark:border-blue-800/40 flex items-center justify-between text-xs font-semibold text-blue-600 dark:text-blue-400">
-                    <span>{loadingFile ? 'Đang đọc dữ liệu...' : 'Nạp file này ngay'}</span>
-                    {loadingFile ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />}
-                  </div>
-                </div>
-
-                {/* Option B: Local File Upload */}
-                <label className="group relative p-6 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 bg-slate-50/50 dark:bg-slate-800/30 hover:bg-slate-100/50 cursor-pointer transition-all flex flex-col justify-between">
+              <div className="max-w-xl mx-auto">
+                {/* Local File Upload */}
+                <label className="group relative p-6 rounded-xl border-2 border-dashed border-blue-300 dark:border-blue-700/60 hover:border-blue-500 bg-blue-50/40 dark:bg-blue-950/20 hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer transition-all flex flex-col justify-between">
                   <input
                     type="file"
                     accept=".json"
@@ -361,27 +311,27 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   />
                   <div>
                     <div className="flex items-center justify-between mb-3">
-                      <div className="p-2.5 rounded-lg bg-slate-700 text-white shadow-sm">
+                      <div className="p-2.5 rounded-lg bg-blue-600 text-white shadow-sm">
                         <UploadCloud className="w-5 h-5" />
                       </div>
-                      <span className="text-[11px] font-semibold tracking-wide uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
-                        Tùy chọn
+                      <span className="text-[11px] font-semibold tracking-wide uppercase px-2 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
+                        Tối đa 20 MB
                       </span>
                     </div>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-slate-700 transition-colors">
-                      Tải lên file JSON từ máy tính
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-blue-600 transition-colors">
+                      Tải lên file sao lưu JSON từ máy tính
                     </h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                      Chọn tệp sao lưu database (.json) từ máy của bạn
+                      Chọn tệp sao lưu database (.json) cục bộ trên thiết bị của bạn
                     </p>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">
-                      Tự động phân tích cấu trúc Firestore và tách danh sách Quỹ, Khoản chi, Thành viên tương thích.
+                      Dữ liệu được phân tích trực tiếp trên trình duyệt của bạn và tách danh sách Quỹ, Khoản chi, Thành viên tương thích trước khi đồng bộ lên Firestore.
                     </p>
                   </div>
 
-                  <div className="mt-5 pt-3 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    <span>Chọn tệp JSON</span>
-                    <FolderOpen className="w-4 h-4" />
+                  <div className="mt-5 pt-3 border-t border-blue-200 dark:border-blue-800/40 flex items-center justify-between text-xs font-semibold text-blue-600 dark:text-blue-400">
+                    <span>{loadingFile ? 'Đang đọc dữ liệu...' : 'Chọn tệp JSON từ máy'}</span>
+                    {loadingFile ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOpen className="w-4 h-4" />}
                   </div>
                 </label>
               </div>

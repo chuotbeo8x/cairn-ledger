@@ -54,6 +54,7 @@ import {
 } from './services/ledgerService.ts';
 import { seedVietnameseSampleWorkspaces } from './services/seedService.ts';
 import {
+  clearAllOfflineData,
   listOfflineQueue,
   loadWorkspaceSnapshotCache,
   saveWorkspaceSnapshotCache,
@@ -110,10 +111,12 @@ function parsePublicRoute(): { publicToken: string; claimToken?: string } | null
   const path = window.location.pathname;
   const match = path.match(/^\/p\/([A-Za-z0-9_-]+)/);
   if (!match) return null;
-  const params = new URLSearchParams(window.location.search);
+  const hashRaw = window.location.hash.replace(/^#/, '');
+  const hashParams = new URLSearchParams(hashRaw);
+  const queryParams = new URLSearchParams(window.location.search);
   return {
     publicToken: match[1],
-    claimToken: params.get('m') || undefined,
+    claimToken: hashParams.get('m') || queryParams.get('m') || undefined,
   };
 }
 
@@ -278,15 +281,20 @@ export default function App() {
     testFirestoreConnection();
   }, []);
 
-  // Refresh IndexedDB offline queue
+  // Refresh IndexedDB offline queue (scoped to current authenticated user)
   const refreshOfflineQueue = useCallback(async () => {
-    const list = await listOfflineQueue();
+    const uid = auth.currentUser?.uid;
+    if (!uid) {
+      setOfflineQueue([]);
+      return;
+    }
+    const list = await listOfflineQueue(undefined, uid);
     setOfflineQueue(list);
   }, []);
 
   useEffect(() => {
     refreshOfflineQueue();
-  }, [refreshOfflineQueue]);
+  }, [refreshOfflineQueue, user]);
 
   // Auth listener
   useEffect(() => {
@@ -308,6 +316,8 @@ export default function App() {
         setWorkspaces([]);
         setActiveWorkspaceId('');
         setWsData(EMPTY_DATA);
+        setOfflineQueue([]);
+        void clearAllOfflineData();
       }
     });
     return () => unsub();
@@ -497,7 +507,7 @@ export default function App() {
   };
 
   const handleOpenPublicRoute = (publicToken: string, claimToken?: string) => {
-    const url = claimToken ? `/p/${publicToken}?m=${claimToken}` : `/p/${publicToken}`;
+    const url = claimToken ? `/p/${publicToken}#m=${claimToken}` : `/p/${publicToken}`;
     window.history.pushState({}, '', url);
     setPublicRoute({ publicToken, claimToken });
   };
@@ -666,23 +676,24 @@ export default function App() {
   if (!user) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
-        <header className="px-6 py-4 flex items-center justify-between max-w-6xl w-full mx-auto">
-          <div className="flex items-center gap-2.5">
+        <header className="px-4 sm:px-6 py-4 flex items-center justify-between gap-2 max-w-6xl w-full mx-auto">
+          <div className="flex items-center gap-2.5 min-w-0">
             <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-9 h-9 object-contain shrink-0" />
-            <div className="leading-tight">
-              <div className="text-base font-extrabold text-slate-900 tracking-tight">{t.brand}</div>
-              <div className="text-[11px] font-medium text-slate-500">{t.tagline}</div>
+            <div className="leading-tight min-w-0">
+              <div className="text-base font-extrabold text-slate-900 tracking-tight truncate">{t.brand}</div>
+              <div className="hidden sm:block text-[11px] font-medium text-slate-500">{t.tagline}</div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton lang={lang} />
             <button
               type="button"
               onClick={handleToggleLang}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+              className="min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <Globe className="w-3.5 h-3.5" />
-              <span>{lang === 'vi' ? 'VI / EN' : 'EN / VI'}</span>
+              <Globe className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">{lang === 'vi' ? 'VI' : 'EN'}</span>
+              <span className="hidden sm:inline">{lang === 'vi' ? 'VI / EN' : 'EN / VI'}</span>
             </button>
           </div>
         </header>
@@ -1371,59 +1382,110 @@ export default function App() {
       {/* MOBILE FIXED 3-DESTINATION BOTTOM TAB BAR (< lg, frosted glass, pb-safe, hitboxes >= 44x44px) */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/90 backdrop-blur-md border-t border-slate-200/85 shadow-[0_-4px_20px_-6px_rgba(15,23,42,0.08)] pb-safe">
         <div className="grid grid-cols-3 h-16 max-w-lg mx-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('overview')}
-            className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
-              activeTab === 'overview' ? 'text-brand' : 'text-slate-500'
-            }`}
-          >
-            {activeTab === 'overview' && (
-              <motion.span
-                layoutId="mobile-tab-indicator"
-                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                className="absolute top-0 w-8 h-0.5 rounded-full bg-brand"
-              />
-            )}
-            <LayoutDashboard className="w-5 h-5" />
-            <span>{t.nav.overview}</span>
-          </button>
+          {activeWorkspace ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('overview')}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
+                  activeTab === 'overview' ? 'text-brand' : 'text-slate-500'
+                }`}
+              >
+                {activeTab === 'overview' && (
+                  <motion.span
+                    layoutId="mobile-tab-indicator"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute top-0 w-8 h-0.5 rounded-full bg-brand"
+                  />
+                )}
+                <LayoutDashboard className="w-5 h-5" />
+                <span>{t.nav.overview}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('ledger')}
-            className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
-              activeTab === 'ledger' ? 'text-brand' : 'text-slate-500'
-            }`}
-          >
-            {activeTab === 'ledger' && (
-              <motion.span
-                layoutId="mobile-tab-indicator"
-                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                className="absolute top-0 w-8 h-0.5 rounded-full bg-brand"
-              />
-            )}
-            <BookOpen className="w-5 h-5" />
-            <span>{lang === 'vi' ? 'Sổ cái' : 'Ledger'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('ledger')}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
+                  activeTab === 'ledger' ? 'text-brand' : 'text-slate-500'
+                }`}
+              >
+                {activeTab === 'ledger' && (
+                  <motion.span
+                    layoutId="mobile-tab-indicator"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute top-0 w-8 h-0.5 rounded-full bg-brand"
+                  />
+                )}
+                <BookOpen className="w-5 h-5" />
+                <span>{lang === 'vi' ? 'Sổ cái' : 'Ledger'}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
-              activeTab !== 'overview' && activeTab !== 'ledger' ? 'text-brand' : 'text-slate-500'
-            }`}
-          >
-            {activeTab !== 'overview' && activeTab !== 'ledger' && (
-              <motion.span
-                layoutId="mobile-tab-indicator"
-                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                className="absolute top-0 w-8 h-0.5 rounded-full bg-brand"
-              />
-            )}
-            <Menu className="w-5 h-5" />
-            <span>{lang === 'vi' ? 'Chức năng' : 'More'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
+                  activeTab !== 'overview' && activeTab !== 'ledger' ? 'text-brand' : 'text-slate-500'
+                }`}
+              >
+                {activeTab !== 'overview' && activeTab !== 'ledger' && (
+                  <motion.span
+                    layoutId="mobile-tab-indicator"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute top-0 w-8 h-0.5 rounded-full bg-brand"
+                  />
+                )}
+                <Menu className="w-5 h-5" />
+                <span>{lang === 'vi' ? 'Chức năng' : 'More'}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('overview')}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
+                  activeTab !== 'settings' ? 'text-brand' : 'text-slate-500'
+                }`}
+              >
+                {activeTab !== 'settings' && (
+                  <motion.span
+                    layoutId="mobile-tab-indicator"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute top-0 w-8 h-0.5 rounded-full bg-brand"
+                  />
+                )}
+                <LayoutDashboard className="w-5 h-5" />
+                <span>{lang === 'vi' ? 'Tất cả quỹ' : 'All Funds'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setNewWsModalOpen(true)}
+                className="relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-slate-500"
+              >
+                <Plus className="w-5 h-5" />
+                <span>{lang === 'vi' ? 'Tạo quỹ' : 'New Fund'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
+                  activeTab === 'settings' ? 'text-brand' : 'text-slate-500'
+                }`}
+              >
+                {activeTab === 'settings' && (
+                  <motion.span
+                    layoutId="mobile-tab-indicator"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute top-0 w-8 h-0.5 rounded-full bg-brand"
+                  />
+                )}
+                <Menu className="w-5 h-5" />
+                <span>{lang === 'vi' ? 'Menu' : 'Menu'}</span>
+              </button>
+            </>
+          )}
         </div>
       </nav>
 
@@ -1452,7 +1514,13 @@ export default function App() {
             </div>
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
               <span className="text-sm font-bold text-slate-900">
-                {lang === 'vi' ? 'Danh mục & Cấu hình' : 'Modules & Settings'}
+                {activeWorkspace
+                  ? lang === 'vi'
+                    ? 'Danh mục & Cấu hình'
+                    : 'Modules & Settings'
+                  : lang === 'vi'
+                    ? 'Menu & Cài đặt'
+                    : 'Menu & Settings'}
               </span>
               <button
                 type="button"
@@ -1464,55 +1532,115 @@ export default function App() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {wsData.cycles.length > 0 && (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-500">{lang === 'vi' ? 'Kỳ quỹ đang xem' : 'Active Cycle'}</label>
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                    {wsData.cycles.map((c) => {
-                      const active = c.id === activeCycle?.id;
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveCycleId(c.id);
-                            setMobileMenuOpen(false);
-                          }}
-                          className={`px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all ${
-                            active
-                              ? 'border-brand bg-sky-50 text-brand shadow-xs'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${c.status === 'OPEN' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                          <span>{c.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              {activeWorkspace ? (
+                <>
+                  {wsData.cycles.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-slate-500">{lang === 'vi' ? 'Kỳ quỹ đang xem' : 'Active Cycle'}</label>
+                      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                        {wsData.cycles.map((c) => {
+                          const active = c.id === activeCycle?.id;
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveCycleId(c.id);
+                                setMobileMenuOpen(false);
+                              }}
+                              className={`px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all ${
+                                active
+                                  ? 'border-brand bg-sky-50 text-brand shadow-xs'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${c.status === 'OPEN' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                              <span>{c.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
-              <div className="grid grid-cols-2 gap-2">
-                {navItems.map((item) => (
+                  <div className="grid grid-cols-2 gap-2">
+                    {navItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`min-h-[48px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                          activeTab === item.id
+                            ? 'border-brand bg-brand text-white'
+                            : 'border-slate-200 bg-white text-slate-800'
+                        }`}
+                      >
+                        {item.icon}
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
                   <button
-                    key={item.id}
                     type="button"
                     onClick={() => {
-                      setActiveTab(item.id);
+                      setActiveTab('overview');
                       setMobileMenuOpen(false);
                     }}
                     className={`min-h-[48px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
-                      activeTab === item.id
+                      activeTab !== 'settings'
                         ? 'border-brand bg-brand text-white'
                         : 'border-slate-200 bg-white text-slate-800'
                     }`}
                   >
-                    {item.icon}
-                    <span className="truncate">{item.label}</span>
+                    <LayoutDashboard className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{lang === 'vi' ? 'Tất cả các Quỹ' : 'All Funds'}</span>
                   </button>
-                ))}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setNewWsModalOpen(true);
+                    }}
+                    className="min-h-[48px] px-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-semibold flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4 shrink-0 text-brand" />
+                    <span className="truncate">{lang === 'vi' ? 'Tạo quỹ mới' : 'Create Fund'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setImportDbModalOpen(true);
+                    }}
+                    className="min-h-[48px] px-3 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-semibold flex items-center gap-2"
+                  >
+                    <Database className="w-4 h-4 shrink-0 text-slate-500" />
+                    <span className="truncate">{lang === 'vi' ? 'Import dữ liệu' : 'Import Backup'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsSubTab('personal_profile');
+                      setActiveTab('settings');
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`min-h-[48px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                      activeTab === 'settings'
+                        ? 'border-brand bg-brand text-white'
+                        : 'border-slate-200 bg-white text-slate-800'
+                    }`}
+                  >
+                    <Settings className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{lang === 'vi' ? 'Hồ sơ cá nhân' : 'Profile'}</span>
+                  </button>
+                </div>
+              )}
 
               <div className="pt-3 border-t border-slate-100 space-y-2">
                 <button

@@ -806,7 +806,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 {metrics.member_positions.map((pos) => {
                   const displayName = maskDisplayName(pos.display_name);
                   const memberObj = members.find((m) => m.id === pos.member_id);
-                  const avatarUrl = memberObj?.avatar_url;
+                  const rawAvatarUrl = memberObj?.avatar_url;
+                  const avatarUrl = rawAvatarUrl && /^https:\/\//i.test(rawAvatarUrl) ? rawAvatarUrl : '';
                   const barPct = Math.min(100, Math.round((Math.abs(pos.net_position) / maxAbsNet) * 100));
                   return (
                     <tr

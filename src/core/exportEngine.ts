@@ -1,5 +1,5 @@
+import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
-import * as XLSX from 'xlsx';
 import {
   AuditLog,
   Cycle,
@@ -15,6 +15,19 @@ import { ComputedTransfer, CycleLedgerMetrics, formatCurrency } from './ledgerMa
 import { buildVietQrPayload, renderQrDataUrl } from './vietqr.ts';
 
 /**
+ * Neutralize spreadsheet formula injection (CSV / Excel Injection) on user-controlled strings.
+ * Prefixes a leading single quote if the value begins with =, +, -, @, tab, or carriage return.
+ */
+export function sanitizeSpreadsheetText(value: string): string {
+  const str = String(value ?? '');
+  if (!str) return '';
+  if (/^[\t\r=+\-@]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+/**
  * Compute real SHA-256 hex digest using Web Crypto API.
  */
 export async function computeSha256Hex(buffer: ArrayBuffer | Uint8Array): Promise<string> {
@@ -25,10 +38,10 @@ export async function computeSha256Hex(buffer: ArrayBuffer | Uint8Array): Promis
 }
 
 /**
- * Generate a 4-sheet dynamic-formula .xlsx Workbook per specification:
+ * Generate a 4-sheet dynamic-formula .xlsx Workbook using ExcelJS (mitigating SheetJS CVEs & formula injection):
  * 1_TongQuan, 2_SoCaiGiaoDich, 3_ViTheThanhVien, 4_QuyetToan
  */
-export function buildLedgerWorkbook(params: {
+export async function buildLedgerWorkbook(params: {
   workspace: Workspace;
   cycle: Cycle;
   members: WorkspaceMember[];
@@ -38,146 +51,146 @@ export function buildLedgerWorkbook(params: {
   metrics: CycleLedgerMetrics;
   transfers: ComputedTransfer[];
   lang: Lang;
-}): { blob: Blob; uint8: Uint8Array; filename: string } {
+}): Promise<{ blob: Blob; uint8: Uint8Array; filename: string }> {
   const { workspace, cycle, members, funds, accounts, transactions, metrics, transfers } = params;
-  const wb = XLSX.utils.book_new();
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'FundHub';
+  wb.created = new Date();
+
+  const s = sanitizeSpreadsheetText;
   const memberName = (id: string) =>
-    id === SYSTEM_POOL_ID ? 'Quỹ chung (SYSTEM_POOL)' : members.find((m) => m.id === id)?.display_name ?? id;
-  const fundName = (id: string) => funds.find((f) => f.id === id)?.name ?? '';
-  const accName = (id: string) => accounts.find((a) => a.id === id)?.name ?? '';
+    id === SYSTEM_POOL_ID ? 'Quỹ chung (SYSTEM_POOL)' : s(members.find((m) => m.id === id)?.display_name ?? id);
+  const fundName = (id: string) => s(funds.find((f) => f.id === id)?.name ?? '');
+  const accName = (id: string) => s(accounts.find((a) => a.id === id)?.name ?? '');
 
   const cycleTxs = transactions
     .filter((t) => t.cycle_id === cycle.id)
     .sort((a, b) => a.server_seq - b.server_seq);
 
   // Sheet 1: Tổng quan (with live Excel formulas referencing Sheet 2 & Sheet 3)
-  const overviewData: Array<Array<string | number | { f: string }>> = [
+  const ws1 = wb.addWorksheet('1_TongQuan');
+  ws1.columns = [{ width: 38 }, { width: 24 }, { width: 16 }, { width: 24 }];
+  const txEndRow = Math.max(2, cycleTxs.length + 1);
+  const memEndRow = Math.max(2, metrics.member_positions.length + 1);
+  ws1.addRows([
     ['FUNDHUB — BÁO CÁO TỔNG QUAN KỲ QUỸ (YOUR FUNDS, ONE PLACE)'],
-    ['Không gian làm việc', workspace.name, 'Chế độ', workspace.mode],
-    ['Kỳ quỹ', `${cycle.name} (${cycle.code})`, 'Trạng thái', cycle.status],
+    ['Không gian làm việc', s(workspace.name), 'Chế độ', workspace.mode],
+    ['Kỳ quỹ', s(`${cycle.name} (${cycle.code})`), 'Trạng thái', cycle.status],
     ['Tiền tệ gốc', workspace.base_currency, 'Ngày xuất', new Date().toISOString().slice(0, 19).replace('T', ' ')],
     [],
     ['CHỈ TIÊU TÀI CHÍNH', 'SỐ TIỀN (SỐ NGUYÊN)'],
     ['Số dư Quỹ đầu kỳ (Opening Pool)', cycle.opening_pool_balance],
-    ['Tổng đóng góp (CONTRIBUTION)', { f: 'SUMIF(2_SoCaiGiaoDich!C2:C500,"CONTRIBUTION",2_SoCaiGiaoDich!I2:I500)' }],
-    ['Tổng chi tiêu (EXPENSE)', { f: 'SUMIF(2_SoCaiGiaoDich!C2:C500,"EXPENSE",2_SoCaiGiaoDich!I2:I500)' }],
+    ['Tổng đóng góp (CONTRIBUTION)', { formula: `SUMIF(2_SoCaiGiaoDich!C2:C${txEndRow},"CONTRIBUTION",2_SoCaiGiaoDich!I2:I${txEndRow})` }],
+    ['Tổng chi tiêu (EXPENSE)', { formula: `SUMIF(2_SoCaiGiaoDich!C2:C${txEndRow},"EXPENSE",2_SoCaiGiaoDich!I2:I${txEndRow})` }],
     ['Số dư Quỹ chung hiện tại (SYSTEM_POOL)', metrics.pool_balance],
-    ['Tổng vị thế ròng thành viên (SUM Net_i)', { f: 'SUM(3_ViTheThanhVien!G2:G200)' }],
+    ['Tổng vị thế ròng thành viên (SUM Net_i)', { formula: `SUM(3_ViTheThanhVien!H2:H${memEndRow})` }],
     ['Kiểm chứng Bất biến kế toán (Phải = 0)', metrics.invariant_diff],
-  ];
-  const ws1 = XLSX.utils.aoa_to_sheet(overviewData);
-  ws1['!cols'] = [{ wch: 38 }, { wch: 24 }, { wch: 16 }, { wch: 24 }];
-  XLSX.utils.book_append_sheet(wb, ws1, '1_TongQuan');
+  ]);
 
   // Sheet 2: Sổ cái Giao dịch
-  const txRows: Array<Array<string | number>> = [
-    [
-      'Seq',
-      'Ngày',
-      'Loại GD',
-      'Trạng thái',
-      'Diễn giải',
-      'Người chi / Nguồn',
-      'Quỹ mục đích',
-      'Tài khoản',
-      'Số tiền gốc (Base)',
-      'Nguyên tệ',
-      'Tỷ giá',
-      'MST HĐĐT',
-      'Số HĐĐT',
-    ],
-    ...cycleTxs.map((t) => [
+  const ws2 = wb.addWorksheet('2_SoCaiGiaoDich');
+  ws2.columns = [
+    { width: 6 },
+    { width: 12 },
+    { width: 15 },
+    { width: 12 },
+    { width: 32 },
+    { width: 22 },
+    { width: 18 },
+    { width: 18 },
+    { width: 16 },
+    { width: 16 },
+    { width: 10 },
+    { width: 14 },
+    { width: 14 },
+  ];
+  ws2.addRow([
+    'Seq',
+    'Ngày',
+    'Loại GD',
+    'Trạng thái',
+    'Diễn giải',
+    'Người chi / Nguồn',
+    'Quỹ mục đích',
+    'Tài khoản',
+    'Số tiền gốc (Base)',
+    'Nguyên tệ',
+    'Tỷ giá',
+    'MST HĐĐT',
+    'Số HĐĐT',
+  ]);
+  for (const t of cycleTxs) {
+    ws2.addRow([
       t.server_seq,
-      t.occurred_at.slice(0, 10),
+      s(t.occurred_at.slice(0, 10)),
       t.tx_type,
       t.status,
-      t.title,
+      s(t.title),
       memberName(t.payer_member_id),
       fundName(t.fund_id),
       accName(t.payment_account_id),
       t.base_amount,
-      `${t.original_amount} ${t.original_currency}`,
+      s(`${t.original_amount} ${t.original_currency}`),
       t.exchange_rate,
-      t.e_invoice_tax_code,
-      t.e_invoice_number,
-    ]),
-  ];
-  const ws2 = XLSX.utils.aoa_to_sheet(txRows);
-  ws2['!cols'] = [
-    { wch: 6 },
-    { wch: 12 },
-    { wch: 15 },
-    { wch: 12 },
-    { wch: 32 },
-    { wch: 22 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 10 },
-    { wch: 14 },
-    { wch: 14 },
-  ];
-  XLSX.utils.book_append_sheet(wb, ws2, '2_SoCaiGiaoDich');
+      s(t.e_invoice_tax_code),
+      s(t.e_invoice_number),
+    ]);
+  }
 
   // Sheet 3: Vị thế Thành viên (Dynamic Excel formula for Net_i!)
-  const memberRows: Array<Array<string | number | { f: string }>> = [
-    [
-      'Thành viên',
-      'Loại',
-      'Trọng số',
-      'Đã đóng quỹ',
-      'Đã chi ứng P2P',
-      'Phần chi phải chịu',
-      'Tạm ứng chưa hoàn',
-      'Vị thế ròng (Net_i)',
-    ],
-    ...metrics.member_positions.map((p, idx) => {
-      const rowNum = idx + 2;
-      return [
-        p.display_name,
-        p.member_kind,
-        p.default_weight,
-        p.contributions_paid,
-        p.p2p_expenses_paid,
-        p.expense_shares,
-        p.unsettled_advances,
-        { f: `(D${rowNum}+E${rowNum})-(F${rowNum}+G${rowNum})` },
-      ];
-    }),
+  const ws3 = wb.addWorksheet('3_ViTheThanhVien');
+  ws3.columns = [
+    { width: 26 },
+    { width: 18 },
+    { width: 10 },
+    { width: 16 },
+    { width: 16 },
+    { width: 18 },
+    { width: 18 },
+    { width: 18 },
   ];
-  const ws3 = XLSX.utils.aoa_to_sheet(memberRows);
-  ws3['!cols'] = [
-    { wch: 26 },
-    { wch: 18 },
-    { wch: 10 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 18 },
-  ];
-  XLSX.utils.book_append_sheet(wb, ws3, '3_ViTheThanhVien');
+  ws3.addRow([
+    'Thành viên',
+    'Loại',
+    'Trọng số',
+    'Đã đóng quỹ',
+    'Đã chi ứng P2P',
+    'Phần chi phải chịu',
+    'Tạm ứng chưa hoàn',
+    'Vị thế ròng (Net_i)',
+  ]);
+  metrics.member_positions.forEach((p, idx) => {
+    const rowNum = idx + 2;
+    ws3.addRow([
+      s(p.display_name),
+      p.member_kind,
+      p.default_weight,
+      p.contributions_paid,
+      p.p2p_expenses_paid,
+      p.expense_shares,
+      p.unsettled_advances,
+      { formula: `(D${rowNum}+E${rowNum})-(F${rowNum}+G${rowNum})` },
+    ]);
+  });
 
   // Sheet 4: Phương án Quyết toán
-  const settleRows: Array<Array<string | number>> = [
-    ['STT', 'Bên chuyển tiền', 'Bên nhận tiền', 'Số tiền', 'Thuật toán', 'Chế độ gộp bảo lãnh', 'Ghi chú'],
-    ...transfers.map((tr, idx) => [
+  const ws4 = wb.addWorksheet('4_QuyetToan');
+  ws4.columns = [{ width: 6 }, { width: 24 }, { width: 24 }, { width: 16 }, { width: 18 }, { width: 16 }, { width: 30 }];
+  ws4.addRow(['STT', 'Bên chuyển tiền', 'Bên nhận tiền', 'Số tiền', 'Thuật toán', 'Chế độ gộp bảo lãnh', 'Ghi chú']);
+  transfers.forEach((tr, idx) => {
+    ws4.addRow([
       idx + 1,
       memberName(tr.from_member_id),
       memberName(tr.to_member_id),
       tr.amount,
       tr.algorithm,
       tr.billing_mode,
-      tr.note,
-    ]),
-  ];
-  const ws4 = XLSX.utils.aoa_to_sheet(settleRows);
-  ws4['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 24 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 30 }];
-  XLSX.utils.book_append_sheet(wb, ws4, '4_QuyetToan');
+      s(tr.note),
+    ]);
+  });
 
-  const outArray = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-  const uint8 = new Uint8Array(outArray);
+  const outBuffer = await wb.xlsx.writeBuffer();
+  const uint8 = new Uint8Array(outBuffer);
   const safeCode = cycle.code.replace(/[^a-zA-Z0-9_-]/g, '');
   const filename = `FundHub_${safeCode}_${new Date().toISOString().slice(0, 10)}.xlsx`;
   return {
@@ -190,7 +203,7 @@ export function buildLedgerWorkbook(params: {
 /**
  * Generate a cryptographically verifiable .zip Audit Bundle:
  * - Excel 4-sheet Ledger (.xlsx)
- * - audit_trail.csv (full append-only log)
+ * - audit_trail.csv (full append-only log, protected against CSV Formula Injection)
  * - receipts/ folder with 1-to-1 renamed receipt/e-invoice reference files
  * - MANIFEST_SHA256.txt
  * Returns the zip Blob and its real SHA-256 hex digest.
@@ -208,11 +221,11 @@ export async function buildAuditZipBundle(params: {
   lang: Lang;
 }): Promise<{ blob: Blob; filename: string; sha256: string; txCount: number; totalVolume: number }> {
   const zip = new JSZip();
-  const workbook = buildLedgerWorkbook(params);
+  const workbook = await buildLedgerWorkbook(params);
   zip.file(workbook.filename, workbook.uint8);
 
-  // Build audit_trail.csv (UTF-8 BOM for Vietnamese Excel compatibility)
-  const csvEscape = (v: string) => `"${(v ?? '').replace(/"/g, '""')}"`;
+  // Build audit_trail.csv (UTF-8 BOM for Vietnamese Excel compatibility + Formula Injection protection)
+  const csvEscape = (v: string) => `"${sanitizeSpreadsheetText(v ?? '').replace(/"/g, '""')}"`;
   const auditHeader = 'id,created_at,actor_name,action,entity_type,entity_id,old_summary,new_summary\n';
   const auditBody = params.auditLogs
     .map((l) =>
@@ -456,8 +469,14 @@ export function parseVietnameseEInvoiceXml(xmlText: string): {
   vendorName: string;
   issueDate: string;
 } {
+  if (xmlText.length > 5 * 1024 * 1024) {
+    throw new Error('Tệp XML hóa đơn điện tử vượt quá giới hạn 5 MB.');
+  }
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlText, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length > 0) {
+    throw new Error('Tệp XML hóa đơn điện tử không đúng cú pháp.');
+  }
   const getTag = (names: string[]): string => {
     for (const n of names) {
       const el = doc.getElementsByTagName(n)[0];
@@ -487,21 +506,143 @@ export function parseVietnameseEInvoiceXml(xmlText: string): {
   };
 }
 
+const FORBIDDEN_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeHeaderKey(raw: string, fallbackIndex: number): string {
+  const trimmed = raw.replace(/^\uFEFF/, '').trim();
+  if (!trimmed || FORBIDDEN_HEADER_KEYS.has(trimmed)) {
+    return `col_${fallbackIndex + 1}`;
+  }
+  return trimmed;
+}
+
+function parseCsvMatrix(csvText: string, maxRows = 5000): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (csvText[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field.trim());
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && csvText[i + 1] === '\n') i++;
+      row.push(field.trim());
+      field = '';
+      if (row.some((cell) => cell !== '')) {
+        rows.push(row);
+        if (rows.length >= maxRows + 1) break;
+      }
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+  if (field !== '' || row.length > 0) {
+    row.push(field.trim());
+    if (row.some((cell) => cell !== '') && rows.length < maxRows + 1) {
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+function stringifyExcelCellValue(val: ExcelJS.CellValue): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return String(val).trim();
+  }
+  if (val instanceof Date) {
+    return val.toISOString().slice(0, 10);
+  }
+  if (typeof val === 'object') {
+    if ('result' in val && val.result !== undefined && val.result !== null) {
+      return String(val.result).trim();
+    }
+    if ('text' in val && typeof val.text === 'string') {
+      return val.text.trim();
+    }
+    if ('richText' in val && Array.isArray(val.richText)) {
+      return val.richText.map((part) => part.text || '').join('').trim();
+    }
+  }
+  return '';
+}
+
 /**
- * Parse CSV or Excel bank statement file into raw row arrays for column mapping & dry-run validation.
+ * Parse CSV or .XLSX bank statement file into raw row arrays for column mapping & dry-run validation.
+ * Uses ExcelJS (mitigating SheetJS CVEs) + safe RFC-4180 CSV parser with size & row caps.
  */
 export async function parseStatementFile(file: File): Promise<{ headers: string[]; rows: Record<string, string>[] }> {
+  const MAX_STATEMENT_BYTES = 10 * 1024 * 1024;
+  const MAX_ROWS = 5000;
+  if (file.size > MAX_STATEMENT_BYTES) {
+    throw new Error('Tệp sao kê vượt quá giới hạn tối đa 10 MB.');
+  }
+
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.csv') || file.type === 'text/csv') {
+    const text = await file.text();
+    const matrix = parseCsvMatrix(text, MAX_ROWS);
+    if (matrix.length === 0) return { headers: [], rows: [] };
+    const headers = matrix[0].map((h, idx) => sanitizeHeaderKey(h, idx));
+    const rows = matrix.slice(1).map((cells) => {
+      const clean: Record<string, string> = Object.create(null);
+      for (let i = 0; i < headers.length; i++) {
+        clean[headers[i]] = (cells[i] ?? '').trim();
+      }
+      return clean;
+    });
+    return { headers, rows };
+  }
+
+  if (lowerName.endsWith('.xls')) {
+    throw new Error('Định dạng .xls cũ không còn được hỗ trợ vì lý do bảo mật. Vui lòng lưu lại dưới dạng .xlsx hoặc .csv.');
+  }
+
   const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array' });
-  const firstSheet = wb.Sheets[wb.SheetNames[0]];
-  const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
-  const headers = jsonRows.length > 0 ? Object.keys(jsonRows[0]) : [];
-  const rows = jsonRows.map((r) => {
-    const clean: Record<string, string> = {};
-    for (const h of headers) {
-      clean[h] = String(r[h] ?? '').trim();
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  const firstSheet = wb.worksheets[0];
+  if (!firstSheet) return { headers: [], rows: [] };
+
+  const headers: string[] = [];
+  const rows: Record<string, string>[] = [];
+
+  firstSheet.eachRow((row, rowNumber) => {
+    if (rowNumber > MAX_ROWS + 1) return;
+    if (rowNumber === 1) {
+      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        headers[colNumber - 1] = sanitizeHeaderKey(stringifyExcelCellValue(cell.value), colNumber - 1);
+      });
+      return;
     }
-    return clean;
+    const clean: Record<string, string> = Object.create(null);
+    let hasValue = false;
+    for (let i = 0; i < headers.length; i++) {
+      const key = headers[i];
+      if (!key) continue;
+      const strVal = stringifyExcelCellValue(row.getCell(i + 1).value);
+      if (strVal) hasValue = true;
+      clean[key] = strVal;
+    }
+    if (hasValue) rows.push(clean);
   });
-  return { headers, rows };
+
+  return { headers: headers.filter(Boolean), rows };
 }

@@ -114,6 +114,14 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
           {metrics.pending_txs.map((tx) => {
             const isSelfMakerOrg =
               workspace.mode === 'ORGANIZATION' && actorMember?.id === tx.created_by_member_id;
+            const isMultiUserOrg =
+              workspace.mode === 'ORGANIZATION' && (workspace.member_uids?.length ?? 1) > 1;
+            const canApproveRole =
+              actorMember?.base_role === 'OWNER' ||
+              actorMember?.base_role === 'ADMIN' ||
+              actorMember?.base_role === 'APPROVER';
+            const makerCheckerBlocked = isSelfMakerOrg && isMultiUserOrg;
+            const canReview = canApproveRole && !makerCheckerBlocked;
             return (
               <div key={tx.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -130,9 +138,13 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                   </div>
                   {isSelfMakerOrg && (
                     <div className="text-[11px] text-amber-700 mt-0.5">
-                      {lang === 'vi'
-                        ? 'Bạn là người lập phiếu này — ưu tiên để quản trị viên khác duyệt (kiểm soát 2 người).'
-                        : 'You created this entry — prefer another approver to sign off (Maker-Checker).'}
+                      {makerCheckerBlocked
+                        ? lang === 'vi'
+                          ? 'Kiểm soát 2 người (Maker-Checker): Bạn là người lập phiếu nên cần quản trị viên/người duyệt khác phê duyệt.'
+                          : 'Maker-Checker enforced: Another approver must review your submission.'
+                        : lang === 'vi'
+                          ? 'Bạn là người lập phiếu này — ưu tiên để quản trị viên khác duyệt (kiểm soát 2 người).'
+                          : 'You created this entry — prefer another approver to sign off (Maker-Checker).'}
                     </div>
                   )}
                 </div>
@@ -150,18 +162,18 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                   )}
                   <button
                     type="button"
-                    disabled={busyId === tx.id}
+                    disabled={busyId === tx.id || !canReview}
                     onClick={() => handleReview(tx, 'REJECTED')}
-                    className="min-h-[40px] px-3.5 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold inline-flex items-center gap-1"
+                    className="min-h-[40px] px-3.5 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold inline-flex items-center gap-1"
                   >
                     <X className="w-3.5 h-3.5" />
                     <span>{lang === 'vi' ? 'Từ chối' : 'Reject'}</span>
                   </button>
                   <button
                     type="button"
-                    disabled={busyId === tx.id}
+                    disabled={busyId === tx.id || !canReview}
                     onClick={() => handleReview(tx, 'APPROVED')}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold inline-flex items-center gap-1"
+                    className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold inline-flex items-center gap-1"
                   >
                     <Check className="w-3.5 h-3.5" />
                     <span>{lang === 'vi' ? 'Phê duyệt' : 'Approve'}</span>

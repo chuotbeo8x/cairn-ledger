@@ -40,21 +40,12 @@ export enum OperationType {
   WRITE = 'write',
 }
 
+import { clearAllOfflineData } from '../core/offlineDb.ts';
+
 export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo: Array<{
-      providerId?: string | null;
-      email?: string | null;
-    }>;
-  };
 }
 
 export function handleFirestoreError(
@@ -62,25 +53,22 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const isPermissionDenied = /permission[-_ ]denied|missing or insufficient permissions/i.test(rawMessage);
+  const safeMessage = isPermissionDenied
+    ? 'Bạn không có quyền thực hiện thao tác này.'
+    : 'Không thể đồng bộ dữ liệu với máy chủ. Vui lòng thử lại.';
+
+  if (import.meta.env.DEV) {
+    console.error('Firestore Error:', { operationType, path, rawMessage });
+  }
+
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
+    error: import.meta.env.DEV ? rawMessage : safeMessage,
     operationType,
-    path,
+    path: import.meta.env.DEV ? path : null,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  throw new Error(import.meta.env.DEV ? JSON.stringify(errInfo) : safeMessage);
 }
 
 export async function testFirestoreConnection(): Promise<void> {
@@ -98,5 +86,6 @@ export async function signInWithGoogle() {
 }
 
 export async function logoutUser() {
+  await clearAllOfflineData();
   return signOut(auth);
 }

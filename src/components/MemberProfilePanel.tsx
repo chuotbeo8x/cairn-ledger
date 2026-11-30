@@ -230,7 +230,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   const bankInfo = findBankByBin(member.payment_bank_bin);
   const magicUrl =
     cycle && member.claim_token
-      ? `${window.location.origin}/p/${cycle.public_token}?m=${member.claim_token}`
+      ? `${window.location.origin}/p/${cycle.public_token}#m=${member.claim_token}`
       : '';
 
   const initials = useMemo(() => {
@@ -414,7 +414,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
       <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            {member.avatar_url ? (
+            {member.avatar_url && /^https:\/\//i.test(member.avatar_url) ? (
               <img
                 src={member.avatar_url}
                 alt={member.display_name}

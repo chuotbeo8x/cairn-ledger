@@ -1,0 +1,864 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAppAdmin() {
+      return isSignedIn() && request.auth.token.email == 'hoanggiap@gmail.com';
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      let ws = get(/databases/$(database)/documents/workspaces/$(workspaceId));
+      return isSignedIn() && ws != null && (
+        ws.data.owner_uid == request.auth.uid ||
+        request.auth.uid in ws.data.member_uids
+      );
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      let ws = get(/databases/$(database)/documents/workspaces/$(workspaceId));
+      return isSignedIn() && ws != null && ws.data.owner_uid == request.auth.uid;
+    }
+
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'display_name', 'preferred_lang', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['uid', 'email', 'display_name', 'preferred_lang', 'created_at', 'updated_at']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.email is string && data.email.size() <= 200 &&
+        data.display_name is string && data.display_name.size() <= 120 &&
+        data.preferred_lang in ['vi', 'en'] &&
+        data.created_at is string && data.created_at.size() <= 64 &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'mode', 'base_currency', 'approval_required',
+          'default_settlement_mode', 'default_rollover_mode', 'owner_uid',
+          'member_uids', 'next_server_seq', 'last_claimed_member_id', 'archived', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'mode', 'base_currency', 'approval_required',
+          'default_settlement_mode', 'default_rollover_mode', 'owner_uid',
+          'member_uids', 'next_server_seq', 'last_claimed_member_id', 'archived', 'created_at', 'updated_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.mode in ['PERSONAL', 'GROUP', 'ORGANIZATION'] &&
+        data.base_currency is string && data.base_currency.size() >= 3 && data.base_currency.size() <= 8 &&
+        data.approval_required is bool &&
+        data.default_settlement_mode in ['POOL_ONLY', 'P2P_ONLY', 'HYBRID'] &&
+        data.default_rollover_mode in ['FULL_ROLLOVER', 'POOL_ONLY_ROLLOVER', 'PARTIAL_ROLLOVER'] &&
+        isValidId(data.owner_uid) &&
+        data.member_uids is list && data.member_uids.size() >= 1 && data.member_uids.size() <= 50 && data.member_uids[0] is string &&
+        data.next_server_seq is int && data.next_server_seq >= 0 &&
+        data.last_claimed_member_id is string && data.last_claimed_member_id.size() <= 128 &&
+        data.archived is bool &&
+        data.created_at is string && data.created_at.size() <= 64 &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    function isValidSubGroup(data, workspaceId) {
+      return data.keys().hasAll(['id', 'workspace_id', 'name', 'kind', 'leader_member_id', 'budget_cap', 'created_at']) &&
+        data.keys().hasOnly(['id', 'workspace_id', 'name', 'kind', 'leader_member_id', 'budget_cap', 'created_at']) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.kind in ['DEPARTMENT', 'FAMILY_UNIT'] &&
+        data.leader_member_id is string && data.leader_member_id.size() <= 128 &&
+        data.budget_cap is int && data.budget_cap >= 0 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidMember(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'user_id', 'display_name', 'member_kind', 'base_role',
+          'default_weight', 'sponsored_by_member_id', 'sub_group_id', 'claim_token',
+          'status', 'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
+          'payment_account_name', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'user_id', 'display_name', 'member_kind', 'base_role',
+          'default_weight', 'sponsored_by_member_id', 'sub_group_id', 'claim_token',
+          'status', 'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
+          'payment_account_name', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.user_id is string && data.user_id.size() <= 128 &&
+        data.display_name is string && data.display_name.size() >= 1 && data.display_name.size() <= 120 &&
+        data.member_kind in ['REAL', 'VIRTUAL_INDIVIDUAL', 'VIRTUAL_GROUP'] &&
+        data.base_role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER', 'VIEWER'] &&
+        data.default_weight is number && data.default_weight > 0 && data.default_weight <= 100 &&
+        data.sponsored_by_member_id is string && data.sponsored_by_member_id.size() <= 128 &&
+        data.sub_group_id is string && data.sub_group_id.size() <= 128 &&
+        data.claim_token is string && data.claim_token.size() <= 128 &&
+        data.status in ['ACTIVE', 'MERGED', 'ANONYMIZED', 'EXITED'] &&
+        data.merged_into_member_id is string && data.merged_into_member_id.size() <= 128 &&
+        data.payment_bank_bin is string && data.payment_bank_bin.size() <= 16 &&
+        data.payment_account_no is string && data.payment_account_no.size() <= 32 &&
+        data.payment_account_name is string && data.payment_account_name.size() <= 120 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidFund(data, workspaceId) {
+      return data.keys().hasAll(['id', 'workspace_id', 'name', 'code', 'budget_cap', 'sub_group_id', 'is_active', 'created_at']) &&
+        data.keys().hasOnly(['id', 'workspace_id', 'name', 'code', 'budget_cap', 'sub_group_id', 'is_active', 'created_at']) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 24 &&
+        data.budget_cap is int && data.budget_cap >= 0 &&
+        data.sub_group_id is string && data.sub_group_id.size() <= 128 &&
+        data.is_active is bool &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidFundPermission(data, workspaceId) {
+      return data.keys().hasAll(['id', 'workspace_id', 'fund_id', 'member_id', 'role', 'created_at']) &&
+        data.keys().hasOnly(['id', 'workspace_id', 'fund_id', 'member_id', 'role', 'created_at']) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.fund_id is string && data.fund_id.size() <= 128 &&
+        data.member_id is string && data.member_id.size() <= 128 &&
+        data.role in ['TREASURER', 'APPROVER', 'CONTRIBUTOR', 'VIEWER'] &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidPaymentAccount(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'name', 'account_type', 'bank_bin', 'bank_name',
+          'account_number', 'account_holder', 'opening_balance', 'currency', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'name', 'account_type', 'bank_bin', 'bank_name',
+          'account_number', 'account_holder', 'opening_balance', 'currency', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.account_type in ['CASH', 'BANK', 'EWALLET'] &&
+        data.bank_bin is string && data.bank_bin.size() <= 16 &&
+        data.bank_name is string && data.bank_name.size() <= 80 &&
+        data.account_number is string && data.account_number.size() <= 32 &&
+        data.account_holder is string && data.account_holder.size() <= 120 &&
+        data.opening_balance is int &&
+        data.currency is string && data.currency.size() <= 8 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidCycle(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'name', 'code', 'status', 'settlement_mode',
+          'rollover_mode', 'public_token', 'privacy_masked', 'opening_pool_balance',
+          'source_cycle_id', 'start_date', 'end_date', 'closed_at', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'name', 'code', 'status', 'settlement_mode',
+          'rollover_mode', 'public_token', 'privacy_masked', 'opening_pool_balance',
+          'source_cycle_id', 'start_date', 'end_date', 'closed_at', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 24 &&
+        data.status in ['OPEN', 'SETTLING', 'CLOSED'] &&
+        data.settlement_mode in ['POOL_ONLY', 'P2P_ONLY', 'HYBRID'] &&
+        data.rollover_mode in ['FULL_ROLLOVER', 'POOL_ONLY_ROLLOVER', 'PARTIAL_ROLLOVER'] &&
+        isValidId(data.public_token) &&
+        data.privacy_masked is bool &&
+        data.opening_pool_balance is int &&
+        data.source_cycle_id is string && data.source_cycle_id.size() <= 128 &&
+        data.start_date is string && data.start_date.size() <= 32 &&
+        data.end_date is string && data.end_date.size() <= 32 &&
+        data.closed_at is string && data.closed_at.size() <= 64 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidTransaction(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'cycle_id', 'server_seq', 'tx_type', 'status', 'title',
+          'notes', 'payer_member_id', 'fund_id', 'to_fund_id', 'payment_account_id',
+          'to_payment_account_id', 'original_amount', 'original_currency', 'exchange_rate',
+          'base_amount', 'split_mode', 'splits', 'parent_transaction_id', 'transfer_tag',
+          'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename', 'created_by_uid',
+          'created_by_member_id', 'approved_by_member_id', 'occurred_at', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'cycle_id', 'server_seq', 'tx_type', 'status', 'title',
+          'notes', 'payer_member_id', 'fund_id', 'to_fund_id', 'payment_account_id',
+          'to_payment_account_id', 'original_amount', 'original_currency', 'exchange_rate',
+          'base_amount', 'split_mode', 'splits', 'parent_transaction_id', 'transfer_tag',
+          'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename', 'created_by_uid',
+          'created_by_member_id', 'approved_by_member_id', 'occurred_at', 'created_at', 'updated_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.cycle_id is string && data.cycle_id.size() >= 1 && data.cycle_id.size() <= 128 &&
+        data.server_seq is int && data.server_seq >= 1 &&
+        data.tx_type in ['CONTRIBUTION', 'EXPENSE', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER'] &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.payer_member_id is string && data.payer_member_id.size() >= 1 && data.payer_member_id.size() <= 128 &&
+        data.fund_id is string && data.fund_id.size() <= 128 &&
+        data.to_fund_id is string && data.to_fund_id.size() <= 128 &&
+        data.payment_account_id is string && data.payment_account_id.size() <= 128 &&
+        data.to_payment_account_id is string && data.to_payment_account_id.size() <= 128 &&
+        data.original_amount is int && data.original_amount >= 0 &&
+        data.original_currency is string && data.original_currency.size() >= 3 && data.original_currency.size() <= 8 &&
+        data.exchange_rate is number && data.exchange_rate > 0 &&
+        data.base_amount is int && data.base_amount >= 0 &&
+        data.split_mode in ['EQUAL', 'EXACT_AMOUNT', 'PERCENTAGE', 'WEIGHTED', 'NONE'] &&
+        data.splits is list && data.splits.size() <= 50 &&
+        data.parent_transaction_id is string && data.parent_transaction_id.size() <= 128 &&
+        data.transfer_tag in ['', 'INTERNAL', 'CARRY_OVER_OUT', 'CARRY_OVER_IN'] &&
+        data.e_invoice_tax_code is string && data.e_invoice_tax_code.size() <= 32 &&
+        data.e_invoice_number is string && data.e_invoice_number.size() <= 64 &&
+        data.receipt_filename is string && data.receipt_filename.size() <= 200 &&
+        data.created_by_uid is string && data.created_by_uid.size() <= 128 &&
+        data.created_by_member_id is string && data.created_by_member_id.size() <= 128 &&
+        data.approved_by_member_id is string && data.approved_by_member_id.size() <= 128 &&
+        data.occurred_at is string && data.occurred_at.size() <= 64 &&
+        data.created_at is string && data.created_at.size() <= 64 &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    function isValidRecurringRule(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'rule_kind', 'title', 'tx_type', 'amount', 'currency',
+          'fund_id', 'payment_account_id', 'payer_member_id', 'split_mode', 'cadence',
+          'day_of_period', 'next_run_at', 'last_run_at', 'is_active', 'created_by_member_id', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'rule_kind', 'title', 'tx_type', 'amount', 'currency',
+          'fund_id', 'payment_account_id', 'payer_member_id', 'split_mode', 'cadence',
+          'day_of_period', 'next_run_at', 'last_run_at', 'is_active', 'created_by_member_id', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.rule_kind in ['CONTRIBUTION_CALL', 'FIXED_EXPENSE'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.tx_type in ['CONTRIBUTION', 'EXPENSE'] &&
+        data.amount is int && data.amount > 0 &&
+        data.currency is string && data.currency.size() <= 8 &&
+        data.fund_id is string && data.fund_id.size() <= 128 &&
+        data.payment_account_id is string && data.payment_account_id.size() <= 128 &&
+        data.payer_member_id is string && data.payer_member_id.size() <= 128 &&
+        data.split_mode in ['EQUAL', 'WEIGHTED', 'NONE'] &&
+        data.cadence in ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'PER_CYCLE'] &&
+        data.day_of_period is int && data.day_of_period >= 1 && data.day_of_period <= 31 &&
+        data.next_run_at is string && data.next_run_at.size() <= 64 &&
+        data.last_run_at is string && data.last_run_at.size() <= 64 &&
+        data.is_active is bool &&
+        data.created_by_member_id is string && data.created_by_member_id.size() <= 128 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidContributionRequest(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'cycle_id', 'member_id', 'fund_id', 'kind', 'title',
+          'reference_code', 'expected_amount', 'paid_amount', 'prepaid_credit_applied',
+          'opening_debt_added', 'status', 'due_date', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'cycle_id', 'member_id', 'fund_id', 'kind', 'title',
+          'reference_code', 'expected_amount', 'paid_amount', 'prepaid_credit_applied',
+          'opening_debt_added', 'status', 'due_date', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.cycle_id is string && data.cycle_id.size() <= 128 &&
+        data.member_id is string && data.member_id.size() <= 128 &&
+        data.fund_id is string && data.fund_id.size() <= 128 &&
+        data.kind in ['FIXED_QUOTA', 'VOLUNTARY', 'TOP_UP'] &&
+        data.title is string && data.title.size() <= 160 &&
+        data.reference_code is string && data.reference_code.size() <= 48 &&
+        data.expected_amount is int && data.expected_amount >= 0 &&
+        data.paid_amount is int && data.paid_amount >= 0 &&
+        data.prepaid_credit_applied is int && data.prepaid_credit_applied >= 0 &&
+        data.opening_debt_added is int && data.opening_debt_added >= 0 &&
+        data.status in ['UNPAID', 'PARTIAL', 'VERIFYING', 'PAID'] &&
+        data.due_date is string && data.due_date.size() <= 32 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidUnmatchedIncoming(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'external_tx_id', 'provider', 'amount',
+          'transfer_content', 'sender_name', 'payment_account_id', 'status', 'allocated_at', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'external_tx_id', 'provider', 'amount',
+          'transfer_content', 'sender_name', 'payment_account_id', 'status', 'allocated_at', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.external_tx_id is string && data.external_tx_id.size() >= 1 && data.external_tx_id.size() <= 128 &&
+        data.provider in ['SEPAY', 'CASSO', 'PAYOS', 'CSV'] &&
+        data.amount is int && data.amount > 0 &&
+        data.transfer_content is string && data.transfer_content.size() <= 300 &&
+        data.sender_name is string && data.sender_name.size() <= 120 &&
+        data.payment_account_id is string && data.payment_account_id.size() <= 128 &&
+        data.status in ['UNMATCHED', 'ALLOCATED'] &&
+        data.allocated_at is string && data.allocated_at.size() <= 64 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidSettlementItem(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'cycle_id', 'from_member_id', 'to_member_id', 'amount',
+          'billing_mode', 'algorithm', 'status', 'reference_code', 'paid_at', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'cycle_id', 'from_member_id', 'to_member_id', 'amount',
+          'billing_mode', 'algorithm', 'status', 'reference_code', 'paid_at', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.cycle_id is string && data.cycle_id.size() <= 128 &&
+        data.from_member_id is string && data.from_member_id.size() <= 128 &&
+        data.to_member_id is string && data.to_member_id.size() <= 128 &&
+        data.amount is int && data.amount > 0 &&
+        data.billing_mode in ['SEPARATE', 'ROLLUP'] &&
+        data.algorithm in ['POOL_SETTLEMENT', 'P2P_MIN_TRANSFERS'] &&
+        data.status in ['PENDING', 'PAID', 'ROLLED_OVER'] &&
+        data.reference_code is string && data.reference_code.size() <= 48 &&
+        data.paid_at is string && data.paid_at.size() <= 64 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidOverdueDebt(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'source_cycle_id', 'member_id', 'member_name',
+          'amount', 'status', 'settled_at', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'source_cycle_id', 'member_id', 'member_name',
+          'amount', 'status', 'settled_at', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.source_cycle_id is string && data.source_cycle_id.size() <= 128 &&
+        data.member_id is string && data.member_id.size() <= 128 &&
+        data.member_name is string && data.member_name.size() <= 120 &&
+        data.amount is int && data.amount > 0 &&
+        data.status in ['OPEN', 'SETTLED'] &&
+        data.settled_at is string && data.settled_at.size() <= 64 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidSyncQuarantine(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'target_cycle_id', 'client_tx_id', 'title', 'tx_type',
+          'base_amount', 'payer_member_id', 'fund_id', 'payment_account_id', 'reason', 'status', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'target_cycle_id', 'client_tx_id', 'title', 'tx_type',
+          'base_amount', 'payer_member_id', 'fund_id', 'payment_account_id', 'reason', 'status', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.target_cycle_id is string && data.target_cycle_id.size() <= 128 &&
+        data.client_tx_id is string && data.client_tx_id.size() <= 128 &&
+        data.title is string && data.title.size() <= 200 &&
+        data.tx_type is string && data.tx_type.size() <= 32 &&
+        data.base_amount is int && data.base_amount >= 0 &&
+        data.payer_member_id is string && data.payer_member_id.size() <= 128 &&
+        data.fund_id is string && data.fund_id.size() <= 128 &&
+        data.payment_account_id is string && data.payment_account_id.size() <= 128 &&
+        data.reason is string && data.reason.size() <= 300 &&
+        data.status in ['QUARANTINED', 'MOVED', 'DISCARDED'] &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidAuditLog(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'actor_uid', 'actor_member_id', 'actor_name',
+          'action', 'entity_type', 'entity_id', 'old_summary', 'new_summary', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'actor_uid', 'actor_member_id', 'actor_name',
+          'action', 'entity_type', 'entity_id', 'old_summary', 'new_summary', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.actor_uid == request.auth.uid &&
+        data.actor_member_id is string && data.actor_member_id.size() <= 128 &&
+        data.actor_name is string && data.actor_name.size() <= 120 &&
+        data.action is string && data.action.size() <= 80 &&
+        data.entity_type is string && data.entity_type.size() <= 64 &&
+        data.entity_id is string && data.entity_id.size() <= 128 &&
+        data.old_summary is string && data.old_summary.size() <= 1000 &&
+        data.new_summary is string && data.new_summary.size() <= 1000 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidExportBundle(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'cycle_id', 'bundle_type', 'filename',
+          'sha256_hash', 'tx_count', 'total_volume', 'created_by_name', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'cycle_id', 'bundle_type', 'filename',
+          'sha256_hash', 'tx_count', 'total_volume', 'created_by_name', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.cycle_id is string && data.cycle_id.size() <= 128 &&
+        data.bundle_type in ['AUDIT_ZIP', 'XLSX', 'PNG_CARD', 'VOUCHER_PDF'] &&
+        data.filename is string && data.filename.size() <= 200 &&
+        data.sha256_hash is string && data.sha256_hash.size() <= 128 && data.sha256_hash.matches('^[a-fA-F0-9]+$') &&
+        data.tx_count is int && data.tx_count >= 0 &&
+        data.total_volume is int && data.total_volume >= 0 &&
+        data.created_by_name is string && data.created_by_name.size() <= 120 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidEInvoiceLock(data, workspaceId) {
+      return data.keys().hasAll(['id', 'workspace_id', 'tax_code', 'invoice_number', 'transaction_id', 'created_at']) &&
+        data.keys().hasOnly(['id', 'workspace_id', 'tax_code', 'invoice_number', 'transaction_id', 'created_at']) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        data.tax_code is string && data.tax_code.size() >= 1 && data.tax_code.size() <= 32 &&
+        data.invoice_number is string && data.invoice_number.size() >= 1 && data.invoice_number.size() <= 64 &&
+        data.transaction_id is string && data.transaction_id.size() <= 128 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidPublicCycle(data, publicToken) {
+      return data.keys().hasAll([
+          'public_token', 'workspace_id', 'owner_uid', 'workspace_name', 'workspace_mode',
+          'cycle_id', 'cycle_name', 'cycle_code', 'cycle_status', 'base_currency',
+          'privacy_masked', 'pool_balance', 'bank_bin', 'bank_name', 'account_number',
+          'account_holder', 'members_summary', 'recent_transactions', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'public_token', 'workspace_id', 'owner_uid', 'workspace_name', 'workspace_mode',
+          'cycle_id', 'cycle_name', 'cycle_code', 'cycle_status', 'base_currency',
+          'privacy_masked', 'pool_balance', 'bank_bin', 'bank_name', 'account_number',
+          'account_holder', 'members_summary', 'recent_transactions', 'updated_at'
+        ]) &&
+        data.public_token == publicToken &&
+        isValidId(data.workspace_id) &&
+        isValidId(data.owner_uid) &&
+        data.workspace_name is string && data.workspace_name.size() <= 120 &&
+        data.workspace_mode in ['PERSONAL', 'GROUP', 'ORGANIZATION'] &&
+        data.cycle_id is string && data.cycle_id.size() <= 128 &&
+        data.cycle_name is string && data.cycle_name.size() <= 120 &&
+        data.cycle_code is string && data.cycle_code.size() <= 24 &&
+        data.cycle_status in ['OPEN', 'SETTLING', 'CLOSED'] &&
+        data.base_currency is string && data.base_currency.size() <= 8 &&
+        data.privacy_masked is bool &&
+        data.pool_balance is int &&
+        data.bank_bin is string && data.bank_bin.size() <= 16 &&
+        data.bank_name is string && data.bank_name.size() <= 80 &&
+        data.account_number is string && data.account_number.size() <= 32 &&
+        data.account_holder is string && data.account_holder.size() <= 120 &&
+        data.members_summary is list && data.members_summary.size() <= 50 &&
+        data.recent_transactions is list && data.recent_transactions.size() <= 50 &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    function isValidPublicBundleHash(data, sha256Hash) {
+      return data.keys().hasAll([
+          'sha256_hash', 'workspace_id', 'owner_uid', 'workspace_name',
+          'cycle_name', 'filename', 'tx_count', 'total_volume', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'sha256_hash', 'workspace_id', 'owner_uid', 'workspace_name',
+          'cycle_name', 'filename', 'tx_count', 'total_volume', 'created_at'
+        ]) &&
+        data.sha256_hash == sha256Hash &&
+        data.sha256_hash.matches('^[a-fA-F0-9]+$') &&
+        isValidId(data.workspace_id) &&
+        isValidId(data.owner_uid) &&
+        data.workspace_name is string && data.workspace_name.size() <= 120 &&
+        data.cycle_name is string && data.cycle_name.size() <= 120 &&
+        data.filename is string && data.filename.size() <= 200 &&
+        data.tx_count is int && data.tx_count >= 0 &&
+        data.total_volume is int && data.total_volume >= 0 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    // Connection Probe Document (Read-only null doc check)
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // 1. Private User Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAppAdmin());
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && isValidUserProfile(incoming());
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['display_name', 'preferred_lang', 'email', 'updated_at']);
+      allow delete: if false;
+    }
+
+    // 2. Workspaces & All Ledger Subcollections
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) && (
+        existing().owner_uid == request.auth.uid ||
+        request.auth.uid in existing().member_uids ||
+        isAppAdmin()
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.member_uids ||
+        resource.data.owner_uid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().id == workspaceId &&
+        incoming().owner_uid == request.auth.uid &&
+        request.auth.uid in incoming().member_uids;
+      allow update: if isSignedIn() && isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().created_at == existing().created_at && (
+          // Action 1: Member updating operational workspace metadata or monotonic server_seq
+          ((existing().owner_uid == request.auth.uid || request.auth.uid in existing().member_uids) &&
+            incoming().owner_uid == existing().owner_uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'approval_required', 'default_settlement_mode', 'default_rollover_mode',
+              'member_uids', 'next_server_seq', 'archived', 'updated_at'
+            ])) ||
+          // Action 2: Owner transferring ownership
+          (existing().owner_uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['owner_uid', 'member_uids', 'updated_at'])) ||
+          // Action 3: Atomic Self-Claim join verified via getAfter on claimed virtual member
+          (incoming().owner_uid == existing().owner_uid &&
+            isValidId(incoming().last_claimed_member_id) &&
+            request.auth.uid in incoming().member_uids &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['member_uids', 'last_claimed_member_id', 'updated_at']) &&
+            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.user_id == request.auth.uid)
+        );
+      allow delete: if false;
+
+      match /sub_groups/{subGroupId} {
+        allow get: if isValidId(workspaceId) && isValidId(subGroupId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(subGroupId) &&
+          isValidSubGroup(incoming(), workspaceId) && incoming().id == subGroupId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(subGroupId) &&
+          isValidSubGroup(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'leader_member_id', 'budget_cap']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(subGroupId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /members/{memberId} {
+        allow get: if isValidId(workspaceId) && isValidId(memberId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(memberId) &&
+          isValidMember(incoming(), workspaceId) && incoming().id == memberId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(memberId) &&
+          isValidMember(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at && (
+            // Workspace member managing member details, merge, or anonymization
+            (isWorkspaceMember(workspaceId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'user_id', 'display_name', 'member_kind', 'base_role', 'default_weight',
+                'sponsored_by_member_id', 'sub_group_id', 'status', 'merged_into_member_id',
+                'payment_bank_bin', 'payment_account_no', 'payment_account_name'
+              ])) ||
+            // Self-Claim via valid claim_token converting VIRTUAL_* -> REAL
+            (isSignedIn() && existing().member_kind != 'REAL' && existing().claim_token.size() >= 8 &&
+              incoming().claim_token == existing().claim_token &&
+              incoming().user_id == request.auth.uid &&
+              incoming().member_kind == 'REAL' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['user_id', 'member_kind']))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(memberId) &&
+          existing().base_role != 'OWNER' &&
+          isWorkspaceMember(workspaceId);
+      }
+
+      match /funds/{fundId} {
+        allow get: if isValidId(workspaceId) && isValidId(fundId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(fundId) &&
+          isValidFund(incoming(), workspaceId) && incoming().id == fundId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(fundId) &&
+          isValidFund(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'budget_cap', 'sub_group_id', 'is_active']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(fundId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /fund_permissions/{permId} {
+        allow get: if isValidId(workspaceId) && isValidId(permId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(permId) &&
+          isValidFundPermission(incoming(), workspaceId) && incoming().id == permId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(permId) &&
+          isValidFundPermission(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(permId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /payment_accounts/{accountId} {
+        allow get: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(accountId) &&
+          isValidPaymentAccount(incoming(), workspaceId) && incoming().id == accountId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(accountId) &&
+          isValidPaymentAccount(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'bank_bin', 'bank_name', 'account_number', 'account_holder', 'opening_balance']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /cycles/{cycleId} {
+        allow get: if isValidId(workspaceId) && isValidId(cycleId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(cycleId) &&
+          isValidCycle(incoming(), workspaceId) && incoming().id == cycleId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(cycleId) &&
+          isValidCycle(incoming(), workspaceId) &&
+          existing().status != 'CLOSED' &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'status', 'settlement_mode', 'rollover_mode',
+            'privacy_masked', 'end_date', 'closed_at'
+          ]) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if false;
+      }
+
+      // DATABASE-LAYER IMMUTABILITY: Ledger Transactions
+      // - Hard DELETE is strictly forbidden (allow delete: if false)
+      // - APPROVED and REJECTED transactions are 100% immutable forever
+      // - PENDING transactions support two isolated actions:
+      //   1) Review: transition PENDING -> APPROVED | REJECTED with financial fields locked
+      //   2) Edit Draft: update content/amount/splits while status strictly remains PENDING
+      match /transactions/{txId} {
+        allow get: if isValidId(workspaceId) && isValidId(txId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(txId) &&
+          isValidTransaction(incoming(), workspaceId) &&
+          incoming().id == txId &&
+          incoming().created_by_uid == request.auth.uid &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(txId) &&
+          isValidTransaction(incoming(), workspaceId) &&
+          existing().status == 'PENDING' &&
+          incoming().id == existing().id &&
+          incoming().workspace_id == existing().workspace_id &&
+          incoming().cycle_id == existing().cycle_id &&
+          incoming().server_seq == existing().server_seq &&
+          incoming().tx_type == existing().tx_type &&
+          incoming().parent_transaction_id == existing().parent_transaction_id &&
+          incoming().transfer_tag == existing().transfer_tag &&
+          incoming().created_by_uid == existing().created_by_uid &&
+          incoming().created_by_member_id == existing().created_by_member_id &&
+          incoming().created_at == existing().created_at && (
+            // Action 1: Approve or Reject a PENDING transaction (financial terms locked)
+            (incoming().status in ['APPROVED', 'REJECTED'] &&
+              incoming().base_amount == existing().base_amount &&
+              incoming().original_amount == existing().original_amount &&
+              incoming().exchange_rate == existing().exchange_rate &&
+              incoming().payer_member_id == existing().payer_member_id &&
+              incoming().splits == existing().splits &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approved_by_member_id', 'updated_at'])) ||
+            // Action 2: Edit a PENDING transaction before approval (status must remain PENDING)
+            (incoming().status == 'PENDING' &&
+              incoming().approved_by_member_id == existing().approved_by_member_id &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'notes', 'payer_member_id', 'fund_id', 'to_fund_id',
+                'payment_account_id', 'to_payment_account_id', 'original_amount',
+                'original_currency', 'exchange_rate', 'base_amount', 'split_mode',
+                'splits', 'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename',
+                'occurred_at', 'updated_at'
+              ]))
+          ) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if false;
+      }
+
+      match /recurring_rules/{ruleId} {
+        allow get: if isValidId(workspaceId) && isValidId(ruleId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(ruleId) &&
+          isValidRecurringRule(incoming(), workspaceId) && incoming().id == ruleId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(ruleId) &&
+          isValidRecurringRule(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'amount', 'cadence', 'day_of_period', 'next_run_at', 'last_run_at', 'is_active'
+          ]) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(ruleId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /contribution_requests/{reqId} {
+        allow get: if isValidId(workspaceId) && isValidId(reqId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(reqId) &&
+          isValidContributionRequest(incoming(), workspaceId) && incoming().id == reqId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(reqId) &&
+          isValidContributionRequest(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['paid_amount', 'status', 'member_id']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if false;
+      }
+
+      match /unmatched_incoming/{itemId} {
+        allow get: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(itemId) &&
+          isValidUnmatchedIncoming(incoming(), workspaceId) && incoming().id == itemId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(itemId) &&
+          isValidUnmatchedIncoming(incoming(), workspaceId) &&
+          existing().status == 'UNMATCHED' &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'allocated_at']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if false;
+      }
+
+      match /settlement_items/{itemId} {
+        allow get: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(itemId) &&
+          isValidSettlementItem(incoming(), workspaceId) && incoming().id == itemId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(itemId) &&
+          isValidSettlementItem(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paid_at', 'from_member_id', 'to_member_id']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /overdue_debts/{debtId} {
+        allow get: if isValidId(workspaceId) && isValidId(debtId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(debtId) &&
+          isValidOverdueDebt(incoming(), workspaceId) && incoming().id == debtId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(debtId) &&
+          isValidOverdueDebt(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'settled_at']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if false;
+      }
+
+      match /sync_quarantine/{qId} {
+        allow get: if isValidId(workspaceId) && isValidId(qId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(qId) &&
+          isValidSyncQuarantine(incoming(), workspaceId) && incoming().id == qId &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(qId) &&
+          isValidSyncQuarantine(incoming(), workspaceId) &&
+          incoming().id == existing().id && incoming().created_at == existing().created_at &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if false;
+      }
+
+      // DATABASE-LAYER IMMUTABILITY: Audit Logs (Strictly Append-Only)
+      // UPDATE and DELETE are unconditionally forbidden for all roles
+      match /audit_logs/{logId} {
+        allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(logId) &&
+          isValidAuditLog(incoming(), workspaceId) && incoming().id == logId &&
+          isWorkspaceMember(workspaceId);
+        allow update, delete: if false;
+      }
+
+      match /export_bundles/{bundleId} {
+        allow get: if isValidId(workspaceId) && isValidId(bundleId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(bundleId) &&
+          isValidExportBundle(incoming(), workspaceId) && incoming().id == bundleId &&
+          isWorkspaceMember(workspaceId);
+        allow update, delete: if false;
+      }
+
+      // E-Invoice Uniqueness Index (Create-only lock)
+      match /einvoice_index/{einvoiceKey} {
+        allow get: if isValidId(workspaceId) && isValidId(einvoiceKey) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(einvoiceKey) &&
+          isValidEInvoiceLock(incoming(), workspaceId) && incoming().id == einvoiceKey &&
+          isWorkspaceMember(workspaceId);
+        allow update, delete: if false;
+      }
+    }
+
+    // 3. Tokenized Public Cycle Projection (Anti-Enumeration: get ONLY, no list)
+    match /public_cycles/{publicToken} {
+      allow get: if isValidId(publicToken);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(publicToken) &&
+        isValidPublicCycle(incoming(), publicToken) &&
+        isWorkspaceMember(incoming().workspace_id);
+      allow update: if isSignedIn() && isValidId(publicToken) &&
+        isValidPublicCycle(incoming(), publicToken) &&
+        incoming().workspace_id == existing().workspace_id &&
+        incoming().public_token == existing().public_token &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'workspace_name', 'cycle_name', 'cycle_status', 'privacy_masked',
+          'pool_balance', 'bank_bin', 'bank_name', 'account_number', 'account_holder',
+          'members_summary', 'recent_transactions', 'updated_at'
+        ]) &&
+        isWorkspaceMember(existing().workspace_id);
+      allow delete: if false;
+    }
+
+    // 4. Append-Only SHA-256 Audit Bundle Verification Registry (get ONLY, no list)
+    match /public_bundle_hashes/{sha256Hash} {
+      allow get: if isValidId(sha256Hash);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(sha256Hash) &&
+        isValidPublicBundleHash(incoming(), sha256Hash) &&
+        isWorkspaceMember(incoming().workspace_id);
+      allow update, delete: if false;
+    }
+  }
+}

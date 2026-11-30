@@ -1,0 +1,2582 @@
+import {
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
+import {
+  AuditLog,
+  BaseRole,
+  BillingMode,
+  ContributionKind,
+  ContributionRequest,
+  Cycle,
+  ExportBundle,
+  Fund,
+  FundPermission,
+  FundRole,
+  Lang,
+  LedgerTransaction,
+  MemberKind,
+  OfflineQueuedTx,
+  OverdueDebt,
+  PaymentAccount,
+  PublicBundleHash,
+  PublicCycleProjection,
+  RecurringCadence,
+  RecurringRule,
+  RecurringRuleKind,
+  RolloverMode,
+  SettlementAlgorithm,
+  SettlementItem,
+  SettlementMode,
+  SplitMode,
+  SubGroup,
+  SubGroupKind,
+  SyncQuarantine,
+  SYSTEM_POOL_ID,
+  TransactionSplit,
+  TxType,
+  UnmatchedIncoming,
+  UserProfile,
+  WebhookProvider,
+  Workspace,
+  WorkspaceMember,
+  WorkspaceMode,
+} from '../types/ledger.ts';
+import {
+  calculateSplits,
+  computeCycleMetrics,
+  computeNextRunDate,
+  computeSettlementPlan,
+  generateId,
+  generateToken,
+  maskMemberName,
+} from '../core/ledgerMath.ts';
+import { removeOfflineTx } from '../core/offlineDb.ts';
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function requireUid(): string {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Chưa đăng nhập tài khoản.');
+  return uid;
+}
+
+export async function upsertUserProfile(user: {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+}, preferredLang: Lang = 'vi'): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  const now = nowIso();
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existing = snap.data() as UserProfile;
+      const updated: UserProfile = {
+        ...existing,
+        email: (user.email || existing.email || '').slice(0, 200),
+        display_name: (existing.display_name || user.displayName || 'Thành viên').slice(0, 120),
+        updated_at: now,
+      };
+      await updateDoc(ref, {
+        email: updated.email,
+        display_name: updated.display_name,
+        updated_at: updated.updated_at,
+      });
+      return updated;
+    }
+    const profile: UserProfile = {
+      uid: user.uid,
+      email: (user.email || 'user@example.com').slice(0, 200),
+      display_name: (user.displayName || user.email?.split('@')[0] || 'Thành viên').slice(0, 120),
+      preferred_lang: preferredLang,
+      created_at: now,
+      updated_at: now,
+    };
+    await setDoc(ref, profile);
+    return profile;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function updateUserLang(uid: string, lang: Lang): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      preferred_lang: lang,
+      updated_at: nowIso(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateUserDisplayName(uid: string, displayName: string): Promise<string> {
+  const clean = displayName.trim().slice(0, 120);
+  if (!clean) throw new Error('Tên hiển thị không được để trống.');
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      display_name: clean,
+      updated_at: nowIso(),
+    });
+    return clean;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserWorkspaces(
+  uid: string,
+  onData: (workspaces: Workspace[]) => void,
+  onError: (err: Error) => void,
+) {
+  const q = query(collection(db, 'workspaces'), where('member_uids', 'array-contains', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as Workspace)
+        .filter((w) => !w.archived)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'workspaces');
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    },
+  );
+}
+
+export interface WorkspaceHydratedData {
+  subGroups: SubGroup[];
+  members: WorkspaceMember[];
+  funds: Fund[];
+  fundPermissions: FundPermission[];
+  accounts: PaymentAccount[];
+  cycles: Cycle[];
+  transactions: LedgerTransaction[];
+  recurringRules: RecurringRule[];
+  contributionRequests: ContributionRequest[];
+  unmatchedIncoming: UnmatchedIncoming[];
+  settlementItems: SettlementItem[];
+  overdueDebts: OverdueDebt[];
+  syncQuarantine: SyncQuarantine[];
+  auditLogs: AuditLog[];
+  exportBundles: ExportBundle[];
+}
+
+export function subscribeWorkspaceData(
+  workspaceId: string,
+  onUpdate: (partial: Partial<WorkspaceHydratedData>) => void,
+  onError: (err: Error) => void,
+): () => void {
+  const unsubs: Array<() => void> = [];
+
+  const sub = <T>(
+    subName: string,
+    key: keyof WorkspaceHydratedData,
+    sortFn?: (a: T, b: T) => number,
+  ) => {
+    const path = `workspaces/${workspaceId}/${subName}`;
+    const q = query(collection(db, 'workspaces', workspaceId, subName), where('workspace_id', '==', workspaceId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const items = snap.docs.map((d) => d.data() as T);
+        if (sortFn) items.sort(sortFn);
+        onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped as Error);
+        }
+      },
+    );
+    unsubs.push(unsub);
+  };
+
+  sub<SubGroup>('sub_groups', 'subGroups', (a, b) => a.name.localeCompare(b.name));
+  sub<WorkspaceMember>('members', 'members', (a, b) => a.created_at.localeCompare(b.created_at));
+  sub<Fund>('funds', 'funds', (a, b) => a.created_at.localeCompare(b.created_at));
+  sub<FundPermission>('fund_permissions', 'fundPermissions', (a, b) => a.created_at.localeCompare(b.created_at));
+  sub<PaymentAccount>('payment_accounts', 'accounts', (a, b) => a.created_at.localeCompare(b.created_at));
+  sub<Cycle>('cycles', 'cycles', (a, b) => b.created_at.localeCompare(a.created_at));
+  sub<LedgerTransaction>('transactions', 'transactions', (a, b) => b.server_seq - a.server_seq);
+  sub<RecurringRule>('recurring_rules', 'recurringRules', (a, b) => a.next_run_at.localeCompare(b.next_run_at));
+  sub<ContributionRequest>('contribution_requests', 'contributionRequests', (a, b) => b.created_at.localeCompare(a.created_at));
+  sub<UnmatchedIncoming>('unmatched_incoming', 'unmatchedIncoming', (a, b) => b.created_at.localeCompare(a.created_at));
+  sub<SettlementItem>('settlement_items', 'settlementItems', (a, b) => b.created_at.localeCompare(a.created_at));
+  sub<OverdueDebt>('overdue_debts', 'overdueDebts', (a, b) => b.created_at.localeCompare(a.created_at));
+  sub<SyncQuarantine>('sync_quarantine', 'syncQuarantine', (a, b) => b.created_at.localeCompare(a.created_at));
+  sub<AuditLog>('audit_logs', 'auditLogs', (a, b) => b.created_at.localeCompare(a.created_at));
+  sub<ExportBundle>('export_bundles', 'exportBundles', (a, b) => b.created_at.localeCompare(a.created_at));
+
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
+
+export async function appendAuditLog(params: {
+  workspaceId: string;
+  actorMemberId: string;
+  actorName: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  oldSummary?: string;
+  newSummary?: string;
+}): Promise<AuditLog> {
+  const uid = requireUid();
+  const id = generateId('aud');
+  const log: AuditLog = {
+    id,
+    workspace_id: params.workspaceId,
+    actor_uid: uid,
+    actor_member_id: params.actorMemberId || 'SYSTEM',
+    actor_name: params.actorName.slice(0, 120),
+    action: params.action.slice(0, 80),
+    entity_type: params.entityType.slice(0, 64),
+    entity_id: params.entityId.slice(0, 128),
+    old_summary: (params.oldSummary ?? '').slice(0, 1000),
+    new_summary: (params.newSummary ?? '').slice(0, 1000),
+    created_at: nowIso(),
+  };
+  const path = `workspaces/${params.workspaceId}/audit_logs/${id}`;
+  try {
+    await setDoc(doc(db, 'workspaces', params.workspaceId, 'audit_logs', id), log);
+    return log;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function createWorkspace(params: {
+  name: string;
+  mode: WorkspaceMode;
+  baseCurrency: string;
+  ownerDisplayName: string;
+}): Promise<Workspace> {
+  const uid = requireUid();
+  const wsId = generateId('ws');
+  const now = nowIso();
+  const ws: Workspace = {
+    id: wsId,
+    name: params.name.trim().slice(0, 120),
+    mode: params.mode,
+    base_currency: params.baseCurrency || 'VND',
+    approval_required: params.mode === 'ORGANIZATION',
+    default_settlement_mode: params.mode === 'ORGANIZATION' ? 'POOL_ONLY' : 'HYBRID',
+    default_rollover_mode: params.mode === 'ORGANIZATION' ? 'POOL_ONLY_ROLLOVER' : 'FULL_ROLLOVER',
+    owner_uid: uid,
+    member_uids: [uid],
+    next_server_seq: 1,
+    last_claimed_member_id: '',
+    archived: false,
+    created_at: now,
+    updated_at: now,
+  };
+
+  const ownerMemberId = generateId('mem');
+  const ownerMember: WorkspaceMember = {
+    id: ownerMemberId,
+    workspace_id: wsId,
+    user_id: uid,
+    display_name: params.ownerDisplayName.slice(0, 120),
+    member_kind: 'REAL',
+    base_role: 'OWNER',
+    default_weight: 1,
+    sponsored_by_member_id: '',
+    sub_group_id: '',
+    claim_token: '',
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: '970436',
+    payment_account_no: '0011001932418',
+    payment_account_name: params.ownerDisplayName.toUpperCase().slice(0, 120),
+    created_at: now,
+  };
+
+  const fundId = generateId('fnd');
+  const defaultFund: Fund = {
+    id: fundId,
+    workspace_id: wsId,
+    name: params.mode === 'PERSONAL' ? 'Quỹ Sinh Hoạt' : params.mode === 'GROUP' ? 'Quỹ Chung Nhóm' : 'Quỹ Vận Hành',
+    code: 'GEN',
+    budget_cap: 0,
+    sub_group_id: '',
+    is_active: true,
+    created_at: now,
+  };
+
+  const accId = generateId('acc');
+  const defaultAcc: PaymentAccount = {
+    id: accId,
+    workspace_id: wsId,
+    name: 'Tài khoản Vietcombank',
+    account_type: 'BANK',
+    bank_bin: '970436',
+    bank_name: 'Vietcombank',
+    account_number: '1018886668',
+    account_holder: params.ownerDisplayName.toUpperCase().slice(0, 120),
+    opening_balance: 0,
+    currency: ws.base_currency,
+    created_at: now,
+  };
+
+  const cycleId = generateId('cyc');
+  const cycle: Cycle = {
+    id: cycleId,
+    workspace_id: wsId,
+    name: `Kỳ ${new Date().getMonth() + 1}/${new Date().getFullYear()}`,
+    code: `K${new Date().getMonth() + 1}`,
+    status: 'OPEN',
+    settlement_mode: ws.default_settlement_mode,
+    rollover_mode: ws.default_rollover_mode,
+    public_token: generateToken(16),
+    privacy_masked: false,
+    opening_pool_balance: 0,
+    source_cycle_id: '',
+    start_date: now.slice(0, 10),
+    end_date: '',
+    closed_at: '',
+    created_at: now,
+  };
+
+  try {
+    await setDoc(doc(db, 'workspaces', wsId), ws);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'workspaces', wsId, 'members', ownerMemberId), ownerMember);
+    batch.set(doc(db, 'workspaces', wsId, 'funds', fundId), defaultFund);
+    batch.set(doc(db, 'workspaces', wsId, 'payment_accounts', accId), defaultAcc);
+    batch.set(doc(db, 'workspaces', wsId, 'cycles', cycleId), cycle);
+    await batch.commit();
+
+    await appendAuditLog({
+      workspaceId: wsId,
+      actorMemberId: ownerMemberId,
+      actorName: ownerMember.display_name,
+      action: 'CREATE_WORKSPACE',
+      entityType: 'WORKSPACE',
+      entityId: wsId,
+      newSummary: `${ws.name} (${ws.mode})`,
+    });
+    return ws;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `workspaces/${wsId}`);
+  }
+}
+
+export async function updateWorkspaceSettings(
+  workspaceId: string,
+  patch: Partial<
+    Pick<
+      Workspace,
+      'name' | 'approval_required' | 'default_settlement_mode' | 'default_rollover_mode' | 'archived'
+    >
+  >,
+  actor: { id: string; name: string },
+): Promise<void> {
+  const path = `workspaces/${workspaceId}`;
+  const sanitized = { ...patch };
+  if (typeof sanitized.name === 'string') {
+    const trimmed = sanitized.name.trim().slice(0, 120);
+    if (!trimmed) throw new Error('Tên không gian quỹ không được để trống.');
+    sanitized.name = trimmed;
+  }
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId), {
+      ...sanitized,
+      updated_at: nowIso(),
+    });
+    await appendAuditLog({
+      workspaceId,
+      actorMemberId: actor.id,
+      actorName: actor.name,
+      action: 'UPDATE_WORKSPACE_SETTINGS',
+      entityType: 'WORKSPACE',
+      entityId: workspaceId,
+      newSummary: JSON.stringify(sanitized),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function transferWorkspaceOwnership(params: {
+  workspace: Workspace;
+  currentOwnerMember: WorkspaceMember;
+  targetMember: WorkspaceMember;
+}): Promise<void> {
+  const uid = requireUid();
+  if (params.workspace.owner_uid !== uid) {
+    throw new Error('Chỉ Chủ quỹ hiện tại mới có quyền chuyển giao quyền sở hữu.');
+  }
+  if (params.targetMember.member_kind !== 'REAL' || !params.targetMember.user_id) {
+    throw new Error('Người nhận quyền phải là thành viên đã liên kết tài khoản đăng nhập.');
+  }
+  if (params.targetMember.user_id === uid) {
+    throw new Error('Bạn hiện đã là Chủ quỹ của không gian này.');
+  }
+  const wsPath = `workspaces/${params.workspace.id}`;
+  const nextMemberUids = Array.from(
+    new Set([...params.workspace.member_uids, params.targetMember.user_id]),
+  ).slice(0, 50);
+
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspace.id), {
+      owner_uid: params.targetMember.user_id,
+      member_uids: nextMemberUids,
+      updated_at: nowIso(),
+    });
+    await updateDoc(
+      doc(db, 'workspaces', params.workspace.id, 'members', params.targetMember.id),
+      { base_role: 'OWNER' },
+    );
+    await updateDoc(
+      doc(db, 'workspaces', params.workspace.id, 'members', params.currentOwnerMember.id),
+      { base_role: 'ADMIN' },
+    );
+    await appendAuditLog({
+      workspaceId: params.workspace.id,
+      actorMemberId: params.currentOwnerMember.id,
+      actorName: params.currentOwnerMember.display_name,
+      action: 'TRANSFER_OWNERSHIP',
+      entityType: 'WORKSPACE',
+      entityId: params.workspace.id,
+      oldSummary: `${params.currentOwnerMember.display_name} (OWNER)`,
+      newSummary: `${params.targetMember.display_name} (OWNER)`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, wsPath);
+  }
+}
+
+export async function postLedgerTransaction(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  actorMember: WorkspaceMember;
+  txType: TxType;
+  title: string;
+  notes?: string;
+  payerMemberId: string;
+  fundId: string;
+  toFundId?: string;
+  paymentAccountId: string;
+  toPaymentAccountId?: string;
+  originalAmount: number;
+  originalCurrency: string;
+  exchangeRate: number;
+  baseAmount: number;
+  splitMode: SplitMode;
+  splits: TransactionSplit[];
+  parentTransactionId?: string;
+  transferTag?: '' | 'INTERNAL' | 'CARRY_OVER_OUT' | 'CARRY_OVER_IN';
+  eInvoiceTaxCode?: string;
+  eInvoiceNumber?: string;
+  receiptFilename?: string;
+  occurredAt?: string;
+  forceApproved?: boolean;
+}): Promise<LedgerTransaction> {
+  const uid = requireUid();
+  if (params.cycle.status !== 'OPEN' && !params.transferTag?.startsWith('CARRY_OVER')) {
+    throw new Error(
+      `Kỳ quỹ "${params.cycle.name}" đang ở trạng thái ${params.cycle.status}. Không thể ghi thêm giao dịch sổ cái.`,
+    );
+  }
+
+  const cleanTax = (params.eInvoiceTaxCode ?? '').trim().slice(0, 32);
+  const cleanInv = (params.eInvoiceNumber ?? '').trim().slice(0, 64);
+  let einvoiceLockKey = '';
+  if (cleanTax && cleanInv) {
+    einvoiceLockKey = `${cleanTax.replace(/[^a-zA-Z0-9]/g, '')}_${cleanInv.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 120);
+    const existingLock = await getDoc(
+      doc(db, 'workspaces', params.workspace.id, 'einvoice_index', einvoiceLockKey),
+    );
+    if (existingLock.exists()) {
+      throw new Error(
+        `Hóa đơn điện tử trùng lặp: MST ${cleanTax} · Số HĐ ${cleanInv} đã được thanh toán trước đó!`,
+      );
+    }
+  }
+
+  // Verify integer split invariant
+  const baseAmt = Math.max(0, Math.round(params.baseAmount));
+  if (params.splits.length > 0 && params.transferTag !== 'CARRY_OVER_IN') {
+    const splitSum = params.splits.reduce((acc, s) => acc + Math.round(s.amount), 0);
+    if (splitSum !== baseAmt) {
+      throw new Error(`Tổng phân bổ chia tiền (${splitSum}) phải khớp chính xác số tiền gốc (${baseAmt}).`);
+    }
+  }
+
+  const wsRef = doc(db, 'workspaces', params.workspace.id);
+  const wsSnap = await getDoc(wsRef);
+  const currentSeq = wsSnap.exists() ? ((wsSnap.data() as Workspace).next_server_seq || 1) : params.workspace.next_server_seq;
+
+  const needsApproval = doesTransactionRequireApproval({
+    workspace: params.workspace,
+    actorMember: params.actorMember,
+    txType: params.txType,
+    parentTransactionId: params.parentTransactionId,
+    forceApproved: params.forceApproved,
+  });
+
+  const txId = generateId('tx');
+  const now = nowIso();
+  const tx: LedgerTransaction = {
+    id: txId,
+    workspace_id: params.workspace.id,
+    cycle_id: params.cycle.id,
+    server_seq: currentSeq,
+    tx_type: params.txType,
+    status: needsApproval ? 'PENDING' : 'APPROVED',
+    title: params.title.trim().slice(0, 200),
+    notes: (params.notes ?? '').trim().slice(0, 500),
+    payer_member_id: params.payerMemberId || SYSTEM_POOL_ID,
+    fund_id: params.fundId || '',
+    to_fund_id: params.toFundId || '',
+    payment_account_id: params.paymentAccountId || '',
+    to_payment_account_id: params.toPaymentAccountId || '',
+    original_amount: Math.max(0, Math.round(params.originalAmount)),
+    original_currency: (params.originalCurrency || params.workspace.base_currency).slice(0, 8),
+    exchange_rate: Number(params.exchangeRate) > 0 ? Number(params.exchangeRate) : 1,
+    base_amount: baseAmt,
+    split_mode: params.splitMode,
+    splits: params.splits.slice(0, 50).map((s) => ({
+      member_id: s.member_id,
+      weight: Number.isFinite(Number(s.weight)) ? Math.max(0, Number(s.weight)) : 1,
+      amount: Math.round(s.amount),
+    })),
+    parent_transaction_id: params.parentTransactionId || '',
+    transfer_tag: params.transferTag || '',
+    e_invoice_tax_code: cleanTax,
+    e_invoice_number: cleanInv,
+    receipt_filename: (params.receiptFilename ?? '').slice(0, 200),
+    created_by_uid: uid,
+    created_by_member_id: params.actorMember.id,
+    approved_by_member_id: needsApproval ? '' : params.actorMember.id,
+    occurred_at: params.occurredAt || now.slice(0, 10),
+    created_at: now,
+    updated_at: now,
+  };
+
+  const path = `workspaces/${params.workspace.id}/transactions/${txId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'workspaces', params.workspace.id, 'transactions', txId), tx);
+    batch.update(wsRef, {
+      next_server_seq: currentSeq + 1,
+      updated_at: now,
+    });
+    if (einvoiceLockKey) {
+      batch.set(doc(db, 'workspaces', params.workspace.id, 'einvoice_index', einvoiceLockKey), {
+        id: einvoiceLockKey,
+        workspace_id: params.workspace.id,
+        tax_code: cleanTax,
+        invoice_number: cleanInv,
+        transaction_id: txId,
+        created_at: now,
+      });
+    }
+    await batch.commit();
+
+    await appendAuditLog({
+      workspaceId: params.workspace.id,
+      actorMemberId: params.actorMember.id,
+      actorName: params.actorMember.display_name,
+      action: `POST_${params.txType}`,
+      entityType: 'TRANSACTION',
+      entityId: txId,
+      newSummary: `#${currentSeq} ${tx.title} · ${tx.base_amount} ${params.workspace.base_currency} (${tx.status})`,
+    });
+
+    return tx;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export function doesTransactionRequireApproval(params: {
+  workspace: Workspace;
+  actorMember?: WorkspaceMember;
+  txType: TxType;
+  parentTransactionId?: string;
+  forceApproved?: boolean;
+}): boolean {
+  if (params.forceApproved) return false;
+  if (params.workspace.mode === 'PERSONAL' || !params.workspace.approval_required) return false;
+
+  const isGovernedType =
+    params.txType === 'EXPENSE' ||
+    params.txType === 'ADVANCE' ||
+    params.txType === 'SETTLE_ADVANCE' ||
+    params.txType === 'REFUND' ||
+    (params.txType === 'TRANSFER' && Boolean(params.parentTransactionId));
+
+  if (!isGovernedType) return false;
+
+  if (params.workspace.mode === 'ORGANIZATION') {
+    return true;
+  }
+
+  // GROUP with approval_required enabled: OWNER/ADMIN actions auto-approve for smooth UX;
+  // regular members' submissions & reversals go through the approval queue.
+  if (
+    params.actorMember?.base_role === 'OWNER' ||
+    params.actorMember?.base_role === 'ADMIN'
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+export async function reviewPendingTransaction(params: {
+  workspaceId: string;
+  tx: LedgerTransaction;
+  decision: 'APPROVED' | 'REJECTED';
+  approver: WorkspaceMember;
+}): Promise<void> {
+  if (params.tx.status !== 'PENDING') {
+    throw new Error('Chỉ có thể duyệt hoặc từ chối giao dịch ở trạng thái PENDING.');
+  }
+  const path = `workspaces/${params.workspaceId}/transactions/${params.tx.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'transactions', params.tx.id), {
+      status: params.decision,
+      approved_by_member_id: params.approver.id,
+      updated_at: nowIso(),
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.approver.id,
+      actorName: params.approver.display_name,
+      action: params.decision === 'APPROVED' ? 'APPROVE_TRANSACTION' : 'REJECT_TRANSACTION',
+      entityType: 'TRANSACTION',
+      entityId: params.tx.id,
+      oldSummary: `status=PENDING · ${params.tx.base_amount}`,
+      newSummary: `status=${params.decision} · ${params.tx.title}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updatePendingTransaction(params: {
+  workspace: Workspace;
+  tx: LedgerTransaction;
+  actorMember: WorkspaceMember;
+  title: string;
+  notes?: string;
+  payerMemberId: string;
+  fundId: string;
+  toFundId?: string;
+  paymentAccountId: string;
+  toPaymentAccountId?: string;
+  originalAmount: number;
+  originalCurrency: string;
+  exchangeRate: number;
+  baseAmount: number;
+  splitMode: SplitMode;
+  splits: TransactionSplit[];
+  eInvoiceTaxCode?: string;
+  eInvoiceNumber?: string;
+  receiptFilename?: string;
+  occurredAt?: string;
+}): Promise<void> {
+  if (params.tx.status !== 'PENDING') {
+    throw new Error('Chỉ có thể chỉnh sửa giao dịch khi còn ở trạng thái Chờ duyệt (PENDING).');
+  }
+  const cleanTitle = params.title.trim().slice(0, 200);
+  if (!cleanTitle) {
+    throw new Error('Vui lòng nhập diễn giải giao dịch.');
+  }
+  const baseAmt = Math.max(0, Math.round(params.baseAmount));
+  if (baseAmt <= 0) {
+    throw new Error('Số tiền phải lớn hơn 0.');
+  }
+  if (params.splits.length > 0 && params.tx.transfer_tag !== 'CARRY_OVER_IN') {
+    const splitSum = params.splits.reduce((acc, s) => acc + Math.round(s.amount), 0);
+    if (splitSum !== baseAmt) {
+      throw new Error(`Tổng phân bổ chia tiền (${splitSum}) phải khớp chính xác số tiền gốc (${baseAmt}).`);
+    }
+  }
+
+  const now = nowIso();
+  const path = `workspaces/${params.workspace.id}/transactions/${params.tx.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspace.id, 'transactions', params.tx.id), {
+      title: cleanTitle,
+      notes: (params.notes ?? '').trim().slice(0, 500),
+      payer_member_id: params.payerMemberId || SYSTEM_POOL_ID,
+      fund_id: params.fundId || '',
+      to_fund_id: params.toFundId || '',
+      payment_account_id: params.paymentAccountId || '',
+      to_payment_account_id: params.toPaymentAccountId || '',
+      original_amount: Math.max(0, Math.round(params.originalAmount)),
+      original_currency: (params.originalCurrency || params.workspace.base_currency).slice(0, 8),
+      exchange_rate: Number(params.exchangeRate) > 0 ? Number(params.exchangeRate) : 1,
+      base_amount: baseAmt,
+      split_mode: params.splitMode,
+      splits: params.splits.slice(0, 50).map((s) => ({
+        member_id: s.member_id,
+        weight: Number.isFinite(Number(s.weight)) ? Math.max(0, Number(s.weight)) : 1,
+        amount: Math.round(s.amount),
+      })),
+      e_invoice_tax_code: (params.eInvoiceTaxCode ?? '').trim().slice(0, 32),
+      e_invoice_number: (params.eInvoiceNumber ?? '').trim().slice(0, 64),
+      receipt_filename: (params.receiptFilename ?? '').slice(0, 200),
+      occurred_at: params.occurredAt || params.tx.occurred_at,
+      updated_at: now,
+    });
+
+    await appendAuditLog({
+      workspaceId: params.workspace.id,
+      actorMemberId: params.actorMember.id,
+      actorName: params.actorMember.display_name,
+      action: 'UPDATE_PENDING_TRANSACTION',
+      entityType: 'TRANSACTION',
+      entityId: params.tx.id,
+      oldSummary: `#${params.tx.server_seq} ${params.tx.title} · ${params.tx.base_amount}`,
+      newSummary: `#${params.tx.server_seq} ${cleanTitle} · ${baseAmt} (PENDING)`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function addWorkspaceMember(params: {
+  workspaceId: string;
+  displayName: string;
+  memberKind: MemberKind;
+  baseRole: BaseRole;
+  defaultWeight: number;
+  sponsoredByMemberId: string;
+  subGroupId: string;
+  paymentBankBin?: string;
+  paymentAccountNo?: string;
+  actor: WorkspaceMember;
+}): Promise<WorkspaceMember> {
+  const id = generateId('mem');
+  const now = nowIso();
+  const member: WorkspaceMember = {
+    id,
+    workspace_id: params.workspaceId,
+    user_id: '',
+    display_name: params.displayName.trim().slice(0, 120),
+    member_kind: params.memberKind,
+    base_role: params.baseRole,
+    default_weight: Math.max(0.1, Number(params.defaultWeight) || 1),
+    sponsored_by_member_id: params.memberKind === 'REAL' ? '' : params.sponsoredByMemberId,
+    sub_group_id: params.subGroupId || '',
+    claim_token: params.memberKind === 'REAL' ? '' : generateToken(14),
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: params.paymentBankBin || '970436',
+    payment_account_no: params.paymentAccountNo || '',
+    payment_account_name: params.displayName.trim().toUpperCase().slice(0, 120),
+    created_at: now,
+  };
+  const path = `workspaces/${params.workspaceId}/members/${id}`;
+  try {
+    await setDoc(doc(db, 'workspaces', params.workspaceId, 'members', id), member);
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'ADD_MEMBER',
+      entityType: 'MEMBER',
+      entityId: id,
+      newSummary: `${member.display_name} (${member.member_kind}, w=${member.default_weight})`,
+    });
+    return member;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+/**
+ * Atomic Deduplication Merge: Reassigns mutable contribution_requests and settlement_items,
+ * marks source virtual member status='MERGED' pointing to target REAL member so immutable
+ * historical ledger entries resolve cleanly to target via resolveMemberId().
+ */
+export async function mergeVirtualMemberIntoReal(params: {
+  workspaceId: string;
+  sourceMember: WorkspaceMember;
+  targetMember: WorkspaceMember;
+  contributionRequests: ContributionRequest[];
+  settlementItems: SettlementItem[];
+  actor: WorkspaceMember;
+}): Promise<void> {
+  if (params.sourceMember.id === params.targetMember.id) {
+    throw new Error('Không thể gộp cùng một thành viên.');
+  }
+  const path = `workspaces/${params.workspaceId}/members/${params.sourceMember.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.sourceMember.id), {
+      status: 'MERGED',
+      merged_into_member_id: params.targetMember.id,
+    });
+    for (const req of params.contributionRequests) {
+      if (req.member_id === params.sourceMember.id) {
+        batch.update(doc(db, 'workspaces', params.workspaceId, 'contribution_requests', req.id), {
+          member_id: params.targetMember.id,
+        });
+      }
+    }
+    for (const st of params.settlementItems) {
+      if (st.from_member_id === params.sourceMember.id || st.to_member_id === params.sourceMember.id) {
+        batch.update(doc(db, 'workspaces', params.workspaceId, 'settlement_items', st.id), {
+          from_member_id: st.from_member_id === params.sourceMember.id ? params.targetMember.id : st.from_member_id,
+          to_member_id: st.to_member_id === params.sourceMember.id ? params.targetMember.id : st.to_member_id,
+        });
+      }
+    }
+    await batch.commit();
+
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'MERGE_MEMBER',
+      entityType: 'MEMBER',
+      entityId: params.sourceMember.id,
+      oldSummary: `${params.sourceMember.display_name} (${params.sourceMember.member_kind})`,
+      newSummary: `MERGED -> ${params.targetMember.display_name} (${params.targetMember.id})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function setMemberLifecycleStatus(params: {
+  workspaceId: string;
+  member: WorkspaceMember;
+  status: 'ACTIVE' | 'EXITED';
+  actor: WorkspaceMember;
+}): Promise<void> {
+  if (params.status === 'EXITED' && params.member.base_role === 'OWNER') {
+    throw new Error('Không thể đánh dấu Chủ quỹ rời nhóm. Hãy chuyển quyền Chủ quỹ trước.');
+  }
+  if (params.member.status === 'ANONYMIZED' || params.member.status === 'MERGED') {
+    throw new Error('Không thể thay đổi trạng thái của thành viên đã ẩn danh hoặc đã gộp.');
+  }
+  const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
+      status: params.status,
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: params.status === 'EXITED' ? 'MARK_MEMBER_EXITED' : 'REACTIVATE_MEMBER',
+      entityType: 'MEMBER',
+      entityId: params.member.id,
+      oldSummary: `${params.member.display_name} (${params.member.status})`,
+      newSummary: `${params.member.display_name} (${params.status})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export function buildAnonymizedMemberLabel(memberId: string): string {
+  const clean = memberId.replace(/^mem_/i, '').replace(/[^A-Za-z0-9]/g, '');
+  const suffix = (clean.slice(-4) || '0000').toUpperCase();
+  return `Cựu thành viên #${suffix}`;
+}
+
+export async function anonymizeMemberAccount(params: {
+  workspaceId: string;
+  member: WorkspaceMember;
+  actor: WorkspaceMember;
+}): Promise<string> {
+  if (params.member.base_role === 'OWNER') {
+    throw new Error('Không thể ẩn danh Chủ quỹ hiện tại. Hãy chuyển quyền Chủ quỹ trước.');
+  }
+  const anonymizedName = buildAnonymizedMemberLabel(params.member.id);
+  const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
+      user_id: '',
+      display_name: anonymizedName,
+      payment_bank_bin: '',
+      payment_account_no: '',
+      payment_account_name: '',
+      status: 'ANONYMIZED',
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'ANONYMIZE_MEMBER',
+      entityType: 'MEMBER',
+      entityId: params.member.id,
+      oldSummary: `member_id=${params.member.id} (PII scrubbed)`,
+      newSummary: `${anonymizedName} (lịch sử sổ cái được giữ nguyên)`,
+    });
+    return anonymizedName;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateMemberProfile(params: {
+  workspaceId: string;
+  member: WorkspaceMember;
+  displayName: string;
+  defaultWeight: number;
+  paymentBankBin: string;
+  paymentAccountNo: string;
+  paymentAccountName: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const cleanName = params.displayName.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Tên hiển thị không được để trống.');
+  const cleanWeight = Math.min(100, Math.max(0.1, Number(params.defaultWeight) || 1));
+  const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
+      display_name: cleanName,
+      default_weight: cleanWeight,
+      payment_bank_bin: params.paymentBankBin.trim().slice(0, 16),
+      payment_account_no: params.paymentAccountNo.trim().slice(0, 32),
+      payment_account_name: params.paymentAccountName.trim().toUpperCase().slice(0, 120),
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'UPDATE_MEMBER_PROFILE',
+      entityType: 'MEMBER',
+      entityId: params.member.id,
+      oldSummary: `${params.member.display_name} (w=${params.member.default_weight})`,
+      newSummary: `${cleanName} (w=${cleanWeight})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateWorkspaceMember(params: {
+  workspaceId: string;
+  member: WorkspaceMember;
+  displayName: string;
+  baseRole: BaseRole;
+  defaultWeight: number;
+  sponsoredByMemberId: string;
+  subGroupId: string;
+  paymentBankBin?: string;
+  paymentAccountNo?: string;
+  paymentAccountName?: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const cleanName = params.displayName.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Tên thành viên không được để trống.');
+  const cleanWeight = Math.min(100, Math.max(0.1, Number(params.defaultWeight) || 1));
+  const nextRole: BaseRole = params.member.base_role === 'OWNER' ? 'OWNER' : params.baseRole;
+  const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
+      display_name: cleanName,
+      base_role: nextRole,
+      default_weight: cleanWeight,
+      sponsored_by_member_id: params.sponsoredByMemberId || '',
+      sub_group_id: params.subGroupId || '',
+      payment_bank_bin: (params.paymentBankBin ?? params.member.payment_bank_bin).trim().slice(0, 16),
+      payment_account_no: (params.paymentAccountNo ?? params.member.payment_account_no).trim().slice(0, 32),
+      payment_account_name: (params.paymentAccountName ?? params.member.payment_account_name)
+        .trim()
+        .toUpperCase()
+        .slice(0, 120),
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'UPDATE_MEMBER',
+      entityType: 'MEMBER',
+      entityId: params.member.id,
+      oldSummary: `${params.member.display_name} (${params.member.base_role}, w=${params.member.default_weight})`,
+      newSummary: `${cleanName} (${nextRole}, w=${cleanWeight})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteWorkspaceMember(params: {
+  workspaceId: string;
+  member: WorkspaceMember;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  if (params.member.base_role === 'OWNER') {
+    throw new Error('Không thể xóa Chủ quỹ. Hãy chuyển quyền Chủ quỹ trước.');
+  }
+  const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id));
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'DELETE_MEMBER',
+      entityType: 'MEMBER',
+      entityId: params.member.id,
+      oldSummary: `${params.member.display_name} (${params.member.member_kind})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function addSubGroup(params: {
+  workspaceId: string;
+  name: string;
+  kind: SubGroupKind;
+  leaderMemberId: string;
+  budgetCap: number;
+  actor: WorkspaceMember;
+}): Promise<SubGroup> {
+  const id = generateId('sg');
+  const sg: SubGroup = {
+    id,
+    workspace_id: params.workspaceId,
+    name: params.name.trim().slice(0, 120),
+    kind: params.kind,
+    leader_member_id: params.leaderMemberId,
+    budget_cap: Math.max(0, Math.round(params.budgetCap)),
+    created_at: nowIso(),
+  };
+  try {
+    await setDoc(doc(db, 'workspaces', params.workspaceId, 'sub_groups', id), sg);
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'CREATE_SUB_GROUP',
+      entityType: 'SUB_GROUP',
+      entityId: id,
+      newSummary: `${sg.name} (${sg.kind})`,
+    });
+    return sg;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `workspaces/${params.workspaceId}/sub_groups/${id}`);
+  }
+}
+
+export async function updateSubGroup(params: {
+  workspaceId: string;
+  subGroup: SubGroup;
+  name: string;
+  leaderMemberId: string;
+  budgetCap: number;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const cleanName = params.name.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Tên nhóm con không được để trống.');
+  const cleanCap = Math.max(0, Math.round(Number(params.budgetCap) || 0));
+  const path = `workspaces/${params.workspaceId}/sub_groups/${params.subGroup.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'sub_groups', params.subGroup.id), {
+      name: cleanName,
+      leader_member_id: params.leaderMemberId || '',
+      budget_cap: cleanCap,
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'UPDATE_SUB_GROUP',
+      entityType: 'SUB_GROUP',
+      entityId: params.subGroup.id,
+      oldSummary: `${params.subGroup.name} (cap=${params.subGroup.budget_cap})`,
+      newSummary: `${cleanName} (cap=${cleanCap})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSubGroup(params: {
+  workspaceId: string;
+  subGroup: SubGroup;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const path = `workspaces/${params.workspaceId}/sub_groups/${params.subGroup.id}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'sub_groups', params.subGroup.id));
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'DELETE_SUB_GROUP',
+      entityType: 'SUB_GROUP',
+      entityId: params.subGroup.id,
+      oldSummary: params.subGroup.name,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function addFund(params: {
+  workspaceId: string;
+  name: string;
+  code: string;
+  budgetCap: number;
+  subGroupId: string;
+  actor: WorkspaceMember;
+}): Promise<Fund> {
+  const id = generateId('fnd');
+  const fund: Fund = {
+    id,
+    workspace_id: params.workspaceId,
+    name: params.name.trim().slice(0, 120),
+    code: params.code.trim().toUpperCase().slice(0, 24) || 'FUND',
+    budget_cap: Math.max(0, Math.round(params.budgetCap)),
+    sub_group_id: params.subGroupId || '',
+    is_active: true,
+    created_at: nowIso(),
+  };
+  try {
+    await setDoc(doc(db, 'workspaces', params.workspaceId, 'funds', id), fund);
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'CREATE_FUND',
+      entityType: 'FUND',
+      entityId: id,
+      newSummary: `${fund.name} [${fund.code}]`,
+    });
+    return fund;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `workspaces/${params.workspaceId}/funds/${id}`);
+  }
+}
+
+export async function updateFundProfile(params: {
+  workspaceId: string;
+  fund: Fund;
+  name: string;
+  code: string;
+  budgetCap: number;
+  subGroupId?: string;
+  isActive: boolean;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const cleanName = params.name.trim().slice(0, 120);
+  const cleanCode = params.code.trim().toUpperCase().slice(0, 24) || params.fund.code;
+  const cleanCap = Math.max(0, Math.round(Number(params.budgetCap) || 0));
+  if (!cleanName) throw new Error('Tên quỹ mục đích không được để trống.');
+  const path = `workspaces/${params.workspaceId}/funds/${params.fund.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'funds', params.fund.id), {
+      name: cleanName,
+      code: cleanCode,
+      budget_cap: cleanCap,
+      sub_group_id: params.subGroupId !== undefined ? params.subGroupId : params.fund.sub_group_id,
+      is_active: params.isActive,
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'UPDATE_FUND_PROFILE',
+      entityType: 'FUND',
+      entityId: params.fund.id,
+      oldSummary: `${params.fund.name} [${params.fund.code}] cap=${params.fund.budget_cap}`,
+      newSummary: `${cleanName} [${cleanCode}] cap=${cleanCap} active=${params.isActive}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFund(params: {
+  workspaceId: string;
+  fund: Fund;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const path = `workspaces/${params.workspaceId}/funds/${params.fund.id}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'funds', params.fund.id));
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'DELETE_FUND',
+      entityType: 'FUND',
+      entityId: params.fund.id,
+      oldSummary: `${params.fund.name} [${params.fund.code}]`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function addPaymentAccount(params: {
+  workspaceId: string;
+  name: string;
+  accountType: 'CASH' | 'BANK' | 'EWALLET';
+  bankBin: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  openingBalance: number;
+  currency: string;
+  actor: WorkspaceMember;
+}): Promise<PaymentAccount> {
+  const id = generateId('acc');
+  const acc: PaymentAccount = {
+    id,
+    workspace_id: params.workspaceId,
+    name: params.name.trim().slice(0, 120),
+    account_type: params.accountType,
+    bank_bin: params.bankBin.slice(0, 16),
+    bank_name: params.bankName.slice(0, 80),
+    account_number: params.accountNumber.trim().slice(0, 32),
+    account_holder: params.accountHolder.trim().slice(0, 120),
+    opening_balance: Math.round(params.openingBalance),
+    currency: params.currency || 'VND',
+    created_at: nowIso(),
+  };
+  try {
+    await setDoc(doc(db, 'workspaces', params.workspaceId, 'payment_accounts', id), acc);
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'CREATE_PAYMENT_ACCOUNT',
+      entityType: 'PAYMENT_ACCOUNT',
+      entityId: id,
+      newSummary: `${acc.name} (${acc.account_type})`,
+    });
+    return acc;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `workspaces/${params.workspaceId}/payment_accounts/${id}`);
+  }
+}
+
+export async function updatePaymentAccount(params: {
+  workspaceId: string;
+  account: PaymentAccount;
+  name: string;
+  bankBin: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  openingBalance: number;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const cleanName = params.name.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Tên tài khoản không được để trống.');
+  const path = `workspaces/${params.workspaceId}/payment_accounts/${params.account.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'payment_accounts', params.account.id), {
+      name: cleanName,
+      bank_bin: params.bankBin.trim().slice(0, 16),
+      bank_name: params.bankName.trim().slice(0, 80),
+      account_number: params.accountNumber.trim().slice(0, 32),
+      account_holder: params.accountHolder.trim().toUpperCase().slice(0, 120),
+      opening_balance: Math.round(Number(params.openingBalance) || 0),
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'UPDATE_PAYMENT_ACCOUNT',
+      entityType: 'PAYMENT_ACCOUNT',
+      entityId: params.account.id,
+      oldSummary: `${params.account.name} (${params.account.account_number})`,
+      newSummary: `${cleanName} (${params.accountNumber.trim()})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePaymentAccount(params: {
+  workspaceId: string;
+  account: PaymentAccount;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const path = `workspaces/${params.workspaceId}/payment_accounts/${params.account.id}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'payment_accounts', params.account.id));
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'DELETE_PAYMENT_ACCOUNT',
+      entityType: 'PAYMENT_ACCOUNT',
+      entityId: params.account.id,
+      oldSummary: `${params.account.name} (${params.account.account_type})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertFundPermission(params: {
+  workspaceId: string;
+  fundId: string;
+  memberId: string;
+  role: FundRole;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const id = `${params.fundId}_${params.memberId}`.slice(0, 120);
+  const perm: FundPermission = {
+    id,
+    workspace_id: params.workspaceId,
+    fund_id: params.fundId,
+    member_id: params.memberId,
+    role: params.role,
+    created_at: nowIso(),
+  };
+  try {
+    await setDoc(doc(db, 'workspaces', params.workspaceId, 'fund_permissions', id), perm);
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'SET_FUND_PERMISSION',
+      entityType: 'FUND_PERMISSION',
+      entityId: id,
+      newSummary: `fund=${params.fundId}, member=${params.memberId}, role=${params.role}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `workspaces/${params.workspaceId}/fund_permissions/${id}`);
+  }
+}
+
+export async function deleteFundPermission(params: {
+  workspaceId: string;
+  permission: FundPermission;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const path = `workspaces/${params.workspaceId}/fund_permissions/${params.permission.id}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'fund_permissions', params.permission.id));
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'DELETE_FUND_PERMISSION',
+      entityType: 'FUND_PERMISSION',
+      entityId: params.permission.id,
+      oldSummary: `fund=${params.permission.fund_id}, member=${params.permission.member_id}, role=${params.permission.role}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ==========================================
+// RECURRING RULES (THU / CHI ĐỊNH KỲ)
+// ==========================================
+
+export async function createRecurringRule(params: {
+  workspaceId: string;
+  ruleKind: RecurringRuleKind;
+  title: string;
+  amount: number;
+  currency: string;
+  fundId: string;
+  paymentAccountId: string;
+  payerMemberId: string;
+  splitMode: 'EQUAL' | 'WEIGHTED' | 'NONE';
+  cadence: RecurringCadence;
+  dayOfPeriod: number;
+  nextRunAt: string;
+  actor: WorkspaceMember;
+}): Promise<RecurringRule> {
+  const id = generateId('rec');
+  const rule: RecurringRule = {
+    id,
+    workspace_id: params.workspaceId,
+    rule_kind: params.ruleKind,
+    title: params.title.trim().slice(0, 160),
+    tx_type: params.ruleKind === 'CONTRIBUTION_CALL' ? 'CONTRIBUTION' : 'EXPENSE',
+    amount: Math.max(1, Math.round(params.amount)),
+    currency: params.currency || 'VND',
+    fund_id: params.fundId,
+    payment_account_id: params.paymentAccountId,
+    payer_member_id: params.payerMemberId || SYSTEM_POOL_ID,
+    split_mode: params.splitMode,
+    cadence: params.cadence,
+    day_of_period: Math.min(31, Math.max(1, Math.round(params.dayOfPeriod))),
+    next_run_at: params.nextRunAt || nowIso().slice(0, 10),
+    last_run_at: '',
+    is_active: true,
+    created_by_member_id: params.actor.id,
+    created_at: nowIso(),
+  };
+  try {
+    await setDoc(doc(db, 'workspaces', params.workspaceId, 'recurring_rules', id), rule);
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'CREATE_RECURRING_RULE',
+      entityType: 'RECURRING_RULE',
+      entityId: id,
+      newSummary: `${rule.title} (${rule.rule_kind} · ${rule.cadence} · ${rule.amount})`,
+    });
+    return rule;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `workspaces/${params.workspaceId}/recurring_rules/${id}`);
+  }
+}
+
+export async function updateRecurringRule(params: {
+  workspaceId: string;
+  rule: RecurringRule;
+  title: string;
+  amount: number;
+  cadence: RecurringCadence;
+  dayOfPeriod: number;
+  nextRunAt: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const cleanTitle = params.title.trim().slice(0, 160);
+  const cleanAmount = Math.max(1, Math.round(Number(params.amount) || 0));
+  const cleanDay = Math.min(31, Math.max(1, Math.round(Number(params.dayOfPeriod) || 1)));
+  if (!cleanTitle) throw new Error('Tiêu đề lịch định kỳ không được để trống.');
+  const path = `workspaces/${params.workspaceId}/recurring_rules/${params.rule.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'recurring_rules', params.rule.id), {
+      title: cleanTitle,
+      amount: cleanAmount,
+      cadence: params.cadence,
+      day_of_period: cleanDay,
+      next_run_at: params.nextRunAt.slice(0, 32),
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'UPDATE_RECURRING_RULE',
+      entityType: 'RECURRING_RULE',
+      entityId: params.rule.id,
+      oldSummary: `${params.rule.title} (${params.rule.amount})`,
+      newSummary: `${cleanTitle} (${cleanAmount}, ${params.cadence})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleRecurringRule(workspaceId: string, rule: RecurringRule, actor: WorkspaceMember): Promise<void> {
+  const nextActive = !rule.is_active;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'recurring_rules', rule.id), {
+      is_active: nextActive,
+    });
+    await appendAuditLog({
+      workspaceId,
+      actorMemberId: actor.id,
+      actorName: actor.display_name,
+      action: nextActive ? 'ENABLE_RECURRING_RULE' : 'PAUSE_RECURRING_RULE',
+      entityType: 'RECURRING_RULE',
+      entityId: rule.id,
+      newSummary: `${rule.title} -> active=${nextActive}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `workspaces/${workspaceId}/recurring_rules/${rule.id}`);
+  }
+}
+
+export async function deleteRecurringRule(workspaceId: string, rule: RecurringRule, actor: WorkspaceMember): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'recurring_rules', rule.id));
+    await appendAuditLog({
+      workspaceId,
+      actorMemberId: actor.id,
+      actorName: actor.display_name,
+      action: 'DELETE_RECURRING_RULE',
+      entityType: 'RECURRING_RULE',
+      entityId: rule.id,
+      oldSummary: rule.title,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `workspaces/${workspaceId}/recurring_rules/${rule.id}`);
+  }
+}
+
+/**
+ * Execute a recurring rule against an OPEN cycle:
+ * - CONTRIBUTION_CALL: generates ContributionRequests for every active member (multiplied by default_weight if WEIGHTED)
+ * - FIXED_EXPENSE: posts an EXPENSE transaction (respecting workspace approval_required workflow)
+ */
+export async function executeRecurringRule(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  rule: RecurringRule;
+  members: WorkspaceMember[];
+  actor: WorkspaceMember;
+}): Promise<{ createdCount: number; summary: string }> {
+  if (params.cycle.status !== 'OPEN') {
+    throw new Error('Chỉ có thể kích hoạt lịch định kỳ vào kỳ quỹ đang MỞ (OPEN).');
+  }
+  const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
+  const today = nowIso().slice(0, 10);
+  const nextRun = computeNextRunDate(today, params.rule.cadence, params.rule.day_of_period);
+
+  if (params.rule.rule_kind === 'CONTRIBUTION_CALL') {
+    const batch = writeBatch(db);
+    let idx = 1;
+    for (const m of activeMembers) {
+      const reqId = generateId('creq');
+      const mult = params.rule.split_mode === 'WEIGHTED' ? m.default_weight : 1;
+      const expected = Math.round(params.rule.amount * mult);
+      const refCode = `${params.cycle.code} M${String(idx).padStart(2, '0')}`;
+      idx++;
+      const req: ContributionRequest = {
+        id: reqId,
+        workspace_id: params.workspace.id,
+        cycle_id: params.cycle.id,
+        member_id: m.id,
+        fund_id: params.rule.fund_id,
+        kind: 'FIXED_QUOTA',
+        title: `${params.rule.title} (${today})`,
+        reference_code: refCode,
+        expected_amount: expected,
+        paid_amount: 0,
+        prepaid_credit_applied: 0,
+        opening_debt_added: 0,
+        status: 'UNPAID',
+        due_date: nextRun,
+        created_at: nowIso(),
+      };
+      batch.set(doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId), req);
+    }
+    batch.update(doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id), {
+      last_run_at: today,
+      next_run_at: nextRun,
+    });
+    await batch.commit();
+
+    await appendAuditLog({
+      workspaceId: params.workspace.id,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'RUN_RECURRING_CONTRIBUTION',
+      entityType: 'RECURRING_RULE',
+      entityId: params.rule.id,
+      newSummary: `Sinh ${activeMembers.length} yêu cầu thu quỹ cho "${params.rule.title}"`,
+    });
+    return {
+      createdCount: activeMembers.length,
+      summary: `Đã tạo ${activeMembers.length} yêu cầu đóng quỹ cho kỳ ${params.cycle.name}.`,
+    };
+  }
+
+  // FIXED_EXPENSE
+  const beneficiaries = activeMembers.map((m) => ({
+    member_id: m.id,
+    weight: params.rule.split_mode === 'WEIGHTED' ? m.default_weight : 1,
+  }));
+  const splitRes = calculateSplits({
+    baseAmount: params.rule.amount,
+    mode: params.rule.split_mode === 'NONE' ? 'EQUAL' : params.rule.split_mode,
+    payerMemberId: params.rule.payer_member_id,
+    beneficiaries,
+  });
+
+  await postLedgerTransaction({
+    workspace: params.workspace,
+    cycle: params.cycle,
+    actorMember: params.actor,
+    txType: 'EXPENSE',
+    title: `${params.rule.title} (Định kỳ ${today})`,
+    notes: `Tự động sinh từ quy tắc định kỳ ${params.rule.id}`,
+    payerMemberId: params.rule.payer_member_id || SYSTEM_POOL_ID,
+    fundId: params.rule.fund_id,
+    paymentAccountId: params.rule.payment_account_id,
+    originalAmount: params.rule.amount,
+    originalCurrency: params.rule.currency || params.workspace.base_currency,
+    exchangeRate: 1,
+    baseAmount: params.rule.amount,
+    splitMode: params.rule.split_mode === 'NONE' ? 'EQUAL' : params.rule.split_mode,
+    splits: splitRes.splits,
+    occurredAt: today,
+  });
+
+  await updateDoc(doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id), {
+    last_run_at: today,
+    next_run_at: nextRun,
+  });
+
+  return {
+    createdCount: 1,
+    summary: `Đã ghi nhận khoản chi định kỳ "${params.rule.title}".`,
+  };
+}
+
+// ==========================================
+// CONTRIBUTIONS & BANK WEBHOOK RECONCILIATION
+// ==========================================
+
+export async function issueContributionCall(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  fundId: string;
+  kind: ContributionKind;
+  title: string;
+  baseQuotaAmount: number;
+  multiplyByWeight: boolean;
+  dueDate: string;
+  members: WorkspaceMember[];
+  actor: WorkspaceMember;
+}): Promise<number> {
+  const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
+  const batch = writeBatch(db);
+  const now = nowIso();
+  let idx = 1;
+  for (const m of activeMembers) {
+    const reqId = generateId('creq');
+    const amount = params.multiplyByWeight
+      ? Math.round(params.baseQuotaAmount * m.default_weight)
+      : Math.round(params.baseQuotaAmount);
+    const refCode = `${params.cycle.code} M${String(idx).padStart(2, '0')}`;
+    idx++;
+    const req: ContributionRequest = {
+      id: reqId,
+      workspace_id: params.workspace.id,
+      cycle_id: params.cycle.id,
+      member_id: m.id,
+      fund_id: params.fundId,
+      kind: params.kind,
+      title: params.title.trim().slice(0, 160),
+      reference_code: refCode,
+      expected_amount: amount,
+      paid_amount: 0,
+      prepaid_credit_applied: 0,
+      opening_debt_added: 0,
+      status: 'UNPAID',
+      due_date: params.dueDate || now.slice(0, 10),
+      created_at: now,
+    };
+    batch.set(doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId), req);
+  }
+  await batch.commit();
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'ISSUE_CONTRIBUTION_CALL',
+    entityType: 'CONTRIBUTION_REQUEST',
+    entityId: params.cycle.id,
+    newSummary: `${params.title} (${params.kind}) cho ${activeMembers.length} thành viên`,
+  });
+  return activeMembers.length;
+}
+
+export async function markContributionRequestStatus(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  req: ContributionRequest;
+  newStatus: 'VERIFYING' | 'PAID';
+  paidDelta?: number;
+  paymentAccountId: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const reqRef = doc(db, 'workspaces', params.workspace.id, 'contribution_requests', params.req.id);
+  if (params.newStatus === 'VERIFYING') {
+    await updateDoc(reqRef, { status: 'VERIFYING' });
+    return;
+  }
+
+  const remaining = Math.max(0, params.req.expected_amount - params.req.paid_amount);
+  const delta = params.paidDelta !== undefined ? Math.max(0, Math.round(params.paidDelta)) : remaining;
+  const newPaid = params.req.paid_amount + delta;
+  const finalStatus = newPaid >= params.req.expected_amount ? 'PAID' : 'PARTIAL';
+
+  if (delta > 0) {
+    await postLedgerTransaction({
+      workspace: params.workspace,
+      cycle: params.cycle,
+      actorMember: params.actor,
+      txType: 'CONTRIBUTION',
+      title: `Thu quỹ: ${params.req.title} [${params.req.reference_code}]`,
+      notes: `Xác nhận thu từ yêu cầu ${params.req.id}`,
+      payerMemberId: params.req.member_id,
+      fundId: params.req.fund_id,
+      paymentAccountId: params.paymentAccountId,
+      originalAmount: delta,
+      originalCurrency: params.workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: delta,
+      splitMode: 'NONE',
+      splits: [],
+      forceApproved: true,
+    });
+  }
+
+  await updateDoc(reqRef, {
+    paid_amount: newPaid,
+    status: finalStatus,
+  });
+}
+
+/**
+ * Bank Webhook Ingestion Simulator (SePay / Casso / payOS / CSV):
+ * - Enforces external_tx_id idempotency
+ * - Auto-matches reference code (e.g. "DN26 M02") against unpaid ContributionRequests
+ * - Unrecognized transfers go to UNMATCHED_INCOMING for 1-to-Many manual allocation
+ */
+export async function ingestBankWebhook(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  provider: WebhookProvider;
+  externalTxId: string;
+  amount: number;
+  transferContent: string;
+  senderName: string;
+  paymentAccountId: string;
+  contributionRequests: ContributionRequest[];
+  existingUnmatched: UnmatchedIncoming[];
+  actor: WorkspaceMember;
+}): Promise<{ matched: boolean; duplicate?: boolean; message: string }> {
+  const cleanExtId = params.externalTxId.trim().slice(0, 128);
+  if (params.existingUnmatched.some((u) => u.external_tx_id === cleanExtId)) {
+    return { matched: false, duplicate: true, message: `Bỏ qua giao dịch trùng idempotency (${cleanExtId}).` };
+  }
+
+  const normalizedContent = params.transferContent.toUpperCase();
+  const matchedReq = params.contributionRequests.find(
+    (r) =>
+      r.cycle_id === params.cycle.id &&
+      r.status !== 'PAID' &&
+      r.reference_code &&
+      normalizedContent.includes(r.reference_code.toUpperCase()),
+  );
+
+  if (matchedReq && params.cycle.status === 'OPEN') {
+    await markContributionRequestStatus({
+      workspace: params.workspace,
+      cycle: params.cycle,
+      req: matchedReq,
+      newStatus: 'PAID',
+      paidDelta: Math.round(params.amount),
+      paymentAccountId: params.paymentAccountId,
+      actor: params.actor,
+    });
+    return {
+      matched: true,
+      message: `Webhook ${params.provider} khớp tự động mã [${matchedReq.reference_code}] và đã ghi sổ CONTRIBUTION.`,
+    };
+  }
+
+  // Queue into UNMATCHED_INCOMING
+  const id = generateId('unm');
+  const item: UnmatchedIncoming = {
+    id,
+    workspace_id: params.workspace.id,
+    external_tx_id: cleanExtId,
+    provider: params.provider,
+    amount: Math.max(1, Math.round(params.amount)),
+    transfer_content: params.transferContent.trim().slice(0, 300),
+    sender_name: params.senderName.trim().slice(0, 120) || 'Người chuyển ẩn danh',
+    payment_account_id: params.paymentAccountId,
+    status: 'UNMATCHED',
+    allocated_at: '',
+    created_at: nowIso(),
+  };
+  await setDoc(doc(db, 'workspaces', params.workspace.id, 'unmatched_incoming', id), item);
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'INGEST_UNMATCHED_BANK_TX',
+    entityType: 'UNMATCHED_INCOMING',
+    entityId: id,
+    newSummary: `${params.provider} · ${item.amount} · "${item.transfer_content}"`,
+  });
+  return {
+    matched: false,
+    message: `Không tìm thấy mã đối soát phù hợp — đã đưa vào hàng đợi UNMATCHED_INCOMING để Thủ quỹ phân bổ 1-nhiều.`,
+  };
+}
+
+/**
+ * 1-to-Many Treasurer Allocation for UNMATCHED_INCOMING bank transfers
+ */
+export async function allocateUnmatchedIncoming(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  item: UnmatchedIncoming;
+  fundId: string;
+  allocations: Array<{ member_id: string; amount: number; request_id?: string }>;
+  contributionRequests: ContributionRequest[];
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const sum = params.allocations.reduce((s, a) => s + Math.round(a.amount), 0);
+  if (sum !== params.item.amount) {
+    throw new Error(`Tổng phân bổ (${sum}) phải bằng đúng số tiền giao dịch ngân hàng (${params.item.amount}).`);
+  }
+  for (const alloc of params.allocations) {
+    if (alloc.amount <= 0) continue;
+    await postLedgerTransaction({
+      workspace: params.workspace,
+      cycle: params.cycle,
+      actorMember: params.actor,
+      txType: 'CONTRIBUTION',
+      title: `Phân bổ sao kê ${params.item.provider}: ${params.item.sender_name}`,
+      notes: `Ref ngân hàng ${params.item.external_tx_id} · "${params.item.transfer_content}"`,
+      payerMemberId: alloc.member_id,
+      fundId: params.fundId,
+      paymentAccountId: params.item.payment_account_id,
+      originalAmount: alloc.amount,
+      originalCurrency: params.workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: alloc.amount,
+      splitMode: 'NONE',
+      splits: [],
+      forceApproved: true,
+    });
+    if (alloc.request_id) {
+      const req = params.contributionRequests.find((r) => r.id === alloc.request_id);
+      if (req) {
+        const newPaid = req.paid_amount + alloc.amount;
+        await updateDoc(doc(db, 'workspaces', params.workspace.id, 'contribution_requests', req.id), {
+          paid_amount: newPaid,
+          status: newPaid >= req.expected_amount ? 'PAID' : 'PARTIAL',
+        });
+      }
+    }
+  }
+  await updateDoc(doc(db, 'workspaces', params.workspace.id, 'unmatched_incoming', params.item.id), {
+    status: 'ALLOCATED',
+    allocated_at: nowIso(),
+  });
+}
+
+// ==========================================
+// CYCLE LIFECYCLE, SETTLEMENT & ROLLOVER
+// ==========================================
+
+export async function createNewCycle(params: {
+  workspace: Workspace;
+  name: string;
+  code: string;
+  settlementMode: SettlementMode;
+  rolloverMode: RolloverMode;
+  openingPoolBalance?: number;
+  sourceCycleId?: string;
+  actor: WorkspaceMember;
+}): Promise<Cycle> {
+  const id = generateId('cyc');
+  const now = nowIso();
+  const cycle: Cycle = {
+    id,
+    workspace_id: params.workspace.id,
+    name: params.name.trim().slice(0, 120),
+    code: params.code.trim().toUpperCase().slice(0, 24) || 'CYC',
+    status: 'OPEN',
+    settlement_mode: params.settlementMode,
+    rollover_mode: params.rolloverMode,
+    public_token: generateToken(16),
+    privacy_masked: false,
+    opening_pool_balance: Math.round(params.openingPoolBalance ?? 0),
+    source_cycle_id: params.sourceCycleId || '',
+    start_date: now.slice(0, 10),
+    end_date: '',
+    closed_at: '',
+    created_at: now,
+  };
+  await setDoc(doc(db, 'workspaces', params.workspace.id, 'cycles', id), cycle);
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'CREATE_CYCLE',
+    entityType: 'CYCLE',
+    entityId: id,
+    newSummary: `${cycle.name} (${cycle.code}) · Opening Pool=${cycle.opening_pool_balance}`,
+  });
+  return cycle;
+}
+
+export async function updateCycleDetails(params: {
+  workspaceId: string;
+  cycle: Cycle;
+  name: string;
+  settlementMode: SettlementMode;
+  rolloverMode: RolloverMode;
+  endDate: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  if (params.cycle.status === 'CLOSED') {
+    throw new Error('Kỳ quỹ đã khóa sổ không thể chỉnh sửa.');
+  }
+  const cleanName = params.name.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Tên kỳ quỹ không được để trống.');
+  const path = `workspaces/${params.workspaceId}/cycles/${params.cycle.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'cycles', params.cycle.id), {
+      name: cleanName,
+      settlement_mode: params.settlementMode,
+      rollover_mode: params.rolloverMode,
+      end_date: params.endDate.trim().slice(0, 32),
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'UPDATE_CYCLE',
+      entityType: 'CYCLE',
+      entityId: params.cycle.id,
+      oldSummary: params.cycle.name,
+      newSummary: `${cleanName} (${params.settlementMode} / ${params.rolloverMode})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function transitionCycleState(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  targetStatus: 'OPEN' | 'SETTLING' | 'CLOSED';
+  billingMode?: BillingMode;
+  algorithm?: SettlementAlgorithm;
+  members?: WorkspaceMember[];
+  transactions?: LedgerTransaction[];
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const cycleRef = doc(db, 'workspaces', params.workspace.id, 'cycles', params.cycle.id);
+  const now = nowIso();
+
+  if (params.targetStatus === 'SETTLING' && params.members && params.transactions) {
+    const metrics = computeCycleMetrics(params.cycle, params.members, params.transactions);
+    const plan = computeSettlementPlan({
+      positions: metrics.member_positions,
+      poolBalance: metrics.pool_balance,
+      algorithm: params.algorithm || (params.cycle.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT'),
+      billingMode: params.billingMode || 'SEPARATE',
+    });
+
+    const batch = writeBatch(db);
+    batch.update(cycleRef, { status: 'SETTLING' });
+    plan.forEach((tr, idx) => {
+      const sid = generateId('stl');
+      const item: SettlementItem = {
+        id: sid,
+        workspace_id: params.workspace.id,
+        cycle_id: params.cycle.id,
+        from_member_id: tr.from_member_id,
+        to_member_id: tr.to_member_id,
+        amount: tr.amount,
+        billing_mode: tr.billing_mode,
+        algorithm: tr.algorithm,
+        status: 'PENDING',
+        reference_code: `${params.cycle.code} QT${String(idx + 1).padStart(2, '0')}`,
+        paid_at: '',
+        created_at: now,
+      };
+      batch.set(doc(db, 'workspaces', params.workspace.id, 'settlement_items', sid), item);
+    });
+    await batch.commit();
+  } else if (params.targetStatus === 'OPEN') {
+    await updateDoc(cycleRef, { status: 'OPEN' });
+  } else if (params.targetStatus === 'CLOSED') {
+    await updateDoc(cycleRef, { status: 'CLOSED', closed_at: now, end_date: now.slice(0, 10) });
+  }
+
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: `CYCLE_${params.targetStatus}`,
+    entityType: 'CYCLE',
+    entityId: params.cycle.id,
+    oldSummary: `status=${params.cycle.status}`,
+    newSummary: `status=${params.targetStatus}`,
+  });
+}
+
+export async function confirmSettlementItemPaid(
+  workspaceId: string,
+  item: SettlementItem,
+  actor: WorkspaceMember,
+): Promise<void> {
+  await updateDoc(doc(db, 'workspaces', workspaceId, 'settlement_items', item.id), {
+    status: 'PAID',
+    paid_at: nowIso(),
+  });
+  await appendAuditLog({
+    workspaceId,
+    actorMemberId: actor.id,
+    actorName: actor.display_name,
+    action: 'CONFIRM_SETTLEMENT_PAID',
+    entityType: 'SETTLEMENT_ITEM',
+    entityId: item.id,
+    newSummary: `${item.from_member_id} -> ${item.to_member_id}: ${item.amount}`,
+  });
+}
+
+/**
+ * Execute Inter-Cycle Rollover (FULL_ROLLOVER, POOL_ONLY_ROLLOVER, PARTIAL_ROLLOVER):
+ * Creates paired double-entry CARRY_OVER_OUT (Cycle N) and CARRY_OVER_IN (Cycle N+1),
+ * closes Cycle N, creates Cycle N+1 with Opening Pool Balance & carry-forward credits/debts,
+ * and logs unpaid exiting debtors in Overdue Debt Registry.
+ */
+export async function executeInterCycleRollover(params: {
+  workspace: Workspace;
+  sourceCycle: Cycle;
+  nextCycleName: string;
+  nextCycleCode: string;
+  rolloverMode: RolloverMode;
+  exitingMemberIds: string[];
+  members: WorkspaceMember[];
+  transactions: LedgerTransaction[];
+  settlementItems: SettlementItem[];
+  defaultFundId: string;
+  defaultAccountId: string;
+  actor: WorkspaceMember;
+}): Promise<Cycle> {
+  const metrics = computeCycleMetrics(params.sourceCycle, params.members, params.transactions);
+  const nextPoolOpening = Math.max(0, metrics.pool_balance);
+
+  // 1. Create Cycle N+1 (OPEN)
+  const nextCycle = await createNewCycle({
+    workspace: params.workspace,
+    name: params.nextCycleName,
+    code: params.nextCycleCode,
+    settlementMode: params.sourceCycle.settlement_mode,
+    rolloverMode: params.rolloverMode,
+    openingPoolBalance: nextPoolOpening,
+    sourceCycleId: params.sourceCycle.id,
+    actor: params.actor,
+  });
+
+  // 2. Post CARRY_OVER_OUT in Cycle N if pool balance > 0
+  if (nextPoolOpening > 0) {
+    await postLedgerTransaction({
+      workspace: params.workspace,
+      cycle: params.sourceCycle,
+      actorMember: params.actor,
+      txType: 'TRANSFER',
+      title: `Kết chuyển tồn quỹ sang ${nextCycle.name} (CARRY_OVER_OUT)`,
+      notes: `Chế độ: ${params.rolloverMode}`,
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: params.defaultFundId,
+      paymentAccountId: params.defaultAccountId,
+      originalAmount: nextPoolOpening,
+      originalCurrency: params.workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: nextPoolOpening,
+      splitMode: 'NONE',
+      splits: [],
+      transferTag: 'CARRY_OVER_OUT',
+      forceApproved: true,
+    });
+  }
+
+  // 3. Determine per-member carry-over splits & Overdue Debt Registry
+  const carrySplits: TransactionSplit[] = [];
+  const exitingSet = new Set(params.exitingMemberIds);
+
+  for (const pos of metrics.member_positions) {
+    const isExiting = exitingSet.has(pos.member_id);
+    if (params.rolloverMode === 'FULL_ROLLOVER' && !isExiting && pos.net_position !== 0) {
+      carrySplits.push({ member_id: pos.member_id, weight: 1, amount: pos.net_position });
+    } else if (params.rolloverMode === 'PARTIAL_ROLLOVER') {
+      if (!isExiting && pos.member_kind === 'REAL' && pos.net_position !== 0) {
+        carrySplits.push({ member_id: pos.member_id, weight: 1, amount: pos.net_position });
+      }
+    }
+    // Exiting debtor with unpaid balance -> record in global Overdue Debt Registry
+    if (isExiting && pos.net_position < 0) {
+      const debtId = generateId('dbt');
+      const debt: OverdueDebt = {
+        id: debtId,
+        workspace_id: params.workspace.id,
+        source_cycle_id: params.sourceCycle.id,
+        member_id: pos.member_id,
+        member_name: pos.display_name,
+        amount: Math.abs(pos.net_position),
+        status: 'OPEN',
+        settled_at: '',
+        created_at: nowIso(),
+      };
+      await setDoc(doc(db, 'workspaces', params.workspace.id, 'overdue_debts', debtId), debt);
+    }
+  }
+
+  // 4. Post CARRY_OVER_IN in Cycle N+1
+  if (nextPoolOpening > 0 || carrySplits.length > 0) {
+    await postLedgerTransaction({
+      workspace: params.workspace,
+      cycle: nextCycle,
+      actorMember: params.actor,
+      txType: 'TRANSFER',
+      title: `Nhận kết chuyển đầu kỳ từ ${params.sourceCycle.name} (CARRY_OVER_IN)`,
+      notes: `Chế độ: ${params.rolloverMode}`,
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: params.defaultFundId,
+      paymentAccountId: params.defaultAccountId,
+      originalAmount: nextPoolOpening,
+      originalCurrency: params.workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: nextPoolOpening,
+      splitMode: 'NONE',
+      splits: carrySplits,
+      transferTag: 'CARRY_OVER_IN',
+      forceApproved: true,
+    });
+  }
+
+  // 5. Mark remaining PENDING settlement items as ROLLED_OVER and hard-close Cycle N
+  const batch = writeBatch(db);
+  for (const st of params.settlementItems) {
+    if (st.cycle_id === params.sourceCycle.id && st.status === 'PENDING') {
+      batch.update(doc(db, 'workspaces', params.workspace.id, 'settlement_items', st.id), {
+        status: 'ROLLED_OVER',
+      });
+    }
+  }
+  batch.update(doc(db, 'workspaces', params.workspace.id, 'cycles', params.sourceCycle.id), {
+    status: 'CLOSED',
+    closed_at: nowIso(),
+    end_date: nowIso().slice(0, 10),
+  });
+  await batch.commit();
+
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'EXECUTE_CYCLE_ROLLOVER',
+    entityType: 'CYCLE',
+    entityId: params.sourceCycle.id,
+    oldSummary: `${params.sourceCycle.name} -> CLOSED`,
+    newSummary: `${nextCycle.name} (${params.rolloverMode}, openingPool=${nextPoolOpening})`,
+  });
+
+  return nextCycle;
+}
+
+export async function settleOverdueDebt(
+  workspaceId: string,
+  debt: OverdueDebt,
+  actor: WorkspaceMember,
+): Promise<void> {
+  await updateDoc(doc(db, 'workspaces', workspaceId, 'overdue_debts', debt.id), {
+    status: 'SETTLED',
+    settled_at: nowIso(),
+  });
+  await appendAuditLog({
+    workspaceId,
+    actorMemberId: actor.id,
+    actorName: actor.display_name,
+    action: 'SETTLE_OVERDUE_DEBT',
+    entityType: 'OVERDUE_DEBT',
+    entityId: debt.id,
+    newSummary: `${debt.member_name} đã tất toán ${debt.amount}`,
+  });
+}
+
+// ==========================================
+// OFFLINE INDEXEDDB SYNC & QUARANTINE
+// ==========================================
+
+export async function flushOfflineQueueToServer(params: {
+  workspace: Workspace;
+  cycles: Cycle[];
+  queue: OfflineQueuedTx[];
+  actor: WorkspaceMember;
+}): Promise<{ synced: number; quarantined: number }> {
+  let synced = 0;
+  let quarantined = 0;
+
+  for (const item of params.queue) {
+    if (item.workspace_id !== params.workspace.id) continue;
+    const targetCycle = params.cycles.find((c) => c.id === item.cycle_id);
+
+    if (!targetCycle || targetCycle.status !== 'OPEN') {
+      // SYNC_CONFLICT -> Quarantine!
+      const qId = generateId('qnt');
+      const qDoc: SyncQuarantine = {
+        id: qId,
+        workspace_id: params.workspace.id,
+        target_cycle_id: item.cycle_id,
+        client_tx_id: item.client_tx_id,
+        title: item.title.slice(0, 200),
+        tx_type: item.tx_type,
+        base_amount: Math.round(item.base_amount),
+        payer_member_id: item.payer_member_id,
+        fund_id: item.fund_id,
+        payment_account_id: item.payment_account_id,
+        reason: `Kỳ quỹ mục tiêu đã chuyển sang trạng thái ${targetCycle?.status ?? 'KHÔNG TỒN TẠI'} khi thiết bị ngoại tuyến.`,
+        status: 'QUARANTINED',
+        created_at: nowIso(),
+      };
+      await setDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', qId), qDoc);
+      await appendAuditLog({
+        workspaceId: params.workspace.id,
+        actorMemberId: params.actor.id,
+        actorName: params.actor.display_name,
+        action: 'SYNC_CONFLICT_QUARANTINED',
+        entityType: 'SYNC_QUARANTINE',
+        entityId: qId,
+        newSummary: `${item.title} (${item.base_amount}) -> cách ly do kỳ đã khóa`,
+      });
+      await removeOfflineTx(item.client_tx_id);
+      quarantined++;
+    } else {
+      await postLedgerTransaction({
+        workspace: params.workspace,
+        cycle: targetCycle,
+        actorMember: params.actor,
+        txType: item.tx_type,
+        title: item.title,
+        notes: `${item.notes ? item.notes + ' · ' : ''}Đồng bộ từ hàng đợi Offline IndexedDB`,
+        payerMemberId: item.payer_member_id,
+        fundId: item.fund_id,
+        paymentAccountId: item.payment_account_id,
+        originalAmount: item.original_amount,
+        originalCurrency: item.original_currency,
+        exchangeRate: item.exchange_rate,
+        baseAmount: item.base_amount,
+        splitMode: item.split_mode,
+        splits: item.splits,
+        eInvoiceTaxCode: item.e_invoice_tax_code,
+        eInvoiceNumber: item.e_invoice_number,
+        receiptFilename: item.receipt_filename,
+        occurredAt: item.occurred_at,
+      });
+      await removeOfflineTx(item.client_tx_id);
+      synced++;
+    }
+  }
+  return { synced, quarantined };
+}
+
+export async function resolveQuarantinedItem(params: {
+  workspace: Workspace;
+  quarantined: SyncQuarantine;
+  action: 'MOVE_TO_CYCLE' | 'DISCARD';
+  targetOpenCycle?: Cycle;
+  members: WorkspaceMember[];
+  actor: WorkspaceMember;
+}): Promise<void> {
+  if (params.action === 'MOVE_TO_CYCLE' && params.targetOpenCycle) {
+    const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
+    const splitRes =
+      params.quarantined.tx_type === 'EXPENSE'
+        ? calculateSplits({
+            baseAmount: params.quarantined.base_amount,
+            mode: 'EQUAL',
+            payerMemberId: params.quarantined.payer_member_id,
+            beneficiaries: activeMembers.map((m) => ({ member_id: m.id })),
+          })
+        : { splits: [] };
+
+    await postLedgerTransaction({
+      workspace: params.workspace,
+      cycle: params.targetOpenCycle,
+      actorMember: params.actor,
+      txType: (params.quarantined.tx_type as TxType) || 'EXPENSE',
+      title: params.quarantined.title,
+      notes: `Chuyển từ hàng đợi cách ly SYNC_CONFLICT (${params.quarantined.id})`,
+      payerMemberId: params.quarantined.payer_member_id,
+      fundId: params.quarantined.fund_id,
+      paymentAccountId: params.quarantined.payment_account_id,
+      originalAmount: params.quarantined.base_amount,
+      originalCurrency: params.workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: params.quarantined.base_amount,
+      splitMode: params.quarantined.tx_type === 'EXPENSE' ? 'EQUAL' : 'NONE',
+      splits: splitRes.splits,
+    });
+    await updateDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', params.quarantined.id), {
+      status: 'MOVED',
+    });
+  } else {
+    await updateDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', params.quarantined.id), {
+      status: 'DISCARDED',
+    });
+  }
+}
+
+// ==========================================
+// PUBLIC PROJECTION (ZALO MAGIC LINK) & SELF-CLAIM
+// ==========================================
+
+export async function publishPublicCycleProjection(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  members: WorkspaceMember[];
+  accounts: PaymentAccount[];
+  transactions: LedgerTransaction[];
+  contributionRequests: ContributionRequest[];
+  privacyMasked?: boolean;
+}): Promise<PublicCycleProjection> {
+  const masked = params.privacyMasked ?? params.cycle.privacy_masked;
+  if (masked !== params.cycle.privacy_masked && params.cycle.status !== 'CLOSED') {
+    await updateDoc(doc(db, 'workspaces', params.workspace.id, 'cycles', params.cycle.id), {
+      privacy_masked: masked,
+    });
+  }
+
+  const metrics = computeCycleMetrics(params.cycle, params.members, params.transactions);
+  const bankAcc = params.accounts.find((a) => a.account_type === 'BANK') || params.accounts[0];
+  const memberMap = new Map(params.members.map((m) => [m.id, m]));
+
+  const membersSummary = metrics.member_positions.slice(0, 50).map((pos) => {
+    const m = memberMap.get(pos.member_id);
+    const req = params.contributionRequests.find(
+      (r) => r.cycle_id === params.cycle.id && r.member_id === pos.member_id,
+    );
+    return {
+      member_id: pos.member_id,
+      display_name: masked ? maskMemberName(pos.display_name) : pos.display_name,
+      member_kind: pos.member_kind,
+      default_weight: pos.default_weight,
+      sponsored_by_member_id: pos.sponsored_by_member_id,
+      claim_token: m?.claim_token || '',
+      contributions_paid: pos.contributions_paid,
+      p2p_paid: pos.p2p_expenses_paid,
+      expense_shares: pos.expense_shares,
+      unsettled_advances: pos.unsettled_advances,
+      net_position: pos.net_position,
+      reference_code: req?.reference_code || `${params.cycle.code} ${pos.member_id.slice(-4).toUpperCase()}`,
+    };
+  });
+
+  const recentTxs = params.transactions
+    .filter((t) => t.cycle_id === params.cycle.id && t.status === 'APPROVED')
+    .sort((a, b) => b.server_seq - a.server_seq)
+    .slice(0, 30)
+    .map((t) => {
+      const rawPayer =
+        t.payer_member_id === SYSTEM_POOL_ID
+          ? 'Quỹ chung'
+          : memberMap.get(t.payer_member_id)?.display_name || 'Thành viên';
+      return {
+        id: t.id,
+        server_seq: t.server_seq,
+        tx_type: t.tx_type,
+        title: t.title,
+        payer_name: masked && t.payer_member_id !== SYSTEM_POOL_ID ? maskMemberName(rawPayer) : rawPayer,
+        base_amount: t.base_amount,
+        occurred_at: t.occurred_at,
+      };
+    });
+
+  const projection: PublicCycleProjection = {
+    public_token: params.cycle.public_token,
+    workspace_id: params.workspace.id,
+    owner_uid: params.workspace.owner_uid,
+    workspace_name: params.workspace.name,
+    workspace_mode: params.workspace.mode,
+    cycle_id: params.cycle.id,
+    cycle_name: params.cycle.name,
+    cycle_code: params.cycle.code,
+    cycle_status: params.cycle.status,
+    base_currency: params.workspace.base_currency,
+    privacy_masked: masked,
+    pool_balance: metrics.pool_balance,
+    bank_bin: bankAcc?.bank_bin || '970436',
+    bank_name: bankAcc?.bank_name || 'Vietcombank',
+    account_number: bankAcc?.account_number || '',
+    account_holder: bankAcc?.account_holder || '',
+    members_summary: membersSummary,
+    recent_transactions: recentTxs,
+    updated_at: nowIso(),
+  };
+
+  await setDoc(doc(db, 'public_cycles', params.cycle.public_token), projection);
+  return projection;
+}
+
+export async function fetchPublicCycle(publicToken: string): Promise<PublicCycleProjection | null> {
+  const snap = await getDoc(doc(db, 'public_cycles', publicToken));
+  if (!snap.exists()) return null;
+  return snap.data() as PublicCycleProjection;
+}
+
+export async function claimVirtualMemberViaMagicLink(params: {
+  workspaceId: string;
+  memberId: string;
+  claimToken: string;
+}): Promise<void> {
+  const uid = requireUid();
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.memberId), {
+    user_id: uid,
+    member_kind: 'REAL',
+  });
+  batch.update(doc(db, 'workspaces', params.workspaceId), {
+    member_uids: arrayUnion(uid),
+    last_claimed_member_id: params.memberId,
+    updated_at: nowIso(),
+  });
+  await batch.commit();
+}
+
+// ==========================================
+// EXPORT BUNDLE SHA-256 REGISTRY & VERIFICATION
+// ==========================================
+
+export async function registerExportBundle(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  bundleType: ExportBundle['bundle_type'];
+  filename: string;
+  sha256Hash: string;
+  txCount: number;
+  totalVolume: number;
+  actor: WorkspaceMember;
+}): Promise<ExportBundle> {
+  const id = generateId('exp');
+  const now = nowIso();
+  const rec: ExportBundle = {
+    id,
+    workspace_id: params.workspace.id,
+    cycle_id: params.cycle.id,
+    bundle_type: params.bundleType,
+    filename: params.filename.slice(0, 200),
+    sha256_hash: params.sha256Hash,
+    tx_count: params.txCount,
+    total_volume: params.totalVolume,
+    created_by_name: params.actor.display_name,
+    created_at: now,
+  };
+  const pubRec: PublicBundleHash = {
+    sha256_hash: params.sha256Hash,
+    workspace_id: params.workspace.id,
+    owner_uid: params.workspace.owner_uid,
+    workspace_name: params.workspace.name,
+    cycle_name: params.cycle.name,
+    filename: rec.filename,
+    tx_count: params.txCount,
+    total_volume: params.totalVolume,
+    created_at: now,
+  };
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'workspaces', params.workspace.id, 'export_bundles', id), rec);
+  batch.set(doc(db, 'public_bundle_hashes', params.sha256Hash), pubRec);
+  await batch.commit();
+  return rec;
+}
+
+export async function verifyPublicBundleHash(sha256: string): Promise<PublicBundleHash | null> {
+  const clean = sha256.trim().toLowerCase();
+  if (!/^[a-f0-9]{16,128}$/.test(clean)) return null;
+  const snap = await getDoc(doc(db, 'public_bundle_hashes', clean));
+  return snap.exists() ? (snap.data() as PublicBundleHash) : null;
+}
+
+// ==========================================
+// LIVE DATABASE-LAYER IMMUTABILITY VERIFICATION
+// ==========================================
+
+export interface ImmutabilityProbeResult {
+  auditUpdateBlocked: boolean;
+  auditDeleteBlocked: boolean;
+  approvedTxAmountEditBlocked: boolean;
+  approvedTxDeleteBlocked: boolean;
+  details: string[];
+}
+
+/**
+ * Executes real adversarial mutation attempts against Firestore Security Rules
+ * on an existing audit_logs entry and an APPROVED transaction to verify that
+ * the database engine strictly rejects tampering with PERMISSION_DENIED.
+ */
+export async function runLiveDatabaseImmutabilityProbe(
+  workspaceId: string,
+  auditLogId?: string,
+  approvedTxId?: string,
+): Promise<ImmutabilityProbeResult> {
+  const details: string[] = [];
+  let auditUpdateBlocked = false;
+  let auditDeleteBlocked = false;
+  let approvedTxAmountEditBlocked = false;
+  let approvedTxDeleteBlocked = false;
+
+  if (auditLogId) {
+    try {
+      await updateDoc(doc(db, 'workspaces', workspaceId, 'audit_logs', auditLogId), {
+        action: 'TAMPERED_ACTION',
+      });
+      details.push('CẢNH BÁO: UPDATE audit_logs không bị chặn!');
+    } catch (e) {
+      auditUpdateBlocked = true;
+      details.push(`PASS · UPDATE audit_logs bị chặn tại tầng DB: ${(e as Error).message}`);
+    }
+
+    try {
+      await deleteDoc(doc(db, 'workspaces', workspaceId, 'audit_logs', auditLogId));
+      details.push('CẢNH BÁO: DELETE audit_logs không bị chặn!');
+    } catch (e) {
+      auditDeleteBlocked = true;
+      details.push(`PASS · DELETE audit_logs bị chặn tại tầng DB: ${(e as Error).message}`);
+    }
+  } else {
+    details.push('Chưa có bản ghi audit_logs để kiểm thử.');
+  }
+
+  if (approvedTxId) {
+    try {
+      await updateDoc(doc(db, 'workspaces', workspaceId, 'transactions', approvedTxId), {
+        base_amount: 1,
+      });
+      details.push('CẢNH BÁO: UPDATE số tiền giao dịch APPROVED không bị chặn!');
+    } catch (e) {
+      approvedTxAmountEditBlocked = true;
+      details.push(`PASS · UPDATE base_amount của giao dịch APPROVED bị chặn tại tầng DB: ${(e as Error).message}`);
+    }
+
+    try {
+      await deleteDoc(doc(db, 'workspaces', workspaceId, 'transactions', approvedTxId));
+      details.push('CẢNH BÁO: DELETE giao dịch APPROVED không bị chặn!');
+    } catch (e) {
+      approvedTxDeleteBlocked = true;
+      details.push(`PASS · DELETE giao dịch APPROVED bị chặn tại tầng DB: ${(e as Error).message}`);
+    }
+  } else {
+    details.push('Chưa có giao dịch APPROVED để kiểm thử.');
+  }
+
+  return {
+    auditUpdateBlocked,
+    auditDeleteBlocked,
+    approvedTxAmountEditBlocked,
+    approvedTxDeleteBlocked,
+    details,
+  };
+}
+
+export async function fetchWorkspaceSubCollectionOnce<T>(workspaceId: string, subName: string): Promise<T[]> {
+  const q = query(collection(db, 'workspaces', workspaceId, subName), where('workspace_id', '==', workspaceId));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => d.data() as T);
+}

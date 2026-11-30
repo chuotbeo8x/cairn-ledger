@@ -1,0 +1,1085 @@
+import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { CheckCircle2, Clock, FileCode2, QrCode, WifiOff, X } from 'lucide-react';
+import {
+  Cycle,
+  Fund,
+  Lang,
+  LedgerTransaction,
+  OfflineQueuedTx,
+  PaymentAccount,
+  SplitMode,
+  SYSTEM_POOL_ID,
+  TxType,
+  Workspace,
+  WorkspaceMember,
+} from '../types/ledger.ts';
+import { calculateSplits, computeBaseAmount, formatCurrency, generateId } from '../core/ledgerMath.ts';
+import { parseVietnameseEInvoiceXml } from '../core/exportEngine.ts';
+import { enqueueOfflineTx } from '../core/offlineDb.ts';
+import {
+  doesTransactionRequireApproval,
+  postLedgerTransaction,
+  updatePendingTransaction,
+} from '../services/ledgerService.ts';
+import { useDict } from '../i18n/translations.ts';
+import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
+import { PlatformBridge } from '../core/platformBridge.ts';
+import { loadUserPreferences } from '../core/userPreferences.ts';
+import { QrScannerModal } from './QrScannerModal.tsx';
+
+interface TransactionComposerProps {
+  open: boolean;
+  onClose: () => void;
+  workspace: Workspace;
+  cycle: Cycle | undefined;
+  actorMember: WorkspaceMember | undefined;
+  members: WorkspaceMember[];
+  funds: Fund[];
+  accounts: PaymentAccount[];
+  lang: Lang;
+  simulatedOffline: boolean;
+  initialTxType?: TxType;
+  parentTx?: LedgerTransaction | null;
+  editingTx?: LedgerTransaction | null;
+  onSuccess: (msg: string) => void;
+  onOfflineQueued: () => void;
+}
+
+const CURRENCIES = ['VND', 'USD', 'EUR', 'SGD', 'JPY'];
+const QUICK_AMOUNTS = [50000, 100000, 200000, 500000, 1000000];
+
+export const TransactionComposer: React.FC<TransactionComposerProps> = ({
+  open,
+  onClose,
+  workspace,
+  cycle,
+  actorMember,
+  members,
+  funds,
+  accounts,
+  lang,
+  simulatedOffline,
+  initialTxType,
+  parentTx,
+  editingTx,
+  onSuccess,
+  onOfflineQueued,
+}) => {
+  const t = useDict(lang);
+  const browserOnline = useOnlineStatus();
+  const isOffline = !browserOnline || simulatedOffline;
+
+  const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
+  const sourceTx = editingTx || parentTx || null;
+
+  // Allowed transaction types by Workspace Mode (Progressive Disclosure)
+  const allowedTxTypes: TxType[] = useMemo(() => {
+    if (editingTx) return [editingTx.tx_type];
+    if (parentTx?.tx_type === 'ADVANCE') return ['SETTLE_ADVANCE'];
+    if (parentTx?.tx_type === 'EXPENSE' || parentTx?.tx_type === 'CONTRIBUTION') return ['REFUND'];
+    if (parentTx?.tx_type === 'TRANSFER') return ['TRANSFER'];
+    if (workspace.mode === 'PERSONAL') return ['EXPENSE', 'CONTRIBUTION', 'TRANSFER', 'REFUND'];
+    if (workspace.mode === 'GROUP') return ['EXPENSE', 'CONTRIBUTION', 'REFUND', 'TRANSFER'];
+    return ['EXPENSE', 'CONTRIBUTION', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER'];
+  }, [workspace.mode, parentTx, editingTx]);
+
+  const [txType, setTxType] = useState<TxType>(
+    editingTx
+      ? editingTx.tx_type
+      : parentTx?.tx_type === 'ADVANCE'
+        ? 'SETTLE_ADVANCE'
+        : parentTx?.tx_type === 'EXPENSE' || parentTx?.tx_type === 'CONTRIBUTION'
+          ? 'REFUND'
+          : parentTx?.tx_type === 'TRANSFER'
+            ? 'TRANSFER'
+            : initialTxType || 'EXPENSE',
+  );
+  const [title, setTitle] = useState(
+    editingTx
+      ? editingTx.title
+      : parentTx?.tx_type === 'ADVANCE'
+        ? `Hoàn ứng: ${parentTx.title}`
+        : parentTx?.tx_type === 'EXPENSE'
+          ? `Hoàn tác / Hoàn tiền: ${parentTx.title}`
+          : parentTx?.tx_type === 'CONTRIBUTION'
+            ? `Hoàn tác thu quỹ: ${parentTx.title}`
+            : parentTx?.tx_type === 'TRANSFER'
+              ? `Hoàn tác chuyển quỹ: ${parentTx.title}`
+              : '',
+  );
+  const [notes, setNotes] = useState(editingTx?.notes || '');
+  const userPrefs = useMemo(() => loadUserPreferences(), []);
+  const [originalAmount, setOriginalAmount] = useState<number>(
+    editingTx ? editingTx.original_amount : parentTx ? parentTx.original_amount : 0,
+  );
+  const [originalCurrency, setOriginalCurrency] = useState<string>(
+    sourceTx?.original_currency || userPrefs.defaultCurrency || workspace.base_currency || 'VND',
+  );
+  const [exchangeRate, setExchangeRate] = useState<number>(() => {
+    if (sourceTx?.exchange_rate && sourceTx.exchange_rate > 0) return sourceTx.exchange_rate;
+    const startCurr = sourceTx?.original_currency || userPrefs.defaultCurrency || workspace.base_currency || 'VND';
+    if (startCurr === workspace.base_currency) return 1;
+    if (startCurr === 'USD') return 25400;
+    if (startCurr === 'EUR') return 27200;
+    if (startCurr === 'SGD') return 18900;
+    if (startCurr === 'JPY') return 168;
+    return 1;
+  });
+  const [payerMemberId, setPayerMemberId] = useState<string>(
+    editingTx
+      ? editingTx.payer_member_id
+      : parentTx?.tx_type === 'ADVANCE'
+        ? parentTx.splits[0]?.member_id || actorMember?.id || SYSTEM_POOL_ID
+        : parentTx?.payer_member_id || SYSTEM_POOL_ID,
+  );
+  const [fundId, setFundId] = useState<string>(
+    editingTx
+      ? editingTx.fund_id
+      : parentTx?.tx_type === 'TRANSFER'
+        ? parentTx.to_fund_id || parentTx.fund_id || funds[0]?.id || ''
+        : parentTx?.fund_id || funds[0]?.id || '',
+  );
+  const [toFundId, setToFundId] = useState<string>(
+    editingTx
+      ? editingTx.to_fund_id || funds[1]?.id || funds[0]?.id || ''
+      : parentTx?.tx_type === 'TRANSFER'
+        ? parentTx.fund_id || funds[0]?.id || ''
+        : funds[1]?.id || funds[0]?.id || '',
+  );
+  const [accountId, setAccountId] = useState<string>(
+    editingTx
+      ? editingTx.payment_account_id
+      : parentTx?.tx_type === 'TRANSFER'
+        ? parentTx.to_payment_account_id || parentTx.payment_account_id || accounts[0]?.id || ''
+        : parentTx?.payment_account_id || accounts[0]?.id || '',
+  );
+  const [toAccountId, setToAccountId] = useState<string>(
+    editingTx
+      ? editingTx.to_payment_account_id || accounts[1]?.id || accounts[0]?.id || ''
+      : parentTx?.tx_type === 'TRANSFER'
+        ? parentTx.payment_account_id || accounts[0]?.id || ''
+        : accounts[1]?.id || accounts[0]?.id || '',
+  );
+  const [splitMode, setSplitMode] = useState<SplitMode>(
+    workspace.mode === 'PERSONAL'
+      ? 'EQUAL'
+      : sourceTx?.split_mode && sourceTx.split_mode !== 'NONE'
+        ? sourceTx.split_mode
+        : userPrefs.defaultSplitMode || 'EQUAL',
+  );
+  const [selectedBeneficiaries, setSelectedBeneficiaries] = useState<string[]>(
+    sourceTx?.splits?.length
+      ? sourceTx.splits.map((s) => s.member_id)
+      : activeMembers.map((m) => m.id),
+  );
+  const [exactMap, setExactMap] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {};
+    if (sourceTx?.splits?.length) {
+      for (const sp of sourceTx.splits) {
+        initial[sp.member_id] = sp.amount;
+      }
+    }
+    return initial;
+  });
+  const [pctMap, setPctMap] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {};
+    if (sourceTx?.splits?.length && sourceTx.split_mode === 'PERCENTAGE') {
+      for (const sp of sourceTx.splits) {
+        initial[sp.member_id] = sp.weight;
+      }
+    }
+    return initial;
+  });
+  const [weightMap, setWeightMap] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const m of activeMembers) {
+      const existingSplit = sourceTx?.splits?.find((s) => s.member_id === m.id);
+      initial[m.id] = String(existingSplit?.weight ?? m.default_weight ?? 1);
+    }
+    return initial;
+  });
+  const [taxCode, setTaxCode] = useState(editingTx?.e_invoice_tax_code || '');
+  const [invoiceNo, setInvoiceNo] = useState(editingTx?.e_invoice_number || '');
+  const [receiptFile, setReceiptFile] = useState(editingTx?.receipt_filename || '');
+  const [occurredAt, setOccurredAt] = useState(
+    editingTx?.occurred_at?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [qrOpen, setQrOpen] = useState(false);
+
+  const baseAmount = useMemo(
+    () => computeBaseAmount(originalAmount, exchangeRate),
+    [originalAmount, exchangeRate],
+  );
+
+  const isContributionReversal =
+    parentTx?.tx_type === 'CONTRIBUTION' ||
+    (editingTx?.tx_type === 'REFUND' && editingTx.splits.length === 0 && Boolean(editingTx.parent_transaction_id));
+
+  const needsSplits =
+    !isContributionReversal &&
+    (txType === 'EXPENSE' || txType === 'SETTLE_ADVANCE' || txType === 'REFUND' || txType === 'ADVANCE');
+
+  const willRequireApproval = useMemo(
+    () =>
+      doesTransactionRequireApproval({
+        workspace,
+        actorMember,
+        txType,
+        parentTransactionId: editingTx?.parent_transaction_id || parentTx?.id || '',
+      }),
+    [workspace, actorMember, txType, editingTx?.parent_transaction_id, parentTx?.id],
+  );
+
+  const splitPreview = useMemo(() => {
+    if (!needsSplits) {
+      return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: null };
+    }
+    if (txType === 'ADVANCE') {
+      const targetEmp = selectedBeneficiaries[0] || actorMember?.id || activeMembers[0]?.id;
+      if (!targetEmp) return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: null };
+      return {
+        splits: [{ member_id: targetEmp, weight: 1, amount: baseAmount }],
+        remainderAssignedTo: null,
+        remainderAmount: 0,
+        error: null,
+      };
+    }
+    const bens = activeMembers
+      .filter((m) => selectedBeneficiaries.includes(m.id))
+      .map((m) => {
+        const rawW = weightMap[m.id];
+        const parsedW = rawW !== undefined ? (rawW.trim() === '' ? 0 : Number(rawW)) : m.default_weight;
+        return {
+          member_id: m.id,
+          weight: Number.isFinite(parsedW) ? Math.max(0, parsedW) : 0,
+          exact_amount: exactMap[m.id] ?? 0,
+          percentage: pctMap[m.id] ?? 0,
+        };
+      });
+    return calculateSplits({
+      baseAmount,
+      mode: splitMode,
+      payerMemberId,
+      beneficiaries: bens,
+    });
+  }, [needsSplits, txType, selectedBeneficiaries, actorMember, activeMembers, baseAmount, exactMap, pctMap, weightMap, splitMode, payerMemberId]);
+
+  const handleCurrencyChange = (curr: string) => {
+    setOriginalCurrency(curr);
+    if (curr === workspace.base_currency) setExchangeRate(1);
+    else if (curr === 'USD') setExchangeRate(25400);
+    else if (curr === 'EUR') setExchangeRate(27200);
+    else if (curr === 'SGD') setExchangeRate(18900);
+    else if (curr === 'JPY') setExchangeRate(168);
+  };
+
+  const handleXmlUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setReceiptFile(file.name);
+    if (file.name.toLowerCase().endsWith('.xml')) {
+      const text = await file.text();
+      const parsed = parseVietnameseEInvoiceXml(text);
+      if (parsed.taxCode) setTaxCode(parsed.taxCode);
+      if (parsed.invoiceNumber) setInvoiceNo(parsed.invoiceNumber);
+      if (parsed.totalAmount > 0) setOriginalAmount(parsed.totalAmount);
+      if (parsed.vendorName && !title) setTitle(`HĐĐT ${parsed.vendorName}`);
+      if (parsed.issueDate) setOccurredAt(parsed.issueDate.slice(0, 10));
+    }
+  };
+
+  const toggleBeneficiary = (id: string) => {
+    setSelectedBeneficiaries((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    if (!cycle || !actorMember) {
+      setErrorMsg(lang === 'vi' ? 'Chưa chọn kỳ quỹ đang hoạt động.' : 'No active cycle selected.');
+      return;
+    }
+    if (!title.trim()) {
+      setErrorMsg(lang === 'vi' ? 'Vui lòng nhập diễn giải giao dịch.' : 'Please enter a title.');
+      return;
+    }
+    if (baseAmount <= 0) {
+      setErrorMsg(lang === 'vi' ? 'Số tiền phải lớn hơn 0.' : 'Amount must be greater than 0.');
+      return;
+    }
+    if (needsSplits && splitPreview.error) {
+      setErrorMsg(splitPreview.error);
+      return;
+    }
+
+    setSubmitting(true);
+    if (userPrefs.hapticFeedback) {
+      await PlatformBridge.triggerHaptic();
+    }
+
+    try {
+      if (editingTx) {
+        if (isOffline) {
+          setErrorMsg(
+            lang === 'vi'
+              ? 'Cần kết nối mạng để chỉnh sửa phiếu đang chờ duyệt.'
+              : 'Online connection required to edit a pending entry.',
+          );
+          return;
+        }
+        const effectivePayer =
+          txType === 'CONTRIBUTION' && payerMemberId === SYSTEM_POOL_ID ? actorMember.id : payerMemberId;
+        await updatePendingTransaction({
+          workspace,
+          tx: editingTx,
+          actorMember,
+          title: title.trim(),
+          notes: notes.trim(),
+          payerMemberId: effectivePayer,
+          fundId,
+          toFundId: txType === 'TRANSFER' ? toFundId : '',
+          paymentAccountId: accountId,
+          toPaymentAccountId: txType === 'TRANSFER' ? toAccountId : '',
+          originalAmount: Math.round(originalAmount),
+          originalCurrency,
+          exchangeRate,
+          baseAmount,
+          splitMode: needsSplits ? splitMode : 'NONE',
+          splits: needsSplits ? splitPreview.splits : [],
+          eInvoiceTaxCode: taxCode.trim(),
+          eInvoiceNumber: invoiceNo.trim(),
+          receiptFilename: receiptFile,
+          occurredAt,
+        });
+        onSuccess(
+          lang === 'vi'
+            ? `Đã cập nhật phiếu chờ duyệt #${editingTx.server_seq} · ${formatCurrency(baseAmount, workspace.base_currency)}`
+            : `Updated pending entry #${editingTx.server_seq}`,
+        );
+        onClose();
+        return;
+      }
+
+      // If offline or simulated offline: persist directly into real IndexedDB queue!
+      if (isOffline) {
+        const queued: OfflineQueuedTx = {
+          client_tx_id: generateId('off'),
+          workspace_id: workspace.id,
+          cycle_id: cycle.id,
+          tx_type: txType,
+          title: title.trim(),
+          notes: notes.trim(),
+          payer_member_id: txType === 'CONTRIBUTION' && payerMemberId === SYSTEM_POOL_ID ? actorMember.id : payerMemberId,
+          fund_id: fundId,
+          payment_account_id: accountId,
+          original_amount: Math.round(originalAmount),
+          original_currency: originalCurrency,
+          exchange_rate: exchangeRate,
+          base_amount: baseAmount,
+          split_mode: needsSplits ? splitMode : 'NONE',
+          splits: needsSplits ? splitPreview.splits : [],
+          e_invoice_tax_code: taxCode.trim(),
+          e_invoice_number: invoiceNo.trim(),
+          receipt_filename: receiptFile,
+          occurred_at: occurredAt,
+          queued_at: new Date().toISOString(),
+        };
+        await enqueueOfflineTx(queued);
+        onOfflineQueued();
+        onSuccess(
+          lang === 'vi'
+            ? 'Đã lưu tạm giao dịch trên thiết bị. Sẽ tự đồng bộ khi có mạng.'
+            : 'Saved locally on device. Will sync when online.',
+        );
+        onClose();
+        return;
+      }
+
+      const effectivePayer =
+        txType === 'CONTRIBUTION' && payerMemberId === SYSTEM_POOL_ID ? actorMember.id : payerMemberId;
+
+      const created = await postLedgerTransaction({
+        workspace,
+        cycle,
+        actorMember,
+        txType,
+        title: title.trim(),
+        notes: notes.trim(),
+        payerMemberId: effectivePayer,
+        fundId,
+        toFundId: txType === 'TRANSFER' ? toFundId : '',
+        paymentAccountId: accountId,
+        toPaymentAccountId: txType === 'TRANSFER' ? toAccountId : '',
+        originalAmount: Math.round(originalAmount),
+        originalCurrency,
+        exchangeRate,
+        baseAmount,
+        splitMode: needsSplits ? splitMode : 'NONE',
+        splits: needsSplits ? splitPreview.splits : [],
+        parentTransactionId: parentTx?.id || '',
+        transferTag: txType === 'TRANSFER' ? 'INTERNAL' : '',
+        eInvoiceTaxCode: taxCode.trim(),
+        eInvoiceNumber: invoiceNo.trim(),
+        receiptFilename: receiptFile,
+        occurredAt,
+      });
+
+      onSuccess(
+        created.status === 'PENDING'
+          ? lang === 'vi'
+            ? `Đã gửi ${t.txTypes[txType]} vào hàng đợi Chờ duyệt · ${formatCurrency(baseAmount, workspace.base_currency)}`
+            : `Submitted ${t.txTypes[txType]} for approval · ${formatCurrency(baseAmount, workspace.base_currency)}`
+          : lang === 'vi'
+            ? `Đã ghi sổ ${t.txTypes[txType]} · ${formatCurrency(baseAmount, workspace.base_currency)}`
+            : `Posted ${t.txTypes[txType]} · ${formatCurrency(baseAmount, workspace.base_currency)}`,
+      );
+      onClose();
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Không thể lưu giao dịch.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!open) return null;
+
+  const memberName = (id: string) =>
+    id === SYSTEM_POOL_ID ? t.common.pool : members.find((m) => m.id === id)?.display_name ?? id;
+
+  const advanceDelta =
+    parentTx?.tx_type === 'ADVANCE' ? baseAmount - parentTx.base_amount : 0;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16 }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end lg:items-stretch lg:justify-end bg-slate-950/45 backdrop-blur-xs"
+    >
+      <motion.form
+        initial={{ opacity: 0, y: 24, x: 0 }}
+        animate={{ opacity: 1, y: 0, x: 0 }}
+        transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+        onSubmit={handleSubmit}
+        className="w-full lg:max-w-xl bg-white rounded-t-3xl lg:rounded-none lg:rounded-l-2xl border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col max-h-[92vh] lg:max-h-screen shadow-2xl"
+      >
+        {/* Mobile grab handle */}
+        <div className="pt-3 pb-1 lg:hidden">
+          <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto" />
+        </div>
+
+        {/* Header */}
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-base font-bold text-slate-900 truncate">
+              {editingTx
+                ? lang === 'vi'
+                  ? `Chỉnh sửa phiếu Chờ duyệt #${editingTx.server_seq}`
+                  : `Edit Pending Entry #${editingTx.server_seq}`
+                : parentTx?.tx_type === 'ADVANCE'
+                  ? lang === 'vi'
+                    ? 'Hoàn ứng / Tất toán tạm ứng'
+                    : 'Settle Cash Advance'
+                  : parentTx?.tx_type === 'EXPENSE'
+                    ? lang === 'vi'
+                      ? 'Hoàn tác / Hoàn tiền khoản chi'
+                      : 'Reverse / Refund Expense'
+                    : parentTx?.tx_type === 'CONTRIBUTION'
+                      ? lang === 'vi'
+                        ? 'Hoàn tác khoản thu quỹ'
+                        : 'Reverse Contribution'
+                      : parentTx?.tx_type === 'TRANSFER'
+                        ? lang === 'vi'
+                          ? 'Hoàn tác chuyển quỹ nội bộ'
+                          : 'Reverse Internal Transfer'
+                        : lang === 'vi'
+                          ? 'Nhập Thu / Chi nhanh'
+                          : 'Quick Ledger Entry'}
+            </h3>
+            <p className="text-xs text-slate-500 truncate">
+              {workspace.name} · {cycle?.name || '—'}
+              {isOffline && (
+                <span className="text-amber-700 font-semibold"> · {lang === 'vi' ? 'Đang ngoại tuyến' : 'Offline'}</span>
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+            >
+              <QrCode className="w-4 h-4 text-emerald-600" />
+              <span>{t.scanQR}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+              aria-label="Close"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {isOffline && (
+            <div className="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                {lang === 'vi'
+                  ? 'Bạn đang ngoại tuyến: giao dịch sẽ được lưu an toàn trên thiết bị và đồng bộ khi có mạng.'
+                  : 'Offline: entry will be saved locally on this device and synced when online.'}
+              </span>
+            </div>
+          )}
+
+          {/* Approval Status Preview Banner */}
+          {!isOffline && (
+            <div
+              className={`flex items-start gap-2 text-xs rounded-xl px-3.5 py-2.5 border ${
+                editingTx || willRequireApproval
+                  ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              {editingTx || willRequireApproval ? (
+                <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              )}
+              <span>
+                {editingTx
+                  ? lang === 'vi'
+                    ? 'Phiếu đang ở trạng thái Chờ duyệt nên bạn có thể sửa thoải mái. Lưu thay đổi vẫn giữ trạng thái Chờ duyệt cho đến khi được phê duyệt.'
+                    : 'This entry is still Pending, so edits are allowed. Saving keeps it Pending until approved.'
+                  : willRequireApproval
+                    ? lang === 'vi'
+                      ? 'Giao dịch này sẽ vào hàng đợi Chờ duyệt trước khi tính vào số dư chính thức.'
+                      : 'This entry will enter the Pending approval queue before affecting official balances.'
+                    : lang === 'vi'
+                      ? 'Giao dịch này sẽ được tự động xác nhận và ghi sổ ngay lập tức.'
+                      : 'This entry will be auto-confirmed and posted immediately.'}
+              </span>
+            </div>
+          )}
+
+          {/* Transaction Type Segmented Control */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-slate-600">
+              {lang === 'vi' ? 'Loại giao dịch' : 'Transaction Type'}
+            </label>
+            <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 rounded-xl">
+              {allowedTxTypes.map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setTxType(type)}
+                  className={`flex-1 min-w-[88px] min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    txType === type
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t.txTypes[type]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Amount + Thumb-zone quick chips */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-slate-600">{t.common.amount}</label>
+              <span className="text-xs font-mono tabular-nums text-slate-500">
+                {t.common.baseAmount}: <strong className="text-slate-900">{formatCurrency(baseAmount, workspace.base_currency, false, { bypassPrivacy: true })}</strong>
+              </span>
+            </div>
+            <div className="grid grid-cols-12 gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={originalAmount || ''}
+                onChange={(e) => setOriginalAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                placeholder="0"
+                className="col-span-8 h-12 rounded-xl border border-slate-200 px-3.5 text-xl font-mono font-bold tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
+              />
+              <select
+                value={originalCurrency}
+                onChange={(e) => handleCurrencyChange(e.target.value)}
+                className="col-span-4 h-12 rounded-xl border border-slate-200 px-2.5 text-sm font-mono font-semibold text-slate-900 bg-white"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {originalCurrency !== workspace.base_currency && (
+              <div className="flex items-center gap-3 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                <span className="text-slate-600 whitespace-nowrap">
+                  1 {originalCurrency} =
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  value={exchangeRate}
+                  onChange={(e) => setExchangeRate(Number(e.target.value) || 1)}
+                  className="w-28 h-8 rounded-lg border border-slate-200 px-2 font-mono tabular-nums bg-white"
+                />
+                <span className="text-slate-600">{workspace.base_currency}</span>
+              </div>
+            )}
+
+            {/* One-Hand Quick Amount Shortcuts */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {QUICK_AMOUNTS.map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => {
+                    setOriginalAmount((prev) => prev + amt);
+                    if (userPrefs.hapticFeedback) PlatformBridge.triggerHaptic();
+                  }}
+                  className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-mono font-medium text-slate-700 whitespace-nowrap shrink-0"
+                >
+                  +{amt >= 1000000 ? `${amt / 1000000}tr` : `${amt / 1000}k`}
+                </button>
+              ))}
+              {originalAmount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOriginalAmount(0)}
+                  className="min-h-[38px] px-2.5 rounded-lg text-xs text-slate-500 hover:text-slate-800 whitespace-nowrap shrink-0"
+                >
+                  {lang === 'vi' ? 'Xóa' : 'Clear'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {parentTx?.tx_type === 'ADVANCE' && (
+            <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-600">{lang === 'vi' ? 'Số tiền đã tạm ứng:' : 'Original Advance:'}</span>
+                <span className="font-mono font-semibold">{formatCurrency(parentTx.base_amount, workspace.base_currency, false, { bypassPrivacy: true })}</span>
+              </div>
+              <div className="flex justify-between font-semibold">
+                <span className="text-slate-700">
+                  {advanceDelta < 0
+                    ? lang === 'vi'
+                      ? 'Nhân viên hoàn trả lại Quỹ chung:'
+                      : 'Return to Pool:'
+                    : advanceDelta > 0
+                      ? lang === 'vi'
+                        ? 'Công ty chi bù thêm cho nhân viên:'
+                        : 'Reimbursement Payout to Employee:'
+                      : lang === 'vi'
+                        ? 'Khớp hoàn toàn số tạm ứng:'
+                        : 'Exact Advance Clearance:'}
+                </span>
+                <span className={`font-mono ${advanceDelta > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {formatCurrency(Math.abs(advanceDelta), workspace.base_currency, false, { bypassPrivacy: true })}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Title & Date */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-8 space-y-1">
+              <label className="text-xs font-medium text-slate-600">{t.common.title}</label>
+              <input
+                type="text"
+                required
+                maxLength={200}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={lang === 'vi' ? 'Ví dụ: Ăn tối hải sản, Đóng quỹ tháng 11...' : 'e.g. Seafood dinner, Monthly quota...'}
+                className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
+              />
+            </div>
+            <div className="sm:col-span-4 space-y-1">
+              <label className="text-xs font-medium text-slate-600">{t.common.date}</label>
+              <input
+                type="date"
+                value={occurredAt}
+                onChange={(e) => setOccurredAt(e.target.value)}
+                className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm font-mono text-slate-900"
+              />
+            </div>
+          </div>
+
+          {/* Payer, Fund, Account */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600">{t.common.payer}</label>
+              <select
+                value={payerMemberId}
+                onChange={(e) => setPayerMemberId(e.target.value)}
+                className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white"
+              >
+                {txType !== 'CONTRIBUTION' && (
+                  <option value={SYSTEM_POOL_ID}>{t.common.pool}</option>
+                )}
+                {activeMembers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.display_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600">{t.common.fund}</label>
+              <select
+                value={fundId}
+                onChange={(e) => setFundId(e.target.value)}
+                className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white"
+              >
+                {funds.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600">{t.common.account}</label>
+              <select
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white"
+              >
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {txType === 'TRANSFER' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600">
+                  {lang === 'vi' ? 'Chuyển tới Quỹ mục đích' : 'Destination Fund'}
+                </label>
+                <select
+                  value={toFundId}
+                  onChange={(e) => setToFundId(e.target.value)}
+                  className="w-full h-10 rounded-lg border border-slate-200 px-2.5 text-sm bg-white"
+                >
+                  {funds.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-600">
+                  {lang === 'vi' ? 'Chuyển tới Tài khoản' : 'Destination Account'}
+                </label>
+                <select
+                  value={toAccountId}
+                  onChange={(e) => setToAccountId(e.target.value)}
+                  className="w-full h-10 rounded-lg border border-slate-200 px-2.5 text-sm bg-white"
+                >
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {/* Splits Configurator */}
+          {needsSplits && activeMembers.length > 0 && (
+            <div className="border border-slate-200 rounded-xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-semibold text-slate-900">
+                  {txType === 'ADVANCE'
+                    ? lang === 'vi'
+                      ? 'Nhân viên nhận tạm ứng'
+                      : 'Advance Recipient'
+                    : lang === 'vi'
+                      ? 'Phân bổ chia tiền (Số nguyên chính xác)'
+                      : 'Exact Integer Split Allocation'}
+                </span>
+                {txType !== 'ADVANCE' && (
+                  <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
+                    {(['EQUAL', 'WEIGHTED', 'EXACT_AMOUNT', 'PERCENTAGE'] as SplitMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setSplitMode(mode)}
+                        className={`px-2 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap ${
+                          splitMode === mode ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                        }`}
+                      >
+                        {mode === 'EQUAL'
+                          ? lang === 'vi'
+                            ? 'Chia đều'
+                            : 'Equal'
+                          : mode === 'WEIGHTED'
+                            ? lang === 'vi'
+                              ? 'Trọng số'
+                              : 'Weighted'
+                            : mode === 'EXACT_AMOUNT'
+                              ? lang === 'vi'
+                                ? 'Số tiền'
+                                : 'Exact'
+                              : '%'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {activeMembers.map((m) => {
+                  const checked = selectedBeneficiaries.includes(m.id);
+                  const computed = splitPreview.splits.find((s) => s.member_id === m.id);
+                  return (
+                    <div key={m.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                      <label className="flex items-center gap-2.5 min-w-0 cursor-pointer">
+                        <input
+                          type={txType === 'ADVANCE' ? 'radio' : 'checkbox'}
+                          name="beneficiary"
+                          checked={checked}
+                          onChange={() => {
+                            if (txType === 'ADVANCE') setSelectedBeneficiaries([m.id]);
+                            else toggleBeneficiary(m.id);
+                          }}
+                          className="w-4 h-4 rounded accent-slate-900"
+                        />
+                        <span className="truncate font-medium text-slate-800">{m.display_name}</span>
+                        {m.default_weight !== 1 && splitMode !== 'WEIGHTED' && (
+                          <span className="font-mono text-slate-400 shrink-0">×{m.default_weight}</span>
+                        )}
+                      </label>
+
+                      {checked && splitMode === 'WEIGHTED' && txType !== 'ADVANCE' ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1">
+                            <span className="text-slate-400 font-mono">×</span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="0.5"
+                              value={weightMap[m.id] ?? String(m.default_weight ?? 1)}
+                              onChange={(e) =>
+                                setWeightMap((prev) => ({ ...prev, [m.id]: e.target.value }))
+                              }
+                              aria-label={lang === 'vi' ? `Trọng số của ${m.display_name}` : `Weight for ${m.display_name}`}
+                              className="w-16 h-8 rounded-lg border border-slate-200 px-2 text-right font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
+                            />
+                          </div>
+                          <span className="font-mono tabular-nums font-semibold text-slate-900 min-w-[82px] text-right">
+                            {formatCurrency(computed?.amount ?? 0, workspace.base_currency, false, { bypassPrivacy: true })}
+                          </span>
+                        </div>
+                      ) : checked && splitMode === 'EXACT_AMOUNT' && txType !== 'ADVANCE' ? (
+                        <input
+                          type="number"
+                          min={0}
+                          value={exactMap[m.id] ?? ''}
+                          onChange={(e) =>
+                            setExactMap((prev) => ({ ...prev, [m.id]: Math.round(Number(e.target.value) || 0) }))
+                          }
+                          className="w-28 h-8 rounded-lg border border-slate-200 px-2 text-right font-mono tabular-nums"
+                        />
+                      ) : checked && splitMode === 'PERCENTAGE' && txType !== 'ADVANCE' ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={pctMap[m.id] ?? ''}
+                            onChange={(e) =>
+                              setPctMap((prev) => ({ ...prev, [m.id]: Number(e.target.value) || 0 }))
+                            }
+                            className="w-16 h-8 rounded-lg border border-slate-200 px-2 text-right font-mono tabular-nums"
+                          />
+                          <span className="text-slate-500">%</span>
+                        </div>
+                      ) : (
+                        <span className="font-mono tabular-nums font-semibold text-slate-900 shrink-0">
+                          {checked ? formatCurrency(computed?.amount ?? 0, workspace.base_currency, false, { bypassPrivacy: true }) : '—'}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {splitMode === 'WEIGHTED' && txType !== 'ADVANCE' && (
+                <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">
+                  <span className="font-mono tabular-nums">
+                    {lang === 'vi' ? 'Tổng trọng số:' : 'Total weight:'}{' '}
+                    <strong className="text-slate-800">
+                      {Math.round(
+                        splitPreview.splits.reduce((acc, s) => acc + s.weight, 0) * 100,
+                      ) / 100}
+                    </strong>{' '}
+                    {lang === 'vi' ? 'suất' : 'shares'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const reset: Record<string, string> = {};
+                      for (const m of activeMembers) reset[m.id] = String(m.default_weight ?? 1);
+                      setWeightMap(reset);
+                    }}
+                    className="text-emerald-700 hover:underline font-medium"
+                  >
+                    {lang === 'vi' ? 'Dùng mặc định' : 'Reset defaults'}
+                  </button>
+                </div>
+              )}
+
+              {splitPreview.remainderAmount !== 0 && splitPreview.remainderAssignedTo && (
+                <p className="text-[11px] text-emerald-700">
+                  {lang === 'vi'
+                    ? `Phân bổ tiền lẻ xác định: +${splitPreview.remainderAmount} ₫ đã cộng cho ${memberName(splitPreview.remainderAssignedTo)} để tổng chia khớp 100%.`
+                    : `Penny remainder +${splitPreview.remainderAmount} deterministically allocated to ${memberName(splitPreview.remainderAssignedTo)}.`}
+                </p>
+              )}
+              {splitPreview.error && <p className="text-xs text-red-600 font-medium">{splitPreview.error}</p>}
+            </div>
+          )}
+
+          {/* E-Invoice Compliance Block (ORGANIZATION mode) */}
+          {workspace.mode === 'ORGANIZATION' && (
+            <div className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-slate-50/60">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-900">
+                  {lang === 'vi' ? 'Hóa đơn điện tử (Chống trùng MST + Số HĐ)' : 'E-Invoice Compliance (Duplicate Guard)'}
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 cursor-pointer hover:underline">
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  <span>{lang === 'vi' ? 'Đọc file .XML / .PDF' : 'Attach .XML / .PDF'}</span>
+                  <input type="file" accept=".xml,.pdf,.png,.jpg" onChange={handleXmlUpload} className="hidden" />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={taxCode}
+                  onChange={(e) => setTaxCode(e.target.value)}
+                  placeholder={lang === 'vi' ? 'MST nhà cung cấp' : 'Vendor Tax Code'}
+                  className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono"
+                />
+                <input
+                  type="text"
+                  value={invoiceNo}
+                  onChange={(e) => setInvoiceNo(e.target.value)}
+                  placeholder={lang === 'vi' ? 'Số hóa đơn (SHDon)' : 'Invoice Number'}
+                  className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono"
+                />
+              </div>
+              {receiptFile && <p className="text-[11px] text-slate-500 font-mono">Đính kèm: {receiptFile}</p>}
+            </div>
+          )}
+
+          {/* Notes */}
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-slate-600">{t.common.notes}</label>
+            <input
+              type="text"
+              maxLength={500}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={
+                parentTx
+                  ? lang === 'vi'
+                    ? 'Nhập lý do hoàn tác / điều chỉnh (khuyến nghị)...'
+                    : 'Reason for reversal / adjustment (recommended)...'
+                  : lang === 'vi'
+                    ? 'Ghi chú bổ sung (tùy chọn)...'
+                    : 'Optional note...'
+              }
+              className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm text-slate-900"
+            />
+          </div>
+
+          {errorMsg && (
+            <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5 font-medium">
+              {errorMsg}
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Bottom CTA (Thumb-Zone Ergonomics) */}
+        <div className="p-4 border-t border-slate-200 bg-white pb-safe flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-12 px-4 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {t.common.cancel}
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="flex-1 h-12 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand-hover disabled:opacity-50 transition-colors"
+          >
+            {submitting
+              ? lang === 'vi'
+                ? 'Đang lưu...'
+                : 'Saving...'
+              : editingTx
+                ? lang === 'vi'
+                  ? 'Lưu thay đổi phiếu chờ duyệt'
+                  : 'Save Pending Changes'
+                : isOffline
+                  ? lang === 'vi'
+                    ? 'Lưu tạm trên thiết bị'
+                    : 'Save Offline'
+                  : willRequireApproval
+                    ? lang === 'vi'
+                      ? 'Gửi chờ duyệt'
+                      : 'Submit for Approval'
+                    : parentTx
+                      ? lang === 'vi'
+                        ? 'Xác nhận hoàn tác'
+                        : 'Confirm Reversal'
+                      : t.common.save}
+          </button>
+        </div>
+      </motion.form>
+
+      <QrScannerModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        lang={lang}
+        onDecoded={(parsed) => {
+          if (parsed.amount > 0) setOriginalAmount(parsed.amount);
+          if (parsed.purpose && !title) setTitle(parsed.purpose);
+          setNotes(
+            `VietQR · ${parsed.bankName} · STK ${parsed.accountNumber}${parsed.purpose ? ' · ' + parsed.purpose : ''}`,
+          );
+        }}
+      />
+    </motion.div>
+  );
+};

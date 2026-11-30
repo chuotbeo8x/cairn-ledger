@@ -1,0 +1,492 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user identity decoupled from workspace ledger participation",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "display_name": { "type": "string", "maxLength": 120 },
+        "preferred_lang": { "type": "string", "enum": ["vi", "en"] },
+        "created_at": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updated_at": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "display_name", "preferred_lang", "created_at", "updated_at"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Multi-tier financial workspace supporting PERSONAL, GROUP, and ORGANIZATION modes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["PERSONAL", "GROUP", "ORGANIZATION"] },
+        "base_currency": { "type": "string", "maxLength": 8 },
+        "approval_required": { "type": "boolean" },
+        "default_settlement_mode": { "type": "string", "enum": ["POOL_ONLY", "P2P_ONLY", "HYBRID"] },
+        "default_rollover_mode": { "type": "string", "enum": ["FULL_ROLLOVER", "POOL_ONLY_ROLLOVER", "PARTIAL_ROLLOVER"] },
+        "owner_uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "member_uids": { "type": "array", "description": "Bounded list (max 50) of REAL member UIDs for secure list queries" },
+        "next_server_seq": { "type": "integer" },
+        "last_claimed_member_id": { "type": "string", "maxLength": 128 },
+        "archived": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updated_at": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "name", "mode", "base_currency", "approval_required", "default_settlement_mode", "default_rollover_mode", "owner_uid", "member_uids", "next_server_seq", "last_claimed_member_id", "archived", "created_at", "updated_at"]
+    },
+    "SubGroup": {
+      "title": "SubGroup",
+      "description": "Department, branch, or family unit with designated leader and optional budget cap",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["DEPARTMENT", "FAMILY_UNIT"] },
+        "leader_member_id": { "type": "string", "maxLength": 128 },
+        "budget_cap": { "type": "integer" },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "name", "kind", "leader_member_id", "budget_cap", "created_at"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Ledger participant supporting REAL, VIRTUAL_INDIVIDUAL, and VIRTUAL_GROUP entities",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "display_name": { "type": "string", "maxLength": 120 },
+        "member_kind": { "type": "string", "enum": ["REAL", "VIRTUAL_INDIVIDUAL", "VIRTUAL_GROUP"] },
+        "base_role": { "type": "string", "enum": ["OWNER", "ADMIN", "APPROVER", "MEMBER", "VIEWER"] },
+        "default_weight": { "type": "number" },
+        "sponsored_by_member_id": { "type": "string", "maxLength": 128 },
+        "sub_group_id": { "type": "string", "maxLength": 128 },
+        "claim_token": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["ACTIVE", "MERGED", "ANONYMIZED", "EXITED"] },
+        "merged_into_member_id": { "type": "string", "maxLength": 128 },
+        "payment_bank_bin": { "type": "string", "maxLength": 16 },
+        "payment_account_no": { "type": "string", "maxLength": 32 },
+        "payment_account_name": { "type": "string", "maxLength": 120 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "user_id", "display_name", "member_kind", "base_role", "default_weight", "sponsored_by_member_id", "sub_group_id", "claim_token", "status", "merged_into_member_id", "payment_bank_bin", "payment_account_no", "payment_account_name", "created_at"]
+    },
+    "Fund": {
+      "title": "Fund",
+      "description": "Logical purpose budget bucket decoupled from physical payment accounts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "code": { "type": "string", "maxLength": 24 },
+        "budget_cap": { "type": "integer" },
+        "sub_group_id": { "type": "string", "maxLength": 128 },
+        "is_active": { "type": "boolean" },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "name", "code", "budget_cap", "sub_group_id", "is_active", "created_at"]
+    },
+    "FundPermission": {
+      "title": "FundPermission",
+      "description": "Fund-scoped RBAC override granting localized roles per fund",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fund_id": { "type": "string", "maxLength": 128 },
+        "member_id": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["TREASURER", "APPROVER", "CONTRIBUTOR", "VIEWER"] },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "fund_id", "member_id", "role", "created_at"]
+    },
+    "PaymentAccount": {
+      "title": "PaymentAccount",
+      "description": "Physical cash box or bank account used for reconciliation and VietQR",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "account_type": { "type": "string", "enum": ["CASH", "BANK", "EWALLET"] },
+        "bank_bin": { "type": "string", "maxLength": 16 },
+        "bank_name": { "type": "string", "maxLength": 80 },
+        "account_number": { "type": "string", "maxLength": 32 },
+        "account_holder": { "type": "string", "maxLength": 120 },
+        "opening_balance": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "name", "account_type", "bank_bin", "bank_name", "account_number", "account_holder", "opening_balance", "currency", "created_at"]
+    },
+    "Cycle": {
+      "title": "Cycle",
+      "description": "Collection and accounting cycle supporting concurrent OPEN/SETTLING/CLOSED states",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "code": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["OPEN", "SETTLING", "CLOSED"] },
+        "settlement_mode": { "type": "string", "enum": ["POOL_ONLY", "P2P_ONLY", "HYBRID"] },
+        "rollover_mode": { "type": "string", "enum": ["FULL_ROLLOVER", "POOL_ONLY_ROLLOVER", "PARTIAL_ROLLOVER"] },
+        "public_token": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "privacy_masked": { "type": "boolean" },
+        "opening_pool_balance": { "type": "integer" },
+        "source_cycle_id": { "type": "string", "maxLength": 128 },
+        "start_date": { "type": "string", "maxLength": 32 },
+        "end_date": { "type": "string", "maxLength": 32 },
+        "closed_at": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "name", "code", "status", "settlement_mode", "rollover_mode", "public_token", "privacy_masked", "opening_pool_balance", "source_cycle_id", "start_date", "end_date", "closed_at", "created_at"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Append-only immutable ledger transaction with integer minor units and atomic splits",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cycle_id": { "type": "string", "maxLength": 128 },
+        "server_seq": { "type": "integer" },
+        "tx_type": { "type": "string", "enum": ["CONTRIBUTION", "EXPENSE", "ADVANCE", "SETTLE_ADVANCE", "REFUND", "TRANSFER"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "payer_member_id": { "type": "string", "maxLength": 128 },
+        "fund_id": { "type": "string", "maxLength": 128 },
+        "to_fund_id": { "type": "string", "maxLength": 128 },
+        "payment_account_id": { "type": "string", "maxLength": 128 },
+        "to_payment_account_id": { "type": "string", "maxLength": 128 },
+        "original_amount": { "type": "integer" },
+        "original_currency": { "type": "string", "maxLength": 8 },
+        "exchange_rate": { "type": "number" },
+        "base_amount": { "type": "integer" },
+        "split_mode": { "type": "string", "enum": ["EQUAL", "EXACT_AMOUNT", "PERCENTAGE", "WEIGHTED", "NONE"] },
+        "splits": { "type": "array", "description": "Bounded list (max 50) of member split allocations summing to base_amount" },
+        "parent_transaction_id": { "type": "string", "maxLength": 128 },
+        "transfer_tag": { "type": "string", "enum": ["", "INTERNAL", "CARRY_OVER_OUT", "CARRY_OVER_IN"] },
+        "e_invoice_tax_code": { "type": "string", "maxLength": 32 },
+        "e_invoice_number": { "type": "string", "maxLength": 64 },
+        "receipt_filename": { "type": "string", "maxLength": 200 },
+        "created_by_uid": { "type": "string", "maxLength": 128 },
+        "created_by_member_id": { "type": "string", "maxLength": 128 },
+        "approved_by_member_id": { "type": "string", "maxLength": 128 },
+        "occurred_at": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "maxLength": 64 },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "cycle_id", "server_seq", "tx_type", "status", "title", "notes", "payer_member_id", "fund_id", "to_fund_id", "payment_account_id", "to_payment_account_id", "original_amount", "original_currency", "exchange_rate", "base_amount", "split_mode", "splits", "parent_transaction_id", "transfer_tag", "e_invoice_tax_code", "e_invoice_number", "receipt_filename", "created_by_uid", "created_by_member_id", "approved_by_member_id", "occurred_at", "created_at", "updated_at"]
+    },
+    "RecurringRule": {
+      "title": "RecurringRule",
+      "description": "Scheduled recurring contribution calls and fixed periodic expenses",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rule_kind": { "type": "string", "enum": ["CONTRIBUTION_CALL", "FIXED_EXPENSE"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "tx_type": { "type": "string", "enum": ["CONTRIBUTION", "EXPENSE"] },
+        "amount": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "fund_id": { "type": "string", "maxLength": 128 },
+        "payment_account_id": { "type": "string", "maxLength": 128 },
+        "payer_member_id": { "type": "string", "maxLength": 128 },
+        "split_mode": { "type": "string", "enum": ["EQUAL", "WEIGHTED", "NONE"] },
+        "cadence": { "type": "string", "enum": ["WEEKLY", "MONTHLY", "QUARTERLY", "PER_CYCLE"] },
+        "day_of_period": { "type": "integer" },
+        "next_run_at": { "type": "string", "maxLength": 64 },
+        "last_run_at": { "type": "string", "maxLength": 64 },
+        "is_active": { "type": "boolean" },
+        "created_by_member_id": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "rule_kind", "title", "tx_type", "amount", "currency", "fund_id", "payment_account_id", "payer_member_id", "split_mode", "cadence", "day_of_period", "next_run_at", "last_run_at", "is_active", "created_by_member_id", "created_at"]
+    },
+    "ContributionRequest": {
+      "title": "ContributionRequest",
+      "description": "Member quota or top-up collection request with VietQR reference code",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cycle_id": { "type": "string", "maxLength": 128 },
+        "member_id": { "type": "string", "maxLength": 128 },
+        "fund_id": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["FIXED_QUOTA", "VOLUNTARY", "TOP_UP"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "reference_code": { "type": "string", "maxLength": 48 },
+        "expected_amount": { "type": "integer" },
+        "paid_amount": { "type": "integer" },
+        "prepaid_credit_applied": { "type": "integer" },
+        "opening_debt_added": { "type": "integer" },
+        "status": { "type": "string", "enum": ["UNPAID", "PARTIAL", "VERIFYING", "PAID"] },
+        "due_date": { "type": "string", "maxLength": 32 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "cycle_id", "member_id", "fund_id", "kind", "title", "reference_code", "expected_amount", "paid_amount", "prepaid_credit_applied", "opening_debt_added", "status", "due_date", "created_at"]
+    },
+    "UnmatchedIncoming": {
+      "title": "UnmatchedIncoming",
+      "description": "Unrecognized bank webhook transfer awaiting 1-to-Many Treasurer allocation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "external_tx_id": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["SEPAY", "CASSO", "PAYOS", "CSV"] },
+        "amount": { "type": "integer" },
+        "transfer_content": { "type": "string", "maxLength": 300 },
+        "sender_name": { "type": "string", "maxLength": 120 },
+        "payment_account_id": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["UNMATCHED", "ALLOCATED"] },
+        "allocated_at": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "external_tx_id", "provider", "amount", "transfer_content", "sender_name", "payment_account_id", "status", "allocated_at", "created_at"]
+    },
+    "SettlementItem": {
+      "title": "SettlementItem",
+      "description": "Calculated settlement payment item for Pool or P2P debt simplification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cycle_id": { "type": "string", "maxLength": 128 },
+        "from_member_id": { "type": "string", "maxLength": 128 },
+        "to_member_id": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "integer" },
+        "billing_mode": { "type": "string", "enum": ["SEPARATE", "ROLLUP"] },
+        "algorithm": { "type": "string", "enum": ["POOL_SETTLEMENT", "P2P_MIN_TRANSFERS"] },
+        "status": { "type": "string", "enum": ["PENDING", "PAID", "ROLLED_OVER"] },
+        "reference_code": { "type": "string", "maxLength": 48 },
+        "paid_at": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "cycle_id", "from_member_id", "to_member_id", "amount", "billing_mode", "algorithm", "status", "reference_code", "paid_at", "created_at"]
+    },
+    "OverdueDebt": {
+      "title": "OverdueDebt",
+      "description": "Overdue Debt Registry record for exiting debtors with unpaid balances",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "source_cycle_id": { "type": "string", "maxLength": 128 },
+        "member_id": { "type": "string", "maxLength": 128 },
+        "member_name": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["OPEN", "SETTLED"] },
+        "settled_at": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "source_cycle_id", "member_id", "member_name", "amount", "status", "settled_at", "created_at"]
+    },
+    "SyncQuarantine": {
+      "title": "SyncQuarantine",
+      "description": "Quarantined offline transaction synced after cycle transition to SETTLING/CLOSED",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "target_cycle_id": { "type": "string", "maxLength": 128 },
+        "client_tx_id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "tx_type": { "type": "string", "maxLength": 32 },
+        "base_amount": { "type": "integer" },
+        "payer_member_id": { "type": "string", "maxLength": 128 },
+        "fund_id": { "type": "string", "maxLength": 128 },
+        "payment_account_id": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["QUARANTINED", "MOVED", "DISCARDED"] },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "target_cycle_id", "client_tx_id", "title", "tx_type", "base_amount", "payer_member_id", "fund_id", "payment_account_id", "reason", "status", "created_at"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Strictly append-only audit log protected from UPDATE and DELETE at DB rules layer",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actor_uid": { "type": "string", "maxLength": 128 },
+        "actor_member_id": { "type": "string", "maxLength": 128 },
+        "actor_name": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entity_type": { "type": "string", "maxLength": 64 },
+        "entity_id": { "type": "string", "maxLength": 128 },
+        "old_summary": { "type": "string", "maxLength": 1000 },
+        "new_summary": { "type": "string", "maxLength": 1000 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "actor_uid", "actor_member_id", "actor_name", "action", "entity_type", "entity_id", "old_summary", "new_summary", "created_at"]
+    },
+    "ExportBundle": {
+      "title": "ExportBundle",
+      "description": "Generated audit bundle metadata with SHA-256 verification digest",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cycle_id": { "type": "string", "maxLength": 128 },
+        "bundle_type": { "type": "string", "enum": ["AUDIT_ZIP", "XLSX", "PNG_CARD", "VOUCHER_PDF"] },
+        "filename": { "type": "string", "maxLength": 200 },
+        "sha256_hash": { "type": "string", "maxLength": 128, "pattern": "^[a-fA-F0-9]+$" },
+        "tx_count": { "type": "integer" },
+        "total_volume": { "type": "integer" },
+        "created_by_name": { "type": "string", "maxLength": 120 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "cycle_id", "bundle_type", "filename", "sha256_hash", "tx_count", "total_volume", "created_by_name", "created_at"]
+    },
+    "EInvoiceLock": {
+      "title": "EInvoiceLock",
+      "description": "Uniqueness lock enforcing unique (vendor_tax_code, invoice_number) per workspace",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tax_code": { "type": "string", "maxLength": 32 },
+        "invoice_number": { "type": "string", "maxLength": 64 },
+        "transaction_id": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "workspace_id", "tax_code", "invoice_number", "transaction_id", "created_at"]
+    },
+    "PublicCycleProjection": {
+      "title": "PublicCycleProjection",
+      "description": "Non-PII tokenized public view projection for Zalo/Magic Link access",
+      "type": "object",
+      "properties": {
+        "public_token": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128 },
+        "owner_uid": { "type": "string", "maxLength": 128 },
+        "workspace_name": { "type": "string", "maxLength": 120 },
+        "workspace_mode": { "type": "string", "enum": ["PERSONAL", "GROUP", "ORGANIZATION"] },
+        "cycle_id": { "type": "string", "maxLength": 128 },
+        "cycle_name": { "type": "string", "maxLength": 120 },
+        "cycle_code": { "type": "string", "maxLength": 24 },
+        "cycle_status": { "type": "string", "enum": ["OPEN", "SETTLING", "CLOSED"] },
+        "base_currency": { "type": "string", "maxLength": 8 },
+        "privacy_masked": { "type": "boolean" },
+        "pool_balance": { "type": "integer" },
+        "bank_bin": { "type": "string", "maxLength": 16 },
+        "bank_name": { "type": "string", "maxLength": 80 },
+        "account_number": { "type": "string", "maxLength": 32 },
+        "account_holder": { "type": "string", "maxLength": 120 },
+        "members_summary": { "type": "array" },
+        "recent_transactions": { "type": "array" },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["public_token", "workspace_id", "owner_uid", "workspace_name", "workspace_mode", "cycle_id", "cycle_name", "cycle_code", "cycle_status", "base_currency", "privacy_masked", "pool_balance", "bank_bin", "bank_name", "account_number", "account_holder", "members_summary", "recent_transactions", "updated_at"]
+    },
+    "PublicBundleHash": {
+      "title": "PublicBundleHash",
+      "description": "Append-only SHA-256 verification lookup for exported Audit Bundles",
+      "type": "object",
+      "properties": {
+        "sha256_hash": { "type": "string", "maxLength": 128, "pattern": "^[a-fA-F0-9]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128 },
+        "owner_uid": { "type": "string", "maxLength": 128 },
+        "workspace_name": { "type": "string", "maxLength": 120 },
+        "cycle_name": { "type": "string", "maxLength": 120 },
+        "filename": { "type": "string", "maxLength": 200 },
+        "tx_count": { "type": "integer" },
+        "total_volume": { "type": "integer" },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["sha256_hash", "workspace_id", "owner_uid", "workspace_name", "cycle_name", "filename", "tx_count", "total_volume", "created_at"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles strictly scoped to owner UID"
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Top-level workspace metadata and bounded member UID index"
+    },
+    "/workspaces/{workspaceId}/sub_groups/{subGroupId}": {
+      "schema": { "$ref": "#/entities/SubGroup" },
+      "description": "Departments, branches, or family units within a workspace"
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Workspace ledger participants (REAL, VIRTUAL_INDIVIDUAL, VIRTUAL_GROUP)"
+    },
+    "/workspaces/{workspaceId}/funds/{fundId}": {
+      "schema": { "$ref": "#/entities/Fund" },
+      "description": "Logical purpose funds within a workspace"
+    },
+    "/workspaces/{workspaceId}/fund_permissions/{permId}": {
+      "schema": { "$ref": "#/entities/FundPermission" },
+      "description": "Fund-scoped RBAC overrides"
+    },
+    "/workspaces/{workspaceId}/payment_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/PaymentAccount" },
+      "description": "Physical cash boxes and bank accounts"
+    },
+    "/workspaces/{workspaceId}/cycles/{cycleId}": {
+      "schema": { "$ref": "#/entities/Cycle" },
+      "description": "Collection and accounting periods"
+    },
+    "/workspaces/{workspaceId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Append-only immutable ledger transactions"
+    },
+    "/workspaces/{workspaceId}/recurring_rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/RecurringRule" },
+      "description": "Scheduled recurring contribution calls and fixed expenses"
+    },
+    "/workspaces/{workspaceId}/contribution_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/ContributionRequest" },
+      "description": "Member quota and top-up collection requests"
+    },
+    "/workspaces/{workspaceId}/unmatched_incoming/{itemId}": {
+      "schema": { "$ref": "#/entities/UnmatchedIncoming" },
+      "description": "Unmatched bank webhook transfers awaiting manual allocation"
+    },
+    "/workspaces/{workspaceId}/settlement_items/{itemId}": {
+      "schema": { "$ref": "#/entities/SettlementItem" },
+      "description": "Cycle settlement payment items"
+    },
+    "/workspaces/{workspaceId}/overdue_debts/{debtId}": {
+      "schema": { "$ref": "#/entities/OverdueDebt" },
+      "description": "Exiting member unpaid debt registry"
+    },
+    "/workspaces/{workspaceId}/sync_quarantine/{qId}": {
+      "schema": { "$ref": "#/entities/SyncQuarantine" },
+      "description": "Quarantined offline transactions synced after cycle freeze"
+    },
+    "/workspaces/{workspaceId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Strictly append-only audit trail blocking UPDATE and DELETE"
+    },
+    "/workspaces/{workspaceId}/export_bundles/{bundleId}": {
+      "schema": { "$ref": "#/entities/ExportBundle" },
+      "description": "Exported report and audit bundle records"
+    },
+    "/workspaces/{workspaceId}/einvoice_index/{einvoiceKey}": {
+      "schema": { "$ref": "#/entities/EInvoiceLock" },
+      "description": "Uniqueness index for (vendor_tax_code, invoice_number)"
+    },
+    "/public_cycles/{publicToken}": {
+      "schema": { "$ref": "#/entities/PublicCycleProjection" },
+      "description": "Tokenized public read-only projection for Zalo Magic Links"
+    },
+    "/public_bundle_hashes/{sha256Hash}": {
+      "schema": { "$ref": "#/entities/PublicBundleHash" },
+      "description": "Append-only SHA-256 verification lookup for Audit Bundles"
+    }
+  }
+}

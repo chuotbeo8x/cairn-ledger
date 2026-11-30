@@ -1,0 +1,6 @@
+{
+  "name": "Cairn Ledger",
+  "description": "Nền tảng quản lý quỹ và sổ cái bất biến đa tầng cho Cá nhân, Nhóm và Tổ chức (Web, PWA & Capacitor).",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

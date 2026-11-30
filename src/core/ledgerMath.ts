@@ -1,0 +1,738 @@
+import {
+  BillingMode,
+  Cycle,
+  Fund,
+  LedgerTransaction,
+  PaymentAccount,
+  SettlementAlgorithm,
+  SplitMode,
+  SYSTEM_POOL_ID,
+  TransactionSplit,
+  UnmatchedIncoming,
+  WorkspaceMember,
+} from '../types/ledger.ts';
+
+let globalPrivacyDisplayMask = false;
+let globalPrivacyNameMask = false;
+
+export function setGlobalPrivacyDisplayMask(enabled: boolean, maskNames = false): void {
+  globalPrivacyDisplayMask = enabled;
+  globalPrivacyNameMask = enabled && maskNames;
+}
+
+export function isGlobalPrivacyDisplayMaskEnabled(): boolean {
+  return globalPrivacyDisplayMask;
+}
+
+export function isGlobalPrivacyNameMaskEnabled(): boolean {
+  return globalPrivacyNameMask;
+}
+
+export function maskBankAccount(accountNo: string, force?: boolean): string {
+  if (!accountNo) return '';
+  const active = typeof force === 'boolean' ? force : globalPrivacyDisplayMask;
+  if (!active) return accountNo;
+  const clean = accountNo.trim();
+  if (clean.length <= 4) return '••••••';
+  return `•••• ${clean.slice(-4)}`;
+}
+
+export function maskEmailAddress(email: string, force?: boolean): string {
+  if (!email) return '';
+  const active = typeof force === 'boolean' ? force : globalPrivacyDisplayMask;
+  if (!active) return email;
+  const [local, domain] = email.split('@');
+  if (!domain) return '••••••';
+  const prefix = local.slice(0, Math.min(2, local.length));
+  return `${prefix}•••@${domain}`;
+}
+
+export function maskDisplayName(name: string, force?: boolean): string {
+  if (!name) return '';
+  const active = typeof force === 'boolean' ? force : globalPrivacyNameMask;
+  if (!active) return name;
+  const trimmed = name.trim();
+  if (
+    !trimmed ||
+    trimmed === 'Quỹ chung' ||
+    trimmed === 'Shared Pool' ||
+    trimmed.startsWith('Cựu thành viên') ||
+    trimmed.startsWith('Former Member')
+  ) {
+    return trimmed;
+  }
+  const parts = trimmed.split(/\s+/);
+  if (parts.length === 1) {
+    return `${parts[0].slice(0, 1)}•••`;
+  }
+  const first = parts[0].slice(0, 1);
+  const last = parts[parts.length - 1].slice(0, 1);
+  return `${first}••• ${last}••`;
+}
+
+/**
+ * Format integer minor-unit currency cleanly with tabular precision.
+ * VND has 0 decimals; USD/EUR/SGD use integer minor or exact display.
+ * Automatically masks on-screen amounts when global Privacy Mode is active
+ * unless `options.bypassPrivacy` is explicitly true (used for exports & input math).
+ */
+export function formatCurrency(
+  amount: number,
+  currency = 'VND',
+  showSign = false,
+  options?: { bypassPrivacy?: boolean },
+): string {
+  if (globalPrivacyDisplayMask && !options?.bypassPrivacy) {
+    return currency === 'VND' ? '•••••• ₫' : `•••••• ${currency}`;
+  }
+  const safeInt = Math.round(amount);
+  const absVal = Math.abs(safeInt);
+  const sign = safeInt < 0 ? '-' : showSign && safeInt > 0 ? '+' : '';
+  const formatted = new Intl.NumberFormat('vi-VN').format(absVal);
+  if (currency === 'VND') {
+    return `${sign}${formatted} ₫`;
+  }
+  return `${sign}${formatted} ${currency}`;
+}
+
+export function computeBaseAmount(originalAmount: number, exchangeRate: number): number {
+  return Math.round(Math.max(0, Math.round(originalAmount)) * Math.max(0.0001, exchangeRate));
+}
+
+export function generateToken(length = 16): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
+export function generateId(prefix: string): string {
+  return `${prefix}_${generateToken(10)}`;
+}
+
+/**
+ * Resolve merged member chain deterministically so immutable historical transactions
+ * automatically attribute to the merged target member.
+ */
+export function resolveMemberId(memberId: string, members: WorkspaceMember[]): string {
+  if (!memberId || memberId === SYSTEM_POOL_ID) return memberId;
+  const map = new Map(members.map((m) => [m.id, m]));
+  let current = memberId;
+  let hops = 0;
+  while (hops < 8) {
+    const rec = map.get(current);
+    if (!rec || rec.status !== 'MERGED' || !rec.merged_into_member_id) break;
+    current = rec.merged_into_member_id;
+    hops++;
+  }
+  return current;
+}
+
+/**
+ * Canonical integer split calculation with deterministic remainder allocation.
+ * Remainder is assigned to payer_member_id (if among beneficiaries) or first beneficiary
+ * in deterministic lexicographical ID sort order so SUM(splits.amount) === baseAmount ALWAYS holds.
+ */
+export function calculateSplits(params: {
+  baseAmount: number;
+  mode: SplitMode;
+  payerMemberId: string;
+  beneficiaries: Array<{
+    member_id: string;
+    weight?: number;
+    exact_amount?: number;
+    percentage?: number;
+  }>;
+}): { splits: TransactionSplit[]; remainderAssignedTo: string | null; remainderAmount: number; error: string | null } {
+  const total = Math.max(0, Math.round(params.baseAmount));
+  if (params.mode === 'NONE' || params.beneficiaries.length === 0) {
+    return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: null };
+  }
+
+  // Deterministic sort by member_id
+  const sorted = [...params.beneficiaries].sort((a, b) => a.member_id.localeCompare(b.member_id));
+
+  if (params.mode === 'EXACT_AMOUNT') {
+    const splits = sorted.map((b) => ({
+      member_id: b.member_id,
+      weight: 1,
+      amount: Math.max(0, Math.round(b.exact_amount ?? 0)),
+    }));
+    const sum = splits.reduce((acc, s) => acc + s.amount, 0);
+    if (sum !== total) {
+      return {
+        splits,
+        remainderAssignedTo: null,
+        remainderAmount: total - sum,
+        error: `Tổng chia tiền (${formatCurrency(sum, 'VND', false, { bypassPrivacy: true })}) khác số tiền giao dịch (${formatCurrency(total, 'VND', false, { bypassPrivacy: true })})`,
+      };
+    }
+    return { splits, remainderAssignedTo: null, remainderAmount: 0, error: null };
+  }
+
+  let weights: number[] = [];
+  if (params.mode === 'EQUAL') {
+    weights = sorted.map(() => 1);
+  } else if (params.mode === 'WEIGHTED') {
+    weights = sorted.map((b) => {
+      const n = Number(b.weight ?? 1);
+      return Number.isFinite(n) ? Math.max(0, n) : 0;
+    });
+  } else if (params.mode === 'PERCENTAGE') {
+    weights = sorted.map((b) => Math.max(0, Number(b.percentage ?? 0)));
+    const pctSum = Math.round(weights.reduce((a, b) => a + b, 0) * 100) / 100;
+    if (Math.abs(pctSum - 100) > 0.01) {
+      return {
+        splits: sorted.map((b, i) => ({ member_id: b.member_id, weight: weights[i], amount: 0 })),
+        remainderAssignedTo: null,
+        remainderAmount: 0,
+        error: `Tổng tỷ lệ phần trăm phải bằng 100% (hiện tại: ${pctSum}%)`,
+      };
+    }
+  }
+
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  if (totalWeight <= 0) {
+    return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: 'Tổng trọng số phải lớn hơn 0' };
+  }
+
+  const rawSplits: TransactionSplit[] = sorted.map((b, idx) => ({
+    member_id: b.member_id,
+    weight: weights[idx],
+    amount: Math.floor((total * weights[idx]) / totalWeight),
+  }));
+
+  const allocatedSum = rawSplits.reduce((acc, s) => acc + s.amount, 0);
+  const remainder = total - allocatedSum;
+
+  let remainderRecipient: string | null = null;
+  if (remainder !== 0 && rawSplits.length > 0) {
+    const payerIdx = rawSplits.findIndex((s) => s.member_id === params.payerMemberId);
+    const targetIdx = payerIdx >= 0 ? payerIdx : 0;
+    rawSplits[targetIdx] = {
+      ...rawSplits[targetIdx],
+      amount: rawSplits[targetIdx].amount + remainder,
+    };
+    remainderRecipient = rawSplits[targetIdx].member_id;
+  }
+
+  return {
+    splits: rawSplits,
+    remainderAssignedTo: remainderRecipient,
+    remainderAmount: remainder,
+    error: null,
+  };
+}
+
+export interface MemberNetPosition {
+  member_id: string;
+  display_name: string;
+  member_kind: WorkspaceMember['member_kind'];
+  default_weight: number;
+  sponsored_by_member_id: string;
+  contributions_paid: number;
+  p2p_expenses_paid: number;
+  expense_shares: number;
+  unsettled_advances: number;
+  net_position: number;
+}
+
+export interface CycleLedgerMetrics {
+  pool_balance: number;
+  opening_pool_balance: number;
+  total_contributions: number;
+  total_expenses: number;
+  total_advances_outstanding: number;
+  member_positions: MemberNetPosition[];
+  sum_net_positions: number;
+  invariant_diff: number; // Must be 0: SUM(Net_i) + PoolBalance - OpeningPoolOffset == 0
+  unsettled_advance_txs: LedgerTransaction[];
+  pending_txs: LedgerTransaction[];
+}
+
+/**
+ * Compute Canonical Net Positions and Pool Balance for a Cycle.
+ * Net_i = (ContributionsPaid_i + P2PExpensesPaid_i) - (ExpenseShares_i + UnsettledAdvances_i)
+ * Invariant: SUM(Net_i) + (PoolBalance - OpeningPoolBalance_unallocated) = 0
+ * Note: When opening_pool_balance is brought in as CARRY_OVER_IN or pool reserve,
+ * the operational invariant SUM(Net_i) + PoolFlowDelta == 0 holds strictly to the exact dong.
+ */
+export function computeCycleMetrics(
+  cycle: Cycle | undefined,
+  members: WorkspaceMember[],
+  transactions: LedgerTransaction[],
+): CycleLedgerMetrics {
+  const activeMembers = members.filter((m) => m.status !== 'MERGED');
+  const posMap = new Map<string, MemberNetPosition>();
+
+  for (const m of activeMembers) {
+    posMap.set(m.id, {
+      member_id: m.id,
+      display_name: m.display_name,
+      member_kind: m.member_kind,
+      default_weight: m.default_weight,
+      sponsored_by_member_id: m.sponsored_by_member_id,
+      contributions_paid: 0,
+      p2p_expenses_paid: 0,
+      expense_shares: 0,
+      unsettled_advances: 0,
+      net_position: 0,
+    });
+  }
+
+  const cycleTxs = cycle
+    ? transactions.filter((t) => t.cycle_id === cycle.id)
+    : transactions;
+
+  const pendingTxs = cycleTxs.filter((t) => t.status === 'PENDING');
+  const approvedTxs = cycleTxs.filter((t) => t.status === 'APPROVED');
+
+  const openingPool = cycle ? cycle.opening_pool_balance : 0;
+  let poolBalance = openingPool;
+  let totalContributions = 0;
+  let totalExpenses = 0;
+
+  // Track advance settlements linked by parent_transaction_id
+  const settledByAdvanceId = new Map<string, number>();
+  for (const tx of approvedTxs) {
+    if (tx.tx_type === 'SETTLE_ADVANCE' && tx.parent_transaction_id) {
+      settledByAdvanceId.set(
+        tx.parent_transaction_id,
+        (settledByAdvanceId.get(tx.parent_transaction_id) ?? 0) + tx.base_amount,
+      );
+    }
+  }
+
+  const approvedById = new Map(approvedTxs.map((t) => [t.id, t]));
+  const unsettledAdvanceTxs: LedgerTransaction[] = [];
+
+  for (const tx of approvedTxs) {
+    const payerId = resolveMemberId(tx.payer_member_id, members);
+
+    if (tx.tx_type === 'CONTRIBUTION') {
+      poolBalance += tx.base_amount;
+      totalContributions += tx.base_amount;
+      const p = posMap.get(payerId);
+      if (p) {
+        p.contributions_paid += tx.base_amount;
+      }
+    } else if (tx.tx_type === 'EXPENSE') {
+      totalExpenses += tx.base_amount;
+      if (payerId === SYSTEM_POOL_ID) {
+        poolBalance -= tx.base_amount;
+      } else {
+        const p = posMap.get(payerId);
+        if (p) {
+          p.p2p_expenses_paid += tx.base_amount;
+        }
+      }
+      for (const sp of tx.splits) {
+        const sid = resolveMemberId(sp.member_id, members);
+        const rec = posMap.get(sid);
+        if (rec) {
+          rec.expense_shares += sp.amount;
+        }
+      }
+    } else if (tx.tx_type === 'ADVANCE') {
+      // Cash flows from SYSTEM_POOL to employee advance liability (excluded from P&L expenses)
+      poolBalance -= tx.base_amount;
+      const cleared = settledByAdvanceId.get(tx.id) ?? 0;
+      const remaining = Math.max(0, tx.base_amount - cleared);
+      if (remaining > 0) {
+        unsettledAdvanceTxs.push(tx);
+      }
+      const beneficiaryId = tx.splits[0] ? resolveMemberId(tx.splits[0].member_id, members) : payerId;
+      const rec = posMap.get(beneficiaryId);
+      if (rec) {
+        rec.unsettled_advances += tx.base_amount;
+      }
+    } else if (tx.tx_type === 'SETTLE_ADVANCE') {
+      // Converts advance liability into actual expense
+      totalExpenses += tx.base_amount;
+      const empId = resolveMemberId(tx.payer_member_id, members);
+      const emp = posMap.get(empId);
+      if (emp) {
+        // Reduce employee unsettled advance liability by cleared receipted amount
+        emp.unsettled_advances -= tx.base_amount;
+      }
+      for (const sp of tx.splits) {
+        const sid = resolveMemberId(sp.member_id, members);
+        const rec = posMap.get(sid);
+        if (rec) {
+          rec.expense_shares += sp.amount;
+        }
+      }
+    } else if (tx.tx_type === 'REFUND') {
+      const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
+      if (parentTx?.tx_type === 'CONTRIBUTION') {
+        poolBalance -= tx.base_amount;
+        totalContributions -= tx.base_amount;
+        const p = posMap.get(payerId);
+        if (p) {
+          p.contributions_paid -= tx.base_amount;
+        }
+      } else {
+        totalExpenses -= tx.base_amount;
+        if (payerId === SYSTEM_POOL_ID) {
+          poolBalance += tx.base_amount;
+        } else {
+          const p = posMap.get(payerId);
+          if (p) {
+            p.p2p_expenses_paid -= tx.base_amount;
+          }
+        }
+        for (const sp of tx.splits) {
+          const sid = resolveMemberId(sp.member_id, members);
+          const rec = posMap.get(sid);
+          if (rec) {
+            rec.expense_shares -= sp.amount;
+          }
+        }
+      }
+    } else if (tx.tx_type === 'TRANSFER') {
+      if (tx.transfer_tag === 'CARRY_OVER_OUT') {
+        poolBalance -= tx.base_amount;
+      } else if (tx.transfer_tag === 'CARRY_OVER_IN') {
+        // Already counted in opening_pool_balance if cycle initialized from rollover,
+        // or carry-over member credit/debt adjustments encoded in splits
+        for (const sp of tx.splits) {
+          const sid = resolveMemberId(sp.member_id, members);
+          const rec = posMap.get(sid);
+          if (rec) {
+            if (sp.amount >= 0) {
+              rec.contributions_paid += sp.amount;
+            } else {
+              rec.expense_shares += Math.abs(sp.amount);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const memberPositions: MemberNetPosition[] = [];
+  let sumNet = 0;
+  let totalAdvancesOutstanding = 0;
+
+  for (const pos of posMap.values()) {
+    pos.net_position =
+      pos.contributions_paid +
+      pos.p2p_expenses_paid -
+      (pos.expense_shares + pos.unsettled_advances);
+    sumNet += pos.net_position;
+    if (pos.unsettled_advances > 0) {
+      totalAdvancesOutstanding += pos.unsettled_advances;
+    }
+    memberPositions.push(pos);
+  }
+
+  // Canonical Invariant: SUM(Net_i) + (PoolBalance - unallocatedOpeningPool) === 0
+  // Note: When all inflows/outflows are member-linked, SUM(Net_i) === PoolBalance - openingPool
+  //Wait! Check sign carefully:
+  // If Member A contributes +1,000,000 to SYSTEM_POOL:
+  //   PoolBalance = +1,000,000; Net_A = +1,000,000 (Pool holds A's money!)
+  //   If Pool spends 600,000 split A=300k, B=300k:
+  //   PoolBalance = +400,000; Net_A = +700,000; Net_B = -300,000.
+  //   SUM(Net_i) = +400,000 == PoolBalance! (Equivalently, from Pool's liability perspective, PoolBalance_liability = -400,000 so SUM(Net_i) + (-PoolBalance) = 0).
+  const poolOperationalDelta = poolBalance - openingPool;
+  const invariantDiff = sumNet - poolOperationalDelta;
+
+  return {
+    pool_balance: poolBalance,
+    opening_pool_balance: openingPool,
+    total_contributions: totalContributions,
+    total_expenses: totalExpenses,
+    total_advances_outstanding: totalAdvancesOutstanding,
+    member_positions: memberPositions,
+    sum_net_positions: sumNet,
+    invariant_diff: invariantDiff,
+    unsettled_advance_txs: unsettledAdvanceTxs,
+    pending_txs: pendingTxs,
+  };
+}
+
+export interface ComputedTransfer {
+  from_member_id: string;
+  to_member_id: string;
+  amount: number;
+  billing_mode: BillingMode;
+  algorithm: SettlementAlgorithm;
+  note: string;
+}
+
+/**
+ * Computes Settlement Plan supporting:
+ * - Separate Billing vs Roll-up Billing (merging sponsored virtual members into sponsor)
+ * - POOL_SETTLEMENT (Debtors -> SYSTEM_POOL, SYSTEM_POOL -> Creditors)
+ * - P2P_MIN_TRANSFERS (Greedy max-debtor / max-creditor algorithm reducing transfers to <= N-1)
+ */
+export function computeSettlementPlan(params: {
+  positions: MemberNetPosition[];
+  poolBalance: number;
+  algorithm: SettlementAlgorithm;
+  billingMode: BillingMode;
+}): ComputedTransfer[] {
+  const effectiveMap = new Map<string, number>();
+
+  for (const p of params.positions) {
+    let targetId = p.member_id;
+    if (
+      params.billingMode === 'ROLLUP' &&
+      p.member_kind !== 'REAL' &&
+      p.sponsored_by_member_id
+    ) {
+      targetId = p.sponsored_by_member_id;
+    }
+    effectiveMap.set(targetId, (effectiveMap.get(targetId) ?? 0) + p.net_position);
+  }
+
+  const transfers: ComputedTransfer[] = [];
+
+  if (params.algorithm === 'POOL_SETTLEMENT') {
+    for (const [memberId, net] of effectiveMap.entries()) {
+      if (net < 0) {
+        transfers.push({
+          from_member_id: memberId,
+          to_member_id: SYSTEM_POOL_ID,
+          amount: Math.abs(net),
+          billing_mode: params.billingMode,
+          algorithm: 'POOL_SETTLEMENT',
+          note: 'Nộp bổ sung bù thâm hụt vào Quỹ chung',
+        });
+      } else if (net > 0) {
+        transfers.push({
+          from_member_id: SYSTEM_POOL_ID,
+          to_member_id: memberId,
+          amount: net,
+          billing_mode: params.billingMode,
+          algorithm: 'POOL_SETTLEMENT',
+          note: 'Hoàn trả số dư từ Quỹ chung',
+        });
+      }
+    }
+    return transfers;
+  }
+
+  // P2P_MIN_TRANSFERS: Greedy matching max debtor with max creditor (<= N - 1 transfers)
+  // Include SYSTEM_POOL if pool holds residual cash (Pool acts as a debtor owing its cash back to creditors!)
+  const debtors: Array<{ id: string; amount: number }> = [];
+  const creditors: Array<{ id: string; amount: number }> = [];
+
+  for (const [id, net] of effectiveMap.entries()) {
+    if (net < 0) debtors.push({ id, amount: Math.abs(net) });
+    else if (net > 0) creditors.push({ id, amount: net });
+  }
+
+  if (params.poolBalance > 0) {
+    debtors.push({ id: SYSTEM_POOL_ID, amount: params.poolBalance });
+  } else if (params.poolBalance < 0) {
+    creditors.push({ id: SYSTEM_POOL_ID, amount: Math.abs(params.poolBalance) });
+  }
+
+  debtors.sort((a, b) => b.amount - a.amount || a.id.localeCompare(b.id));
+  creditors.sort((a, b) => b.amount - a.amount || a.id.localeCompare(b.id));
+
+  let i = 0;
+  let j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    const d = debtors[i];
+    const c = creditors[j];
+    const transferAmt = Math.min(d.amount, c.amount);
+    if (transferAmt > 0) {
+      transfers.push({
+        from_member_id: d.id,
+        to_member_id: c.id,
+        amount: transferAmt,
+        billing_mode: params.billingMode,
+        algorithm: 'P2P_MIN_TRANSFERS',
+        note: d.id === SYSTEM_POOL_ID ? 'Chi trả từ Quỹ chung' : 'Thanh toán trực tiếp P2P tối giản',
+      });
+    }
+    d.amount -= transferAmt;
+    c.amount -= transferAmt;
+    if (d.amount === 0) i++;
+    if (c.amount === 0) j++;
+  }
+
+  return transfers;
+}
+
+export interface PreFlightGuardResult {
+  canTransitionToSettling: boolean;
+  blockers: Array<{
+    code: 'PENDING_APPROVAL' | 'UNSETTLED_ADVANCE' | 'UNMATCHED_INCOMING';
+    count: number;
+    messageVi: string;
+    messageEn: string;
+  }>;
+}
+
+export function evaluateCyclePreFlightGuards(
+  metrics: CycleLedgerMetrics,
+  unmatchedIncoming: UnmatchedIncoming[],
+): PreFlightGuardResult {
+  const blockers: PreFlightGuardResult['blockers'] = [];
+  if (metrics.pending_txs.length > 0) {
+    blockers.push({
+      code: 'PENDING_APPROVAL',
+      count: metrics.pending_txs.length,
+      messageVi: `Còn ${metrics.pending_txs.length} giao dịch đang chờ duyệt (PENDING). Hãy duyệt hoặc từ chối trước khi quyết toán.`,
+      messageEn: `${metrics.pending_txs.length} transaction(s) still PENDING approval.`,
+    });
+  }
+  if (metrics.unsettled_advance_txs.length > 0) {
+    blockers.push({
+      code: 'UNSETTLED_ADVANCE',
+      count: metrics.unsettled_advance_txs.length,
+      messageVi: `Còn ${metrics.unsettled_advance_txs.length} khoản tạm ứng (ADVANCE) chưa hoàn ứng.`,
+      messageEn: `${metrics.unsettled_advance_txs.length} cash ADVANCE(s) not yet settled.`,
+    });
+  }
+  const activeUnmatched = unmatchedIncoming.filter((u) => u.status === 'UNMATCHED');
+  if (activeUnmatched.length > 0) {
+    blockers.push({
+      code: 'UNMATCHED_INCOMING',
+      count: activeUnmatched.length,
+      messageVi: `Còn ${activeUnmatched.length} giao dịch ngân hàng chưa định danh (UNMATCHED_INCOMING).`,
+      messageEn: `${activeUnmatched.length} unmatched incoming bank transfer(s) require allocation.`,
+    });
+  }
+  return {
+    canTransitionToSettling: blockers.length === 0,
+    blockers,
+  };
+}
+
+/**
+ * Compute real-time balances for Logical Funds and Physical Payment Accounts.
+ */
+export function computeFundAndAccountBalances(
+  funds: Fund[],
+  accounts: PaymentAccount[],
+  transactions: LedgerTransaction[],
+): {
+  fundBalances: Map<string, { inflow: number; outflow: number; balance: number }>;
+  accountBalances: Map<string, number>;
+} {
+  const fundBalances = new Map<string, { inflow: number; outflow: number; balance: number }>();
+  for (const f of funds) {
+    fundBalances.set(f.id, { inflow: 0, outflow: 0, balance: 0 });
+  }
+  const accountBalances = new Map<string, number>();
+  for (const a of accounts) {
+    accountBalances.set(a.id, a.opening_balance);
+  }
+
+  const approvedById = new Map(
+    transactions.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
+  );
+
+  for (const tx of transactions) {
+    if (tx.status !== 'APPROVED') continue;
+    const f = fundBalances.get(tx.fund_id);
+
+    if (tx.tx_type === 'CONTRIBUTION') {
+      if (f) {
+        f.inflow += tx.base_amount;
+        f.balance += tx.base_amount;
+      }
+      if (tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
+        accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) + tx.base_amount);
+      }
+    } else if (tx.tx_type === 'EXPENSE') {
+      if (f) {
+        f.outflow += tx.base_amount;
+        f.balance -= tx.base_amount;
+      }
+      if (tx.payer_member_id === SYSTEM_POOL_ID && tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
+        accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) - tx.base_amount);
+      }
+    } else if (tx.tx_type === 'ADVANCE') {
+      // Cash decreases physical account, excluded from P&L fund expense
+      if (tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
+        accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) - tx.base_amount);
+      }
+    } else if (tx.tx_type === 'SETTLE_ADVANCE') {
+      if (f) {
+        f.outflow += tx.base_amount;
+        f.balance -= tx.base_amount;
+      }
+    } else if (tx.tx_type === 'REFUND') {
+      const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
+      if (parentTx?.tx_type === 'CONTRIBUTION') {
+        if (f) {
+          f.inflow -= tx.base_amount;
+          f.balance -= tx.base_amount;
+        }
+        if (tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
+          accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) - tx.base_amount);
+        }
+      } else {
+        if (f) {
+          f.inflow += tx.base_amount;
+          f.balance += tx.base_amount;
+        }
+        if (tx.payer_member_id === SYSTEM_POOL_ID && tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
+          accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) + tx.base_amount);
+        }
+      }
+    } else if (tx.tx_type === 'TRANSFER') {
+      if (tx.fund_id && tx.to_fund_id && tx.fund_id !== tx.to_fund_id) {
+        const fromF = fundBalances.get(tx.fund_id);
+        const toF = fundBalances.get(tx.to_fund_id);
+        if (fromF) {
+          fromF.outflow += tx.base_amount;
+          fromF.balance -= tx.base_amount;
+        }
+        if (toF) {
+          toF.inflow += tx.base_amount;
+          toF.balance += tx.base_amount;
+        }
+      }
+      if (tx.payment_account_id && tx.to_payment_account_id && tx.payment_account_id !== tx.to_payment_account_id) {
+        if (accountBalances.has(tx.payment_account_id)) {
+          accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) - tx.base_amount);
+        }
+        if (accountBalances.has(tx.to_payment_account_id)) {
+          accountBalances.set(tx.to_payment_account_id, (accountBalances.get(tx.to_payment_account_id) ?? 0) + tx.base_amount);
+        }
+      }
+    }
+  }
+
+  return { fundBalances, accountBalances };
+}
+
+export function maskMemberName(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length <= 1) {
+    return `${name.slice(0, 1)}***`;
+  }
+  const last = parts[parts.length - 1];
+  const initials = parts
+    .slice(0, -1)
+    .map((p) => `${p.charAt(0).toUpperCase()}.`)
+    .join(' ');
+  return `${initials} ${last}`;
+}
+
+export function computeNextRunDate(fromIso: string, cadence: 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'PER_CYCLE', dayOfPeriod: number): string {
+  const base = fromIso ? new Date(fromIso) : new Date();
+  const next = new Date(base.getTime());
+  if (cadence === 'WEEKLY') {
+    next.setDate(next.getDate() + 7);
+  } else if (cadence === 'MONTHLY') {
+    next.setMonth(next.getMonth() + 1);
+    next.setDate(Math.min(dayOfPeriod, 28));
+  } else if (cadence === 'QUARTERLY') {
+    next.setMonth(next.getMonth() + 3);
+    next.setDate(Math.min(dayOfPeriod, 28));
+  } else {
+    next.setMonth(next.getMonth() + 1);
+  }
+  return next.toISOString().slice(0, 10);
+}

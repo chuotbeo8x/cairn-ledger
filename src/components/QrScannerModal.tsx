@@ -92,10 +92,21 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
         requestAnimationFrame(tick);
       }
     } catch {
+      const inIframe = (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })();
       setCameraMsg(
-        lang === 'vi'
-          ? 'Không truy cập được camera (chưa cấp quyền). Dùng ô giải mã VietQR bên dưới.'
-          : 'Camera access denied. Use the VietQR decoder below.',
+        inIframe
+          ? lang === 'vi'
+            ? 'Khung xem trước đang chặn quyền camera. Hãy mở ứng dụng ở tab mới để quét QR, hoặc dán mã VietQR bên dưới.'
+            : 'Camera is restricted in this embedded preview. Open in a new tab to scan QR, or paste a VietQR string below.'
+          : lang === 'vi'
+            ? 'Không truy cập được camera (chưa cấp quyền). Dùng ô giải mã VietQR bên dưới.'
+            : 'Camera access denied. Use the VietQR decoder below.',
       );
     }
   };

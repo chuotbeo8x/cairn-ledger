@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownLeft,
@@ -65,11 +65,137 @@ const QUICK_AMOUNTS = [20000, 50000, 100000, 200000, 500000];
 const QUICK_TITLES_EXPENSE = ['Trà đá', 'Cà phê', 'Ăn trưa', 'Ăn nhậu', 'Mua đồ'];
 const QUICK_TITLES_CONTRIB = ['Đóng quỹ tháng', 'Nộp bổ sung', 'Quyết toán quỹ'];
 
-function parseAmountToken(rawToken: string): number | null {
-  const s = rawToken.trim().toLowerCase().replace(/\s*(?:đồng|đ)$/, '');
+const VI_DIGIT_WORDS: Record<string, number> = {
+  không: 0,
+  linh: 0,
+  lẻ: 0,
+  một: 1,
+  mốt: 1,
+  hai: 2,
+  ba: 3,
+  bốn: 4,
+  tư: 4,
+  năm: 5,
+  lăm: 5,
+  nhăm: 5,
+  sáu: 6,
+  bảy: 7,
+  bẩy: 7,
+  tám: 8,
+  chín: 9,
+};
 
-  // Case 1: 1tr5 / 1m5 / 2tr25
-  const trSplit = s.match(/^(\d+)\s*(?:tr|triệu|m)\s*(\d+)$/);
+function parseVietnameseUnderThousand(phrase: string): number | null {
+  const tokens = phrase
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return null;
+
+  let total = 0;
+  let i = 0;
+  let matched = false;
+
+  // Handle "trăm" (hundreds)
+  const tramIdx = tokens.indexOf('trăm');
+  if (tramIdx !== -1) {
+    const hVal = tramIdx === 0 ? 1 : VI_DIGIT_WORDS[tokens[tramIdx - 1]];
+    if (hVal === undefined) return null;
+    total += hVal * 100;
+    matched = true;
+    i = tramIdx + 1;
+    if (tokens[i] === 'rưỡi') {
+      total += 50;
+      return total;
+    }
+  }
+
+  // Handle "mười" / "mươi" / "chục"
+  if (i < tokens.length) {
+    if (tokens[i] === 'mười') {
+      total += 10;
+      matched = true;
+      i += 1;
+      if (i < tokens.length && VI_DIGIT_WORDS[tokens[i]] !== undefined) {
+        total += VI_DIGIT_WORDS[tokens[i]];
+        i += 1;
+      }
+    } else if (
+      i + 1 < tokens.length &&
+      (tokens[i + 1] === 'mươi' || tokens[i + 1] === 'chục') &&
+      VI_DIGIT_WORDS[tokens[i]] !== undefined
+    ) {
+      total += VI_DIGIT_WORDS[tokens[i]] * 10;
+      matched = true;
+      i += 2;
+      if (i < tokens.length && VI_DIGIT_WORDS[tokens[i]] !== undefined) {
+        total += VI_DIGIT_WORDS[tokens[i]];
+        i += 1;
+      }
+    } else if ((tokens[i] === 'linh' || tokens[i] === 'lẻ') && i + 1 < tokens.length && VI_DIGIT_WORDS[tokens[i + 1]] !== undefined) {
+      total += VI_DIGIT_WORDS[tokens[i + 1]];
+      matched = true;
+      i += 2;
+    } else if (VI_DIGIT_WORDS[tokens[i]] !== undefined) {
+      const first = VI_DIGIT_WORDS[tokens[i]];
+      if (i + 1 < tokens.length && VI_DIGIT_WORDS[tokens[i + 1]] !== undefined && tramIdx === -1) {
+        // Spoken shorthand like "hai lăm" = 25, "ba lăm" = 35
+        total += first * 10 + VI_DIGIT_WORDS[tokens[i + 1]];
+        matched = true;
+        i += 2;
+      } else {
+        total += first;
+        matched = true;
+        i += 1;
+      }
+    }
+  }
+
+  return matched && i === tokens.length && total > 0 ? total : null;
+}
+
+function normalizeSpokenVietnameseAmounts(input: string): string {
+  let text = input.trim().replace(/[.,!?]+$/g, '');
+
+  // Handle "nửa triệu" -> "500k", "trăm rưỡi" (standalone currency shorthand) -> "150k"
+  text = text.replace(/\bnửa\s+triệu\b/gi, '500k');
+  text = text.replace(/\b(\d+)\s*(?:tr|triệu|m)\s*rưỡi\b/gi, (_, d) => `${d}tr5`);
+  text = text.replace(/\b(một|hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín)\s+(?:triệu|củ)\s+rưỡi\b/gi, (_, w) => {
+    const n = VI_DIGIT_WORDS[w.toLowerCase()];
+    return n !== undefined ? `${n}tr5` : _;
+  });
+  text = text.replace(
+    /\b(một|hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín)\s+(?:triệu|củ)\s+(một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín|\d+)\b/gi,
+    (full, w1, w2) => {
+      const n1 = VI_DIGIT_WORDS[w1.toLowerCase()];
+      const n2 = /^\d+$/.test(w2) ? w2 : VI_DIGIT_WORDS[w2.toLowerCase()];
+      return n1 !== undefined && n2 !== undefined ? `${n1}tr${n2}` : full;
+    },
+  );
+
+  // Convert "<spoken Vietnamese words> nghìn/ngàn/k/triệu/củ" into numeric shorthand
+  const wordNumPattern =
+    /\b((?:(?:một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín)\s+)?(?:trăm(?:\s+rưỡi)?(?:\s+(?:linh|lẻ))?|(?:mười|(?:hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín)\s+(?:mươi|chục))|một|hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín)(?:\s+(?:mười|mươi|chục|linh|lẻ|một|mốt|hai|ba|bốn|tư|năm|lăm|nhăm|sáu|bảy|bẩy|tám|chín)){0,4})\s*(nghìn|ngàn|k|triệu|củ)\b/gi;
+
+  text = text.replace(wordNumPattern, (full, numWords: string, unit: string) => {
+    const val = parseVietnameseUnderThousand(numWords);
+    if (val === null) return full;
+    const u = unit.toLowerCase();
+    return u === 'triệu' || u === 'củ' ? `${val}tr` : `${val}k`;
+  });
+
+  // Handle "<number> chục" -> "<number*10>k" (e.g. "5 chục trà đá" -> "50k trà đá")
+  text = text.replace(/\b(\d+)\s*chục\b/gi, (_, d) => `${parseInt(d, 10) * 10}k`);
+
+  return text;
+}
+
+function parseAmountToken(rawToken: string): number | null {
+  const s = rawToken.trim().toLowerCase().replace(/\s*(?:đồng|vnd|đ)$/, '');
+
+  // Case 1: 1tr5 / 1m5 / 2tr25 / 1 triệu 2
+  const trSplit = s.match(/^(\d+)\s*(?:tr|triệu|m|củ)\s*(\d+)$/);
   if (trSplit) {
     const major = parseInt(trSplit[1], 10);
     const minorStr = trSplit[2];
@@ -83,7 +209,6 @@ function parseAmountToken(rawToken: string): number | null {
     const numStr = unitMatch[1];
     const unit = unitMatch[2];
     const mult = unit === 'tr' || unit === 'triệu' || unit === 'm' || unit === 'củ' ? 1_000_000 : 1_000;
-    // If formatted like 50.000k (unlikely) or 1.5tr
     const normalized = /^\d{1,3}(?:[.,]\d{3})+$/.test(numStr)
       ? parseInt(numStr.replace(/[.,]/g, ''), 10)
       : parseFloat(numStr.replace(',', '.'));
@@ -99,33 +224,59 @@ function parseAmountToken(rawToken: string): number | null {
   return null;
 }
 
-export function parseQuickEntry(input: string): { amount: number | null; title: string } {
-  const trimmed = input.trim();
-  if (!trimmed) return { amount: null, title: '' };
+export function parseQuickEntry(input: string): {
+  amount: number | null;
+  title: string;
+  detectedType?: 'EXPENSE' | 'CONTRIBUTION';
+} {
+  const normalized = normalizeSpokenVietnameseAmounts(input);
+  if (!normalized) return { amount: null, title: '' };
 
-  // Try matching amount token at start or end of string
+  let detectedType: 'EXPENSE' | 'CONTRIBUTION' | undefined;
+  if (/^(?:thu\s+quỹ|đóng\s+quỹ|nộp\s+quỹ|thu\s+tiền|contribute)\b/i.test(normalized)) {
+    detectedType = 'CONTRIBUTION';
+  } else if (/^(?:chi\s+tiêu|chi\s+|trả\s+|mua\s+|expense\s+)/i.test(normalized)) {
+    detectedType = 'EXPENSE';
+  }
+
   const tokenPattern =
-    '(?:\\d+\\s*(?:tr|triệu|m)\\s*\\d+(?:\\s*(?:đồng|đ))?|\\d+(?:[.,]\\d+)?\\s*(?:k|ng|nghìn|ngàn|tr|triệu|m|củ)(?:\\s*(?:đồng|đ))?|\\d{1,3}(?:[.,]\\d{3})+(?:\\s*(?:đồng|đ))?|\\d{4,}(?:\\s*(?:đồng|đ))?)';
+    '(?:\\d+\\s*(?:tr|triệu|m|củ)\\s*\\d+(?:\\s*(?:đồng|vnd|đ))?|\\d+(?:[.,]\\d+)?\\s*(?:k|ng|nghìn|ngàn|tr|triệu|m|củ)(?:\\s*(?:đồng|vnd|đ))?|\\d{1,3}(?:[.,]\\d{3})+(?:\\s*(?:đồng|vnd|đ))?|\\d{4,}(?:\\s*(?:đồng|vnd|đ))?)';
 
+  const cleanTitle = (raw: string) => raw.replace(/\s+/g, ' ').replace(/^[\s,-]+|[\s,-]+$/g, '').trim();
+
+  // 1. Amount at start
   const startRegex = new RegExp(`^(${tokenPattern})(?:\\s+(.*))?$`, 'i');
-  const startMatch = trimmed.match(startRegex);
+  const startMatch = normalized.match(startRegex);
   if (startMatch) {
     const amt = parseAmountToken(startMatch[1]);
     if (amt !== null) {
-      return { amount: amt, title: (startMatch[2] || '').trim() };
+      return { amount: amt, title: cleanTitle(startMatch[2] || ''), detectedType };
     }
   }
 
+  // 2. Amount at end
   const endRegex = new RegExp(`^(.*?)\\s+(${tokenPattern})$`, 'i');
-  const endMatch = trimmed.match(endRegex);
+  const endMatch = normalized.match(endRegex);
   if (endMatch) {
     const amt = parseAmountToken(endMatch[2]);
     if (amt !== null) {
-      return { amount: amt, title: (endMatch[1] || '').trim() };
+      return { amount: amt, title: cleanTitle(endMatch[1] || ''), detectedType };
     }
   }
 
-  return { amount: null, title: trimmed };
+  // 3. Amount anywhere in the middle (e.g. "chi 50k trà đá", "mua 120 nghìn cơm trưa")
+  const midRegex = new RegExp(`(^|\\s)(${tokenPattern})(?=\\s|$)`, 'i');
+  const midMatch = normalized.match(midRegex);
+  if (midMatch && midMatch.index !== undefined) {
+    const amt = parseAmountToken(midMatch[2]);
+    if (amt !== null) {
+      const before = normalized.slice(0, midMatch.index);
+      const after = normalized.slice(midMatch.index + midMatch[0].length);
+      return { amount: amt, title: cleanTitle(`${before} ${after}`), detectedType };
+    }
+  }
+
+  return { amount: null, title: cleanTitle(normalized), detectedType };
 }
 
 export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
@@ -170,28 +321,91 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalTodayIso());
   const [category, setCategory] = useState<string>('Ăn uống');
   const [reusedTxId, setReusedTxId] = useState<string>('');
-  const [listening, setListening] = useState(false);
+  const [voiceState, setVoiceState] = useState<'idle' | 'starting' | 'listening'>('idle');
+  const [voiceInterim, setVoiceInterim] = useState<string>('');
+  const [voiceError, setVoiceError] = useState<string>('');
   const [qrOpen, setQrOpen] = useState(false);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const recognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
+  const manualStopRef = useRef(false);
+  const gotVoiceResultRef = useRef(false);
+  const hadVoiceErrorRef = useRef(false);
+  const listening = voiceState !== 'idle';
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (hideDockedBar && recognitionRef.current) {
+      manualStopRef.current = true;
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // ignore cleanup abort errors
+      }
+      recognitionRef.current = null;
+      setVoiceState('idle');
+      setVoiceInterim('');
+    }
+  }, [hideDockedBar]);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        manualStopRef.current = true;
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // ignore unmount abort errors
+        }
+        recognitionRef.current = null;
+      }
+    };
+  }, []);
+
   const handleToggleVoice = () => {
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
+    if (voiceState !== 'idle' && recognitionRef.current) {
+      manualStopRef.current = true;
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        recognitionRef.current = null;
+        setVoiceState('idle');
+      }
       return;
+    }
+
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setVoiceError(
+        lang === 'vi'
+          ? 'Nhập giọng nói yêu cầu kết nối bảo mật (HTTPS).'
+          : 'Voice input requires a secure HTTPS connection.',
+      );
+      return;
+    }
+
+    interface SpeechRecognitionEventLike {
+      results: ArrayLike<{
+        isFinal?: boolean;
+        0?: { transcript?: string };
+      }>;
+    }
+
+    interface SpeechRecognitionErrorEventLike {
+      error?: string;
+      message?: string;
     }
 
     type SpeechRecognitionCtor = new () => {
       lang: string;
+      continuous: boolean;
       interimResults: boolean;
       maxAlternatives: number;
-      onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: (() => void) | null;
+      onstart: (() => void) | null;
+      onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+      onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
       onend: (() => void) | null;
       start: () => void;
       stop: () => void;
+      abort: () => void;
     };
 
     const win = window as unknown as {
@@ -201,42 +415,137 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      setError(
+      setVoiceError(
         lang === 'vi'
-          ? 'Trình duyệt trên thiết bị này chưa hỗ trợ nhập giọng nói.'
-          : 'Voice input is not supported on this browser.',
+          ? 'Trình duyệt này chưa hỗ trợ ghi âm giọng nói. Hãy dùng Chrome, Edge hoặc Safari.'
+          : 'Voice input is not supported on this browser. Try Chrome, Edge, or Safari.',
       );
-      if (!open) onOpenChange(true);
       return;
     }
 
     try {
       const rec = new SpeechRec();
       rec.lang = lang === 'vi' ? 'vi-VN' : 'en-US';
-      rec.interimResults = false;
+      rec.continuous = false;
+      rec.interimResults = true;
       rec.maxAlternatives = 1;
 
+      manualStopRef.current = false;
+      gotVoiceResultRef.current = false;
+      hadVoiceErrorRef.current = false;
+
+      rec.onstart = () => {
+        setVoiceState('listening');
+        setVoiceError('');
+      };
+
       rec.onresult = (event) => {
-        const transcript = event.results?.[0]?.[0]?.transcript?.trim() || '';
+        let combined = '';
+        let hasFinal = false;
+        for (let i = 0; i < event.results.length; i += 1) {
+          const res = event.results[i];
+          const text = res?.[0]?.transcript || '';
+          combined += text;
+          if (res?.isFinal) hasFinal = true;
+        }
+        const transcript = combined.trim();
         if (transcript) {
-          handleSmartInputChange(transcript);
-          if (!open) onOpenChange(true);
+          gotVoiceResultRef.current = true;
+          setVoiceInterim(transcript);
+          handleSmartInputChange(transcript, true);
+          if (hasFinal && !open) {
+            onOpenChange(true);
+          }
         }
       };
-      rec.onerror = () => {
-        setListening(false);
-      };
-      rec.onend = () => {
-        setListening(false);
+
+      rec.onerror = (ev) => {
+        const code = ev?.error || '';
+        hadVoiceErrorRef.current = true;
+        setVoiceState('idle');
+        setVoiceInterim('');
         recognitionRef.current = null;
+
+        if (code === 'aborted' && manualStopRef.current) {
+          return;
+        }
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          const inIframe = (() => {
+            try {
+              return window.self !== window.top;
+            } catch {
+              return true;
+            }
+          })();
+          setVoiceError(
+            inIframe
+              ? lang === 'vi'
+                ? 'Khung xem trước đang chặn quyền micro. Hãy mở ứng dụng ở tab mới để dùng giọng nói.'
+                : 'Microphone is restricted inside this embedded preview. Open the app in a new tab to use voice input.'
+              : lang === 'vi'
+                ? 'Chưa được cấp quyền micro. Hãy cho phép Micro trong cài đặt trình duyệt rồi bấm lại.'
+                : 'Microphone permission was blocked. Allow microphone access in browser settings and try again.',
+          );
+        } else if (code === 'audio-capture') {
+          setVoiceError(
+            lang === 'vi'
+              ? 'Không tìm thấy micro trên thiết bị này.'
+              : 'No microphone found on this device.',
+          );
+        } else if (code === 'no-speech') {
+          setVoiceError(
+            lang === 'vi'
+              ? 'Chưa nghe thấy giọng nói. Bấm mic và nói gần hơn VD: "50 nghìn trà đá".'
+              : 'No speech heard. Tap the mic and speak clearly, e.g. "50k coffee".',
+          );
+        } else if (code === 'network') {
+          setVoiceError(
+            lang === 'vi'
+              ? 'Không kết nối được dịch vụ nhận diện giọng nói. Hãy kiểm tra mạng hoặc thử Chrome/Safari.'
+              : 'Speech service network error. Check your internet or try Chrome/Safari.',
+          );
+        } else {
+          setVoiceError(
+            lang === 'vi'
+              ? `Không thể kích hoạt micro (${code || 'lỗi không xác định'}). Hãy thử lại.`
+              : `Could not start voice input (${code || 'unknown error'}). Please try again.`,
+          );
+        }
+      };
+
+      rec.onend = () => {
+        const hadResult = gotVoiceResultRef.current;
+        const wasManual = manualStopRef.current;
+        const hadErr = hadVoiceErrorRef.current;
+        setVoiceState('idle');
+        setVoiceInterim('');
+        recognitionRef.current = null;
+        if (hadResult) {
+          if (!open) onOpenChange(true);
+        } else if (!wasManual && !hadErr) {
+          setVoiceError(
+            lang === 'vi'
+              ? 'Chưa nghe rõ giọng nói. Bấm lại micro và nói VD: "50 nghìn trà đá".'
+              : 'Could not catch speech. Tap mic again and say e.g. "50k coffee".',
+          );
+        }
       };
 
       recognitionRef.current = rec;
-      setListening(true);
+      setVoiceState('starting');
+      setVoiceInterim('');
+      setVoiceError('');
       setError('');
       rec.start();
-    } catch {
-      setListening(false);
+    } catch (err) {
+      setVoiceState('idle');
+      setVoiceInterim('');
+      recognitionRef.current = null;
+      setVoiceError(
+        lang === 'vi'
+          ? `Không thể bật micro: ${(err as Error)?.message || 'Hãy thử lại.'}`
+          : `Could not start microphone: ${(err as Error)?.message || 'Please try again.'}`,
+      );
     }
   };
 
@@ -291,10 +600,13 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     return m?.display_name || (lang === 'vi' ? 'Chọn thành viên' : 'Select member');
   }, [contribMemberId, activeMembers, lang]);
 
-  const handleSmartInputChange = (val: string) => {
+  const handleSmartInputChange = (val: string, fromVoice = false) => {
     setSmartInput(val);
     setReusedTxId('');
     const parsed = parseQuickEntry(val);
+    if (fromVoice && parsed.detectedType) {
+      setTxType(parsed.detectedType);
+    }
     if (parsed.amount !== null) {
       setAmountInput(String(parsed.amount));
     } else if (!val.trim()) {
@@ -302,6 +614,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     }
     setTitle(parsed.title);
     setError('');
+    if (!fromVoice) setVoiceError('');
   };
 
   const formatCompactAmt = (amt: number) =>
@@ -1049,6 +1362,61 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 </div>
               )}
                 </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* LIVE VOICE STATUS / ERROR STRIP (Always visible even when sheet is collapsed) */}
+          <AnimatePresence>
+            {(listening || voiceError) && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="overflow-hidden border-b border-slate-200/80"
+              >
+                {listening ? (
+                  <div className="px-3.5 py-2 bg-rose-50/90 text-rose-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="flex items-end gap-0.5 h-3.5 shrink-0" aria-hidden="true">
+                        <span className="w-0.5 h-2 rounded-full bg-rose-500 animate-bounce [animation-delay:0ms]" />
+                        <span className="w-0.5 h-3.5 rounded-full bg-rose-600 animate-bounce [animation-delay:120ms]" />
+                        <span className="w-0.5 h-2.5 rounded-full bg-rose-500 animate-bounce [animation-delay:240ms]" />
+                      </span>
+                      <span className="text-xs font-semibold truncate">
+                        {voiceInterim
+                          ? `"${voiceInterim}"`
+                          : voiceState === 'starting'
+                            ? lang === 'vi'
+                              ? 'Đang bật micro...'
+                              : 'Starting microphone...'
+                            : lang === 'vi'
+                              ? 'Đang nghe... hãy nói VD: "50 nghìn trà đá"'
+                              : 'Listening... say e.g. "50k coffee"'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleVoice}
+                      className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold shrink-0 hover:bg-rose-700"
+                    >
+                      {lang === 'vi' ? 'Dừng' : 'Stop'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="px-3.5 py-2 bg-amber-50/95 text-amber-900 flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium leading-snug">{voiceError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceError('')}
+                      aria-label={lang === 'vi' ? 'Đóng thông báo' : 'Dismiss'}
+                      className="w-6 h-6 rounded-lg hover:bg-amber-200/60 flex items-center justify-center shrink-0 text-amber-800"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </motion.div>
             )}
           </AnimatePresence>

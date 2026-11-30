@@ -70,7 +70,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'name', 'mode', 'base_currency', 'approval_required',
           'default_settlement_mode', 'default_rollover_mode', 'owner_uid',
-          'member_uids', 'member_emails', 'next_server_seq', 'last_claimed_member_id', 'archived', 'created_at', 'updated_at'
+          'member_uids', 'member_emails', 'next_server_seq', 'last_claimed_member_id', 'migrated_pending_claim', 'archived', 'created_at', 'updated_at'
         ]) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -82,6 +82,7 @@ service cloud.firestore {
         isValidId(data.owner_uid) &&
         data.member_uids is list && data.member_uids.size() >= 1 && data.member_uids.size() <= 50 && data.member_uids[0] is string &&
         (!('member_emails' in data) || (data.member_emails is list && data.member_emails.size() <= 50)) &&
+        (!('migrated_pending_claim' in data) || data.migrated_pending_claim is bool) &&
         data.next_server_seq is int && data.next_server_seq >= 0 &&
         data.last_claimed_member_id is string && data.last_claimed_member_id.size() <= 128 &&
         data.archived is bool &&

@@ -394,6 +394,9 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
   if (memberEmailSet.size > 0) {
     ws.member_emails = Array.from(memberEmailSet).slice(0, 50);
   }
+  if (isMigratorMode) {
+    ws.migrated_pending_claim = true;
+  }
 
   // 3. Fund (Sub-fund)
   const mainFundId = generateId('fund');

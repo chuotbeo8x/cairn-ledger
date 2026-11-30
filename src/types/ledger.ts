@@ -60,6 +60,7 @@ export interface Workspace {
   member_emails?: string[];
   next_server_seq: number;
   last_claimed_member_id: string;
+  migrated_pending_claim?: boolean;
   archived: boolean;
   created_at: string;
   updated_at: string;

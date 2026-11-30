@@ -152,10 +152,23 @@ export function subscribeUserWorkspaces(
   const byUid = new Map<string, Workspace>();
   const byEmail = new Map<string, Workspace>();
 
+  const cleanEmail = (email || '').trim().toLowerCase();
+
   const emit = () => {
     const merged = new Map<string, Workspace>([...byEmail, ...byUid]);
     const list = Array.from(merged.values())
-      .filter((w) => !w.archived)
+      .filter((w) => {
+        if (w.archived) return false;
+        // Hide funds migrated on behalf of others from the migrator's own dashboard
+        if (
+          w.migrated_pending_claim &&
+          w.owner_uid === uid &&
+          !(cleanEmail && (w.member_emails || []).includes(cleanEmail))
+        ) {
+          return false;
+        }
+        return true;
+      })
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
     onData(list);
   };
@@ -184,7 +197,6 @@ export function subscribeUserWorkspaces(
     ),
   );
 
-  const cleanEmail = (email || '').trim().toLowerCase();
   if (cleanEmail) {
     const qEmail = query(collection(db, 'workspaces'), where('member_emails', 'array-contains', cleanEmail));
     unsubs.push(

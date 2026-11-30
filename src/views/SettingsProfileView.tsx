@@ -1569,6 +1569,32 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   {prefs.compactTables ? (lang === 'vi' ? 'Đang bật' : 'On') : (lang === 'vi' ? 'Đã tắt' : 'Off')}
                 </button>
               </div>
+
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-semibold text-slate-900">
+                    {lang === 'vi' ? 'Mở lại quỹ xem lần cuối' : 'Reopen Last Viewed Fund'}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {lang === 'vi'
+                      ? 'Lần sau mở ứng dụng sẽ vào thẳng quỹ bạn đang xem lần trước. Tắt để luôn bắt đầu ở trang Tất cả các quỹ.'
+                      : 'Jump straight back into the fund you viewed last time. Turn off to always start at All Funds.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.rememberLastWorkspace}
+                  onClick={() => updatePref('rememberLastWorkspace', !prefs.rememberLastWorkspace)}
+                  className={`min-h-[36px] px-3.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    prefs.rememberLastWorkspace
+                      ? 'border-brand bg-brand text-white'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {prefs.rememberLastWorkspace ? (lang === 'vi' ? 'Đang bật' : 'On') : (lang === 'vi' ? 'Đã tắt' : 'Off')}
+                </button>
+              </div>
             </div>
           </div>
 

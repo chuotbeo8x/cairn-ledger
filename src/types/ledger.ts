@@ -404,6 +404,8 @@ export interface UserPreferences {
   privacyMode: boolean;
   privacyMaskNames: boolean;
   privacyAutoHideOnSwitch: boolean;
+  /** Reopen the last viewed workspace (fund) on next app launch. */
+  rememberLastWorkspace: boolean;
 }
 
 export type ActiveNavTab =

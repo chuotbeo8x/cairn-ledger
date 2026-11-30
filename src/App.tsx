@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
@@ -64,7 +64,10 @@ import {
   setGlobalPrivacyDisplayMask,
 } from './core/ledgerMath.ts';
 import {
+  clearLastWorkspaceId,
+  loadLastWorkspaceId,
   loadUserPreferences,
+  saveLastWorkspaceId,
   saveUserPreferences,
   USER_PREFS_EVENT,
 } from './core/userPreferences.ts';
@@ -164,6 +167,8 @@ export default function App() {
   // Workspaces & hydrated active workspace data
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  // True once the last-viewed fund has been restored for the current signed-in session
+  const wsRestoreDoneRef = useRef(false);
   const [activeCycleId, setActiveCycleId] = useState<string>('');
   const [wsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
 
@@ -326,13 +331,24 @@ export default function App() {
   // Subscribe user workspaces
   useEffect(() => {
     if (!user) return;
+    wsRestoreDoneRef.current = false;
     const unsub = subscribeUserWorkspaces(
       user.uid,
       (list) => {
         setWorkspaces(list);
+        // Restore the last viewed fund exactly once per session (when enabled in Settings).
+        // Wait for a non-empty list so an initial empty cache snapshot doesn't consume the restore.
+        let restoreId = '';
+        if (!wsRestoreDoneRef.current && list.length > 0) {
+          wsRestoreDoneRef.current = true;
+          if (loadUserPreferences().rememberLastWorkspace) {
+            const last = loadLastWorkspaceId(user.uid);
+            if (last && list.some((w) => w.id === last)) restoreId = last;
+          }
+        }
         setActiveWorkspaceId((prev) => {
           if (prev && list.some((w) => w.id === prev)) return prev;
-          return '';
+          return restoreId;
         });
         // Auto-link current UID if workspace was matched via member_emails
         if (user.email) {
@@ -348,6 +364,18 @@ export default function App() {
     );
     return () => unsub();
   }, [user, showToast]);
+
+  // Persist the last viewed fund ('' = All Funds) so the next launch reopens it
+  useEffect(() => {
+    if (!user) return;
+    if (!userPrefs.rememberLastWorkspace) {
+      clearLastWorkspaceId(user.uid);
+      return;
+    }
+    // Don't overwrite the stored value before the initial restore has happened
+    if (!wsRestoreDoneRef.current) return;
+    saveLastWorkspaceId(user.uid, activeWorkspaceId);
+  }, [user, activeWorkspaceId, userPrefs.rememberLastWorkspace]);
 
   // Subscribe active workspace collections & cache snapshot in IndexedDB
   useEffect(() => {

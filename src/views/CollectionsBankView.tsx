@@ -14,6 +14,7 @@ import {
   Cycle,
   Fund,
   Lang,
+  LedgerTransaction,
   PaymentAccount,
   UnmatchedIncoming,
   WebhookProvider,
@@ -27,15 +28,19 @@ import {
   ingestBankWebhook,
   issueContributionCall,
   markContributionRequestStatus,
+  resolveHistoricalContributionRequests,
 } from '../services/ledgerService.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
+import { AppSelect } from '../components/AppSelect.tsx';
 
 interface CollectionsBankViewProps {
   workspace: Workspace;
   cycle: Cycle | undefined;
+  cycles?: Cycle[];
   members: WorkspaceMember[];
   funds: Fund[];
   accounts: PaymentAccount[];
+  transactions?: LedgerTransaction[];
   contributionRequests: ContributionRequest[];
   unmatchedIncoming: UnmatchedIncoming[];
   actorMember: WorkspaceMember | undefined;
@@ -49,9 +54,11 @@ const MAPPING_STORAGE_KEY = 'cairn_csv_column_mapping_v1';
 export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   workspace,
   cycle,
+  cycles = [],
   members,
   funds,
   accounts,
+  transactions = [],
   contributionRequests,
   unmatchedIncoming,
   actorMember,
@@ -99,9 +106,48 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   const [colDesc, setColDesc] = useState(savedMapping.colDesc || '');
   const [colSender, setColSender] = useState(savedMapping.colSender || '');
 
+  const [reqLimit, setReqLimit] = useState(15);
+  const [historyLimit, setHistoryLimit] = useState(15);
+  const [unmatchedLimit, setUnmatchedLimit] = useState(15);
+
+  const [scope, setScope] = useState<'cycle' | 'all'>(() => {
+    const inCurrent = contributionRequests.some((r) => cycle && r.cycle_id === cycle.id);
+    if (!inCurrent && contributionRequests.length > 0) return 'all';
+    const contribInCurrent = transactions.some(
+      (tx) => tx.tx_type === 'CONTRIBUTION' && cycle && tx.cycle_id === cycle.id,
+    );
+    if (!contribInCurrent && transactions.some((tx) => tx.tx_type === 'CONTRIBUTION')) return 'all';
+    return 'cycle';
+  });
+
+  const cycleNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of cycles) m.set(c.id, c.name);
+    return m;
+  }, [cycles]);
+
   const cycleRequests = useMemo(
-    () => contributionRequests.filter((r) => !cycle || r.cycle_id === cycle.id),
-    [contributionRequests, cycle],
+    () =>
+      scope === 'all'
+        ? contributionRequests
+        : contributionRequests.filter((r) => !cycle || r.cycle_id === cycle.id),
+    [contributionRequests, cycle, scope],
+  );
+  const contributionHistory = useMemo(
+    () =>
+      transactions
+        .filter(
+          (tx) =>
+            tx.tx_type === 'CONTRIBUTION' &&
+            tx.status === 'APPROVED' &&
+            (scope === 'all' || !cycle || tx.cycle_id === cycle.id),
+        )
+        .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)),
+    [transactions, cycle, scope],
+  );
+  const totalContributionHistory = useMemo(
+    () => contributionHistory.reduce((s, tx) => s + tx.base_amount, 0),
+    [contributionHistory],
   );
   const activeUnmatched = useMemo(
     () => unmatchedIncoming.filter((u) => u.status === 'UNMATCHED'),
@@ -320,15 +366,15 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                 placeholder={lang === 'vi' ? 'VD: Thu quỹ chuyến đi đợt 2' : 'Call title'}
                 className="lg:col-span-2 h-10 rounded-xl border border-slate-200 px-3 text-xs"
               />
-              <select
+              <AppSelect
                 value={callKind}
-                onChange={(e) => setCallKind(e.target.value as ContributionKind)}
-                className="h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-              >
-                <option value="FIXED_QUOTA">{lang === 'vi' ? 'Định mức cố định' : 'Fixed Quota'}</option>
-                <option value="TOP_UP">{lang === 'vi' ? 'Thu bổ sung' : 'Top-up'}</option>
-                <option value="VOLUNTARY">{lang === 'vi' ? 'Đóng tự nguyện' : 'Voluntary'}</option>
-              </select>
+                onChange={(val) => setCallKind(val as ContributionKind)}
+                options={[
+                  { value: 'FIXED_QUOTA', label: lang === 'vi' ? 'Định mức cố định' : 'Fixed Quota' },
+                  { value: 'TOP_UP', label: lang === 'vi' ? 'Thu bổ sung' : 'Top-up' },
+                  { value: 'VOLUNTARY', label: lang === 'vi' ? 'Đóng tự nguyện' : 'Voluntary' },
+                ]}
+              />
               <input
                 type="number"
                 min={0}
@@ -336,17 +382,11 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                 onChange={(e) => setCallAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
                 className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
               />
-              <select
+              <AppSelect
                 value={callFundId}
-                onChange={(e) => setCallFundId(e.target.value)}
-                className="h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-              >
-                {funds.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setCallFundId}
+                options={funds.map((f) => ({ value: f.id, label: f.name }))}
+              />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
@@ -400,14 +440,89 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             </div>
           )}
 
+          {/* Scope Toggle: Current Cycle vs All Cycles */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">
+              {lang === 'vi'
+                ? `Danh sách đợt thu quỹ (${cycleRequests.length})`
+                : `Contribution Calls (${cycleRequests.length})`}
+            </h3>
+            <div className="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
+              <button
+                type="button"
+                onClick={() => setScope('cycle')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  scope === 'cycle' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                {lang === 'vi' ? 'Kỳ đang xem' : 'Current Cycle'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('all')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  scope === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                {lang === 'vi' ? 'Tất cả các kỳ' : 'All Cycles'}
+              </button>
+            </div>
+          </div>
+
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-100">
-            {cycleRequests.map((req) => {
+            {(() => {
+              const staleUnpaid = cycleRequests.filter((r) => {
+                if (r.status === 'PAID') return false;
+                const rc = cycles.find((c) => c.id === r.cycle_id);
+                return rc?.status === 'CLOSED';
+              });
+              if (staleUnpaid.length === 0) return null;
+              return (
+                <div className="px-4 py-3 bg-amber-50/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-900">
+                    {lang === 'vi'
+                      ? `Có ${staleUnpaid.length} yêu cầu từ các kỳ đã chốt chưa đóng trạng thái (không tự ghi thêm vào sổ kỳ hiện tại).`
+                      : `${staleUnpaid.length} legacy requests from closed cycles are still open.`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const count = await resolveHistoricalContributionRequests(
+                          workspace.id,
+                          staleUnpaid.map((r) => r.id),
+                        );
+                        onToast(
+                          lang === 'vi'
+                            ? `Đã đóng ${count} yêu cầu thu quỹ kỳ cũ (không làm lệch số dư hiện tại).`
+                            : `Closed ${count} legacy requests.`,
+                        );
+                      } catch (err) {
+                        onToast((err as Error).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 font-semibold shrink-0 disabled:opacity-50"
+                  >
+                    {lang === 'vi' ? 'Đóng tất cả yêu cầu cũ' : 'Close All Legacy'}
+                  </button>
+                </div>
+              );
+            })()}
+            {cycleRequests.slice(0, reqLimit).map((req) => {
               const remaining = Math.max(0, req.expected_amount - req.paid_amount);
+              const reqCycle = cycles.find((c) => c.id === req.cycle_id) || cycle;
+              const reqCycleName = cycleNameById.get(req.cycle_id);
+              const isReqCycleOpen = reqCycle?.status === 'OPEN';
               return (
                 <div key={req.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-xs text-slate-500">
-                      <span className="font-mono font-semibold text-slate-800">{req.reference_code}</span> · {req.kind} ·{' '}
+                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-semibold text-slate-800">{req.reference_code}</span>
+                      <span>· {req.kind} ·</span>
                       <span
                         className={
                           req.status === 'PAID'
@@ -419,6 +534,16 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       >
                         {req.status}
                       </span>
+                      {scope === 'all' && reqCycleName && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
+                          {reqCycleName}
+                        </span>
+                      )}
+                      {!isReqCycleOpen && req.status !== 'PAID' && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-semibold">
+                          {lang === 'vi' ? 'Kỳ đã chốt' : 'Closed Cycle'}
+                        </span>
+                      )}
                     </div>
                     <div className="text-sm font-semibold text-slate-900">{memberName(req.member_id)}</div>
                     <div className="text-xs text-slate-500">
@@ -431,7 +556,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    {remaining > 0 && bankAcc && (
+                    {remaining > 0 && bankAcc && isReqCycleOpen && (
                       <button
                         type="button"
                         onClick={() => setQrReq(qrReq?.id === req.id ? null : req)}
@@ -441,14 +566,14 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                         <span>VietQR</span>
                       </button>
                     )}
-                    {req.status === 'UNPAID' && (
+                    {req.status === 'UNPAID' && isReqCycleOpen && (
                       <button
                         type="button"
                         onClick={async () => {
-                          if (!actorMember || !cycle) return;
+                          if (!actorMember || !reqCycle) return;
                           await markContributionRequestStatus({
                             workspace,
-                            cycle,
+                            cycle: reqCycle,
                             req,
                             newStatus: 'VERIFYING',
                             paymentAccountId: bankAcc?.id || '',
@@ -461,17 +586,17 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                         {lang === 'vi' ? 'Báo đã CK' : 'Mark Sent'}
                       </button>
                     )}
-                    {req.status !== 'PAID' && cycle?.status === 'OPEN' && (
+                    {req.status !== 'PAID' && isReqCycleOpen && (
                       <button
                         type="button"
                         disabled={busy}
                         onClick={async () => {
-                          if (!actorMember || !cycle) return;
+                          if (!actorMember || !reqCycle) return;
                           setBusy(true);
                           try {
                             await markContributionRequestStatus({
                               workspace,
-                              cycle,
+                              cycle: reqCycle,
                               req,
                               newStatus: 'PAID',
                               paymentAccountId: bankAcc?.id || '',
@@ -490,6 +615,30 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                         <span>{lang === 'vi' ? 'Xác nhận đã thu' : 'Confirm Paid'}</span>
                       </button>
                     )}
+                    {req.status !== 'PAID' && !isReqCycleOpen && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await resolveHistoricalContributionRequests(workspace.id, [req.id]);
+                            onToast(
+                              lang === 'vi'
+                                ? 'Đã đóng yêu cầu kỳ cũ (không ghi thêm vào sổ).'
+                                : 'Closed legacy request.',
+                            );
+                          } catch (err) {
+                            onToast((err as Error).message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                      >
+                        {lang === 'vi' ? 'Đóng yêu cầu cũ' : 'Close Legacy'}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -499,6 +648,78 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                 {lang === 'vi' ? 'Chưa có yêu cầu thu quỹ trong kỳ này.' : 'No contribution calls yet.'}
               </div>
             )}
+            {cycleRequests.length > reqLimit && (
+              <div className="p-3 text-center bg-slate-50/50">
+                <button
+                  type="button"
+                  onClick={() => setReqLimit((c) => c + 15)}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                >
+                  {lang === 'vi'
+                    ? `Xem thêm (${cycleRequests.length - reqLimit} yêu cầu)`
+                    : `Load more (${cycleRequests.length - reqLimit} remaining)`}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Contribution Payment History */}
+          <div className="space-y-3 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                {lang === 'vi'
+                  ? `Lịch sử các lần đã đóng quỹ (${contributionHistory.length})`
+                  : `Contribution Payment History (${contributionHistory.length})`}
+              </h3>
+              <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                {lang === 'vi' ? 'Tổng đã thu: ' : 'Total: '}
+                {formatCurrency(totalContributionHistory, workspace.base_currency)}
+              </span>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-100">
+              {contributionHistory.slice(0, historyLimit).map((tx) => {
+                const txCycleName = cycleNameById.get(tx.cycle_id);
+                return (
+                  <div key={tx.id} className="p-3.5 sm:px-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 truncate">
+                        {memberName(tx.payer_member_id)}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate mt-0.5">
+                        {tx.title} · <span className="font-mono">{tx.occurred_at.slice(0, 10)}</span>
+                        {scope === 'all' && txCycleName && (
+                          <span className="ml-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
+                            {txCycleName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-sm font-bold font-mono tabular-nums text-emerald-700 shrink-0">
+                      +{formatCurrency(tx.base_amount, workspace.base_currency)}
+                    </div>
+                  </div>
+                );
+              })}
+              {contributionHistory.length === 0 && (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  {lang === 'vi' ? 'Chưa có giao dịch đóng quỹ nào.' : 'No contribution transactions yet.'}
+                </div>
+              )}
+              {contributionHistory.length > historyLimit && (
+                <div className="p-3 text-center bg-slate-50/50">
+                  <button
+                    type="button"
+                    onClick={() => setHistoryLimit((c) => c + 15)}
+                    className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  >
+                    {lang === 'vi'
+                      ? `Xem thêm (${contributionHistory.length - historyLimit} giao dịch)`
+                      : `Load more (${contributionHistory.length - historyLimit} remaining)`}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -554,15 +775,16 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">Provider</label>
-              <select
+              <AppSelect
                 value={whProvider}
-                onChange={(e) => setWhProvider(e.target.value as WebhookProvider)}
-                className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-              >
-                <option value="SEPAY">SePay Webhook</option>
-                <option value="CASSO">Casso Webhook</option>
-                <option value="PAYOS">payOS Webhook</option>
-              </select>
+                onChange={(val) => setWhProvider(val as WebhookProvider)}
+                className="w-full"
+                options={[
+                  { value: 'SEPAY', label: 'SePay Webhook' },
+                  { value: 'CASSO', label: 'Casso Webhook' },
+                  { value: 'PAYOS', label: 'payOS Webhook' },
+                ]}
+              />
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">External Tx ID (Idempotency Key)</label>
@@ -598,17 +820,12 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Tài khoản nhận' : 'Receiving Account'}</label>
-              <select
+              <AppSelect
                 value={whAccountId}
-                onChange={(e) => setWhAccountId(e.target.value)}
-                className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setWhAccountId}
+                className="w-full"
+                options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+              />
             </div>
           </div>
 
@@ -632,7 +849,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
       {subTab === 'unmatched' && (
         <div className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-100">
-            {activeUnmatched.map((u) => (
+            {activeUnmatched.slice(0, unmatchedLimit).map((u) => (
               <div key={u.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="text-xs text-slate-500 font-mono">
@@ -661,6 +878,19 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   : 'No unmatched incoming bank transfers.'}
               </div>
             )}
+            {activeUnmatched.length > unmatchedLimit && (
+              <div className="p-3 text-center bg-slate-50/50">
+                <button
+                  type="button"
+                  onClick={() => setUnmatchedLimit((c) => c + 15)}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                >
+                  {lang === 'vi'
+                    ? `Xem thêm (${activeUnmatched.length - unmatchedLimit} khoản)`
+                    : `Load more (${activeUnmatched.length - unmatchedLimit} remaining)`}
+                </button>
+              </div>
+            )}
           </div>
 
           {allocItem && (
@@ -673,51 +903,41 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   </h4>
                   <p className="text-xs text-slate-500 font-mono">{allocItem.transfer_content}</p>
                 </div>
-                <select
+                <AppSelect
                   value={allocFundId}
-                  onChange={(e) => setAllocFundId(e.target.value)}
-                  className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs bg-white"
-                >
-                  {funds.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setAllocFundId}
+                  className="h-9 rounded-lg"
+                  options={funds.map((f) => ({ value: f.id, label: f.name }))}
+                />
               </div>
 
               <div className="space-y-2">
                 {allocRows.map((row, idx) => (
                   <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                    <select
+                    <AppSelect
                       value={row.member_id}
-                      onChange={(e) =>
-                        setAllocRows((prev) => prev.map((x, i) => (i === idx ? { ...x, member_id: e.target.value } : x)))
+                      onChange={(val) =>
+                        setAllocRows((prev) => prev.map((x, i) => (i === idx ? { ...x, member_id: val } : x)))
                       }
-                      className="sm:col-span-5 h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-                    >
-                      {activeMembers.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.display_name}
-                        </option>
-                      ))}
-                    </select>
-                    <select
+                      className="sm:col-span-5"
+                      options={activeMembers.map((m) => ({ value: m.id, label: m.display_name }))}
+                    />
+                    <AppSelect
                       value={row.request_id}
-                      onChange={(e) =>
-                        setAllocRows((prev) => prev.map((x, i) => (i === idx ? { ...x, request_id: e.target.value } : x)))
+                      onChange={(val) =>
+                        setAllocRows((prev) => prev.map((x, i) => (i === idx ? { ...x, request_id: val } : x)))
                       }
-                      className="sm:col-span-4 h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-                    >
-                      <option value="">{lang === 'vi' ? 'Không gắn đợt thu' : 'No request link'}</option>
-                      {cycleRequests
-                        .filter((r) => r.status !== 'PAID')
-                        .map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.reference_code} ({memberName(r.member_id)})
-                          </option>
-                        ))}
-                    </select>
+                      className="sm:col-span-4"
+                      options={[
+                        { value: '', label: lang === 'vi' ? 'Không gắn đợt thu' : 'No request link' },
+                        ...cycleRequests
+                          .filter((r) => r.status !== 'PAID')
+                          .map((r) => ({
+                            value: r.id,
+                            label: `${r.reference_code} (${memberName(r.member_id)})`,
+                          })),
+                      ]}
+                    />
                     <input
                       type="number"
                       min={0}
@@ -807,18 +1027,15 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                 ].map((m) => (
                   <div key={m.label} className="space-y-1">
                     <label className="text-[11px] font-medium text-slate-600">{m.label}</label>
-                    <select
+                    <AppSelect
                       value={m.val}
-                      onChange={(e) => m.set(e.target.value)}
-                      className="w-full h-9 rounded-lg border border-slate-200 px-2 text-xs bg-white"
-                    >
-                      <option value="">—</option>
-                      {csvHeaders.map((h) => (
-                        <option key={h} value={h}>
-                          {h}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={m.set}
+                      className="w-full h-9 rounded-lg"
+                      options={[
+                        { value: '', label: '—' },
+                        ...csvHeaders.map((h) => ({ value: h, label: h })),
+                      ]}
+                    />
                   </div>
                 ))}
               </div>

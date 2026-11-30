@@ -39,6 +39,7 @@ import {
 } from '../core/ledgerMath.ts';
 import { buildVietQrPayload, findBankByBin, renderQrDataUrl, VIETNAM_BANKS } from '../core/vietqr.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
+import { AppSelect } from './AppSelect.tsx';
 import {
   anonymizeMemberAccount,
   buildAnonymizedMemberLabel,
@@ -413,15 +414,24 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
       <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <div
-              className={`w-14 h-14 rounded-2xl font-bold text-lg flex items-center justify-center shrink-0 ${
-                member.status === 'ACTIVE'
-                  ? 'bg-brand text-white hover:bg-brand-hover'
-                  : 'bg-slate-200 text-slate-600'
-              }`}
-            >
-              {initials}
-            </div>
+            {member.avatar_url ? (
+              <img
+                src={member.avatar_url}
+                alt={member.display_name}
+                referrerPolicy="no-referrer"
+                className="w-14 h-14 rounded-2xl border border-slate-200 object-cover shrink-0 shadow-xs"
+              />
+            ) : (
+              <div
+                className={`w-14 h-14 rounded-2xl font-bold text-lg flex items-center justify-center shrink-0 ${
+                  member.status === 'ACTIVE'
+                    ? 'bg-brand text-white hover:bg-brand-hover'
+                    : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                {initials}
+              </div>
+            )}
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-slate-900 truncate">
                 {maskDisplayName(member.display_name)}
@@ -813,18 +823,19 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                   <label className="text-xs font-medium text-slate-600">
                     {lang === 'vi' ? 'Vai trò' : 'Role'}
                   </label>
-                  <select
+                  <AppSelect
                     value={editRole}
                     disabled={member.base_role === 'OWNER'}
-                    onChange={(e) => setEditRole(e.target.value as BaseRole)}
-                    className="w-full h-10 rounded-xl border border-slate-200 px-2 text-xs bg-white disabled:bg-slate-50"
-                  >
-                    {member.base_role === 'OWNER' && <option value="OWNER">{t.roles.OWNER}</option>}
-                    <option value="ADMIN">{t.roles.ADMIN}</option>
-                    <option value="APPROVER">{t.roles.APPROVER}</option>
-                    <option value="MEMBER">{t.roles.MEMBER}</option>
-                    <option value="VIEWER">{t.roles.VIEWER}</option>
-                  </select>
+                    onChange={(val) => setEditRole(val as BaseRole)}
+                    className="w-full"
+                    options={[
+                      ...(member.base_role === 'OWNER' ? [{ value: 'OWNER', label: t.roles.OWNER }] : []),
+                      { value: 'ADMIN', label: t.roles.ADMIN },
+                      { value: 'APPROVER', label: t.roles.APPROVER },
+                      { value: 'MEMBER', label: t.roles.MEMBER },
+                      { value: 'VIEWER', label: t.roles.VIEWER },
+                    ]}
+                  />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-600">
@@ -846,18 +857,15 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                 <label className="text-xs font-medium text-slate-600">
                   {lang === 'vi' ? 'Người bảo lãnh' : 'Sponsor'}
                 </label>
-                <select
+                <AppSelect
                   value={editSponsorId}
-                  onChange={(e) => setEditSponsorId(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-                >
-                  <option value="">{lang === 'vi' ? 'Không bảo lãnh' : 'No sponsor'}</option>
-                  {activeRealMembers.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.display_name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setEditSponsorId}
+                  className="w-full"
+                  options={[
+                    { value: '', label: lang === 'vi' ? 'Không bảo lãnh' : 'No sponsor' },
+                    ...activeRealMembers.map((r) => ({ value: r.id, label: r.display_name })),
+                  ]}
+                />
               </div>
 
               {subGroups.length > 0 && (
@@ -865,18 +873,15 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                   <label className="text-xs font-medium text-slate-600">
                     {lang === 'vi' ? 'Phòng ban / Nhóm nhỏ' : 'Sub-Group'}
                   </label>
-                  <select
+                  <AppSelect
                     value={editSubGroupId}
-                    onChange={(e) => setEditSubGroupId(e.target.value)}
-                    className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-                  >
-                    <option value="">{lang === 'vi' ? 'Không thuộc nhóm con' : 'None'}</option>
-                    {subGroups.map((sg) => (
-                      <option key={sg.id} value={sg.id}>
-                        {sg.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setEditSubGroupId}
+                    className="w-full"
+                    options={[
+                      { value: '', label: lang === 'vi' ? 'Không thuộc nhóm con' : 'None' },
+                      ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
+                    ]}
+                  />
                 </div>
               )}
 
@@ -884,17 +889,16 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                 <div className="text-xs font-semibold text-slate-800">
                   {lang === 'vi' ? 'Tài khoản nhận tiền (VietQR)' : 'Payout Account (VietQR)'}
                 </div>
-                <select
+                <AppSelect
                   value={editBankBin}
-                  onChange={(e) => setEditBankBin(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-                >
-                  {VIETNAM_BANKS.map((b) => (
-                    <option key={b.bin} value={b.bin}>
-                      {b.shortName} — {b.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setEditBankBin}
+                  searchable
+                  className="w-full"
+                  options={VIETNAM_BANKS.map((b) => ({
+                    value: b.bin,
+                    label: `${b.shortName} — ${b.name}`,
+                  }))}
+                />
                 <input
                   type="text"
                   maxLength={32}

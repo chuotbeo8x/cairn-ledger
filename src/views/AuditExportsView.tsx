@@ -28,6 +28,7 @@ import {
   computeSettlementPlan,
   formatCurrency,
 } from '../core/ledgerMath.ts';
+import { AppSelect } from '../components/AppSelect.tsx';
 import {
   buildAuditZipBundle,
   buildLedgerWorkbook,
@@ -84,6 +85,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   // Vietnamese Accounting Voucher Modal
   const [voucherType, setVoucherType] = useState<'RECEIPT' | 'PAYMENT' | 'CASHBOOK' | null>(null);
   const [voucherTxId, setVoucherTxId] = useState('');
+  const [visibleAuditCount, setVisibleAuditCount] = useState(20);
 
   const metrics = useMemo(() => computeCycleMetrics(cycle, members, transactions), [cycle, members, transactions]);
   const transfers = useMemo(
@@ -448,7 +450,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
         </div>
 
         <div className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto">
-          {auditLogs.map((log) => (
+          {auditLogs.slice(0, visibleAuditCount).map((log) => (
             <div key={log.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
               <div className="min-w-0">
                 <span className="font-mono font-semibold text-slate-900">{log.action}</span>
@@ -463,6 +465,19 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
               </div>
             </div>
           ))}
+          {auditLogs.length > visibleAuditCount && (
+            <div className="p-3 text-center bg-slate-50/60">
+              <button
+                type="button"
+                onClick={() => setVisibleAuditCount((c) => c + 20)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+              >
+                {lang === 'vi'
+                  ? `Xem thêm (${auditLogs.length - visibleAuditCount} nhật ký)`
+                  : `Load more (${auditLogs.length - visibleAuditCount} more)`}
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -487,17 +502,15 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
               </div>
               <div className="flex items-center gap-2">
                 {voucherType !== 'CASHBOOK' && (
-                  <select
+                  <AppSelect
                     value={voucherTxId || selectedVoucherTx?.id || ''}
-                    onChange={(e) => setVoucherTxId(e.target.value)}
-                    className="h-9 rounded-lg border border-slate-200 px-2 text-xs max-w-[200px]"
-                  >
-                    {cycleTxs.map((tx) => (
-                      <option key={tx.id} value={tx.id}>
-                        #{tx.server_seq} · {tx.title}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setVoucherTxId}
+                    className="h-9 rounded-lg max-w-[220px]"
+                    options={cycleTxs.map((tx) => ({
+                      value: tx.id,
+                      label: `#${tx.server_seq} · ${tx.title}`,
+                    }))}
+                  />
                 )}
                 <button
                   type="button"

@@ -27,6 +27,8 @@ import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
 import { QrScannerModal } from './QrScannerModal.tsx';
+import { TransactionDraft } from './QuickTransactionSheet.tsx';
+import { AppSelect } from './AppSelect.tsx';
 
 interface TransactionComposerProps {
   open: boolean;
@@ -40,6 +42,7 @@ interface TransactionComposerProps {
   lang: Lang;
   simulatedOffline: boolean;
   initialTxType?: TxType;
+  initialDraft?: TransactionDraft | null;
   parentTx?: LedgerTransaction | null;
   editingTx?: LedgerTransaction | null;
   onSuccess: (msg: string) => void;
@@ -61,6 +64,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   lang,
   simulatedOffline,
   initialTxType,
+  initialDraft,
   parentTx,
   editingTx,
   onSuccess,
@@ -93,7 +97,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           ? 'REFUND'
           : parentTx?.tx_type === 'TRANSFER'
             ? 'TRANSFER'
-            : initialTxType || 'EXPENSE',
+            : initialDraft?.txType || initialTxType || 'EXPENSE',
   );
   const [title, setTitle] = useState(
     editingTx
@@ -106,12 +110,12 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
             ? `Hoàn tác thu quỹ: ${parentTx.title}`
             : parentTx?.tx_type === 'TRANSFER'
               ? `Hoàn tác chuyển quỹ: ${parentTx.title}`
-              : '',
+              : initialDraft?.title || '',
   );
   const [notes, setNotes] = useState(editingTx?.notes || '');
   const userPrefs = useMemo(() => loadUserPreferences(), []);
   const [originalAmount, setOriginalAmount] = useState<number>(
-    editingTx ? editingTx.original_amount : parentTx ? parentTx.original_amount : 0,
+    editingTx ? editingTx.original_amount : parentTx ? parentTx.original_amount : initialDraft?.originalAmount || 0,
   );
   const [originalCurrency, setOriginalCurrency] = useState<string>(
     sourceTx?.original_currency || userPrefs.defaultCurrency || workspace.base_currency || 'VND',
@@ -131,7 +135,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       ? editingTx.payer_member_id
       : parentTx?.tx_type === 'ADVANCE'
         ? parentTx.splits[0]?.member_id || actorMember?.id || SYSTEM_POOL_ID
-        : parentTx?.payer_member_id || SYSTEM_POOL_ID,
+        : parentTx?.payer_member_id || initialDraft?.payerMemberId || SYSTEM_POOL_ID,
   );
   const [fundId, setFundId] = useState<string>(
     editingTx
@@ -171,7 +175,9 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const [selectedBeneficiaries, setSelectedBeneficiaries] = useState<string[]>(
     sourceTx?.splits?.length
       ? sourceTx.splits.map((s) => s.member_id)
-      : activeMembers.map((m) => m.id),
+      : initialDraft?.selectedSplitMemberIds?.length
+        ? initialDraft.selectedSplitMemberIds
+        : activeMembers.map((m) => m.id),
   );
   const [exactMap, setExactMap] = useState<Record<string, number>>(() => {
     const initial: Record<string, number> = {};
@@ -617,17 +623,12 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                 placeholder="0"
                 className="col-span-8 h-12 rounded-xl border border-slate-200 px-3.5 text-xl font-mono font-bold tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
               />
-              <select
+              <AppSelect
                 value={originalCurrency}
-                onChange={(e) => handleCurrencyChange(e.target.value)}
-                className="col-span-4 h-12 rounded-xl border border-slate-200 px-2.5 text-sm font-mono font-semibold text-slate-900 bg-white"
-              >
-                {CURRENCIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                onChange={handleCurrencyChange}
+                className="col-span-4 h-12 font-mono font-semibold text-sm"
+                options={CURRENCIES.map((c) => ({ value: c, label: c }))}
+              />
             </div>
 
             {originalCurrency !== workspace.base_currency && (
@@ -729,48 +730,33 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">{t.common.payer}</label>
-              <select
+              <AppSelect
                 value={payerMemberId}
-                onChange={(e) => setPayerMemberId(e.target.value)}
-                className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white"
-              >
-                {txType !== 'CONTRIBUTION' && (
-                  <option value={SYSTEM_POOL_ID}>{t.common.pool}</option>
-                )}
-                {activeMembers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.display_name}
-                  </option>
-                ))}
-              </select>
+                onChange={setPayerMemberId}
+                className="w-full h-11 text-sm"
+                options={[
+                  ...(txType !== 'CONTRIBUTION' ? [{ value: SYSTEM_POOL_ID, label: t.common.pool }] : []),
+                  ...activeMembers.map((m) => ({ value: m.id, label: m.display_name })),
+                ]}
+              />
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">{t.common.fund}</label>
-              <select
+              <AppSelect
                 value={fundId}
-                onChange={(e) => setFundId(e.target.value)}
-                className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white"
-              >
-                {funds.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setFundId}
+                className="w-full h-11 text-sm"
+                options={funds.map((f) => ({ value: f.id, label: f.name }))}
+              />
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">{t.common.account}</label>
-              <select
+              <AppSelect
                 value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
-                className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white"
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setAccountId}
+                className="w-full h-11 text-sm"
+                options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+              />
             </div>
           </div>
 
@@ -780,33 +766,23 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                 <label className="text-xs font-medium text-slate-600">
                   {lang === 'vi' ? 'Chuyển tới Quỹ mục đích' : 'Destination Fund'}
                 </label>
-                <select
+                <AppSelect
                   value={toFundId}
-                  onChange={(e) => setToFundId(e.target.value)}
-                  className="w-full h-10 rounded-lg border border-slate-200 px-2.5 text-sm bg-white"
-                >
-                  {funds.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setToFundId}
+                  className="w-full rounded-lg text-sm"
+                  options={funds.map((f) => ({ value: f.id, label: f.name }))}
+                />
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium text-slate-600">
                   {lang === 'vi' ? 'Chuyển tới Tài khoản' : 'Destination Account'}
                 </label>
-                <select
+                <AppSelect
                   value={toAccountId}
-                  onChange={(e) => setToAccountId(e.target.value)}
-                  className="w-full h-10 rounded-lg border border-slate-200 px-2.5 text-sm bg-white"
-                >
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setToAccountId}
+                  className="w-full rounded-lg text-sm"
+                  options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+                />
               </div>
             </div>
           )}

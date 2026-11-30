@@ -32,6 +32,7 @@ import {
   evaluateCyclePreFlightGuards,
   formatCurrency,
 } from '../core/ledgerMath.ts';
+import { AppSelect } from '../components/AppSelect.tsx';
 import {
   confirmSettlementItemPaid,
   executeInterCycleRollover,
@@ -44,6 +45,7 @@ import { VietQrCard } from '../components/VietQrCard.tsx';
 interface SettlementRolloverViewProps {
   workspace: Workspace;
   cycle: Cycle | undefined;
+  cycles?: Cycle[];
   members: WorkspaceMember[];
   funds: Fund[];
   accounts: PaymentAccount[];
@@ -61,6 +63,7 @@ interface SettlementRolloverViewProps {
 export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   workspace,
   cycle,
+  cycles = [],
   members,
   funds,
   accounts,
@@ -108,6 +111,18 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
     () => settlementItems.filter((s) => !cycle || s.cycle_id === cycle.id),
     [settlementItems, cycle],
   );
+  const pastSettlements = useMemo(
+    () =>
+      settlementItems
+        .filter((s) => cycle && s.cycle_id !== cycle.id)
+        .sort((a, b) => (b.paid_at || b.created_at).localeCompare(a.paid_at || a.created_at)),
+    [settlementItems, cycle],
+  );
+  const cycleNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of cycles) m.set(c.id, c.name);
+    return m;
+  }, [cycles]);
 
   const memberName = (id: string) =>
     id === SYSTEM_POOL_ID ? t.common.pool : members.find((m) => m.id === id)?.display_name ?? id;
@@ -298,22 +313,24 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <select
+            <AppSelect
               value={algorithm}
-              onChange={(e) => setAlgorithm(e.target.value as SettlementAlgorithm)}
-              className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold bg-white"
-            >
-              <option value="POOL_SETTLEMENT">{lang === 'vi' ? 'Thanh toán qua Quỹ chung' : 'Via Shared Pool'}</option>
-              <option value="P2P_MIN_TRANSFERS">{lang === 'vi' ? 'Chuyển trực tiếp tối giản ít lệnh nhất' : 'Minimal Direct Transfers'}</option>
-            </select>
-            <select
+              onChange={(val) => setAlgorithm(val as SettlementAlgorithm)}
+              className="font-semibold"
+              options={[
+                { value: 'POOL_SETTLEMENT', label: lang === 'vi' ? 'Thanh toán qua Quỹ chung' : 'Via Shared Pool' },
+                { value: 'P2P_MIN_TRANSFERS', label: lang === 'vi' ? 'Chuyển trực tiếp tối giản ít lệnh nhất' : 'Minimal Direct Transfers' },
+              ]}
+            />
+            <AppSelect
               value={billingMode}
-              onChange={(e) => setBillingMode(e.target.value as BillingMode)}
-              className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold bg-white"
-            >
-              <option value="SEPARATE">{lang === 'vi' ? 'Tính riêng từng khách' : 'Separate Billing'}</option>
-              <option value="ROLLUP">{lang === 'vi' ? 'Gộp phần khách vào người bảo lãnh' : 'Roll-up to Sponsor'}</option>
-            </select>
+              onChange={(val) => setBillingMode(val as BillingMode)}
+              className="font-semibold"
+              options={[
+                { value: 'SEPARATE', label: lang === 'vi' ? 'Tính riêng từng khách' : 'Separate Billing' },
+                { value: 'ROLLUP', label: lang === 'vi' ? 'Gộp phần khách vào người bảo lãnh' : 'Roll-up to Sponsor' },
+              ]}
+            />
           </div>
         </div>
 
@@ -413,6 +430,58 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         )}
       </section>
 
+      {/* Historical Settlements Across Previous Cycles */}
+      {pastSettlements.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                {lang === 'vi'
+                  ? `Lịch sử quyết toán các kỳ trước (${pastSettlements.length})`
+                  : `Historical Settlements (${pastSettlements.length})`}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {lang === 'vi'
+                  ? 'Các khoản thanh toán bù trừ đã được ghi nhận từ những chu kỳ trước.'
+                  : 'Settlement payments recorded in previous cycles.'}
+              </p>
+            </div>
+          </div>
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+            {pastSettlements.map((st) => {
+              const stCycleName = cycleNameById.get(st.cycle_id);
+              return (
+                <div key={st.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs text-slate-500 font-mono flex flex-wrap items-center gap-1.5">
+                      <span>{st.reference_code}</span>
+                      <span>·</span>
+                      <span className={st.status === 'PAID' ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                        {st.status}
+                      </span>
+                      {stCycleName && (
+                        <span className="font-sans px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
+                          {stCycleName}
+                        </span>
+                      )}
+                      {st.paid_at && <span>· {st.paid_at.slice(0, 10)}</span>}
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 flex items-center gap-2 mt-0.5">
+                      <span>{memberName(st.from_member_id)}</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span>{memberName(st.to_member_id)}</span>
+                    </div>
+                  </div>
+                  <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
+                    {formatCurrency(st.amount, workspace.base_currency)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Inter-Cycle Rollover Wizard */}
       {cycle.status !== 'CLOSED' && (
         <form onSubmit={handleRollover} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
@@ -451,15 +520,16 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Cách chuyển số dư' : 'Rollover Method'}</label>
-              <select
+              <AppSelect
                 value={rolloverMode}
-                onChange={(e) => setRolloverMode(e.target.value as RolloverMode)}
-                className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-              >
-                <option value="FULL_ROLLOVER">{lang === 'vi' ? 'Chuyển tồn quỹ & công nợ thành viên' : 'Pool & Member Balances'}</option>
-                <option value="POOL_ONLY_ROLLOVER">{lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only'}</option>
-                <option value="PARTIAL_ROLLOVER">{lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Settle Guests, Keep Core'}</option>
-              </select>
+                onChange={(val) => setRolloverMode(val as RolloverMode)}
+                className="w-full"
+                options={[
+                  { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ thành viên' : 'Pool & Member Balances' },
+                  { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only' },
+                  { value: 'PARTIAL_ROLLOVER', label: lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Settle Guests, Keep Core' },
+                ]}
+              />
             </div>
           </div>
 

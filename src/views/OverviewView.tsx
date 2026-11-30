@@ -146,19 +146,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     return { list, maxVal };
   }, [cycleTxs]);
 
-  // Top funds utilization snapshot
+  // Top funds utilization snapshot (cumulative fund balance across all cycles + current cycle cap usage)
   const fundHealth = useMemo(() => {
-    const { fundBalances } = computeFundAndAccountBalances(funds, accounts, cycleTxs);
+    const { fundBalances: allFundBalances } = computeFundAndAccountBalances(funds, accounts, transactions);
+    const { fundBalances: cycleFundBalances } = computeFundAndAccountBalances(funds, accounts, cycleTxs);
     return funds
       .filter((f) => f.is_active)
       .slice(0, 3)
       .map((f) => {
-        const stat = fundBalances.get(f.id) || { inflow: 0, outflow: 0, balance: 0 };
+        const stat = allFundBalances.get(f.id) || { inflow: 0, outflow: 0, balance: 0 };
+        const cycleOutflow = cycleFundBalances.get(f.id)?.outflow || 0;
         const pct =
-          f.budget_cap > 0 ? Math.min(100, Math.round((stat.outflow / f.budget_cap) * 100)) : 0;
+          f.budget_cap > 0 ? Math.min(100, Math.round((cycleOutflow / f.budget_cap) * 100)) : 0;
         return { fund: f, stat, pct };
       });
-  }, [funds, accounts, cycleTxs]);
+  }, [funds, accounts, transactions, cycleTxs]);
 
   const maxAbsNet = useMemo(
     () => Math.max(1, ...metrics.member_positions.map((p) => Math.abs(p.net_position))),
@@ -303,45 +305,50 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       {/* HERO 2-COLUMN SPLIT: Obsidian Balance Anchor + Cashflow Pulse & Fund Health */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Obsidian Focal Balance Card */}
-        <div className="lg:col-span-7 hero-obsidian text-white rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-5 relative overflow-hidden">
+        <div className="lg:col-span-7 hero-obsidian text-white rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative overflow-hidden">
           <div className="space-y-4">
-            {/* Unboxed metadata row */}
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap text-xs text-sky-100/90">
-                <span className="font-semibold text-white">{t.modes[workspace.mode]}</span>
-                <span aria-hidden="true" className="text-sky-200/60">·</span>
-                <span className="font-mono text-sky-100">{workspace.base_currency}</span>
-                {cycle && (
-                  <>
-                    <span aria-hidden="true" className="text-sky-200/60">·</span>
-                    <span className="font-mono">{cycle.code}</span>
-                    <span aria-hidden="true" className="text-sky-200/60">·</span>
-                    <span
-                      className={
-                        cycle.status === 'OPEN'
-                          ? 'text-emerald-200 font-semibold'
-                          : cycle.status === 'SETTLING'
-                            ? 'text-amber-200 font-semibold'
-                            : 'text-sky-100/75 font-semibold'
-                      }
-                    >
-                      {t.cycleStatuses[cycle.status]}
-                    </span>
-                  </>
-                )}
+            {/* Header row: Prominent Fund Name + Metadata on left, Balance Check badge on right */}
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div className="space-y-1 min-w-0">
+                <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white truncate">
+                  {workspace.name}
+                </h2>
+                <div className="flex items-center gap-2 flex-wrap text-xs text-sky-100/85">
+                  <span className="font-semibold text-sky-50">{t.modes[workspace.mode]}</span>
+                  <span aria-hidden="true" className="text-sky-200/50">·</span>
+                  <span className="font-mono">{workspace.base_currency}</span>
+                  {cycle && (
+                    <>
+                      <span aria-hidden="true" className="text-sky-200/50">·</span>
+                      <span className="font-mono">{cycle.code}</span>
+                      <span aria-hidden="true" className="text-sky-200/50">·</span>
+                      <span
+                        className={
+                          cycle.status === 'OPEN'
+                            ? 'text-emerald-200 font-semibold'
+                            : cycle.status === 'SETTLING'
+                              ? 'text-amber-200 font-semibold'
+                              : 'text-sky-100/75 font-semibold'
+                        }
+                      >
+                        {t.cycleStatuses[cycle.status]}
+                      </span>
+                    </>
+                  )}
+                </div>
               </div>
 
-              <div className="inline-flex items-center gap-1.5 text-xs font-medium">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-medium shrink-0">
                 {invariantOk ? (
                   <>
-                    <ShieldCheck className="w-4 h-4 text-emerald-200" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-200" />
                     <span className="text-emerald-100">
                       {lang === 'vi' ? 'Đối khớp 100%' : 'Balanced 100%'}
                     </span>
                   </>
                 ) : (
                   <>
-                    <AlertTriangle className="w-4 h-4 text-amber-200" />
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-200" />
                     <span className="text-amber-100 font-mono">
                       {lang === 'vi' ? 'Lệch' : 'Diff'} {formatCurrency(metrics.invariant_diff, workspace.base_currency)}
                     </span>
@@ -398,25 +405,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           {/* Action Row inside Hero */}
-          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/15">
-            <button
-              type="button"
-              onClick={onOpenComposer}
-              className="min-h-[42px] px-4 rounded-xl bg-white hover:bg-sky-50 text-brand-hover text-xs font-bold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{t.newTransaction}</span>
-            </button>
-
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-2 pt-3 border-t border-white/15">
             {cycle && workspace.mode !== 'PERSONAL' && (
               <>
                 <button
                   type="button"
                   onClick={handleShareZaloCard}
                   disabled={sharingPng}
-                  className="min-h-[42px] px-3.5 rounded-xl bg-white/15 hover:bg-white/22 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[38px] px-3 rounded-xl bg-white/15 hover:bg-white/22 border border-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <Share2 className="w-3.5 h-3.5 text-emerald-200" />
+                  <Share2 className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
                   <span>{sharingPng ? '...' : lang === 'vi' ? 'Chia sẻ ảnh' : 'Share PNG'}</span>
                 </button>
                 <button
@@ -426,10 +424,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     onOpenPublicRoute(cycle.public_token);
                   }}
                   disabled={syncingPublic}
-                  className="min-h-[42px] px-3.5 rounded-xl bg-white/15 hover:bg-white/22 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[38px] px-3 rounded-xl bg-white/15 hover:bg-white/22 border border-white/20 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <ExternalLink className="w-3.5 h-3.5 text-sky-100" />
-                  <span>{t.common.publicLink}</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-sky-100 shrink-0" />
+                  <span className="truncate">{t.common.publicLink}</span>
                 </button>
                 <button
                   type="button"
@@ -438,11 +436,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     await PlatformBridge.copyText(publicUrl);
                     onToast(lang === 'vi' ? 'Đã chép link trang chia sẻ (dán gửi vào nhóm chat).' : 'Copied public share link.');
                   }}
-                  className="min-h-[42px] px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                   title={publicUrl}
                 >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{lang === 'vi' ? 'Chép link' : 'Copy'}</span>
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
+                  <span>{lang === 'vi' ? 'Chép link' : 'Copy'}</span>
                 </button>
               </>
             )}
@@ -450,9 +448,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <button
               type="button"
               onClick={() => setShowNewCycle((v) => !v)}
-              className="min-h-[42px] px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ml-auto"
+              className={`min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-medium text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto ${
+                !cycle || workspace.mode === 'PERSONAL' ? 'col-span-2 sm:col-span-1' : ''
+              }`}
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>{lang === 'vi' ? 'Kỳ mới' : 'New Cycle'}</span>
             </button>
           </div>
@@ -805,6 +805,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <tbody className="divide-y divide-slate-100 text-sm">
                 {metrics.member_positions.map((pos) => {
                   const displayName = maskDisplayName(pos.display_name);
+                  const memberObj = members.find((m) => m.id === pos.member_id);
+                  const avatarUrl = memberObj?.avatar_url;
                   const barPct = Math.min(100, Math.round((Math.abs(pos.net_position) / maxAbsNet) * 100));
                   return (
                     <tr
@@ -816,11 +818,20 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     >
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2.5">
-                          <div
-                            className={`w-8 h-8 rounded-xl border text-[11px] font-bold flex items-center justify-center shrink-0 ${getAvatarTone(pos.member_id)}`}
-                          >
-                            {getInitials(displayName)}
-                          </div>
+                          {avatarUrl ? (
+                            <img
+                              src={avatarUrl}
+                              alt={displayName}
+                              referrerPolicy="no-referrer"
+                              className="w-8 h-8 rounded-xl border border-slate-200 object-cover shrink-0"
+                            />
+                          ) : (
+                            <div
+                              className={`w-8 h-8 rounded-xl border text-[11px] font-bold flex items-center justify-center shrink-0 ${getAvatarTone(pos.member_id)}`}
+                            >
+                              {getInitials(displayName)}
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 truncate">{displayName}</div>
                             <div className="text-[11px] text-slate-500 truncate">

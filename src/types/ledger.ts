@@ -9,7 +9,7 @@ export type BaseRole = 'OWNER' | 'ADMIN' | 'APPROVER' | 'MEMBER' | 'VIEWER';
 export type FundRole = 'TREASURER' | 'APPROVER' | 'CONTRIBUTOR' | 'VIEWER';
 export type MemberStatus = 'ACTIVE' | 'MERGED' | 'ANONYMIZED' | 'EXITED';
 
-export type SubGroupKind = 'DEPARTMENT' | 'FAMILY_UNIT';
+export type SubGroupKind = 'DEPARTMENT' | 'FAMILY_UNIT' | 'GROUP';
 export type AccountType = 'CASH' | 'BANK' | 'EWALLET';
 
 export type CycleStatus = 'OPEN' | 'SETTLING' | 'CLOSED';
@@ -90,6 +90,7 @@ export interface WorkspaceMember {
   payment_bank_bin: string;
   payment_account_no: string;
   payment_account_name: string;
+  avatar_url?: string;
   created_at: string;
 }
 

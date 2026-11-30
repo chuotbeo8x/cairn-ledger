@@ -86,7 +86,7 @@ service cloud.firestore {
         isValidId(data.id) &&
         data.workspace_id == workspaceId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
-        data.kind in ['DEPARTMENT', 'FAMILY_UNIT'] &&
+        data.kind in ['DEPARTMENT', 'FAMILY_UNIT', 'GROUP'] &&
         data.leader_member_id is string && data.leader_member_id.size() <= 128 &&
         data.budget_cap is int && data.budget_cap >= 0 &&
         data.created_at is string && data.created_at.size() <= 64;
@@ -103,7 +103,7 @@ service cloud.firestore {
           'id', 'workspace_id', 'user_id', 'display_name', 'member_kind', 'base_role',
           'default_weight', 'sponsored_by_member_id', 'sub_group_id', 'claim_token',
           'status', 'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
-          'payment_account_name', 'created_at'
+          'payment_account_name', 'avatar_url', 'created_at'
         ]) &&
         isValidId(data.id) &&
         data.workspace_id == workspaceId &&
@@ -120,6 +120,7 @@ service cloud.firestore {
         data.payment_bank_bin is string && data.payment_bank_bin.size() <= 16 &&
         data.payment_account_no is string && data.payment_account_no.size() <= 32 &&
         data.payment_account_name is string && data.payment_account_name.size() <= 120 &&
+        (!('avatar_url' in data) || (data.avatar_url is string && data.avatar_url.size() <= 500)) &&
         data.created_at is string && data.created_at.size() <= 64;
     }
 
@@ -589,7 +590,7 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'user_id', 'display_name', 'member_kind', 'base_role', 'default_weight',
                 'sponsored_by_member_id', 'sub_group_id', 'status', 'merged_into_member_id',
-                'payment_bank_bin', 'payment_account_no', 'payment_account_name'
+                'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'avatar_url'
               ])) ||
             // Self-Claim via valid claim_token converting VIRTUAL_* -> REAL
             (isSignedIn() && existing().member_kind != 'REAL' && existing().claim_token.size() >= 8 &&

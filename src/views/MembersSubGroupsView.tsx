@@ -40,6 +40,7 @@ import {
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { MemberProfilePanel } from '../components/MemberProfilePanel.tsx';
+import { AppSelect } from '../components/AppSelect.tsx';
 
 interface MembersSubGroupsViewProps {
   workspace: Workspace;
@@ -73,6 +74,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   // Add member state
   const [displayName, setDisplayName] = useState('');
   const [memberKind, setMemberKind] = useState<MemberKind>('VIRTUAL_INDIVIDUAL');
+  const [visibleMemberCount, setVisibleMemberCount] = useState(20);
   const [baseRole, setBaseRole] = useState<BaseRole>('MEMBER');
   const [weight, setWeight] = useState<number>(1);
   const [sponsorId, setSponsorId] = useState('');
@@ -90,7 +92,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   // Add sub-group state
   const [sgName, setSgName] = useState('');
   const [sgKind, setSgKind] = useState<SubGroupKind>(
-    workspace.mode === 'ORGANIZATION' ? 'DEPARTMENT' : 'FAMILY_UNIT',
+    workspace.mode === 'ORGANIZATION' ? 'DEPARTMENT' : workspace.mode === 'GROUP' ? 'GROUP' : 'FAMILY_UNIT',
   );
   const [sgLeaderId, setSgLeaderId] = useState(members[0]?.id || '');
   const [sgCap, setSgCap] = useState(0);
@@ -416,7 +418,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         </div>
 
         <div className="divide-y divide-slate-100">
-          {filteredMembers.map((m) => {
+          {filteredMembers.slice(0, visibleMemberCount).map((m) => {
             const sponsor = members.find((x) => x.id === m.sponsored_by_member_id);
             const sg = subGroups.find((s) => s.id === m.sub_group_id);
             const magicUrl =
@@ -437,18 +439,19 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       placeholder={lang === 'vi' ? 'Tên hiển thị' : 'Display name'}
                       className="lg:col-span-2 h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                     />
-                    <select
+                    <AppSelect
                       value={editRole}
                       disabled={m.base_role === 'OWNER'}
-                      onChange={(e) => setEditRole(e.target.value as BaseRole)}
-                      className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs disabled:bg-slate-100"
-                    >
-                      {m.base_role === 'OWNER' && <option value="OWNER">{t.roles.OWNER}</option>}
-                      <option value="ADMIN">{t.roles.ADMIN}</option>
-                      <option value="APPROVER">{t.roles.APPROVER}</option>
-                      <option value="MEMBER">{t.roles.MEMBER}</option>
-                      <option value="VIEWER">{t.roles.VIEWER}</option>
-                    </select>
+                      onChange={(val) => setEditRole(val as BaseRole)}
+                      className="h-9 rounded-lg"
+                      options={[
+                        ...(m.base_role === 'OWNER' ? [{ value: 'OWNER', label: t.roles.OWNER }] : []),
+                        { value: 'ADMIN', label: t.roles.ADMIN },
+                        { value: 'APPROVER', label: t.roles.APPROVER },
+                        { value: 'MEMBER', label: t.roles.MEMBER },
+                        { value: 'VIEWER', label: t.roles.VIEWER },
+                      ]}
+                    />
                     <input
                       type="number"
                       step="0.5"
@@ -459,36 +462,33 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       placeholder={lang === 'vi' ? 'Trọng số' : 'Weight'}
                       className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
                     />
-                    <select
+                    <AppSelect
                       value={editSponsorId}
-                      onChange={(e) => setEditSponsorId(e.target.value)}
-                      className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs"
-                    >
-                      <option value="">{lang === 'vi' ? 'Không bảo lãnh' : 'No sponsor'}</option>
-                      {activeRealMembers
-                        .filter((r) => r.id !== m.id)
-                        .map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: {r.display_name}
-                          </option>
-                        ))}
-                    </select>
+                      onChange={setEditSponsorId}
+                      className="h-9 rounded-lg"
+                      options={[
+                        { value: '', label: lang === 'vi' ? 'Không bảo lãnh' : 'No sponsor' },
+                        ...activeRealMembers
+                          .filter((r) => r.id !== m.id)
+                          .map((r) => ({
+                            value: r.id,
+                            label: `${lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: ${r.display_name}`,
+                          })),
+                      ]}
+                    />
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {subGroups.length > 0 ? (
-                      <select
+                      <AppSelect
                         value={editSubGroupId}
-                        onChange={(e) => setEditSubGroupId(e.target.value)}
-                        className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs"
-                      >
-                        <option value="">{lang === 'vi' ? 'Không thuộc nhóm con' : 'No sub-group'}</option>
-                        {subGroups.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setEditSubGroupId}
+                        className="h-9 rounded-lg"
+                        options={[
+                          { value: '', label: lang === 'vi' ? 'Không thuộc nhóm con' : 'No sub-group' },
+                          ...subGroups.map((s) => ({ value: s.id, label: s.name })),
+                        ]}
+                      />
                     ) : (
                       <span />
                     )}
@@ -692,6 +692,19 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 : 'No members match this filter.'}
             </div>
           )}
+          {filteredMembers.length > visibleMemberCount && (
+            <div className="p-3 text-center bg-slate-50/50">
+              <button
+                type="button"
+                onClick={() => setVisibleMemberCount((c) => c + 20)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+              >
+                {lang === 'vi'
+                  ? `Xem thêm ${Math.min(20, filteredMembers.length - visibleMemberCount)} thành viên (còn ${filteredMembers.length - visibleMemberCount})`
+                  : `Load more (${filteredMembers.length - visibleMemberCount} remaining)`}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Add Member Form */}
@@ -708,25 +721,25 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               placeholder={lang === 'vi' ? 'Tên hiển thị...' : 'Display name...'}
               className="lg:col-span-2 h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs"
             />
-            <select
+            <AppSelect
               value={memberKind}
-              onChange={(e) => setMemberKind(e.target.value as MemberKind)}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-2.5 text-xs"
-            >
-              <option value="VIRTUAL_INDIVIDUAL">{t.memberKinds.VIRTUAL_INDIVIDUAL}</option>
-              <option value="VIRTUAL_GROUP">{t.memberKinds.VIRTUAL_GROUP}</option>
-              <option value="REAL">{t.memberKinds.REAL}</option>
-            </select>
-            <select
+              onChange={(val) => setMemberKind(val as MemberKind)}
+              options={[
+                { value: 'VIRTUAL_INDIVIDUAL', label: t.memberKinds.VIRTUAL_INDIVIDUAL },
+                { value: 'VIRTUAL_GROUP', label: t.memberKinds.VIRTUAL_GROUP },
+                { value: 'REAL', label: t.memberKinds.REAL },
+              ]}
+            />
+            <AppSelect
               value={baseRole}
-              onChange={(e) => setBaseRole(e.target.value as BaseRole)}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-2.5 text-xs"
-            >
-              <option value="MEMBER">{t.roles.MEMBER}</option>
-              <option value="ADMIN">{t.roles.ADMIN}</option>
-              <option value="APPROVER">{t.roles.APPROVER}</option>
-              <option value="VIEWER">{t.roles.VIEWER}</option>
-            </select>
+              onChange={(val) => setBaseRole(val as BaseRole)}
+              options={[
+                { value: 'MEMBER', label: t.roles.MEMBER },
+                { value: 'ADMIN', label: t.roles.ADMIN },
+                { value: 'APPROVER', label: t.roles.APPROVER },
+                { value: 'VIEWER', label: t.roles.VIEWER },
+              ]}
+            />
             <input
               type="number"
               step="0.5"
@@ -737,33 +750,28 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               title={lang === 'vi' ? 'Trọng số mặc định (VD: 2.5 cho gia đình)' : 'Default weight'}
               className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono"
             />
-            <select
+            <AppSelect
               value={sponsorId}
-              onChange={(e) => setSponsorId(e.target.value)}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-2.5 text-xs"
-            >
-              <option value="">{lang === 'vi' ? 'Không người bảo lãnh' : 'No sponsor'}</option>
-              {activeRealMembers.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: {r.display_name}
-                </option>
-              ))}
-            </select>
+              onChange={setSponsorId}
+              options={[
+                { value: '', label: lang === 'vi' ? 'Không người bảo lãnh' : 'No sponsor' },
+                ...activeRealMembers.map((r) => ({
+                  value: r.id,
+                  label: `${lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: ${r.display_name}`,
+                })),
+              ]}
+            />
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             {subGroups.length > 0 && (
-              <select
+              <AppSelect
                 value={subGroupId}
-                onChange={(e) => setSubGroupId(e.target.value)}
-                className="h-10 rounded-xl border border-slate-200 bg-white px-2.5 text-xs"
-              >
-                <option value="">{lang === 'vi' ? 'Không thuộc nhóm con' : 'No sub-group'}</option>
-                {subGroups.map((sg) => (
-                  <option key={sg.id} value={sg.id}>
-                    {sg.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setSubGroupId}
+                options={[
+                  { value: '', label: lang === 'vi' ? 'Không thuộc nhóm con' : 'No sub-group' },
+                  ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
+                ]}
+              />
             )}
             <button
               type="submit"
@@ -792,30 +800,30 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               : 'Merge a guest entry into a registered account while keeping all historical transactions intact.'}
           </p>
           <form onSubmit={handleMerge} className="space-y-2.5">
-            <select
+            <AppSelect
               value={mergeSourceId}
-              onChange={(e) => setMergeSourceId(e.target.value)}
-              className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-            >
-              <option value="">{lang === 'vi' ? 'Chọn khách nguồn...' : 'Select source guest...'}</option>
-              {activeVirtualMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.display_name} ({t.memberKinds[m.member_kind]})
-                </option>
-              ))}
-            </select>
-            <select
+              onChange={setMergeSourceId}
+              className="w-full"
+              options={[
+                { value: '', label: lang === 'vi' ? 'Chọn khách nguồn...' : 'Select source guest...' },
+                ...activeVirtualMembers.map((m) => ({
+                  value: m.id,
+                  label: `${m.display_name} (${t.memberKinds[m.member_kind]})`,
+                })),
+              ]}
+            />
+            <AppSelect
               value={mergeTargetId}
-              onChange={(e) => setMergeTargetId(e.target.value)}
-              className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-            >
-              <option value="">{lang === 'vi' ? 'Chọn thành viên đích...' : 'Select target member...'}</option>
-              {activeRealMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.display_name}
-                </option>
-              ))}
-            </select>
+              onChange={setMergeTargetId}
+              className="w-full"
+              options={[
+                { value: '', label: lang === 'vi' ? 'Chọn thành viên đích...' : 'Select target member...' },
+                ...activeRealMembers.map((m) => ({
+                  value: m.id,
+                  label: m.display_name,
+                })),
+              ]}
+            />
             <button
               type="submit"
               disabled={busy || !mergeSourceId || !mergeTargetId}
@@ -856,20 +864,20 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <select
+                      <AppSelect
                         value={editSgLeaderId}
-                        onChange={(e) => setEditSgLeaderId(e.target.value)}
-                        className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs flex-1"
-                      >
-                        <option value="">{lang === 'vi' ? 'Chưa chọn trưởng nhóm' : 'No leader'}</option>
-                        {members
-                          .filter((m) => m.status === 'ACTIVE')
-                          .map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}: {m.display_name}
-                            </option>
-                          ))}
-                      </select>
+                        onChange={setEditSgLeaderId}
+                        className="h-9 rounded-lg flex-1"
+                        options={[
+                          { value: '', label: lang === 'vi' ? 'Chưa chọn trưởng nhóm' : 'No leader' },
+                          ...members
+                            .filter((m) => m.status === 'ACTIVE')
+                            .map((m) => ({
+                              value: m.id,
+                              label: `${lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}: ${m.display_name}`,
+                            })),
+                        ]}
+                      />
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -901,9 +909,13 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                         ? lang === 'vi'
                           ? 'Phòng ban'
                           : 'Department'
-                        : lang === 'vi'
-                          ? 'Hộ gia đình'
-                          : 'Family Unit'}{' '}
+                        : sg.kind === 'GROUP'
+                          ? lang === 'vi'
+                            ? 'Nhóm'
+                            : 'Group'
+                          : lang === 'vi'
+                            ? 'Hộ gia đình'
+                            : 'Family Unit'}{' '}
                       · {lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}:{' '}
                       {members.find((m) => m.id === sg.leader_member_id)?.display_name || '—'}
                       {sg.budget_cap > 0 && ` · ${formatCurrency(sg.budget_cap, workspace.base_currency)}`}
@@ -965,29 +977,27 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 placeholder={lang === 'vi' ? 'Tên phòng ban / hộ...' : 'Sub-group name...'}
                 className="h-10 rounded-xl border border-slate-200 px-3 text-xs"
               />
-              <select
+              <AppSelect
                 value={sgKind}
-                onChange={(e) => setSgKind(e.target.value as SubGroupKind)}
-                className="h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-              >
-                <option value="DEPARTMENT">{lang === 'vi' ? 'Phòng ban' : 'Department'}</option>
-                <option value="FAMILY_UNIT">{lang === 'vi' ? 'Hộ gia đình' : 'Family Unit'}</option>
-              </select>
+                onChange={(val) => setSgKind(val as SubGroupKind)}
+                options={[
+                  { value: 'DEPARTMENT', label: lang === 'vi' ? 'Phòng ban' : 'Department' },
+                  { value: 'FAMILY_UNIT', label: lang === 'vi' ? 'Hộ gia đình' : 'Family Unit' },
+                  { value: 'GROUP', label: lang === 'vi' ? 'Nhóm' : 'Group' },
+                ]}
+              />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <AppSelect
                 value={sgLeaderId}
-                onChange={(e) => setSgLeaderId(e.target.value)}
-                className="h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-              >
-                {members
+                onChange={setSgLeaderId}
+                options={members
                   .filter((m) => m.status === 'ACTIVE')
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}: {m.display_name}
-                    </option>
-                  ))}
-              </select>
+                  .map((m) => ({
+                    value: m.id,
+                    label: `${lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}: ${m.display_name}`,
+                  }))}
+              />
               <input
                 type="number"
                 min={0}

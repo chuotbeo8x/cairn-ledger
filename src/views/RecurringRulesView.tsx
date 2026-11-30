@@ -21,6 +21,7 @@ import {
   updateRecurringRule,
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { AppSelect } from '../components/AppSelect.tsx';
 
 interface RecurringRulesViewProps {
   workspace: Workspace;
@@ -225,16 +226,17 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                       onChange={(e) => setEditAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
                       className="sm:col-span-3 h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono tabular-nums"
                     />
-                    <select
+                    <AppSelect
                       value={editCadence}
-                      onChange={(e) => setEditCadence(e.target.value as RecurringCadence)}
-                      className="sm:col-span-2 h-10 rounded-lg border border-slate-200 bg-white px-2 text-xs"
-                    >
-                      <option value="WEEKLY">{t.cadences.WEEKLY}</option>
-                      <option value="MONTHLY">{t.cadences.MONTHLY}</option>
-                      <option value="QUARTERLY">{t.cadences.QUARTERLY}</option>
-                      <option value="PER_CYCLE">{t.cadences.PER_CYCLE}</option>
-                    </select>
+                      onChange={(val) => setEditCadence(val as RecurringCadence)}
+                      className="sm:col-span-2 rounded-lg"
+                      options={[
+                        { value: 'WEEKLY', label: t.cadences.WEEKLY },
+                        { value: 'MONTHLY', label: t.cadences.MONTHLY },
+                        { value: 'QUARTERLY', label: t.cadences.QUARTERLY },
+                        { value: 'PER_CYCLE', label: t.cadences.PER_CYCLE },
+                      ]}
+                    />
                     <input
                       type="date"
                       value={editNextRunAt}
@@ -376,14 +378,15 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Loại lịch' : 'Rule Kind'}</label>
-            <select
+            <AppSelect
               value={ruleKind}
-              onChange={(e) => setRuleKind(e.target.value as RecurringRuleKind)}
-              className="w-full h-11 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-            >
-              <option value="CONTRIBUTION_CALL">{lang === 'vi' ? 'Thu quỹ định kỳ (Sinh yêu cầu đóng)' : 'Contribution Call'}</option>
-              <option value="FIXED_EXPENSE">{lang === 'vi' ? 'Chi cố định định kỳ (Ghi sổ EXPENSE)' : 'Fixed Expense'}</option>
-            </select>
+              onChange={(val) => setRuleKind(val as RecurringRuleKind)}
+              className="w-full h-11"
+              options={[
+                { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu quỹ định kỳ (Sinh yêu cầu đóng)' : 'Contribution Call' },
+                { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi cố định định kỳ (Ghi sổ EXPENSE)' : 'Fixed Expense' },
+              ]}
+            />
           </div>
           <div className="sm:col-span-2 space-y-1">
             <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Tiêu đề' : 'Title'}</label>
@@ -414,55 +417,47 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Chu kỳ lặp' : 'Cadence'}</label>
-            <select
+            <AppSelect
               value={cadence}
-              onChange={(e) => setCadence(e.target.value as RecurringCadence)}
-              className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-            >
-              <option value="WEEKLY">{t.cadences.WEEKLY}</option>
-              <option value="MONTHLY">{t.cadences.MONTHLY}</option>
-              <option value="QUARTERLY">{t.cadences.QUARTERLY}</option>
-              <option value="PER_CYCLE">{t.cadences.PER_CYCLE}</option>
-            </select>
+              onChange={(val) => setCadence(val as RecurringCadence)}
+              className="w-full"
+              options={[
+                { value: 'WEEKLY', label: t.cadences.WEEKLY },
+                { value: 'MONTHLY', label: t.cadences.MONTHLY },
+                { value: 'QUARTERLY', label: t.cadences.QUARTERLY },
+                { value: 'PER_CYCLE', label: t.cadences.PER_CYCLE },
+              ]}
+            />
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Cách phân bổ' : 'Split Mode'}</label>
-            <select
+            <AppSelect
               value={splitMode}
-              onChange={(e) => setSplitMode(e.target.value as 'EQUAL' | 'WEIGHTED' | 'NONE')}
-              className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-            >
-              <option value="WEIGHTED">{lang === 'vi' ? 'Nhân trọng số (WEIGHTED)' : 'Weighted'}</option>
-              <option value="EQUAL">{lang === 'vi' ? 'Chia đều (EQUAL)' : 'Equal'}</option>
-            </select>
+              onChange={(val) => setSplitMode(val as 'EQUAL' | 'WEIGHTED' | 'NONE')}
+              className="w-full"
+              options={[
+                { value: 'WEIGHTED', label: lang === 'vi' ? 'Nhân trọng số (WEIGHTED)' : 'Weighted' },
+                { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều (EQUAL)' : 'Equal' },
+              ]}
+            />
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Quỹ mục đích' : 'Fund'}</label>
-            <select
+            <AppSelect
               value={fundId}
-              onChange={(e) => setFundId(e.target.value)}
-              className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-            >
-              {funds.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
+              onChange={setFundId}
+              className="w-full"
+              options={funds.map((f) => ({ value: f.id, label: f.name }))}
+            />
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Tài khoản' : 'Account'}</label>
-            <select
+            <AppSelect
               value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-              className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-            >
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
+              onChange={setAccountId}
+              className="w-full"
+              options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+            />
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Ngày chạy tiếp theo' : 'Next Run'}</label>

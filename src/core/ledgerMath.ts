@@ -295,6 +295,7 @@ export function computeCycleMetrics(
   let poolBalance = openingPool;
   let totalContributions = 0;
   let totalExpenses = 0;
+  let carryOverInMemberNet = 0;
 
   // Track advance settlements linked by parent_transaction_id
   const settledByAdvanceId = new Map<string, number>();
@@ -395,18 +396,26 @@ export function computeCycleMetrics(
       }
     } else if (tx.tx_type === 'TRANSFER') {
       if (tx.transfer_tag === 'CARRY_OVER_OUT') {
-        poolBalance -= tx.base_amount;
+        if (cycle) {
+          poolBalance -= tx.base_amount;
+        }
       } else if (tx.transfer_tag === 'CARRY_OVER_IN') {
-        // Already counted in opening_pool_balance if cycle initialized from rollover,
-        // or carry-over member credit/debt adjustments encoded in splits
-        for (const sp of tx.splits) {
-          const sid = resolveMemberId(sp.member_id, members);
-          const rec = posMap.get(sid);
-          if (rec) {
-            if (sp.amount >= 0) {
-              rec.contributions_paid += sp.amount;
-            } else {
-              rec.expense_shares += Math.abs(sp.amount);
+        const isInterCycleRollover =
+          tx.title.startsWith('Kết chuyển số dư thành viên') ||
+          tx.title.startsWith('Nhận kết chuyển đầu kỳ');
+        // When viewing all history across cycles (cycle === undefined), skip inter-cycle
+        // rollover entries so previous cycles' balances are not double-counted.
+        if (cycle || !isInterCycleRollover) {
+          for (const sp of tx.splits) {
+            const sid = resolveMemberId(sp.member_id, members);
+            const rec = posMap.get(sid);
+            if (rec) {
+              carryOverInMemberNet += sp.amount;
+              if (sp.amount >= 0) {
+                rec.contributions_paid += sp.amount;
+              } else {
+                rec.expense_shares += Math.abs(sp.amount);
+              }
             }
           }
         }
@@ -439,7 +448,7 @@ export function computeCycleMetrics(
   //   PoolBalance = +400,000; Net_A = +700,000; Net_B = -300,000.
   //   SUM(Net_i) = +400,000 == PoolBalance! (Equivalently, from Pool's liability perspective, PoolBalance_liability = -400,000 so SUM(Net_i) + (-PoolBalance) = 0).
   const poolOperationalDelta = poolBalance - openingPool;
-  const invariantDiff = sumNet - poolOperationalDelta;
+  const invariantDiff = (sumNet - carryOverInMemberNet) - poolOperationalDelta;
 
   return {
     pool_balance: poolBalance,
@@ -618,9 +627,12 @@ export function computeFundAndAccountBalances(
   fundBalances: Map<string, { inflow: number; outflow: number; balance: number }>;
   accountBalances: Map<string, number>;
 } {
+  const totalOpeningBalance = accounts.reduce((sum, a) => sum + a.opening_balance, 0);
   const fundBalances = new Map<string, { inflow: number; outflow: number; balance: number }>();
-  for (const f of funds) {
-    fundBalances.set(f.id, { inflow: 0, outflow: 0, balance: 0 });
+  for (let i = 0; i < funds.length; i++) {
+    const f = funds[i];
+    const initBal = funds.length === 1 && i === 0 ? totalOpeningBalance : 0;
+    fundBalances.set(f.id, { inflow: 0, outflow: 0, balance: initBal });
   }
   const accountBalances = new Map<string, number>();
   for (const a of accounts) {
@@ -646,7 +658,9 @@ export function computeFundAndAccountBalances(
     } else if (tx.tx_type === 'EXPENSE') {
       if (f) {
         f.outflow += tx.base_amount;
-        f.balance -= tx.base_amount;
+        if (tx.payer_member_id === SYSTEM_POOL_ID) {
+          f.balance -= tx.base_amount;
+        }
       }
       if (tx.payer_member_id === SYSTEM_POOL_ID && tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
         accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) - tx.base_amount);
@@ -674,7 +688,9 @@ export function computeFundAndAccountBalances(
       } else {
         if (f) {
           f.inflow += tx.base_amount;
-          f.balance += tx.base_amount;
+          if (tx.payer_member_id === SYSTEM_POOL_ID) {
+            f.balance += tx.base_amount;
+          }
         }
         if (tx.payer_member_id === SYSTEM_POOL_ID && tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
           accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) + tx.base_amount);

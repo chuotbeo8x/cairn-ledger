@@ -66,6 +66,7 @@ import { useDict } from '../i18n/translations.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { PlatformBridge } from '../core/platformBridge.ts';
+import { AppSelect } from '../components/AppSelect.tsx';
 
 export type SettingsSubTab =
   | 'personal_profile'
@@ -100,6 +101,7 @@ interface SettingsProfileViewProps {
   onToggleAdvancedMode: () => void;
   onToggleSimulatedOffline: () => void;
   onSeedDemo: () => Promise<void>;
+  onOpenImportDbModal?: () => void;
   onSignOut: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -132,6 +134,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   onToggleAdvancedMode,
   onToggleSimulatedOffline,
   onSeedDemo,
+  onOpenImportDbModal,
   onSignOut,
   onToast,
 }) => {
@@ -684,18 +687,17 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <label className="text-xs font-medium text-slate-600">
                     {lang === 'vi' ? 'Ngân hàng' : 'Bank'}
                   </label>
-                  <select
+                  <AppSelect
                     value={bankBin}
-                    onChange={(e) => setBankBin(e.target.value)}
+                    onChange={setBankBin}
                     disabled={!actorMember}
-                    className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white disabled:bg-slate-50"
-                  >
-                    {VIETNAM_BANKS.map((b) => (
-                      <option key={b.bin} value={b.bin}>
-                        {b.shortName} — {b.name}
-                      </option>
-                    ))}
-                  </select>
+                    searchable
+                    className="w-full h-11 text-sm"
+                    options={VIETNAM_BANKS.map((b) => ({
+                      value: b.bin,
+                      label: `${b.shortName} — ${b.name}`,
+                    }))}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-slate-600">
@@ -1110,14 +1112,15 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                                 <label className="text-[11px] font-medium text-slate-500">
                                   {lang === 'vi' ? 'Trạng thái' : 'Status'}
                                 </label>
-                                <select
+                                <AppSelect
                                   value={fundEditActive ? 'active' : 'paused'}
-                                  onChange={(e) => setFundEditActive(e.target.value === 'active')}
-                                  className="w-full h-10 rounded-lg border border-slate-200 px-2 text-xs bg-white"
-                                >
-                                  <option value="active">{lang === 'vi' ? 'Đang dùng' : 'Active'}</option>
-                                  <option value="paused">{lang === 'vi' ? 'Tạm ngưng' : 'Paused'}</option>
-                                </select>
+                                  onChange={(val) => setFundEditActive(val === 'active')}
+                                  className="w-full rounded-lg"
+                                  options={[
+                                    { value: 'active', label: lang === 'vi' ? 'Đang dùng' : 'Active' },
+                                    { value: 'paused', label: lang === 'vi' ? 'Tạm ngưng' : 'Paused' },
+                                  ]}
+                                />
                               </div>
                             </div>
                             <div className="flex items-center justify-end gap-2">
@@ -1243,43 +1246,35 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       <label className="text-xs font-medium text-slate-600">
                         {lang === 'vi' ? 'Cơ chế quyết toán' : 'Settlement Mode'}
                       </label>
-                      <select
+                      <AppSelect
                         disabled={!canManageWorkspace || workspace.mode === 'ORGANIZATION'}
                         value={workspace.mode === 'ORGANIZATION' ? 'POOL_ONLY' : cycleSettlementMode}
-                        onChange={(e) => setCycleSettlementMode(e.target.value as SettlementMode)}
-                        className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white disabled:bg-slate-50"
-                      >
-                        <option value="POOL_ONLY">
-                          {lang === 'vi' ? 'Thanh toán qua Quỹ chung' : 'Pool Only'}
-                        </option>
-                        {workspace.mode !== 'ORGANIZATION' && (
-                          <option value="DIRECT_P2P">
-                            {lang === 'vi' ? 'Chuyển trực tiếp giữa thành viên' : 'Direct P2P'}
-                          </option>
-                        )}
-                      </select>
+                        onChange={(val) => setCycleSettlementMode(val as SettlementMode)}
+                        className="w-full h-11 text-sm"
+                        options={[
+                          { value: 'POOL_ONLY', label: lang === 'vi' ? 'Thanh toán qua Quỹ chung' : 'Pool Only' },
+                          ...(workspace.mode !== 'ORGANIZATION'
+                            ? [{ value: 'DIRECT_P2P', label: lang === 'vi' ? 'Chuyển trực tiếp giữa thành viên' : 'Direct P2P' }]
+                            : []),
+                        ]}
+                      />
                     </div>
 
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-slate-600">
                         {lang === 'vi' ? 'Xử lý số dư cuối kỳ' : 'Rollover Mode'}
                       </label>
-                      <select
+                      <AppSelect
                         disabled={!canManageWorkspace}
                         value={cycleRolloverMode}
-                        onChange={(e) => setCycleRolloverMode(e.target.value as RolloverMode)}
-                        className="w-full h-11 rounded-xl border border-slate-200 px-2.5 text-sm bg-white disabled:bg-slate-50"
-                      >
-                        <option value="FULL_ROLLOVER">
-                          {lang === 'vi' ? 'Chuyển toàn bộ sang kỳ mới' : 'Full Rollover'}
-                        </option>
-                        <option value="PARTIAL_REFUND">
-                          {lang === 'vi' ? 'Giữ một phần & hoàn phần dư' : 'Partial Refund'}
-                        </option>
-                        <option value="FULL_REFUND">
-                          {lang === 'vi' ? 'Hoàn trả 100% cuối kỳ' : 'Full Refund'}
-                        </option>
-                      </select>
+                        onChange={(val) => setCycleRolloverMode(val as RolloverMode)}
+                        className="w-full h-11 text-sm"
+                        options={[
+                          { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển toàn bộ sang kỳ mới' : 'Full Rollover' },
+                          { value: 'PARTIAL_REFUND', label: lang === 'vi' ? 'Giữ một phần & hoàn phần dư' : 'Partial Refund' },
+                          { value: 'FULL_REFUND', label: lang === 'vi' ? 'Hoàn trả 100% cuối kỳ' : 'Full Refund' },
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -1368,38 +1363,34 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <label className="text-xs font-medium text-slate-600">
                     {lang === 'vi' ? 'Tiền tệ mặc định' : 'Default Currency'}
                   </label>
-                  <select
+                  <AppSelect
                     value={prefs.defaultCurrency}
-                    onChange={(e) => updatePref('defaultCurrency', e.target.value)}
-                    className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm font-mono bg-white"
-                  >
-                    {CURRENCIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => updatePref('defaultCurrency', val)}
+                    className="w-full h-11 font-mono text-sm"
+                    options={CURRENCIES.map((c) => ({ value: c, label: c }))}
+                  />
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-slate-600">
                     {lang === 'vi' ? 'Kiểu chia tiền mặc định' : 'Default Split Method'}
                   </label>
-                  <select
+                  <AppSelect
                     value={prefs.defaultSplitMode}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       updatePref(
                         'defaultSplitMode',
-                        e.target.value as UserPreferences['defaultSplitMode'],
+                        val as UserPreferences['defaultSplitMode'],
                       )
                     }
-                    className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm bg-white"
-                  >
-                    <option value="EQUAL">{lang === 'vi' ? 'Chia đều' : 'Equal Split'}</option>
-                    <option value="WEIGHTED">{lang === 'vi' ? 'Chia theo trọng số' : 'Weighted Split'}</option>
-                    <option value="EXACT_AMOUNT">{lang === 'vi' ? 'Nhập số tiền cụ thể' : 'Exact Amounts'}</option>
-                    <option value="PERCENTAGE">{lang === 'vi' ? 'Chia theo phần trăm (%)' : 'Percentage (%)'}</option>
-                  </select>
+                    className="w-full h-11 text-sm"
+                    options={[
+                      { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều' : 'Equal Split' },
+                      { value: 'WEIGHTED', label: lang === 'vi' ? 'Chia theo trọng số' : 'Weighted Split' },
+                      { value: 'EXACT_AMOUNT', label: lang === 'vi' ? 'Nhập số tiền cụ thể' : 'Exact Amounts' },
+                      { value: 'PERCENTAGE', label: lang === 'vi' ? 'Chia theo phần trăm (%)' : 'Percentage (%)' },
+                    ]}
+                  />
                 </div>
               </div>
             </div>
@@ -1693,28 +1684,35 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <label className="text-sm font-semibold text-slate-900 block">
                     {lang === 'vi' ? 'Cơ chế quyết toán mặc định cho kỳ mới' : 'Default Settlement Mechanism'}
                   </label>
-                  <select
+                  <AppSelect
                     value={workspace.mode === 'ORGANIZATION' ? 'POOL_ONLY' : settlementMode}
                     disabled={workspace.mode === 'ORGANIZATION' || !canManageWorkspace}
-                    onChange={(e) => setSettlementMode(e.target.value as SettlementMode)}
-                    className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm bg-white disabled:bg-slate-50"
-                  >
-                    <option value="POOL_ONLY">
-                      {lang === 'vi'
-                        ? 'Quỹ chung tập trung — Thành viên nộp/nhận trực tiếp với Thủ quỹ'
-                        : 'Centralized Pool Only — Settle directly with shared pool'}
-                    </option>
-                    <option value="P2P_ONLY">
-                      {lang === 'vi'
-                        ? 'Chia trực tiếp giữa thành viên — Tối giản số lệnh chuyển khoản'
-                        : 'Direct Peer-to-Peer — Minimize transfers between members'}
-                    </option>
-                    <option value="HYBRID">
-                      {lang === 'vi'
-                        ? 'Kết hợp Quỹ chung & Ứng chi cá nhân — Tự động bù trừ'
-                        : 'Hybrid — Combine shared pool and member out-of-pocket expenses'}
-                    </option>
-                  </select>
+                    onChange={(val) => setSettlementMode(val as SettlementMode)}
+                    className="w-full h-11 text-sm"
+                    options={[
+                      {
+                        value: 'POOL_ONLY',
+                        label:
+                          lang === 'vi'
+                            ? 'Quỹ chung tập trung — Thành viên nộp/nhận trực tiếp với Thủ quỹ'
+                            : 'Centralized Pool Only — Settle directly with shared pool',
+                      },
+                      {
+                        value: 'P2P_ONLY',
+                        label:
+                          lang === 'vi'
+                            ? 'Chia trực tiếp giữa thành viên — Tối giản số lệnh chuyển khoản'
+                            : 'Direct Peer-to-Peer — Minimize transfers between members',
+                      },
+                      {
+                        value: 'HYBRID',
+                        label:
+                          lang === 'vi'
+                            ? 'Kết hợp Quỹ chung & Ứng chi cá nhân — Tự động bù trừ'
+                            : 'Hybrid — Combine shared pool and member out-of-pocket expenses',
+                      },
+                    ]}
+                  />
                 </div>
 
                 {/* Inter-Cycle Rollover */}
@@ -1722,28 +1720,35 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <label className="text-sm font-semibold text-slate-900 block">
                     {lang === 'vi' ? 'Quy tắc kết chuyển khi khóa kỳ' : 'Default Inter-Cycle Rollover'}
                   </label>
-                  <select
+                  <AppSelect
                     value={rolloverMode}
                     disabled={!canManageWorkspace}
-                    onChange={(e) => setRolloverMode(e.target.value as RolloverMode)}
-                    className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm bg-white disabled:bg-slate-50"
-                  >
-                    <option value="FULL_ROLLOVER">
-                      {lang === 'vi'
-                        ? 'Kết chuyển toàn bộ — Mang cả số dư Quỹ chung và phần dư/nợ từng thành viên sang kỳ mới'
-                        : 'Full Rollover — Carry forward pool balance and individual member balances'}
-                    </option>
-                    <option value="POOL_ONLY_ROLLOVER">
-                      {lang === 'vi'
-                        ? 'Chỉ kết chuyển Quỹ chung — Khóa công nợ cá nhân về 0 khi kết thúc kỳ'
-                        : 'Pool Only Rollover — Carry forward shared pool only'}
-                    </option>
-                    <option value="PARTIAL_ROLLOVER">
-                      {lang === 'vi'
-                        ? 'Kết chuyển một phần — Giữ lại khoản dự phòng và tất toán phần chênh lệch'
-                        : 'Partial Rollover — Retain reserve and settle remaining balance'}
-                    </option>
-                  </select>
+                    onChange={(val) => setRolloverMode(val as RolloverMode)}
+                    className="w-full h-11 text-sm"
+                    options={[
+                      {
+                        value: 'FULL_ROLLOVER',
+                        label:
+                          lang === 'vi'
+                            ? 'Kết chuyển toàn bộ — Mang cả số dư Quỹ chung và phần dư/nợ từng thành viên sang kỳ mới'
+                            : 'Full Rollover — Carry forward pool balance and individual member balances',
+                      },
+                      {
+                        value: 'POOL_ONLY_ROLLOVER',
+                        label:
+                          lang === 'vi'
+                            ? 'Chỉ kết chuyển Quỹ chung — Khóa công nợ cá nhân về 0 khi kết thúc kỳ'
+                            : 'Pool Only Rollover — Carry forward shared pool only',
+                      },
+                      {
+                        value: 'PARTIAL_ROLLOVER',
+                        label:
+                          lang === 'vi'
+                            ? 'Kết chuyển một phần — Giữ lại khoản dự phòng và tất toán phần chênh lệch'
+                            : 'Partial Rollover — Retain reserve and settle remaining balance',
+                      },
+                    ]}
+                  />
                 </div>
 
                 <div className="flex items-center justify-end pt-2">
@@ -1794,23 +1799,24 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                     </p>
                   ) : (
                     <div className="space-y-3">
-                      <select
+                      <AppSelect
                         value={transferTargetId}
-                        onChange={(e) => {
-                          setTransferTargetId(e.target.value);
+                        onChange={(val) => {
+                          setTransferTargetId(val);
                           setConfirmTransferStep(false);
                         }}
-                        className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-                      >
-                        <option value="">
-                          {lang === 'vi' ? '-- Chọn thành viên nhận quyền --' : '-- Select new owner --'}
-                        </option>
-                        {transferableMembers.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.display_name} ({t.roles[m.base_role]})
-                          </option>
-                        ))}
-                      </select>
+                        className="w-full"
+                        options={[
+                          {
+                            value: '',
+                            label: lang === 'vi' ? '-- Chọn thành viên nhận quyền --' : '-- Select new owner --',
+                          },
+                          ...transferableMembers.map((m) => ({
+                            value: m.id,
+                            label: `${m.display_name} (${t.roles[m.base_role]})`,
+                          })),
+                        ]}
+                      />
 
                       {transferTargetId && !confirmTransferStep && (
                         <button
@@ -2004,6 +2010,16 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>{seeding ? t.seedingDemo : t.seedDemoBtn}</span>
                 </button>
+                {onOpenImportDbModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenImportDbModal}
+                    className="min-h-[40px] px-4 rounded-xl border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Import cơ sở dữ liệu cũ' : 'Import Legacy Database'}</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

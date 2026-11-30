@@ -26,6 +26,7 @@ import {
   upsertFundPermission,
 } from '../services/ledgerService.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
+import { AppSelect } from '../components/AppSelect.tsx';
 
 interface FundsAccountsViewProps {
   workspace: Workspace;
@@ -315,12 +316,12 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
             <div>
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Wallet className="w-4 h-4 text-emerald-600" />
-                <span>{lang === 'vi' ? 'Hũ quỹ theo mục đích' : 'Budget Funds'}</span>
+                <span>{lang === 'vi' ? 'Quỹ con theo mục đích' : 'Purpose Sub-Funds'}</span>
               </h3>
               <p className="text-xs text-slate-500">
                 {lang === 'vi'
-                  ? 'Chia ngân sách theo từng mục đích sử dụng và theo dõi hạn mức chi tiêu.'
-                  : 'Organize budgets by purpose and track spending caps.'}
+                  ? 'Chia ngân sách bên trong quỹ này thành các hũ quỹ con và theo dõi hạn mức chi tiêu.'
+                  : 'Organize internal budgets into sub-funds and track spending caps.'}
               </p>
             </div>
           </div>
@@ -363,27 +364,25 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         {subGroups.length > 0 && (
-                          <select
+                          <AppSelect
                             value={editFundSubGroupId}
-                            onChange={(e) => setEditFundSubGroupId(e.target.value)}
-                            className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs"
-                          >
-                            <option value="">{lang === 'vi' ? 'Không nhóm con' : 'No sub-group'}</option>
-                            {subGroups.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={setEditFundSubGroupId}
+                            className="h-9 rounded-lg"
+                            options={[
+                              { value: '', label: lang === 'vi' ? 'Không nhóm con' : 'No sub-group' },
+                              ...subGroups.map((s) => ({ value: s.id, label: s.name })),
+                            ]}
+                          />
                         )}
-                        <select
+                        <AppSelect
                           value={editFundActive ? 'active' : 'paused'}
-                          onChange={(e) => setEditFundActive(e.target.value === 'active')}
-                          className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs"
-                        >
-                          <option value="active">{lang === 'vi' ? 'Đang hoạt động' : 'Active'}</option>
-                          <option value="paused">{lang === 'vi' ? 'Tạm ngưng' : 'Paused'}</option>
-                        </select>
+                          onChange={(val) => setEditFundActive(val === 'active')}
+                          className="h-9 rounded-lg"
+                          options={[
+                            { value: 'active', label: lang === 'vi' ? 'Đang hoạt động' : 'Active' },
+                            { value: 'paused', label: lang === 'vi' ? 'Tạm ngưng' : 'Paused' },
+                          ]}
+                        />
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -508,7 +507,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                 required
                 value={fundName}
                 onChange={(e) => setFundName(e.target.value)}
-                placeholder={lang === 'vi' ? 'Tên quỹ (VD: Quỹ Ăn uống)' : 'Fund name'}
+                placeholder={lang === 'vi' ? 'Tên quỹ con (VD: Quỹ Ăn uống)' : 'Sub-fund name'}
                 className="sm:col-span-5 h-10 rounded-xl border border-slate-200 px-3 text-xs"
               />
               <input
@@ -529,18 +528,14 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
             </div>
             <div className="flex items-center gap-2">
               {subGroups.length > 0 && (
-                <select
+                <AppSelect
                   value={fundSubGroupId}
-                  onChange={(e) => setFundSubGroupId(e.target.value)}
-                  className="h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-                >
-                  <option value="">{lang === 'vi' ? 'Không gắn nhóm con' : 'No sub-group'}</option>
-                  {subGroups.map((sg) => (
-                    <option key={sg.id} value={sg.id}>
-                      {sg.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setFundSubGroupId}
+                  options={[
+                    { value: '', label: lang === 'vi' ? 'Không gắn nhóm con' : 'No sub-group' },
+                    ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
+                  ]}
+                />
               )}
               <button
                 type="submit"
@@ -548,7 +543,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                 className="min-h-[40px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>{lang === 'vi' ? 'Tạo quỹ' : 'Add Fund'}</span>
+                <span>{lang === 'vi' ? 'Tạo quỹ con' : 'Add Sub-Fund'}</span>
               </button>
             </div>
           </form>
@@ -595,17 +590,16 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                     </div>
                     {a.account_type === 'BANK' && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <select
+                        <AppSelect
                           value={editAccBankBin}
-                          onChange={(e) => setEditAccBankBin(e.target.value)}
-                          className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs"
-                        >
-                          {VIETNAM_BANKS.map((b) => (
-                            <option key={b.bin} value={b.bin}>
-                              {b.shortName} ({b.bin})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setEditAccBankBin}
+                          searchable
+                          className="h-9 rounded-lg"
+                          options={VIETNAM_BANKS.map((b) => ({
+                            value: b.bin,
+                            label: `${b.shortName} (${b.bin})`,
+                          }))}
+                        />
                         <input
                           type="text"
                           value={editAccNo}
@@ -761,15 +755,16 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                 placeholder={lang === 'vi' ? 'Tên tài khoản (VD: TK Techcombank)' : 'Account name'}
                 className="sm:col-span-6 h-10 rounded-xl border border-slate-200 px-3 text-xs"
               />
-              <select
+              <AppSelect
                 value={accType}
-                onChange={(e) => setAccType(e.target.value as AccountType)}
-                className="sm:col-span-3 h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-              >
-                <option value="BANK">{lang === 'vi' ? 'Ngân hàng' : 'Bank'}</option>
-                <option value="CASH">{lang === 'vi' ? 'Tiền mặt' : 'Cash'}</option>
-                <option value="EWALLET">{lang === 'vi' ? 'Ví điện tử' : 'E-Wallet'}</option>
-              </select>
+                onChange={(val) => setAccType(val as AccountType)}
+                className="sm:col-span-3"
+                options={[
+                  { value: 'BANK', label: lang === 'vi' ? 'Ngân hàng' : 'Bank' },
+                  { value: 'CASH', label: lang === 'vi' ? 'Tiền mặt' : 'Cash' },
+                  { value: 'EWALLET', label: lang === 'vi' ? 'Ví điện tử' : 'E-Wallet' },
+                ]}
+              />
               <input
                 type="number"
                 value={openingBal || ''}
@@ -781,17 +776,15 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
 
             {accType === 'BANK' && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
+                <AppSelect
                   value={bankBin}
-                  onChange={(e) => setBankBin(e.target.value)}
-                  className="h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-                >
-                  {VIETNAM_BANKS.map((b) => (
-                    <option key={b.bin} value={b.bin}>
-                      {b.shortName} ({b.bin})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setBankBin}
+                  searchable
+                  options={VIETNAM_BANKS.map((b) => ({
+                    value: b.bin,
+                    label: `${b.shortName} (${b.bin})`,
+                  }))}
+                />
                 <input
                   type="text"
                   value={accNo}
@@ -832,40 +825,28 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
           </div>
 
           <form onSubmit={handleAssignPermission} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <select
+            <AppSelect
               value={permFundId}
-              onChange={(e) => setPermFundId(e.target.value)}
-              className="h-10 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-            >
-              {funds.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
-            <select
+              onChange={setPermFundId}
+              options={funds.map((f) => ({ value: f.id, label: f.name }))}
+            />
+            <AppSelect
               value={permMemberId}
-              onChange={(e) => setPermMemberId(e.target.value)}
-              className="h-10 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-            >
-              {members
+              onChange={setPermMemberId}
+              options={members
                 .filter((m) => m.status === 'ACTIVE')
-                .map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.display_name}
-                  </option>
-                ))}
-            </select>
-            <select
+                .map((m) => ({ value: m.id, label: m.display_name }))}
+            />
+            <AppSelect
               value={permRole}
-              onChange={(e) => setPermRole(e.target.value as FundRole)}
-              className="h-10 rounded-xl border border-slate-200 px-3 text-xs bg-white"
-            >
-              <option value="TREASURER">Thủ quỹ (TREASURER)</option>
-              <option value="APPROVER">Người duyệt chi (APPROVER)</option>
-              <option value="CONTRIBUTOR">Người đóng góp (CONTRIBUTOR)</option>
-              <option value="VIEWER">Chỉ xem (VIEWER)</option>
-            </select>
+              onChange={(val) => setPermRole(val as FundRole)}
+              options={[
+                { value: 'TREASURER', label: 'Thủ quỹ (TREASURER)' },
+                { value: 'APPROVER', label: 'Người duyệt chi (APPROVER)' },
+                { value: 'CONTRIBUTOR', label: 'Người đóng góp (CONTRIBUTOR)' },
+                { value: 'VIEWER', label: 'Chỉ xem (VIEWER)' },
+              ]}
+            />
             <button
               type="submit"
               disabled={busy}

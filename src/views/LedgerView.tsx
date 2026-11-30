@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -28,6 +28,7 @@ import {
 import { formatCurrency, maskDisplayName } from '../core/ledgerMath.ts';
 import { reviewPendingTransaction } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { AppSelect } from '../components/AppSelect.tsx';
 
 interface LedgerViewProps {
   workspace: Workspace;
@@ -64,6 +65,12 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | TxStatus>('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const PAGE_SIZE = 25;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [cycle?.id, typeFilter, statusFilter, search]);
 
   const txById = useMemo(
     () => new Map(transactions.map((item) => [item.id, item])),
@@ -151,6 +158,12 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     });
   }, [transactions, cycle, typeFilter, statusFilter, search, members]);
 
+  const visibleTransactions = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount],
+  );
+  const remainingCount = Math.max(0, filtered.length - visibleTransactions.length);
+
   const txTypeOptions: Array<'ALL' | TxType> =
     workspace.mode === 'ORGANIZATION'
       ? ['ALL', 'CONTRIBUTION', 'EXPENSE', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER']
@@ -203,16 +216,17 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             ))}
           </div>
 
-          <select
+          <AppSelect
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | TxStatus)}
-            className="h-11 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 bg-white"
-          >
-            <option value="ALL">{lang === 'vi' ? 'Mọi trạng thái' : 'All Status'}</option>
-            <option value="APPROVED">{t.common.approved}</option>
-            <option value="PENDING">{t.common.pendingApproval}</option>
-            <option value="REJECTED">{t.common.rejected}</option>
-          </select>
+            onChange={(val) => setStatusFilter(val as 'ALL' | TxStatus)}
+            className="h-11 font-semibold text-slate-700"
+            options={[
+              { value: 'ALL', label: lang === 'vi' ? 'Mọi trạng thái' : 'All Status' },
+              { value: 'APPROVED', label: t.common.approved },
+              { value: 'PENDING', label: t.common.pendingApproval },
+              { value: 'REJECTED', label: t.common.rejected },
+            ]}
+          />
         </div>
       </div>
 
@@ -230,7 +244,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-sm">
-            {filtered.map((tx) => {
+            {visibleTransactions.map((tx) => {
               const isExpanded = expandedId === tx.id;
               const isInflow = isInflowTx(tx);
               const hasReversal = reversedParentIds.has(tx.id);
@@ -458,7 +472,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
       {/* Mobile Touch-Friendly Card List */}
       <div className="lg:hidden space-y-2.5">
-        {filtered.map((tx) => {
+        {visibleTransactions.map((tx) => {
           const isExpanded = expandedId === tx.id;
           const isInflow = isInflowTx(tx);
           const hasReversal = reversedParentIds.has(tx.id);
@@ -630,6 +644,23 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           </div>
         )}
       </div>
+
+      {remainingCount > 0 && (
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-bold text-slate-700 shadow-xs transition-all"
+          >
+            <span>
+              {lang === 'vi'
+                ? `Xem thêm ${Math.min(PAGE_SIZE, remainingCount)} giao dịch (còn ${remainingCount})`
+                : `Load ${Math.min(PAGE_SIZE, remainingCount)} more (${remainingCount} remaining)`}
+            </span>
+            <ChevronDown className="w-4 h-4 text-slate-500" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

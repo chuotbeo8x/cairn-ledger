@@ -5,7 +5,9 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   setDoc,
   updateDoc,
@@ -223,14 +225,81 @@ export function subscribeWorkspaceData(
   sub<PaymentAccount>('payment_accounts', 'accounts', (a, b) => a.created_at.localeCompare(b.created_at));
   sub<Cycle>('cycles', 'cycles', (a, b) => b.created_at.localeCompare(a.created_at));
   sub<LedgerTransaction>('transactions', 'transactions', (a, b) => b.server_seq - a.server_seq);
-  sub<RecurringRule>('recurring_rules', 'recurringRules', (a, b) => a.next_run_at.localeCompare(b.next_run_at));
   sub<ContributionRequest>('contribution_requests', 'contributionRequests', (a, b) => b.created_at.localeCompare(a.created_at));
   sub<UnmatchedIncoming>('unmatched_incoming', 'unmatchedIncoming', (a, b) => b.created_at.localeCompare(a.created_at));
   sub<SettlementItem>('settlement_items', 'settlementItems', (a, b) => b.created_at.localeCompare(a.created_at));
   sub<OverdueDebt>('overdue_debts', 'overdueDebts', (a, b) => b.created_at.localeCompare(a.created_at));
   sub<SyncQuarantine>('sync_quarantine', 'syncQuarantine', (a, b) => b.created_at.localeCompare(a.created_at));
-  sub<AuditLog>('audit_logs', 'auditLogs', (a, b) => b.created_at.localeCompare(a.created_at));
-  sub<ExportBundle>('export_bundles', 'exportBundles', (a, b) => b.created_at.localeCompare(a.created_at));
+
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
+
+/** Lazy-subscribe recurring rules only when the Recurring tab is active. */
+export function subscribeWorkspaceRecurringRules(
+  workspaceId: string,
+  onUpdate: (partial: Partial<WorkspaceHydratedData>) => void,
+  onError: (err: Error) => void,
+): () => void {
+  const path = `workspaces/${workspaceId}/recurring_rules`;
+  const q = query(collection(db, 'workspaces', workspaceId, 'recurring_rules'), where('workspace_id', '==', workspaceId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as RecurringRule)
+        .sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
+      onUpdate({ recurringRules: items });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    },
+  );
+}
+
+/** Lazy-subscribe audit logs (capped to latest 100) & export bundles (latest 50) only when Audit tab is active. */
+export function subscribeWorkspaceAuditData(
+  workspaceId: string,
+  onUpdate: (partial: Partial<WorkspaceHydratedData>) => void,
+  onError: (err: Error) => void,
+): () => void {
+  const unsubs: Array<() => void> = [];
+
+  const subLimited = <T>(
+    subName: string,
+    key: keyof WorkspaceHydratedData,
+    maxDocs: number,
+  ) => {
+    const path = `workspaces/${workspaceId}/${subName}`;
+    const q = query(
+      collection(db, 'workspaces', workspaceId, subName),
+      orderBy('created_at', 'desc'),
+      limit(maxDocs),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const items = snap.docs.map((d) => d.data() as T);
+        onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped as Error);
+        }
+      },
+    );
+    unsubs.push(unsub);
+  };
+
+  subLimited<AuditLog>('audit_logs', 'auditLogs', 100);
+  subLimited<ExportBundle>('export_bundles', 'exportBundles', 50);
 
   return () => {
     for (const u of unsubs) u();
@@ -1741,6 +1810,31 @@ export async function markContributionRequestStatus(params: {
     paid_amount: newPaid,
     status: finalStatus,
   });
+}
+
+/**
+ * Mark historical/closed-cycle contribution requests as PAID without posting
+ * new CONTRIBUTION transactions into the current active cycle.
+ */
+export async function resolveHistoricalContributionRequests(
+  workspaceId: string,
+  reqIds: string[],
+): Promise<number> {
+  if (reqIds.length === 0) return 0;
+  let updated = 0;
+  const CHUNK = 400;
+  for (let i = 0; i < reqIds.length; i += CHUNK) {
+    const slice = reqIds.slice(i, i + CHUNK);
+    const batch = writeBatch(db);
+    for (const id of slice) {
+      batch.update(doc(db, 'workspaces', workspaceId, 'contribution_requests', id), {
+        status: 'PAID',
+      });
+      updated += 1;
+    }
+    await batch.commit();
+  }
+  return updated;
 }
 
 /**

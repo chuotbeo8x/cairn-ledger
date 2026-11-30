@@ -13,6 +13,7 @@ import {
 import { computeCycleMetrics, formatCurrency } from '../core/ledgerMath.ts';
 import { reviewPendingTransaction, updateWorkspaceSettings } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { AppSelect } from '../components/AppSelect.tsx';
 
 interface GovernanceAdvancesViewProps {
   workspace: Workspace;
@@ -297,43 +298,45 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="text-xs text-slate-600">{lang === 'vi' ? 'Cơ chế quyết toán mặc định' : 'Default Settlement'}</label>
-              <select
+              <AppSelect
                 value={workspace.default_settlement_mode}
-                onChange={async (e) => {
+                onChange={async (val) => {
                   if (!actorMember) return;
                   await updateWorkspaceSettings(
                     workspace.id,
-                    { default_settlement_mode: e.target.value as SettlementMode },
+                    { default_settlement_mode: val as SettlementMode },
                     { id: actorMember.id, name: actorMember.display_name },
                   );
                   onToast(lang === 'vi' ? 'Đã lưu cơ chế quyết toán.' : 'Saved settlement mode.');
                 }}
-                className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-              >
-                <option value="POOL_ONLY">{lang === 'vi' ? 'Tập trung qua Quỹ chung' : 'Shared Pool Only'}</option>
-                <option value="P2P_ONLY">{lang === 'vi' ? 'Chia trực tiếp giữa thành viên' : 'Direct P2P Only'}</option>
-                <option value="HYBRID">{lang === 'vi' ? 'Kết hợp Quỹ chung & P2P' : 'Hybrid'}</option>
-              </select>
+                className="w-full"
+                options={[
+                  { value: 'POOL_ONLY', label: lang === 'vi' ? 'Tập trung qua Quỹ chung' : 'Shared Pool Only' },
+                  { value: 'P2P_ONLY', label: lang === 'vi' ? 'Chia trực tiếp giữa thành viên' : 'Direct P2P Only' },
+                  { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ chung & P2P' : 'Hybrid' },
+                ]}
+              />
             </div>
             <div className="space-y-1">
               <label className="text-xs text-slate-600">{lang === 'vi' ? 'Cách chuyển số dư cuối kỳ' : 'Default Rollover'}</label>
-              <select
+              <AppSelect
                 value={workspace.default_rollover_mode}
-                onChange={async (e) => {
+                onChange={async (val) => {
                   if (!actorMember) return;
                   await updateWorkspaceSettings(
                     workspace.id,
-                    { default_rollover_mode: e.target.value as RolloverMode },
+                    { default_rollover_mode: val as RolloverMode },
                     { id: actorMember.id, name: actorMember.display_name },
                   );
                   onToast(lang === 'vi' ? 'Đã lưu cách chuyển số dư.' : 'Saved rollover mode.');
                 }}
-                className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs bg-white"
-              >
-                <option value="FULL_ROLLOVER">{lang === 'vi' ? 'Chuyển tồn quỹ & công nợ' : 'Pool & Balances'}</option>
-                <option value="POOL_ONLY_ROLLOVER">{lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Pool Only'}</option>
-                <option value="PARTIAL_ROLLOVER">{lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Keep Core Members'}</option>
-              </select>
+                className="w-full"
+                options={[
+                  { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ' : 'Pool & Balances' },
+                  { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Pool Only' },
+                  { value: 'PARTIAL_ROLLOVER', label: lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Keep Core Members' },
+                ]}
+              />
             </div>
           </div>
         </section>

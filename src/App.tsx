@@ -44,7 +44,9 @@ import {
 import {
   createWorkspace,
   subscribeUserWorkspaces,
+  subscribeWorkspaceAuditData,
   subscribeWorkspaceData,
+  subscribeWorkspaceRecurringRules,
   updateUserLang,
   upsertUserProfile,
   WorkspaceHydratedData,
@@ -79,6 +81,11 @@ import { OfflineSyncView } from './views/OfflineSyncView.tsx';
 import { AuditExportsView } from './views/AuditExportsView.tsx';
 import { SettingsProfileView, SettingsSubTab } from './views/SettingsProfileView.tsx';
 import { PublicCyclePage } from './views/PublicCyclePage.tsx';
+import { DatabaseImportModal } from './components/DatabaseImportModal.tsx';
+import { WorkspaceCycleSwitcher } from './components/WorkspaceCycleSwitcher.tsx';
+import { QuickTransactionSheet, TransactionDraft } from './components/QuickTransactionSheet.tsx';
+import { WorkspaceDirectoryView } from './views/WorkspaceDirectoryView.tsx';
+import { LegalPageType, LegalPageView } from './views/LegalPageView.tsx';
 
 const EMPTY_DATA: WorkspaceHydratedData = {
   subGroups: [],
@@ -109,14 +116,37 @@ function parsePublicRoute(): { publicToken: string; claimToken?: string } | null
   };
 }
 
+function parseLegalRoute(): LegalPageType | null {
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/privacy') return 'privacy';
+  if (path === '/terms') return 'terms';
+  return null;
+}
+
 export default function App() {
   const [lang, setLang] = useState<Lang>('vi');
   const t = useDict(lang);
 
-  // Client-side routing for unauthenticated /p/:publicToken?m=:claimToken
+  // Client-side routing for unauthenticated /p/:publicToken?m=:claimToken and /privacy, /terms
   const [publicRoute, setPublicRoute] = useState<{ publicToken: string; claimToken?: string } | null>(
     () => parsePublicRoute(),
   );
+  const [legalRoute, setLegalRoute] = useState<LegalPageType | null>(() => parseLegalRoute());
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPublicRoute(parsePublicRoute());
+      setLegalRoute(parseLegalRoute());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateLegal = (path: '/' | '/privacy/' | '/terms/') => {
+    window.history.pushState({}, '', path);
+    setLegalRoute(parseLegalRoute());
+    window.scrollTo(0, 0);
+  };
 
   // Auth & profile
   const [user, setUser] = useState<User | null>(null);
@@ -135,9 +165,12 @@ export default function App() {
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('personal_profile');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [quickSheetOpen, setQuickSheetOpen] = useState(false);
+  const [composerDraft, setComposerDraft] = useState<TransactionDraft | null>(null);
   const [composerParentTx, setComposerParentTx] = useState<LedgerTransaction | null>(null);
   const [composerEditingTx, setComposerEditingTx] = useState<LedgerTransaction | null>(null);
   const [newWsModalOpen, setNewWsModalOpen] = useState(false);
+  const [importDbModalOpen, setImportDbModalOpen] = useState(false);
   const [newWsName, setNewWsName] = useState('');
   const [newWsMode, setNewWsMode] = useState<WorkspaceMode>('GROUP');
   const [newWsCurrency, setNewWsCurrency] = useState('VND');
@@ -280,7 +313,7 @@ export default function App() {
         setWorkspaces(list);
         setActiveWorkspaceId((prev) => {
           if (prev && list.some((w) => w.id === prev)) return prev;
-          return list[0]?.id || '';
+          return '';
         });
       },
       (err) => showToast(err.message),
@@ -315,6 +348,29 @@ export default function App() {
     );
     return () => unsub();
   }, [activeWorkspaceId, showToast]);
+
+  // Lazy-subscribe secondary collections only when their tab is active
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    if (activeTab !== 'recurring' && activeTab !== 'audit') return;
+
+    const handlePartial = (partial: Partial<WorkspaceHydratedData>) => {
+      setWsData((prev) => {
+        const next = { ...prev, ...partial };
+        saveWorkspaceSnapshotCache(`ws_${activeWorkspaceId}`, next);
+        return next;
+      });
+    };
+
+    if (activeTab === 'recurring') {
+      return subscribeWorkspaceRecurringRules(activeWorkspaceId, handlePartial, (err) =>
+        showToast(err.message),
+      );
+    }
+    return subscribeWorkspaceAuditData(activeWorkspaceId, handlePartial, (err) =>
+      showToast(err.message),
+    );
+  }, [activeWorkspaceId, activeTab, showToast]);
 
   // Keep activeCycleId synchronized with active workspace cycles
   useEffect(() => {
@@ -489,6 +545,18 @@ export default function App() {
     );
   }
 
+  // 1b. Public Legal Routes (/privacy/ & /terms/)
+  if (legalRoute) {
+    return (
+      <LegalPageView
+        type={legalRoute}
+        lang={lang}
+        onToggleLang={handleToggleLang}
+        onNavigate={navigateLegal}
+      />
+    );
+  }
+
   // 2. Loading Auth
   if (authLoading) {
     return (
@@ -604,6 +672,34 @@ export default function App() {
           </div>
         </main>
 
+        <footer className="px-6 py-5 border-t border-slate-200/80 bg-white/60">
+          <div className="max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+            <div>© 2026 FundHub. All rights reserved.</div>
+            <div className="flex items-center gap-4">
+              <a
+                href="/privacy/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateLegal('/privacy/');
+                }}
+                className="hover:text-slate-900 transition-colors"
+              >
+                {lang === 'vi' ? 'Chính sách bảo mật' : 'Privacy Policy'}
+              </a>
+              <a
+                href="/terms/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateLegal('/terms/');
+                }}
+                className="hover:text-slate-900 transition-colors"
+              >
+                {lang === 'vi' ? 'Điều khoản dịch vụ' : 'Terms of Service'}
+              </a>
+            </div>
+          </div>
+        </footer>
+
         {toast && (
           <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs px-4 py-2.5 rounded-xl shadow-lg">
             {toast}
@@ -619,17 +715,26 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen flex flex-col lg:flex-row">
-      {/* DESKTOP SIDEBAR (252px fixed) */}
+      {/* DESKTOP SIDEBAR (252px fixed — shown only inside an active workspace) */}
+      {activeWorkspace && (
       <aside className="hidden lg:flex lg:flex-col lg:w-[252px] lg:fixed lg:inset-y-0 bg-white/95 backdrop-blur-md border-r border-slate-200/80 z-30">
         {/* Brand */}
         <div className="h-14 px-4 border-b border-slate-200/80 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveWorkspaceId('');
+              setActiveTab('overview');
+            }}
+            className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer"
+            title={lang === 'vi' ? 'Về Danh sách các Quỹ' : 'All Funds'}
+          >
             <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-8 h-8 object-contain shrink-0" />
             <div className="min-w-0 leading-tight">
               <div className="text-sm font-extrabold text-slate-900 tracking-tight truncate">{t.brand}</div>
               <div className="text-[10px] font-medium text-slate-500 truncate">{t.tagline}</div>
             </div>
-          </div>
+          </button>
           <button
             type="button"
             onClick={handleToggleLang}
@@ -640,47 +745,21 @@ export default function App() {
         </div>
 
         {/* Workspace Switcher & Cycle Picker */}
-        <div className="p-3 border-b border-slate-200/80 space-y-2">
-          <div className="flex items-center gap-1.5">
-            <select
-              value={activeWorkspaceId}
-              onChange={(e) => {
-                setActiveWorkspaceId(e.target.value);
-                setActiveTab('overview');
-              }}
-              className="flex-1 min-w-0 h-9 rounded-xl border border-slate-200 px-2.5 text-xs font-semibold text-slate-900 bg-slate-50/80 hover:bg-slate-100/70 transition-colors focus:outline-none focus:ring-2 focus:ring-brand/25"
-            >
-              {workspaces.length === 0 && <option value="">{lang === 'vi' ? 'Chưa có không gian' : 'No workspace'}</option>}
-              {workspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  [{t.modes[w.mode]}] {w.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => setNewWsModalOpen(true)}
-              className="h-9 w-9 rounded-xl border border-slate-200 flex items-center justify-center text-slate-700 hover:bg-slate-50 shrink-0"
-              title={t.createWorkspace}
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </div>
-
-          {wsData.cycles.length > 0 && (
-            <select
-              value={activeCycle?.id || ''}
-              onChange={(e) => setActiveCycleId(e.target.value)}
-              className="w-full h-8 rounded-xl border border-slate-200 px-2.5 text-xs font-mono text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-brand/25"
-            >
-              {wsData.cycles.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.status})
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+        <WorkspaceCycleSwitcher
+          variant="sidebar"
+          workspaces={workspaces}
+          activeWorkspace={activeWorkspace}
+          cycles={wsData.cycles}
+          activeCycle={activeCycle}
+          lang={lang}
+          onSelectWorkspace={(wsId) => {
+            setActiveWorkspaceId(wsId);
+            setActiveTab('overview');
+          }}
+          onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
+          onViewAllWorkspaces={() => setActiveWorkspaceId('')}
+          onOpenImportDb={() => setImportDbModalOpen(true)}
+        />
 
         {/* Progressive Disclosure Navigation with Gliding Active Pill */}
         <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
@@ -770,9 +849,10 @@ export default function App() {
           </div>
         </div>
       </aside>
+      )}
 
       {/* MAIN CONTENT SHELL */}
-      <div className="flex-1 lg:pl-[252px] flex flex-col min-w-0">
+      <div className={`flex-1 ${activeWorkspace ? 'lg:pl-[252px]' : ''} flex flex-col min-w-0`}>
         <OfflineIndicator
           lang={lang}
           simulatedOffline={simulatedOffline}
@@ -781,31 +861,52 @@ export default function App() {
 
         {/* Desktop & Mobile Top Header (Frosted glass native app header) */}
         <header className="sticky top-0 z-20 h-14 bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-4 lg:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-7 h-7 object-contain lg:hidden shrink-0" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveWorkspaceId('');
+                setActiveTab('overview');
+              }}
+              className={`${activeWorkspace ? 'lg:hidden' : 'flex items-center gap-2'} shrink-0 hover:opacity-80 active:scale-95 transition-all`}
+              title={lang === 'vi' ? 'Về Danh sách các Quỹ' : 'All Funds'}
+            >
+              <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-7 h-7 object-contain" />
+              {!activeWorkspace && (
+                <span className="hidden lg:inline text-sm font-extrabold text-slate-900 tracking-tight">
+                  {t.brand}
+                </span>
+              )}
+            </button>
             <div className="min-w-0">
               <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-500">
-                <span className="truncate">{activeWorkspace?.name || t.brand}</span>
-                <span>/</span>
-                <span className="font-semibold text-slate-900">{currentTabTitle}</span>
+                {activeWorkspace ? (
+                  <>
+                    <span className="truncate">{activeWorkspace.name}</span>
+                    <span>/</span>
+                    <span className="font-semibold text-slate-900">{currentTabTitle}</span>
+                  </>
+                ) : (
+                  <span className="font-semibold text-slate-700">
+                    {lang === 'vi' ? 'Tổng quan các Quỹ' : 'Funds Overview'}
+                  </span>
+                )}
               </div>
-              <div className="lg:hidden">
-                <select
-                  value={activeWorkspaceId}
-                  onChange={(e) => {
-                    setActiveWorkspaceId(e.target.value);
-                    setActiveTab('overview');
-                  }}
-                  className="text-sm font-bold text-slate-900 bg-transparent max-w-[180px] truncate focus:outline-none"
-                >
-                  {workspaces.length === 0 && <option value="">FundHub</option>}
-                  {workspaces.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <WorkspaceCycleSwitcher
+                variant="mobile-header"
+                workspaces={workspaces}
+                activeWorkspace={activeWorkspace}
+                cycles={wsData.cycles}
+                activeCycle={activeCycle}
+                lang={lang}
+                onSelectWorkspace={(wsId) => {
+                  setActiveWorkspaceId(wsId);
+                  setActiveTab('overview');
+                }}
+                onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
+                onViewAllWorkspaces={() => setActiveWorkspaceId('')}
+                onOpenImportDb={() => setImportDbModalOpen(true)}
+              />
             </div>
           </div>
 
@@ -856,10 +957,33 @@ export default function App() {
             <button
               type="button"
               onClick={handleToggleLang}
-              className="lg:hidden min-h-[40px] px-2.5 rounded-xl border border-slate-200 text-xs font-mono font-semibold text-slate-700"
+              className={`${activeWorkspace ? 'lg:hidden' : ''} min-h-[40px] px-2.5 rounded-xl border border-slate-200 text-xs font-mono font-semibold text-slate-700 hover:bg-slate-50`}
             >
               {lang.toUpperCase()}
             </button>
+            {!activeWorkspace && (
+              <div className="hidden lg:flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsSubTab('personal_profile');
+                    setActiveTab('settings');
+                  }}
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                >
+                  <Settings className="w-4 h-4 text-slate-500" />
+                  <span>{t.nav.settings}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => logoutUser()}
+                  className="min-h-[40px] w-10 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:text-red-600 text-slate-500 inline-flex items-center justify-center"
+                  title={t.signOut}
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            )}
             {activeWorkspace && (
               <button
                 type="button"
@@ -878,7 +1002,7 @@ export default function App() {
         </header>
 
         {/* Main Workspace Canvas with Fluid Native-App Page Transitions */}
-        <main className="flex-1 p-4 lg:p-6 pb-24 lg:pb-10 max-w-6xl w-full mx-auto">
+        <main className="flex-1 p-4 lg:p-6 pb-36 lg:pb-10 max-w-6xl w-full mx-auto">
           <AnimatePresence mode="wait">
           <motion.div
             key={`${activeWorkspaceId || 'none'}-${activeTab}`}
@@ -925,44 +1049,24 @@ export default function App() {
               onToggleAdvancedMode={handleToggleAdvancedMode}
               onToggleSimulatedOffline={() => setSimulatedOffline((v) => !v)}
               onSeedDemo={handleSeedDemo}
+              onOpenImportDbModal={() => setImportDbModalOpen(true)}
               onSignOut={() => logoutUser()}
               onToast={showToast}
             />
           ) : !activeWorkspace ? (
-            /* Empty Onboarding State: Seed 3 Sample Workspaces or Create New */
-            <div className="max-w-xl mx-auto mt-8 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-5">
-              <div className="w-14 h-14 rounded-2xl bg-sky-50/70 border border-slate-200/80 flex items-center justify-center mx-auto p-2.5">
-                <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-full h-full object-contain" />
-              </div>
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold uppercase tracking-wider text-sky-600">{t.tagline}</div>
-                <h2 className="text-xl font-bold text-slate-900">
-                  {lang === 'vi' ? 'Chào mừng đến với FundHub' : 'Welcome to FundHub'}
-                </h2>
-                <p className="text-sm text-slate-600">
-                  {lang === 'vi'
-                    ? 'Khởi tạo ngay 3 không gian mẫu đầy đủ (Cá nhân, Quỹ Nhóm Đà Nẵng, Tổ chức Kestrel Studio) hoặc tạo sổ quỹ mới của riêng bạn.'
-                    : 'Seed 3 complete Vietnamese sample workspaces across Personal, Group, and Organization tiers, or create your own workspace.'}
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
-                <button
-                  type="button"
-                  disabled={seeding}
-                  onClick={handleSeedDemo}
-                  className="min-h-[48px] px-5 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand-hover shadow-sm shadow-brand/20 disabled:opacity-50"
-                >
-                  {seeding ? t.seedingDemo : t.seedDemoBtn}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNewWsModalOpen(true)}
-                  className="min-h-[48px] px-5 rounded-xl border border-slate-200 bg-white text-slate-800 text-sm font-semibold hover:bg-slate-50"
-                >
-                  {t.createWorkspace}
-                </button>
-              </div>
-            </div>
+            <WorkspaceDirectoryView
+              workspaces={workspaces}
+              userUid={user.uid}
+              lang={lang}
+              seeding={seeding}
+              onSelectWorkspace={(wsId) => {
+                setActiveWorkspaceId(wsId);
+                setActiveTab('overview');
+              }}
+              onCreateWorkspace={() => setNewWsModalOpen(true)}
+              onImportDb={() => setImportDbModalOpen(true)}
+              onSeedDemo={handleSeedDemo}
+            />
           ) : (
             <>
               {activeTab === 'overview' && (
@@ -1068,9 +1172,11 @@ export default function App() {
                 <CollectionsBankView
                   workspace={activeWorkspace}
                   cycle={activeCycle}
+                  cycles={wsData.cycles}
                   members={wsData.members}
                   funds={wsData.funds}
                   accounts={wsData.accounts}
+                  transactions={wsData.transactions}
                   contributionRequests={wsData.contributionRequests}
                   unmatchedIncoming={wsData.unmatchedIncoming}
                   actorMember={actorMember}
@@ -1084,6 +1190,7 @@ export default function App() {
                 <SettlementRolloverView
                   workspace={activeWorkspace}
                   cycle={activeCycle}
+                  cycles={wsData.cycles}
                   members={wsData.members}
                   funds={wsData.funds}
                   accounts={wsData.accounts}
@@ -1166,9 +1273,9 @@ export default function App() {
         </main>
       </div>
 
-      {/* MOBILE FIXED 4-DESTINATION BOTTOM TAB BAR (< lg, frosted glass, pb-safe, hitboxes >= 44x44px) */}
+      {/* MOBILE FIXED 3-DESTINATION BOTTOM TAB BAR (< lg, frosted glass, pb-safe, hitboxes >= 44x44px) */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/90 backdrop-blur-md border-t border-slate-200/85 shadow-[0_-4px_20px_-6px_rgba(15,23,42,0.08)] pb-safe">
-        <div className="grid grid-cols-4 h-16 max-w-lg mx-auto">
+        <div className="grid grid-cols-3 h-16 max-w-lg mx-auto">
           <button
             type="button"
             onClick={() => setActiveTab('overview')}
@@ -1203,21 +1310,6 @@ export default function App() {
             )}
             <BookOpen className="w-5 h-5" />
             <span>{lang === 'vi' ? 'Sổ cái' : 'Ledger'}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!activeWorkspace}
-            onClick={() => {
-              setComposerParentTx(null);
-              setComposerEditingTx(null);
-              setComposerOpen(true);
-            }}
-            className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold text-brand disabled:opacity-40"
-          >
-            <div className="w-10 h-10 rounded-2xl bg-brand hover:bg-brand-hover text-white flex items-center justify-center shadow-md shadow-brand/30">
-              <Plus className="w-5 h-5" />
-            </div>
           </button>
 
           <button
@@ -1278,19 +1370,31 @@ export default function App() {
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {wsData.cycles.length > 0 && (
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="text-xs font-medium text-slate-500">{lang === 'vi' ? 'Kỳ quỹ đang xem' : 'Active Cycle'}</label>
-                  <select
-                    value={activeCycle?.id || ''}
-                    onChange={(e) => setActiveCycleId(e.target.value)}
-                    className="w-full h-11 rounded-xl border border-slate-200 px-3 text-xs font-mono bg-white"
-                  >
-                    {wsData.cycles.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.status})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {wsData.cycles.map((c) => {
+                      const active = c.id === activeCycle?.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveCycleId(c.id);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all ${
+                            active
+                              ? 'border-brand bg-sky-50 text-brand shadow-xs'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${c.status === 'OPEN' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                          <span>{c.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -1345,30 +1449,6 @@ export default function App() {
                         : 'OFF'}
                   </span>
                 </button>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setNewWsModalOpen(true);
-                    }}
-                    className="flex-1 min-h-[44px] rounded-xl border border-slate-200 text-xs font-semibold text-slate-800"
-                  >
-                    + {t.createWorkspace}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={seeding}
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      handleSeedDemo();
-                    }}
-                    className="flex-1 min-h-[44px] rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800"
-                  >
-                    {lang === 'vi' ? 'Tạo 3 mẫu VN' : 'Seed 3 Demos'}
-                  </button>
-                </div>
 
                 <div className="flex items-center gap-2">
                   <PWAInstallButton lang={lang} compact />
@@ -1517,15 +1597,44 @@ export default function App() {
       )}
       </AnimatePresence>
 
+      {/* MOBILE DOCKED QUICK-INPUT BAR & SLIDE-UP SHEET */}
+      {activeWorkspace && (
+        <QuickTransactionSheet
+          key={`quick-${activeWorkspace.id}`}
+          open={quickSheetOpen}
+          hideDockedBar={activeTab !== 'overview' || composerOpen || mobileMenuOpen || importDbModalOpen}
+          onOpenChange={setQuickSheetOpen}
+          onExpandToFull={(draft) => {
+            setQuickSheetOpen(false);
+            setComposerParentTx(null);
+            setComposerEditingTx(null);
+            setComposerDraft(draft);
+            setComposerOpen(true);
+          }}
+          workspace={activeWorkspace}
+          cycle={activeCycle}
+          actorMember={actorMember}
+          members={wsData.members}
+          funds={wsData.funds}
+          accounts={wsData.accounts}
+          recentTransactions={wsData.transactions}
+          lang={lang}
+          simulatedOffline={simulatedOffline}
+          onSuccess={showToast}
+          onOfflineQueued={refreshOfflineQueue}
+        />
+      )}
+
       {/* TRANSACTION COMPOSER (Desktop Slide-over / Mobile Bottom Sheet) */}
       {activeWorkspace && composerOpen && (
         <TransactionComposer
-          key={composerEditingTx?.id || composerParentTx?.id || 'new'}
+          key={composerEditingTx?.id || composerParentTx?.id || (composerDraft ? 'from-quick' : 'new')}
           open={composerOpen}
           onClose={() => {
             setComposerOpen(false);
             setComposerParentTx(null);
             setComposerEditingTx(null);
+            setComposerDraft(null);
           }}
           workspace={activeWorkspace}
           cycle={activeCycle}
@@ -1535,10 +1644,30 @@ export default function App() {
           accounts={wsData.accounts}
           lang={lang}
           simulatedOffline={simulatedOffline}
+          initialDraft={composerDraft}
           parentTx={composerParentTx}
           editingTx={composerEditingTx}
           onSuccess={showToast}
           onOfflineQueued={refreshOfflineQueue}
+        />
+      )}
+
+      {/* DATABASE IMPORT MODAL */}
+      {user && (
+        <DatabaseImportModal
+          isOpen={importDbModalOpen}
+          userUid={user.uid}
+          userEmail={user.email || ''}
+          userProfile={userProfile}
+          activeWorkspace={activeWorkspace}
+          activeMembers={wsData.members}
+          lang={lang}
+          onClose={() => setImportDbModalOpen(false)}
+          onSelectWorkspace={(newWsId) => {
+            setActiveWorkspaceId(newWsId);
+            setActiveTab('overview');
+          }}
+          onToast={showToast}
         />
       )}
 

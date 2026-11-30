@@ -792,7 +792,118 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile: stacked cards — balance is the headline, paid/share secondary */}
+          <ul className="md:hidden divide-y divide-slate-100">
+            {metrics.member_positions.map((pos) => {
+              const displayName = maskDisplayName(pos.display_name);
+              const memberObj = members.find((m) => m.id === pos.member_id);
+              const rawAvatarUrl = memberObj?.avatar_url;
+              const avatarUrl = rawAvatarUrl && /^https:\/\//i.test(rawAvatarUrl) ? rawAvatarUrl : '';
+              const barPct = Math.min(100, Math.round((Math.abs(pos.net_position) / maxAbsNet) * 100));
+              const paid = pos.contributions_paid + pos.p2p_expenses_paid;
+              const share = pos.expense_shares + pos.unsettled_advances;
+              const isPositive = pos.net_position > 0;
+              const isNegative = pos.net_position < 0;
+              const statusLabel = isPositive
+                ? lang === 'vi'
+                  ? 'Được hoàn'
+                  : 'Owed back'
+                : isNegative
+                  ? lang === 'vi'
+                    ? 'Cần đóng thêm'
+                    : 'Owes'
+                  : lang === 'vi'
+                    ? 'Đã cân bằng'
+                    : 'Settled';
+              return (
+                <li
+                  key={pos.member_id}
+                  onClick={() => workspace.mode !== 'PERSONAL' && onNavigate('members')}
+                  className={`px-4 py-3.5 active:bg-slate-50 transition-colors ${
+                    workspace.mode !== 'PERSONAL' ? 'cursor-pointer' : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt={displayName}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-xl border border-slate-200 object-cover shrink-0"
+                      />
+                    ) : (
+                      <div
+                        className={`w-10 h-10 rounded-xl border text-xs font-bold flex items-center justify-center shrink-0 ${getAvatarTone(pos.member_id)}`}
+                      >
+                        {getInitials(displayName)}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-slate-900 truncate">{displayName}</div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {t.memberKinds[pos.member_kind]}
+                        {pos.default_weight !== 1 && ` · ×${pos.default_weight}`}
+                        {pos.sponsored_by_member_id &&
+                          ` · ${lang === 'vi' ? 'Bảo lãnh' : 'Sponsored'}: ${memberName(pos.sponsored_by_member_id)}`}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div
+                        className={`font-mono tabular-nums font-bold text-base whitespace-nowrap ${
+                          isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-600' : 'text-slate-500'
+                        }`}
+                      >
+                        {formatCurrency(pos.net_position, workspace.base_currency, true)}
+                      </div>
+                      <div
+                        className={`text-[11px] font-semibold ${
+                          isPositive ? 'text-emerald-600' : isNegative ? 'text-rose-500' : 'text-slate-400'
+                        }`}
+                      >
+                        {statusLabel}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 pl-[52px] flex items-center gap-3">
+                    <div className="flex-1 min-w-0 grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 min-w-0">
+                        <div className="text-[11px] text-slate-500">
+                          {lang === 'vi' ? 'Đã đóng / Ứng' : 'Paid'}
+                        </div>
+                        <div className="font-mono tabular-nums font-semibold text-slate-800 truncate">
+                          {formatCurrency(paid, workspace.base_currency)}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 min-w-0">
+                        <div className="text-[11px] text-slate-500">
+                          {lang === 'vi' ? 'Phần chi' : 'Share'}
+                        </div>
+                        <div className="font-mono tabular-nums font-semibold text-slate-800 truncate">
+                          {formatCurrency(share, workspace.base_currency)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  {pos.net_position !== 0 && (
+                    <div className="mt-2 ml-[52px] h-1 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        style={{ width: `${Math.max(8, barPct)}%` }}
+                        className={`h-full rounded-full ${isPositive ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                      />
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+            {metrics.member_positions.length === 0 && (
+              <li className="py-8 text-center text-xs text-slate-500">
+                {lang === 'vi' ? 'Chưa có thành viên nào.' : 'No members yet.'}
+              </li>
+            )}
+          </ul>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] font-semibold text-slate-500">

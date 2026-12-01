@@ -11,9 +11,13 @@ import 'theme/fundhub_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  } catch (_) {
+    // Allow UI preview in Demo Mode even if native Firebase isn't configured yet.
+  }
   runApp(const FundHubApp());
 }
 
@@ -70,7 +74,7 @@ class _AuthGate extends StatelessWidget {
       );
     }
 
-    if (ctrl.user == null) {
+    if (ctrl.user == null && !ctrl.demoMode) {
       return const SignInScreen();
     }
     return const HomeShell();

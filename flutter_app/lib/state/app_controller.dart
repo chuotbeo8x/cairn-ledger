@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/demo_data.dart';
 import '../core/ledger_math.dart';
 import '../models/ledger_models.dart';
 import '../services/firestore_ledger_service.dart';
@@ -15,6 +16,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   UserProfile? userProfile;
   bool authLoading = true;
   bool signingIn = false;
+  bool demoMode = false;
 
   // Preferences & Privacy Mode
   String lang = 'vi'; // vi | en
@@ -59,22 +61,44 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     rememberLastWorkspace = prefs.getBool('fh_remember_last_ws') ?? true;
     notifyListeners();
 
-    _authSub = service.authStateChanges().listen((u) async {
-      user = u;
+    try {
+      _authSub = service.authStateChanges().listen((u) async {
+        user = u;
+        authLoading = false;
+        if (u != null) {
+          demoMode = false;
+          try {
+            userProfile = await service.upsertUserProfile(u, lang: lang);
+          } catch (_) {}
+          _wsRestoreDone = false;
+          _subscribeWorkspaces(u.uid);
+        } else {
+          // Open directly in Demo Mode so user can preview the full native UI immediately
+          enterDemoMode();
+          return;
+        }
+        notifyListeners();
+      });
+    } catch (_) {
       authLoading = false;
-      if (u != null) {
-        try {
-          userProfile = await service.upsertUserProfile(u, lang: lang);
-        } catch (_) {}
-        _wsRestoreDone = false;
-        _subscribeWorkspaces(u.uid);
-      } else {
-        userProfile = null;
-        _wsRestoreDone = false;
-        _clearWorkspaceData();
-      }
-      notifyListeners();
-    });
+      enterDemoMode();
+    }
+  }
+
+  void enterDemoMode() {
+    demoMode = true;
+    authLoading = false;
+    userProfile = DemoSeedData.profile();
+    workspaces = DemoSeedData.workspaces();
+    activeWorkspaceId = null;
+    selectWorkspace(workspaces.first.id, persist: false);
+  }
+
+  void exitDemoMode() {
+    demoMode = false;
+    userProfile = null;
+    _clearWorkspaceData();
+    notifyListeners();
   }
 
   @override
@@ -160,6 +184,19 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     activeWorkspaceId = wsId;
     activeCycleId = null;
     _clearSubCollections();
+    if (demoMode) {
+      members = DemoSeedData.members(wsId);
+      funds = DemoSeedData.funds(wsId);
+      accounts = DemoSeedData.accounts(wsId);
+      cycles = DemoSeedData.cycles(wsId);
+      activeCycleId = cycles.isNotEmpty ? cycles.first.id : null;
+      transactions = DemoSeedData.transactions(wsId);
+      contributionRequests = DemoSeedData.contributionRequests(wsId);
+      recurringRules = DemoSeedData.recurringRules(wsId);
+      auditLogs = DemoSeedData.auditLogs(wsId);
+      notifyListeners();
+      return;
+    }
     if (persist) {
       _persistLastWorkspace(wsId);
     }
@@ -260,7 +297,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   WorkspaceMember? get actorMember {
-    if (user == null || members.isEmpty) return null;
+    if (members.isEmpty) return null;
+    if (demoMode) return members.first;
+    if (user == null) return null;
     for (final m in members) {
       if (m.userId == user!.uid && m.status == 'ACTIVE') return m;
     }
@@ -268,6 +307,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool get isAdmin {
+    if (demoMode && activeWorkspace != null) return true;
     final ws = activeWorkspace;
     final u = user;
     if (ws == null || u == null) return false;
@@ -275,6 +315,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool get isApprover {
+    if (demoMode && activeWorkspace != null) return true;
     final ws = activeWorkspace;
     final u = user;
     if (ws == null || u == null) return false;
@@ -385,6 +426,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
+    if (demoMode) {
+      exitDemoMode();
+      return;
+    }
     await service.signOut();
   }
 

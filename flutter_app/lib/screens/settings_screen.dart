@@ -332,11 +332,20 @@ class SettingsScreen extends StatelessWidget {
         OutlinedButton.icon(
           onPressed: ctrl.signOut,
           style: OutlinedButton.styleFrom(
-            foregroundColor: FundHubColors.crimson,
-            side: const BorderSide(color: Color(0xFFFECACA)),
+            foregroundColor: ctrl.demoMode ? FundHubColors.brand : FundHubColors.crimson,
+            side: BorderSide(
+              color: ctrl.demoMode ? FundHubColors.brand : const Color(0xFFFECACA),
+            ),
           ),
-          icon: const Icon(Icons.logout_rounded, size: 18),
-          label: Text(isVi ? 'Đăng xuất tài khoản' : 'Sign out'),
+          icon: Icon(
+            ctrl.demoMode ? Icons.login_rounded : Icons.logout_rounded,
+            size: 18,
+          ),
+          label: Text(
+            ctrl.demoMode
+                ? (isVi ? 'Đăng nhập Google (Thoát chế độ Demo)' : 'Sign in with Google (Exit Demo)')
+                : (isVi ? 'Đăng xuất tài khoản' : 'Sign out'),
+          ),
         ),
       ],
     );

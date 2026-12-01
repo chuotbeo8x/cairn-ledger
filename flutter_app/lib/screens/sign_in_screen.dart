@@ -154,6 +154,16 @@ class SignInScreen extends StatelessWidget {
                                       : 'Sign in with Google'),
                             ),
                           ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: ctrl.enterDemoMode,
+                            icon: const Icon(Icons.visibility_outlined, size: 18),
+                            label: Text(
+                              isVi
+                                  ? 'Xem thử giao diện (Không cần đăng nhập)'
+                                  : 'Preview UI (Demo Mode)',
+                            ),
+                          ),
                         ],
                       ),
                     ),

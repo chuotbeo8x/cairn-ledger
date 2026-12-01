@@ -1320,6 +1320,7 @@ export default function App() {
             <SettingsProfileView
               userUid={user.uid}
               userEmail={user.email || ''}
+              userPhotoUrl={userAvatarUrl}
               userProfile={userProfile}
               workspaces={workspaces}
               workspace={activeWorkspace}

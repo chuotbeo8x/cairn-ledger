@@ -108,30 +108,30 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
   }
 
   return (
-    <div className="border border-slate-200 rounded-2xl bg-white p-4 sm:p-5 space-y-4 overflow-hidden min-w-0 w-full">
-      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 flex-wrap">
-        <span className="font-semibold text-emerald-700">
-          {lang === 'vi' ? 'Chuyển khoản nhanh · VietQR' : 'Instant Transfer · VietQR'}
-        </span>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-slate-400">
+    <div className="@container border border-slate-200 rounded-2xl bg-white p-4 sm:p-5 space-y-4 overflow-hidden min-w-0 w-full">
+      <div className="flex items-start justify-between gap-2 text-xs">
+        <div className="min-w-0">
+          <div className="font-semibold text-emerald-700">
+            {lang === 'vi' ? 'Chuyển khoản nhanh · VietQR' : 'Instant Transfer · VietQR'}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
             {lang === 'vi' ? 'Quét bằng app ngân hàng' : 'Scan with banking app'}
-          </span>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={lang === 'vi' ? 'Đóng mã QR' : 'Close QR'}
-              className="w-8 h-8 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center justify-center"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+          </div>
         </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={lang === 'vi' ? 'Đóng mã QR' : 'Close QR'}
+            className="w-8 h-8 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center justify-center shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
-      <div className={`flex flex-col sm:flex-row items-center sm:items-start ${compact ? 'gap-4' : 'gap-5'}`}>
-        <div className="shrink-0 flex flex-col items-center gap-2 max-w-full">
+      <div className={`flex flex-col @[520px]:flex-row items-center @[520px]:items-start ${compact ? 'gap-4' : 'gap-5'}`}>
+        <div className="w-full @[520px]:w-auto shrink-0 flex flex-col items-center gap-2.5 rounded-2xl bg-slate-50/75 border border-slate-100 p-3.5 @[520px]:bg-transparent @[520px]:border-0 @[520px]:p-0">
           <div className="relative bg-white border border-slate-200 rounded-2xl p-2.5 overflow-hidden max-w-full shadow-2xs">
             {qrDataUrl ? (
               <>
@@ -139,7 +139,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
                   src={qrDataUrl}
                   alt="VietQR NAPAS 247"
                   className={`${
-                    compact ? 'w-44 h-44 sm:w-36 sm:h-36' : 'w-48 h-48'
+                    compact ? 'w-44 h-44 @[520px]:w-36 @[520px]:h-36' : 'w-48 h-48'
                   } max-w-full aspect-square object-contain block transition-all duration-200 ${
                     privacyActive && !revealQr ? 'blur-md opacity-40 select-none' : ''
                   }`}
@@ -168,7 +168,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
             ) : (
               <div
                 className={`${
-                  compact ? 'w-44 h-44 sm:w-36 sm:h-36' : 'w-48 h-48'
+                  compact ? 'w-44 h-44 @[520px]:w-36 @[520px]:h-36' : 'w-48 h-48'
                 } flex items-center justify-center text-xs text-slate-500 text-center px-3`}
               >
                 {lang === 'vi' ? 'Thiếu STK ngân hàng' : 'Missing bank account'}
@@ -179,7 +179,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
             <button
               type="button"
               onClick={handleDownloadQr}
-              className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors w-full"
+              className="min-h-[38px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors w-48 max-w-full @[520px]:w-full"
             >
               {copiedField === 'qr' ? (
                 <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -202,15 +202,15 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
         <div className="flex-1 w-full min-w-0 space-y-2.5 text-sm">
           <div className="min-w-0">
             <div className="text-xs text-slate-500">{lang === 'vi' ? 'Ngân hàng nhận' : 'Recipient Bank'}</div>
-            <div className="font-semibold text-slate-900 break-words">
+            <div className="font-semibold text-slate-900 break-words mt-0.5">
               {resolvedBank}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-slate-100">
+          <div className="flex items-center justify-between gap-2.5 py-2 border-t border-slate-100">
             <div className="min-w-0 flex-1">
               <div className="text-xs text-slate-500">{lang === 'vi' ? 'Số tài khoản' : 'Account Number'}</div>
-              <div className="font-mono font-semibold text-slate-900 break-all">
+              <div className="font-mono font-semibold text-slate-900 break-all mt-0.5">
                 {accountNumber ? maskBankAccount(accountNumber) : '—'}
               </div>
             </div>
@@ -218,7 +218,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopy('acc', accountNumber)}
-                className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 shrink-0"
+                className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
               >
                 {copiedField === 'acc' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedField === 'acc' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép STK' : 'Copy'}</span>
@@ -228,7 +228,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
 
           <div className="py-2 border-t border-slate-100 min-w-0">
             <div className="text-xs text-slate-500">{lang === 'vi' ? 'Chủ tài khoản' : 'Account Holder'}</div>
-            <div className="font-medium text-slate-800 break-words">
+            <div className="font-medium text-slate-800 break-words mt-0.5">
               {accountHolder ? maskDisplayName(accountHolder) : '—'}
             </div>
           </div>
@@ -236,21 +236,21 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
           {typeof amount === 'number' && amount > 0 && (
             <div className="py-2 border-t border-slate-100 min-w-0">
               <div className="text-xs text-slate-500">{lang === 'vi' ? 'Số tiền cần chuyển' : 'Amount to Transfer'}</div>
-              <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums">
+              <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums mt-0.5">
                 {formatCurrency(amount, 'VND')}
               </div>
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-slate-100">
+          <div className="flex items-center justify-between gap-2.5 py-2 border-t border-slate-100">
             <div className="min-w-0 flex-1">
               <div className="text-xs text-slate-500">{lang === 'vi' ? 'Nội dung chuyển khoản' : 'Transfer Note'}</div>
-              <div className="font-mono font-semibold text-slate-900 break-all">{purpose}</div>
+              <div className="font-mono font-semibold text-slate-900 break-words mt-0.5">{purpose}</div>
             </div>
             <button
               type="button"
               onClick={() => handleCopy('ref', purpose)}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 shrink-0"
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
               {copiedField === 'ref' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedField === 'ref' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép mã' : 'Copy'}</span>

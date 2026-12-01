@@ -1,4 +1,7 @@
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/ledger_math.dart';
@@ -8,6 +11,63 @@ import '../theme/fundhub_theme.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
+
+  Future<void> _importBackupFile(BuildContext context) async {
+    final ctrl = context.read<AppController>();
+    final isVi = ctrl.lang == 'vi';
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (files.isEmpty) return;
+      final file = files.first;
+      if (file.path == null || file.path!.isEmpty) return;
+      final raw = await File(file.path!).readAsString();
+      if (raw.isEmpty) return;
+      final ws = await ctrl.importBackupJsonAction(raw);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isVi
+                  ? 'Đã nhập quỹ "${ws.name}" vào máy thành công!'
+                  : 'Imported "${ws.name}" to local DB!',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isVi ? 'Lỗi nhập file JSON: $e' : 'Import error: $e',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _exportBackupClipboard(BuildContext context) async {
+    final ctrl = context.read<AppController>();
+    final isVi = ctrl.lang == 'vi';
+    final jsonStr = ctrl.exportActiveWorkspaceJson();
+    if (jsonStr == null) return;
+    await Clipboard.setData(ClipboardData(text: jsonStr));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isVi
+                ? 'Đã sao chép JSON sao lưu quỹ hiện tại vào bộ nhớ tạm!'
+                : 'Copied workspace backup JSON to clipboard!',
+          ),
+        ),
+      );
+    }
+  }
 
   Future<void> _showPaymentProfileDialog(BuildContext context) async {
     final ctrl = context.read<AppController>();
@@ -25,7 +85,7 @@ class SettingsScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          title: Text(isVi ? 'Hồ sơ & Tài khoản nhận hoàn tiền' : 'Profile & Payout Bank'),
+          title: Text(isVi ? 'Hồ sơ & Tài khoản nhận tiền' : 'Profile & Payout Bank'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -92,16 +152,7 @@ class SettingsScreen extends StatelessWidget {
                           accountNo: accNoCtrl.text,
                           accountName: accNameCtrl.text,
                         );
-                        if (ctx.mounted) {
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                isVi ? 'Đã lưu thông tin hồ sơ!' : 'Profile saved!',
-                              ),
-                            ),
-                          );
-                        }
+                        if (ctx.mounted) Navigator.pop(ctx);
                       } finally {
                         if (ctx.mounted) setDlg(() => saving = false);
                       }
@@ -118,116 +169,197 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final ctrl = context.watch<AppController>();
     final isVi = ctrl.lang == 'vi';
+    final prof = ctrl.userProfile;
     final email = LedgerMath.maskEmail(
-      ctrl.user?.email ?? '',
+      ctrl.user?.email ?? prof?.email ?? '',
       privacyMask: ctrl.privacyMode,
     );
-    final prof = ctrl.userProfile;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 48),
       children: [
-        // User Profile & Payout Bank Card
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 26,
-                      backgroundColor: FundHubColors.brand,
-                      child: Text(
-                        (prof?.displayName.isNotEmpty == true
-                                ? prof!.displayName
-                                : 'U')
-                            .substring(0, 1)
-                            .toUpperCase(),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
+        // 1. Storage & Backup Card (Local-First + Optional Firebase Cloud)
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: FundHubColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: (ctrl.localMode ? FundHubColors.emerald : FundHubColors.brand)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(
+                      ctrl.localMode ? Icons.smartphone_rounded : Icons.cloud_done_rounded,
+                      color: ctrl.localMode ? FundHubColors.emerald : FundHubColors.brand,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          ctrl.localMode
+                              ? (isVi ? 'Lưu nội bộ (Local-first)' : 'Local-first Storage')
+                              : (isVi ? 'Đang đồng bộ Firebase Cloud' : 'Firebase Cloud Sync'),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            prof?.displayName ??
-                                ctrl.user?.displayName ??
-                                'FundHub Member',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
+                        Text(
+                          ctrl.localMode
+                              ? (isVi
+                                  ? 'Dữ liệu lưu ngay trên máy, chạy offline 0ms'
+                                  : 'Stored on device, works 100% offline')
+                              : email,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: FundHubColors.inkMuted,
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            email,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: FundHubColors.inkMuted,
-                            ),
-                          ),
-                          if (prof != null && prof.paymentAccountNo.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              '${VietQr.findBankByBin(prof.paymentBankBin)?.shortName ?? prof.paymentBankBin} · ${ctrl.fmtAccountNo(prof.paymentAccountNo)}',
-                              style: FundHubTheme.mono(
-                                fontSize: 11,
-                                color: FundHubColors.brand,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      onPressed: () => _showPaymentProfileDialog(context),
-                      tooltip: isVi ? 'Sửa hồ sơ & TK nhận tiền' : 'Edit Profile',
-                      icon: const Icon(Icons.edit_outlined, color: FundHubColors.brand),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => _importBackupFile(context),
+                      icon: const Icon(Icons.file_upload_outlined, size: 18),
+                      label: Text(isVi ? 'Nhập Backup JSON' : 'Import JSON'),
                     ),
-                  ],
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _exportBackupClipboard(context),
+                      icon: const Icon(Icons.copy_all_rounded, size: 18),
+                      label: Text(isVi ? 'Sao chép JSON' : 'Export JSON'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: ctrl.localMode
+                      ? () async {
+                          try {
+                            await ctrl.signInWithGoogle();
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('$e')),
+                              );
+                            }
+                          }
+                        }
+                      : ctrl.signOut,
+                  icon: Icon(
+                    ctrl.localMode ? Icons.cloud_upload_outlined : Icons.logout_rounded,
+                    size: 18,
+                  ),
+                  label: Text(
+                    ctrl.localMode
+                        ? (isVi ? 'Kết nối Firebase Cloud (Google)' : 'Connect Firebase Cloud')
+                        : (isVi ? 'Ngắt kết nối Cloud (Về Local)' : 'Disconnect Cloud'),
+                  ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 14),
 
-        // Privacy Mode Controls
-        Card(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        // 2. Profile & Bank Card
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: FundHubColors.border),
+          ),
+          child: Row(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: FundHubColors.brand,
                 child: Text(
-                  isVi
-                      ? 'Chế độ riêng tư (Privacy Mode)'
-                      : 'Privacy Mode',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  (prof?.displayName.isNotEmpty == true ? prof!.displayName : 'U')
+                      .substring(0, 1)
+                      .toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      prof?.displayName ?? 'FundHub Member',
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    if (prof != null && prof.paymentAccountNo.isNotEmpty)
+                      Text(
+                        '${VietQr.findBankByBin(prof.paymentBankBin)?.shortName ?? prof.paymentBankBin} · ${ctrl.fmtAccountNo(prof.paymentAccountNo)}',
+                        style: FundHubTheme.mono(
+                          fontSize: 11.5,
+                          color: FundHubColors.brand,
+                        ),
+                      )
+                    else
+                      Text(
+                        isVi ? 'Chưa thiết lập TK nhận tiền' : 'No payout bank set',
+                        style: const TextStyle(fontSize: 12, color: FundHubColors.inkMuted),
+                      ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: () => _showPaymentProfileDialog(context),
+                icon: const Icon(Icons.edit_outlined, color: FundHubColors.brand),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 3. Privacy & Preferences Card
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: FundHubColors.border),
+          ),
+          child: Column(
+            children: [
               SwitchListTile(
                 value: ctrl.privacyMode,
                 activeThumbColor: FundHubColors.brand,
                 title: Text(
-                  isVi ? 'Ẩn số tiền, STK & làm mờ QR' : 'Mask amounts, STK & QR',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                subtitle: Text(
-                  isVi
-                      ? 'Bảo vệ dữ liệu khi mở ứng dụng nơi đông người'
-                      : 'Hide sensitive figures in public places',
-                  style: const TextStyle(fontSize: 12),
+                  isVi ? 'Ẩn số tiền, STK & làm mờ QR' : 'Privacy Mode',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
                 onChanged: (_) => ctrl.togglePrivacyMode(),
               ),
@@ -237,114 +369,53 @@ class SettingsScreen extends StatelessWidget {
                 activeThumbColor: FundHubColors.brand,
                 title: Text(
                   isVi ? 'Che tên thành viên' : 'Mask member names',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
                 onChanged: ctrl.setPrivacyMaskNames,
               ),
               const Divider(height: 1),
               SwitchListTile(
-                value: ctrl.privacyAutoHideOnBackground,
-                activeThumbColor: FundHubColors.brand,
-                title: Text(
-                  isVi
-                      ? 'Tự ẩn số khi thoát nền ứng dụng'
-                      : 'Auto-hide when app goes to background',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onChanged: ctrl.setPrivacyAutoHide,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // App Preferences
-        Card(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.language_rounded,
-                    color: FundHubColors.brand),
-                title: Text(
-                  isVi ? 'Ngôn ngữ hiển thị' : 'Display Language',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                trailing: OutlinedButton(
-                  onPressed: ctrl.toggleLang,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(64, 36),
-                  ),
-                  child: Text(
-                    ctrl.lang == 'vi' ? 'Tiếng Việt' : 'English',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-              SwitchListTile(
                 value: ctrl.rememberLastWorkspace,
                 activeThumbColor: FundHubColors.brand,
-                secondary: const Icon(Icons.history_rounded,
-                    color: FundHubColors.brand),
                 title: Text(
                   isVi ? 'Mở lại quỹ xem lần cuối' : 'Reopen Last Viewed Fund',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                subtitle: Text(
-                  isVi
-                      ? 'Lần sau mở app sẽ vào thẳng quỹ đang xem lần trước'
-                      : 'Jump straight back into the last viewed fund',
-                  style: const TextStyle(fontSize: 12),
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
                 onChanged: ctrl.setRememberLastWorkspace,
               ),
               const Divider(height: 1),
-              SwitchListTile(
-                value: ctrl.hapticFeedback,
-                activeThumbColor: FundHubColors.brand,
-                secondary: const Icon(Icons.vibration_rounded,
-                    color: FundHubColors.brand),
+              ListTile(
                 title: Text(
-                  isVi ? 'Phản hồi rung xúc giác' : 'Haptic feedback',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  isVi ? 'Ngôn ngữ hiển thị' : 'Display Language',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
-                onChanged: ctrl.setHapticFeedback,
+                trailing: OutlinedButton(
+                  onPressed: ctrl.toggleLang,
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(64, 34)),
+                  child: Text(ctrl.lang == 'vi' ? 'Tiếng Việt' : 'English'),
+                ),
               ),
+              if (ctrl.localMode) ...[
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.restore_rounded, color: FundHubColors.inkMuted),
+                  title: Text(
+                    isVi ? 'Đặt lại dữ liệu mẫu ban đầu' : 'Reset starter sample data',
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () async {
+                    await ctrl.resetLocalData();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(isVi ? 'Đã khôi phục dữ liệu mẫu!' : 'Sample data restored!'),
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ],
             ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        OutlinedButton.icon(
-          onPressed: ctrl.signOut,
-          style: OutlinedButton.styleFrom(
-            foregroundColor: ctrl.demoMode ? FundHubColors.brand : FundHubColors.crimson,
-            side: BorderSide(
-              color: ctrl.demoMode ? FundHubColors.brand : const Color(0xFFFECACA),
-            ),
-          ),
-          icon: Icon(
-            ctrl.demoMode ? Icons.login_rounded : Icons.logout_rounded,
-            size: 18,
-          ),
-          label: Text(
-            ctrl.demoMode
-                ? (isVi ? 'Đăng nhập Google (Thoát chế độ Demo)' : 'Sign in with Google (Exit Demo)')
-                : (isVi ? 'Đăng xuất tài khoản' : 'Sign out'),
           ),
         ),
       ],

@@ -7,7 +7,10 @@ import '../models/ledger_models.dart';
 import '../state/app_controller.dart';
 import '../theme/fundhub_theme.dart';
 
-Future<void> showTransactionComposerSheet(BuildContext context) {
+Future<void> showTransactionComposerSheet(
+  BuildContext context, {
+  String initialType = 'EXPENSE',
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -16,12 +19,13 @@ Future<void> showTransactionComposerSheet(BuildContext context) {
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
-    builder: (_) => const TransactionComposerSheet(),
+    builder: (_) => TransactionComposerSheet(initialType: initialType),
   );
 }
 
 class TransactionComposerSheet extends StatefulWidget {
-  const TransactionComposerSheet({super.key});
+  final String initialType;
+  const TransactionComposerSheet({super.key, this.initialType = 'EXPENSE'});
 
   @override
   State<TransactionComposerSheet> createState() =>
@@ -33,7 +37,7 @@ class _TransactionComposerSheetState extends State<TransactionComposerSheet> {
   final _amountCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
 
-  String _txType = 'EXPENSE';
+  late String _txType;
   String _splitMode = 'EQUAL';
   String _payerId = kSystemPoolId;
   String _fundId = '';
@@ -48,6 +52,7 @@ class _TransactionComposerSheetState extends State<TransactionComposerSheet> {
   @override
   void initState() {
     super.initState();
+    _txType = widget.initialType;
     final ctrl = context.read<AppController>();
     final activeMembers =
         ctrl.members.where((m) => m.status == 'ACTIVE').toList();
@@ -115,9 +120,8 @@ class _TransactionComposerSheetState extends State<TransactionComposerSheet> {
     final ctrl = context.read<AppController>();
     final ws = ctrl.activeWorkspace;
     final cycle = ctrl.activeCycle;
-    final user = ctrl.user;
     final actor = ctrl.actorMember;
-    if (ws == null || cycle == null || user == null || actor == null) return;
+    if (ws == null || cycle == null || actor == null) return;
 
     final amount = _parsedAmount;
     if (_titleCtrl.text.trim().isEmpty || amount <= 0) {
@@ -141,11 +145,7 @@ class _TransactionComposerSheetState extends State<TransactionComposerSheet> {
 
     setState(() => _saving = true);
     try {
-      await ctrl.service.recordTransaction(
-        workspace: ws,
-        cycle: cycle,
-        user: user,
-        actorMember: actor,
+      await ctrl.recordTransactionAction(
         txType: _txType,
         title: _titleCtrl.text.trim(),
         notes: _notesCtrl.text.trim(),
@@ -154,10 +154,7 @@ class _TransactionComposerSheetState extends State<TransactionComposerSheet> {
             : _payerId,
         fundId: _fundId,
         paymentAccountId: _accountId,
-        originalAmount: amount,
-        originalCurrency: ws.baseCurrency,
-        exchangeRate: 1.0,
-        baseAmount: amount,
+        amount: amount,
         splitMode: _txType == 'EXPENSE' ? _splitMode : 'NONE',
         splits: _txType == 'EXPENSE' ? splitResult.splits : const [],
       );

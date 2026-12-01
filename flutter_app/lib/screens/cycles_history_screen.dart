@@ -148,19 +148,7 @@ class CyclesHistoryScreen extends StatelessWidget {
                   : () async {
                       setDlg(() => closing = true);
                       try {
-                        final approvedCount = ctrl.transactions
-                            .where((t) => t.cycleId == cycle.id && t.status == 'APPROVED')
-                            .length;
-                        final nextId = await ctrl.service.closeCycleWithSnapshot(
-                          workspace: ws,
-                          cycle: cycle,
-                          metrics: metrics,
-                          approvedTxCount: approvedCount,
-                          user: user,
-                          actorMember: actor,
-                          openNextCycle: openNext,
-                        );
-                        if (nextId != null) ctrl.selectCycle(nextId);
+                        await ctrl.closeCycleAction(cycle, openNext: openNext);
                         if (ctx.mounted) Navigator.pop(ctx);
                       } catch (e) {
                         if (ctx.mounted) {

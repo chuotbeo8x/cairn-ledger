@@ -91,14 +91,11 @@ class _HomeShellState extends State<HomeShell> {
             ),
             FilledButton(
               onPressed: () async {
-                final user = ctrl.user;
-                if (user == null || nameCtrl.text.trim().isEmpty) return;
-                final wsId = await ctrl.service.createWorkspace(
-                  user: user,
+                if (nameCtrl.text.trim().isEmpty) return;
+                await ctrl.createWorkspaceAction(
                   name: nameCtrl.text.trim(),
                   mode: mode,
                 );
-                ctrl.selectWorkspace(wsId);
                 if (ctx.mounted) Navigator.pop(ctx);
               },
               child: Text(isVi ? 'Tạo mới' : 'Create'),
@@ -113,9 +110,8 @@ class _HomeShellState extends State<HomeShell> {
     final ctrl = context.read<AppController>();
     final ws = ctrl.activeWorkspace;
     final cycle = ctrl.activeCycle;
-    final user = ctrl.user;
     final actor = ctrl.actorMember;
-    if (ws == null || cycle == null || user == null || actor == null) return;
+    if (ws == null || cycle == null || actor == null) return;
     if (cycle.status == 'CLOSED') {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -156,21 +152,14 @@ class _HomeShellState extends State<HomeShell> {
             ).splits
           : const <TransactionSplit>[];
 
-      await ctrl.service.recordTransaction(
-        workspace: ws,
-        cycle: cycle,
-        user: user,
-        actorMember: actor,
+      await ctrl.recordTransactionAction(
         txType: draft.txType,
         title: draft.title,
         notes: 'Ghi nhanh từ thanh nhập liệu',
         payerMemberId: isExpense ? kSystemPoolId : actor.id,
         fundId: fundId,
         paymentAccountId: accId,
-        originalAmount: draft.amount,
-        originalCurrency: ws.baseCurrency,
-        exchangeRate: 1.0,
-        baseAmount: draft.amount,
+        amount: draft.amount,
         splitMode: isExpense ? 'EQUAL' : 'NONE',
         splits: splits,
       );

@@ -231,21 +231,7 @@ class CollectionsScreen extends StatelessWidget {
                             if (ctrl.isAdmin && defaultAccId.isNotEmpty) ...[
                               const SizedBox(width: 8),
                               FilledButton.tonalIcon(
-                                onPressed: () async {
-                                  final ws = ctrl.activeWorkspace;
-                                  final cyc = ctrl.activeCycle;
-                                  final user = ctrl.user;
-                                  final actor = ctrl.actorMember;
-                                  if (ws == null || cyc == null || user == null || actor == null) return;
-                                  await ctrl.service.markContributionPaid(
-                                    workspace: ws,
-                                    cycle: cyc,
-                                    req: r,
-                                    paymentAccountId: defaultAccId,
-                                    user: user,
-                                    actorMember: actor,
-                                  );
-                                },
+                                onPressed: () => ctrl.markContributionPaidAction(r),
                                 icon: const Icon(Icons.check_circle_outline_rounded, size: 16),
                                 label: Text(isVi ? 'Xác nhận đã đóng' : 'Mark Paid'),
                               ),

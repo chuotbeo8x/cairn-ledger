@@ -326,6 +326,10 @@ export interface PublicMemberSummary {
   unsettled_advances: number;
   net_position: number;
   reference_code: string;
+  payment_bank_bin?: string;
+  payment_bank_name?: string;
+  payment_account_no?: string;
+  payment_account_name?: string;
 }
 
 export interface PublicTxSplitSummary {

@@ -15,8 +15,9 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { Lang, PublicCycleProjection, PublicMemberSummary } from '../types/ledger.ts';
+import { Lang, PublicCycleProjection, PublicMemberSummary, SYSTEM_POOL_ID } from '../types/ledger.ts';
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
+import { findBankByBin } from '../core/vietqr.ts';
 import { renderSettlementCardPng } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import {
@@ -314,6 +315,99 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   );
   const transfers = data.settlement_transfers || [];
 
+  const qrConfig = (() => {
+    const resolveMemberBank = (m: PublicMemberSummary) => {
+      const bankBin = (m.payment_bank_bin || '').trim();
+      const accountNo = (m.payment_account_no || '').trim();
+      if (!bankBin || !accountNo) return null;
+      return {
+        bankBin,
+        bankName: m.payment_bank_name || findBankByBin(bankBin)?.name || bankBin,
+        accountNumber: accountNo,
+        accountHolder: (m.payment_account_name || '').trim() || m.display_name,
+      };
+    };
+
+    if (activeMember && activeMember.net_position > 0) {
+      const bank = resolveMemberBank(activeMember);
+      const refundPurpose = `HOAN ${activePurpose}`;
+      if (!bank) {
+        return {
+          mode: 'REFUND' as const,
+          recipientName: activeMember.display_name,
+          purpose: refundPurpose,
+          amount: activeMember.net_position,
+          missingMessage:
+            lang === 'vi'
+              ? `${activeMember.display_name} chưa có thông tin tài khoản ngân hàng để tạo mã VietQR nhận hoàn tiền.`
+              : `${activeMember.display_name} does not have bank account information yet to generate a refund VietQR.`,
+          bank: null,
+        };
+      }
+      return {
+        mode: 'REFUND' as const,
+        recipientName: activeMember.display_name,
+        purpose: refundPurpose,
+        amount: activeMember.net_position,
+        missingMessage: '',
+        bank,
+      };
+    }
+
+    if (activeMember && amountDue > 0) {
+      const myPending = transfers.filter(
+        (tr) => tr.from_member_id === activeMember.member_id && tr.status !== 'PAID',
+      );
+      const hasPoolTarget = myPending.some((tr) => tr.to_member_id === SYSTEM_POOL_ID);
+      if (!hasPoolTarget && myPending.length > 0 && myPending[0].to_member_id !== SYSTEM_POOL_ID) {
+        const target = data.members_summary.find((m) => m.member_id === myPending[0].to_member_id);
+        const bank = target ? resolveMemberBank(target) : null;
+        if (!bank) {
+          return {
+            mode: 'P2P' as const,
+            recipientName: target?.display_name || myPending[0].to_name,
+            purpose: activePurpose,
+            amount: myPending[0].amount,
+            missingMessage:
+              lang === 'vi'
+                ? `${target?.display_name || myPending[0].to_name} chưa có thông tin tài khoản ngân hàng để nhận chuyển khoản trực tiếp.`
+                : `${target?.display_name || myPending[0].to_name} does not have bank account details yet for direct transfer.`,
+            bank: null,
+          };
+        }
+        return {
+          mode: 'P2P' as const,
+          recipientName: target?.display_name || myPending[0].to_name,
+          purpose: activePurpose,
+          amount: myPending[0].amount,
+          missingMessage: '',
+          bank,
+        };
+      }
+    }
+
+    const hasPoolBank = Boolean(data.bank_bin && data.account_number);
+    return {
+      mode: 'POOL' as const,
+      recipientName: data.account_holder,
+      purpose: activePurpose,
+      amount: amountDue > 0 ? amountDue : undefined,
+      missingMessage: hasPoolBank
+        ? ''
+        : lang === 'vi'
+          ? 'Chưa cấu hình tài khoản ngân hàng nhận quỹ để tạo mã VietQR.'
+          : 'No fund bank account configured for VietQR generation.',
+      bank: hasPoolBank
+        ? {
+            bankBin: data.bank_bin,
+            bankName: data.bank_name,
+            accountNumber: data.account_number,
+            accountHolder: data.account_holder,
+          }
+        : null,
+    };
+  })();
+
   return (
     <div className="min-h-screen bg-[#EDF1F7] pb-24 lg:pb-12">
       {/* Compact Sticky Header */}
@@ -579,16 +673,38 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
             )}
 
             {/* Native EMVCo VietQR Card */}
-            <VietQrCard
-              bankBin={data.bank_bin}
-              bankName={data.bank_name}
-              accountNumber={data.account_number}
-              accountHolder={data.account_holder}
-              amount={amountDue > 0 ? amountDue : undefined}
-              purpose={activePurpose}
-              cycleStatus={data.cycle_status}
-              lang={lang}
-            />
+            {qrConfig.bank ? (
+              <div className="space-y-2">
+                {qrConfig.mode === 'REFUND' && (
+                  <div className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900">
+                    {lang === 'vi'
+                      ? `Tài khoản nhận hoàn tiền của ${qrConfig.recipientName}`
+                      : `Refund bank account for ${qrConfig.recipientName}`}
+                  </div>
+                )}
+                {qrConfig.mode === 'P2P' && (
+                  <div className="px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-900">
+                    {lang === 'vi'
+                      ? `Tài khoản nhận trực tiếp của ${qrConfig.recipientName}`
+                      : `Direct transfer account for ${qrConfig.recipientName}`}
+                  </div>
+                )}
+                <VietQrCard
+                  bankBin={qrConfig.bank.bankBin}
+                  bankName={qrConfig.bank.bankName}
+                  accountNumber={qrConfig.bank.accountNumber}
+                  accountHolder={qrConfig.bank.accountHolder}
+                  amount={qrConfig.amount}
+                  purpose={qrConfig.purpose}
+                  cycleStatus={data.cycle_status}
+                  lang={lang}
+                />
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-medium text-amber-900">
+                {qrConfig.missingMessage}
+              </div>
+            )}
 
             {/* Settlement Transfers Plan */}
             {transfers.length > 0 && (
@@ -600,26 +716,36 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                   <span className="text-xs text-slate-500 font-mono">{transfers.length}</span>
                 </div>
                 <div className="divide-y divide-slate-100">
-                  {transfers.map((tr, idx) => (
-                    <div
-                      key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
-                      className="px-4 py-3 flex items-center justify-between gap-3 text-sm"
-                    >
-                      <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-                        <span className="font-semibold text-slate-900 truncate">{tr.from_name}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="font-semibold text-slate-800 truncate">{tr.to_name}</span>
-                        {tr.status === 'PAID' && (
-                          <span className="text-[11px] font-semibold text-emerald-700">
-                            · {lang === 'vi' ? 'Đã xong' : 'Paid'}
-                          </span>
-                        )}
-                      </div>
-                      <span className="font-mono font-bold text-brand tabular-nums shrink-0">
-                        {formatCurrency(tr.amount, data.base_currency)}
-                      </span>
-                    </div>
-                  ))}
+                  {transfers.map((tr, idx) => {
+                    const targetMemberId =
+                      tr.to_member_id !== SYSTEM_POOL_ID
+                        ? tr.to_member_id
+                        : tr.from_member_id !== SYSTEM_POOL_ID
+                          ? tr.from_member_id
+                          : '';
+                    return (
+                      <button
+                        key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
+                        type="button"
+                        onClick={() => targetMemberId && handleSelectMember(targetMemberId, true)}
+                        className="w-full text-left px-4 py-3 flex items-center justify-between gap-3 text-sm hover:bg-slate-50 transition-colors"
+                      >
+                        <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-slate-900 truncate">{tr.from_name}</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="font-semibold text-slate-800 truncate">{tr.to_name}</span>
+                          {tr.status === 'PAID' && (
+                            <span className="text-[11px] font-semibold text-emerald-700">
+                              · {lang === 'vi' ? 'Đã xong' : 'Paid'}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono font-bold text-brand tabular-nums shrink-0">
+                          {formatCurrency(tr.amount, data.base_currency)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -875,15 +1001,17 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       {/* Fixed Mobile Thumb-Zone Bottom Action Bar (separate STK & Transfer Note copy buttons!) */}
       <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3.5 py-2.5 pb-safe shadow-[0_-4px_18px_-6px_rgba(15,23,42,0.1)]">
         <div className="max-w-xl mx-auto flex items-center gap-2">
-          {data.account_number && data.cycle_status !== 'CLOSED' && (
+          {qrConfig.bank?.accountNumber && data.cycle_status !== 'CLOSED' && (
             <>
               <button
                 type="button"
                 onClick={() =>
                   handleCopyField(
                     'stk',
-                    data.account_number,
-                    lang === 'vi' ? `Đã chép STK: ${data.account_number}` : 'Copied account number.',
+                    qrConfig.bank!.accountNumber,
+                    lang === 'vi'
+                      ? `Đã chép STK: ${qrConfig.bank!.accountNumber}`
+                      : 'Copied account number.',
                   )
                 }
                 className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
@@ -901,8 +1029,8 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                 onClick={() =>
                   handleCopyField(
                     'ref',
-                    activePurpose,
-                    lang === 'vi' ? `Đã chép nội dung CK: ${activePurpose}` : 'Copied transfer note.',
+                    qrConfig.purpose,
+                    lang === 'vi' ? `Đã chép nội dung CK: ${qrConfig.purpose}` : 'Copied transfer note.',
                   )
                 }
                 className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"

@@ -65,6 +65,7 @@ import {
   generateToken,
   maskMemberName,
 } from '../core/ledgerMath.ts';
+import { findBankByBin } from '../core/vietqr.ts';
 import { removeOfflineTx } from '../core/offlineDb.ts';
 
 function nowIso(): string {
@@ -260,11 +261,12 @@ export async function claimWorkspaceByEmail(
   if (!cleanEmail || !uid) return;
   try {
     const memSnap = await getDocs(
-      query(collection(db, 'workspaces', workspaceId, 'members'), where('email', '==', cleanEmail)),
+      query(collection(db, 'workspaces', workspaceId, 'members'), where('workspace_id', '==', workspaceId)),
     );
     let claimedMember: WorkspaceMember | undefined;
     for (const mDoc of memSnap.docs) {
       const m = mDoc.data() as WorkspaceMember;
+      if ((m.email || '').trim().toLowerCase() !== cleanEmail) continue;
       if (!claimedMember || m.base_role === 'OWNER') {
         claimedMember = m;
       }
@@ -2329,17 +2331,18 @@ export async function transitionCycleState(params: {
       billingMode: params.billingMode || 'SEPARATE',
     });
 
-    // Remove any stale PENDING settlement items for this cycle so re-opening & re-settling never duplicates them
+    // Remove any stale PENDING settlement items for this cycle so re-opening & re-settling never duplicates them.
+    // Query by workspace_id to satisfy firestore.rules `allow list: resource.data.workspace_id == workspaceId`.
     const existingSnap = await getDocs(
       query(
         collection(db, 'workspaces', params.workspace.id, 'settlement_items'),
-        where('cycle_id', '==', params.cycle.id),
+        where('workspace_id', '==', params.workspace.id),
       ),
     );
     const batch = writeBatch(db);
     existingSnap.docs.forEach((d) => {
       const existing = d.data() as SettlementItem;
-      if (existing.status === 'PENDING') {
+      if (existing.cycle_id === params.cycle.id && existing.status === 'PENDING') {
         batch.delete(d.ref);
       }
     });
@@ -2956,6 +2959,9 @@ export async function publishPublicCycleProjection(params: {
         (r) => r.cycle_id === params.cycle.id && r.member_id === pos.member_id,
       );
       const claimTokenHash = m?.claim_token ? await hashClaimToken(m.claim_token) : '';
+      const bankBin = (m?.payment_bank_bin || '').trim();
+      const accountNo = (m?.payment_account_no || '').trim();
+      const rawHolder = (m?.payment_account_name || '').trim();
       return {
         member_id: pos.member_id,
         display_name: masked ? maskMemberName(pos.display_name) : pos.display_name,
@@ -2969,6 +2975,10 @@ export async function publishPublicCycleProjection(params: {
         unsettled_advances: pos.unsettled_advances,
         net_position: pos.net_position,
         reference_code: req?.reference_code || `${params.cycle.code} ${pos.member_id.slice(-4).toUpperCase()}`,
+        payment_bank_bin: bankBin,
+        payment_bank_name: bankBin ? findBankByBin(bankBin)?.name || '' : '',
+        payment_account_no: accountNo,
+        payment_account_name: masked && rawHolder ? maskMemberName(rawHolder) : rawHolder,
       };
     }),
   );

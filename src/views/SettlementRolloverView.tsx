@@ -48,6 +48,7 @@ import {
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
+import { findBankByBin } from '../core/vietqr.ts';
 
 const HISTORY_PREVIEW = 6;
 
@@ -196,7 +197,30 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   const memberName = (id: string) =>
     id === SYSTEM_POOL_ID ? t.common.pool : members.find((m) => m.id === id)?.display_name ?? id;
 
-  const bankAcc = accounts.find((a) => a.account_type === 'BANK') || accounts[0];
+  const poolBankAcc =
+    accounts.find((a) => a.account_type === 'BANK' && Boolean(a.bank_bin.trim()) && Boolean(a.account_number.trim())) ||
+    accounts.find((a) => Boolean(a.bank_bin.trim()) && Boolean(a.account_number.trim()));
+  const resolveQrTarget = (st: SettlementItem) => {
+    if (st.to_member_id === SYSTEM_POOL_ID) {
+      if (!poolBankAcc) return null;
+      return {
+        bankBin: poolBankAcc.bank_bin.trim(),
+        bankName: poolBankAcc.bank_name,
+        accountNumber: poolBankAcc.account_number.trim(),
+        accountHolder: poolBankAcc.account_holder,
+      };
+    }
+    const recipient = members.find((m) => m.id === st.to_member_id);
+    const bankBin = (recipient?.payment_bank_bin || '').trim();
+    const accountNo = (recipient?.payment_account_no || '').trim();
+    if (!recipient || !bankBin || !accountNo) return null;
+    return {
+      bankBin,
+      bankName: findBankByBin(bankBin)?.name || bankBin,
+      accountNumber: accountNo,
+      accountHolder: (recipient.payment_account_name || '').trim() || recipient.display_name,
+    };
+  };
   const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
   const defaultFundId = funds[0]?.id || '';
   const defaultAccountId = accounts[0]?.id || '';
@@ -602,39 +626,62 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                       )
                     }
                   />
-                  {isQrOpen && (
-                    <div className="px-3 pb-3 bg-slate-50/60">
-                      {bankAcc ? (
-                        <VietQrCard
-                          bankBin={bankAcc.bank_bin}
-                          bankName={bankAcc.bank_name}
-                          accountNumber={bankAcc.account_number}
-                          accountHolder={bankAcc.account_holder}
-                          amount={st.amount}
-                          purpose={st.reference_code}
-                          cycleStatus={cycle.status}
-                          lang={lang}
-                          compact
-                          onClose={() => setQrSettlement(null)}
-                        />
-                      ) : (
-                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
-                          <span>
-                            {lang === 'vi'
-                              ? 'Chưa cấu hình tài khoản ngân hàng nhận quỹ để tạo mã VietQR.'
-                              : 'No bank account configured for VietQR generation.'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onNavigate('funds')}
-                            className="font-semibold underline text-amber-950 shrink-0"
-                          >
-                            {lang === 'vi' ? 'Thêm tài khoản' : 'Add account'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {isQrOpen && (() => {
+                    const qrTarget = resolveQrTarget(st);
+                    const isPoolTarget = st.to_member_id === SYSTEM_POOL_ID;
+                    const canOpenMemberProfile = st.to_member_id === actorMember?.id || isAdmin;
+                    return (
+                      <div className="px-3 pb-3 bg-slate-50/60">
+                        {qrTarget ? (
+                          <VietQrCard
+                            bankBin={qrTarget.bankBin}
+                            bankName={qrTarget.bankName}
+                            accountNumber={qrTarget.accountNumber}
+                            accountHolder={qrTarget.accountHolder}
+                            amount={st.amount}
+                            purpose={st.reference_code}
+                            cycleStatus={cycle.status}
+                            lang={lang}
+                            compact
+                            onClose={() => setQrSettlement(null)}
+                          />
+                        ) : (
+                          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              {isPoolTarget
+                                ? lang === 'vi'
+                                  ? 'Chưa cấu hình tài khoản ngân hàng nhận quỹ để tạo mã VietQR.'
+                                  : 'No fund bank account configured for VietQR generation.'
+                                : lang === 'vi'
+                                  ? `${memberName(st.to_member_id)} chưa có thông tin tài khoản ngân hàng để tạo mã VietQR nhận tiền.`
+                                  : `${memberName(st.to_member_id)} does not have bank account details yet to generate a refund VietQR.`}
+                            </span>
+                            {isPoolTarget ? (
+                              <button
+                                type="button"
+                                onClick={() => onNavigate('funds')}
+                                className="font-semibold underline text-amber-950 shrink-0"
+                              >
+                                {lang === 'vi' ? 'Thêm tài khoản' : 'Add account'}
+                              </button>
+                            ) : (
+                              canOpenMemberProfile && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onNavigate(st.to_member_id === actorMember?.id ? 'settings' : 'members')
+                                  }
+                                  className="font-semibold underline text-amber-950 shrink-0"
+                                >
+                                  {lang === 'vi' ? 'Cập nhật tài khoản' : 'Add bank info'}
+                                </button>
+                              )
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

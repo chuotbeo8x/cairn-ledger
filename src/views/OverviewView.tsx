@@ -37,6 +37,7 @@ import {
   formatDate,
   formatShortDate,
   getLocalTodayIso,
+  isGlobalPrivacyDisplayMaskEnabled,
   maskDisplayName,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
@@ -89,6 +90,15 @@ function getInitials(name: string): string {
   return (parts[0]?.slice(0, 2) || 'TV').toUpperCase();
 }
 
+function formatAxisAmount(amount: number): string {
+  if (isGlobalPrivacyDisplayMaskEnabled()) return '•••';
+  const abs = Math.abs(amount);
+  if (abs >= 1_000_000_000) return `${(abs / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  if (abs >= 1_000_000) return `${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1_000) return `${Math.round(abs / 1_000)}k`;
+  return String(Math.round(abs));
+}
+
 export const OverviewView: React.FC<OverviewViewProps> = ({
   workspace,
   cycle,
@@ -126,24 +136,49 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   );
   const recentTxs = useMemo(() => cycleTxs.slice(0, 6), [cycleTxs]);
 
-  // Daily Cashflow Pulse bars across the cycle (always includes today for open cycles so users see current position)
+  // Daily Cashflow Pulse bars across the cycle (aligned with pool inflows/outflows)
   const cashflowSeries = useMemo(() => {
-    const byDay = new Map<string, { day: string; inflow: number; outflow: number }>();
+    const approvedById = new Map<string, LedgerTransaction>();
+    for (const tx of cycleTxs) {
+      if (tx.status === 'APPROVED') approvedById.set(tx.id, tx);
+    }
+    const byDay = new Map<string, { day: string; inflow: number; outflow: number; txCount: number }>();
     for (const tx of cycleTxs) {
       if (tx.status !== 'APPROVED') continue;
-      if (tx.tx_type === 'TRANSFER') continue;
-      const day = toLocalDateKey(tx.occurred_at);
-      if (!day) continue;
-      const entry = byDay.get(day) || { day, inflow: 0, outflow: 0 };
-      if (tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'REFUND') {
-        entry.inflow += tx.base_amount;
-      } else {
-        entry.outflow += tx.base_amount;
+      let dIn = 0;
+      let dOut = 0;
+      if (tx.tx_type === 'CONTRIBUTION') {
+        dIn = tx.base_amount;
+      } else if (tx.tx_type === 'EXPENSE') {
+        if (tx.payer_member_id !== SYSTEM_POOL_ID) continue;
+        dOut = tx.base_amount;
+      } else if (tx.tx_type === 'ADVANCE') {
+        dOut = tx.base_amount;
+      } else if (tx.tx_type === 'SETTLE_ADVANCE') {
+        continue;
+      } else if (tx.tx_type === 'REFUND') {
+        const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
+        if (parentTx?.tx_type === 'CONTRIBUTION') {
+          dOut = tx.base_amount;
+        } else if (tx.payer_member_id === SYSTEM_POOL_ID) {
+          dIn = tx.base_amount;
+        } else {
+          continue;
+        }
+      } else if (tx.tx_type === 'TRANSFER') {
+        if (tx.transfer_tag === 'CARRY_OVER_OUT' && (cycle || tx.title.startsWith('Chi quyết toán'))) {
+          dOut = tx.base_amount;
+        } else {
+          continue;
+        }
       }
+      const day = toLocalDateKey(tx.occurred_at);
+      if (!day || (dIn === 0 && dOut === 0)) continue;
+      const entry = byDay.get(day) || { day, inflow: 0, outflow: 0, txCount: 0 };
+      entry.inflow += dIn;
+      entry.outflow += dOut;
+      entry.txCount += 1;
       byDay.set(day, entry);
-    }
-    if (byDay.size > 0 && (!cycle || cycle.status === 'OPEN') && !byDay.has(todayIso)) {
-      byDay.set(todayIso, { day: todayIso, inflow: 0, outflow: 0 });
     }
     const list = Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
     const maxVal = Math.max(
@@ -151,7 +186,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       ...list.map((d) => Math.max(d.inflow, d.outflow)),
     );
     return { list, maxVal };
-  }, [cycleTxs, cycle, todayIso]);
+  }, [cycleTxs, cycle]);
 
   const defaultTargetDay = useMemo(() => {
     const { list } = cashflowSeries;
@@ -360,7 +395,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {/* Active Cycle Title & Hero Balance */}
             <div className="space-y-1">
               <div className="text-xs font-medium text-slate-200">
-                {cycle ? cycle.name : workspace.name} — {lang === 'vi' ? 'Số dư Quỹ chung' : 'Shared Pool Balance'}
+                {cycle ? cycle.name : workspace.name} — {lang === 'vi' ? 'Tiền quỹ hiện có' : 'Current Fund Balance'}
               </div>
               <div
                 className={`text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight ${
@@ -375,7 +410,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </span>
                 <span aria-hidden="true" className="text-slate-400">·</span>
                 <span>
-                  {lang === 'vi' ? 'Tổng chênh lệch' : 'Net sum'}: {formatCurrency(metrics.sum_net_positions, workspace.base_currency)}
+                  {lang === 'vi' ? 'Biến động trong kỳ' : 'Cycle net change'}:{' '}
+                  {formatCurrency(metrics.pool_balance - metrics.opening_pool_balance, workspace.base_currency, true)}
                 </span>
               </div>
             </div>
@@ -465,52 +501,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           className="analytical-chart lg:col-span-5 min-w-0 app-surface rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4 overflow-hidden"
         >
           {/* Interactive Daily Cashflow Bars */}
-          <div className="space-y-3 min-w-0">
-            <div className="flex items-start justify-between gap-2 flex-wrap">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <h3 className="text-sm font-bold text-slate-900">
+          <div className="space-y-2.5 min-w-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 truncate">
                   {lang === 'vi' ? 'Nhịp dòng tiền trong kỳ' : 'Cycle Cashflow Pulse'}
                 </h3>
-                <div className="text-xs text-slate-600 min-h-[18px]">
-                  <AnimatePresence mode="wait">
-                    {inspectedDay ? (
-                      <motion.div
-                        key={inspectedDay.day}
-                        initial={{ opacity: 0, y: 3 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -3 }}
-                        transition={{ duration: 0.14 }}
-                        className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-[11px] sm:text-xs"
-                      >
-                        <span className={`shrink-0 ${inspectedDay.day === todayIso ? 'text-brand font-bold' : 'text-slate-700 font-semibold'}`}>
-                          {inspectedDay.day === todayIso
-                            ? `${lang === 'vi' ? 'Hôm nay' : 'Today'} · ${formatDate(inspectedDay.day)}`
-                            : formatDate(inspectedDay.day)}
-                        </span>
-                        <span aria-hidden="true" className="text-slate-400">·</span>
-                        <span className="text-emerald-700 font-bold whitespace-nowrap">
-                          +{formatCurrency(inspectedDay.inflow, workspace.base_currency)}
-                        </span>
-                        <span aria-hidden="true" className="text-slate-400">/</span>
-                        <span className="text-slate-800 font-bold whitespace-nowrap">
-                          -{formatCurrency(inspectedDay.outflow, workspace.base_currency)}
-                        </span>
-                      </motion.div>
-                    ) : (
-                      <motion.span
-                        key="empty"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                      >
-                        {lang === 'vi'
-                          ? 'Chưa có biến động đã duyệt trong kỳ'
-                          : 'No approved entries yet'}
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
-                </div>
+                {cashflowSeries.list.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-[10.5px] font-mono font-semibold text-slate-600 shrink-0">
+                    {cashflowSeries.list.length} {lang === 'vi' ? 'ngày' : 'd'}
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-2 text-[11px] font-medium text-slate-600 shrink-0 pt-0.5">
+              <div className="flex items-center gap-2 text-[11px] font-medium text-slate-600 shrink-0">
                 {hasTodayInChart && inspectedDay?.day !== todayIso && (
                   <button
                     type="button"
@@ -524,7 +527,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   </button>
                 )}
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-xs bg-emerald-600" />
+                  <span className="w-2 h-2 rounded-xs bg-emerald-500" />
                   {lang === 'vi' ? 'Thu' : 'In'}
                 </span>
                 <span className="inline-flex items-center gap-1">
@@ -534,74 +537,133 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
             </div>
 
+            {inspectedDay ? (
+              <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={
+                      inspectedDay.day === todayIso
+                        ? 'text-brand font-bold'
+                        : 'text-slate-800 font-semibold'
+                    }
+                  >
+                    {inspectedDay.day === todayIso
+                      ? `${lang === 'vi' ? 'Hôm nay' : 'Today'} (${formatShortDate(inspectedDay.day)})`
+                      : formatDate(inspectedDay.day)}
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span className="text-slate-500">
+                    {inspectedDay.txCount} {lang === 'vi' ? 'GD' : 'tx'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="text-emerald-700 font-bold">
+                    +{formatCurrency(inspectedDay.inflow, workspace.base_currency)}
+                  </span>
+                  <span className="text-slate-700 font-bold">
+                    -{formatCurrency(inspectedDay.outflow, workspace.base_currency)}
+                  </span>
+                  <span
+                    className={`font-bold ${
+                      inspectedDay.inflow - inspectedDay.outflow >= 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-600'
+                    }`}
+                  >
+                    ({formatCurrency(inspectedDay.inflow - inspectedDay.outflow, workspace.base_currency, true)})
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500">
+                {lang === 'vi' ? 'Chưa có biến động tiền quỹ trong kỳ' : 'No pool cashflow entries yet'}
+              </div>
+            )}
+
             {cashflowSeries.list.length > 0 ? (
-              <div
-                ref={chartScrollRef}
-                className="relative w-full max-w-full flex overflow-x-auto snap-x snap-mandatory items-end gap-1.5 sm:gap-2 pt-2 pb-1.5"
-              >
-                {cashflowSeries.list.map((d) => {
-                  const inH = Math.max(6, Math.round((d.inflow / cashflowSeries.maxVal) * 76));
-                  const outH = Math.max(6, Math.round((d.outflow / cashflowSeries.maxVal) * 76));
-                  const isSelected = inspectedDay?.day === d.day;
-                  const isToday = d.day === todayIso;
-                  return (
-                    <button
-                      key={d.day}
-                      ref={(el) => {
-                        if (el) {
-                          barRefs.current.set(d.day, el);
-                        } else {
-                          barRefs.current.delete(d.day);
-                        }
-                      }}
-                      type="button"
-                      onMouseEnter={() => setActiveBarDay(d.day)}
-                      onFocus={() => setActiveBarDay(d.day)}
-                      onClick={() => {
-                        setActiveBarDay(d.day);
-                        scrollToDay(d.day, 'smooth');
-                      }}
-                      className={`min-w-[58px] flex-1 shrink-0 snap-center flex flex-col items-center gap-1.5 rounded-xl py-1.5 px-1 transition-colors ${
-                        isSelected
-                          ? isToday
-                            ? 'bg-brand/12 ring-1 ring-brand/35'
-                            : 'bg-slate-100 ring-1 ring-slate-300/80'
-                          : isToday
-                            ? 'bg-brand/6 hover:bg-brand/12'
-                            : 'hover:bg-slate-100/70'
-                      }`}
-                    >
-                      <div className="w-full h-[78px] flex items-end justify-center gap-1">
-                        <motion.div
-                          initial={{ scaleY: 0 }}
-                          animate={{ scaleY: 1 }}
-                          transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-                          style={{ height: d.inflow > 0 ? `${inH}px` : '4px', transformOrigin: 'bottom' }}
-                          className={`w-2.5 max-w-[42%] rounded-t-md ${
-                            d.inflow > 0 ? 'bg-emerald-600' : 'bg-slate-300/85'
-                          }`}
-                        />
-                        <motion.div
-                          initial={{ scaleY: 0 }}
-                          animate={{ scaleY: 1 }}
-                          transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
-                          style={{ height: d.outflow > 0 ? `${outH}px` : '4px', transformOrigin: 'bottom' }}
-                          className={`w-2.5 max-w-[42%] rounded-t-md ${
-                            d.outflow > 0 ? 'bg-brand' : 'bg-slate-300/85'
-                          }`}
-                        />
-                      </div>
-                      <span
-                        className={`inline-flex items-center gap-1 text-[10.5px] leading-none font-mono tabular-nums whitespace-nowrap ${
-                          isToday ? 'text-brand font-bold' : 'text-slate-600 font-medium'
+              <div className="relative rounded-2xl bg-slate-50/60 border border-slate-200/70 pt-3 pb-1.5 px-2">
+                {/* Reference horizontal gridlines & compact axis scale */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-2.5 top-3 h-[84px] flex flex-col justify-between text-[9.5px] font-mono text-slate-400 select-none"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="border-t border-dashed border-slate-200/90 flex-1" />
+                    <span className="bg-slate-50/90 px-1 rounded leading-none">
+                      {formatAxisAmount(cashflowSeries.maxVal)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="border-t border-dashed border-slate-200/80 flex-1" />
+                    <span className="bg-slate-50/90 px-1 rounded leading-none">
+                      {formatAxisAmount(Math.round(cashflowSeries.maxVal / 2))}
+                    </span>
+                  </div>
+                  <div className="border-b border-slate-200" />
+                </div>
+
+                <div
+                  ref={chartScrollRef}
+                  className={`relative w-full max-w-full flex overflow-x-auto snap-x snap-mandatory items-end gap-1.5 ${
+                    cashflowSeries.list.length <= 5 ? 'justify-around' : 'pr-8'
+                  }`}
+                >
+                  {cashflowSeries.list.map((d) => {
+                    const inH = d.inflow > 0 ? Math.max(4, Math.round((d.inflow / cashflowSeries.maxVal) * 84)) : 2;
+                    const outH = d.outflow > 0 ? Math.max(4, Math.round((d.outflow / cashflowSeries.maxVal) * 84)) : 2;
+                    const isSelected = inspectedDay?.day === d.day;
+                    const isToday = d.day === todayIso;
+                    return (
+                      <button
+                        key={d.day}
+                        ref={(el) => {
+                          if (el) {
+                            barRefs.current.set(d.day, el);
+                          } else {
+                            barRefs.current.delete(d.day);
+                          }
+                        }}
+                        type="button"
+                        onMouseEnter={() => setActiveBarDay(d.day)}
+                        onFocus={() => setActiveBarDay(d.day)}
+                        onClick={() => {
+                          setActiveBarDay(d.day);
+                          scrollToDay(d.day, 'smooth');
+                        }}
+                        className={`min-w-[46px] max-w-[76px] flex-1 shrink-0 snap-center flex flex-col items-center gap-1.5 rounded-xl pb-1 px-1 transition-colors ${
+                          isSelected
+                            ? 'bg-sky-50/90 ring-1 ring-brand/30'
+                            : isToday
+                              ? 'bg-brand/5 hover:bg-sky-50/70'
+                              : 'hover:bg-white/80'
                         }`}
                       >
-                        {isToday && <span className="w-1.5 h-1.5 rounded-full bg-brand shrink-0" />}
-                        {formatShortDate(d.day)}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <div className="w-full h-[84px] flex items-end justify-center gap-1">
+                          <div
+                            style={{ height: `${inH}px` }}
+                            className={`w-2.5 sm:w-3 rounded-t-md transition-[height] duration-300 ease-out ${
+                              d.inflow > 0 ? 'bg-emerald-500' : 'bg-slate-200'
+                            }`}
+                          />
+                          <div
+                            style={{ height: `${outH}px` }}
+                            className={`w-2.5 sm:w-3 rounded-t-md transition-[height] duration-300 ease-out ${
+                              d.outflow > 0 ? 'bg-brand' : 'bg-slate-200'
+                            }`}
+                          />
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10.5px] leading-none font-mono tabular-nums whitespace-nowrap ${
+                            isSelected || isToday ? 'text-brand font-bold' : 'text-slate-600 font-medium'
+                          }`}
+                        >
+                          {isToday && <span className="w-1.5 h-1.5 rounded-full bg-brand shrink-0" />}
+                          {formatShortDate(d.day)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             ) : (
               <div className="h-24 rounded-2xl bg-slate-100/80 border border-dashed border-slate-300 flex items-center justify-center text-xs text-slate-600 px-3 text-center">

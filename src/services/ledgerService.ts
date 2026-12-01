@@ -2985,7 +2985,7 @@ export async function publishPublicCycleProjection(params: {
 
   const recentTxs = params.transactions
     .filter((t) => t.cycle_id === params.cycle.id && t.status === 'APPROVED')
-    .sort((a, b) => b.server_seq - a.server_seq)
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.server_seq - a.server_seq)
     .slice(0, 40)
     .map((t) => {
       const splits = (t.splits || [])

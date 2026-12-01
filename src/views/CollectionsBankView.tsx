@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
   FileSpreadsheet,
   Plus,
   QrCode,
   Split,
   Upload,
   Webhook,
+  X,
 } from 'lucide-react';
 import {
   ContributionKind,
@@ -50,6 +52,9 @@ interface CollectionsBankViewProps {
 }
 
 const MAPPING_STORAGE_KEY = 'cairn_csv_column_mapping_v1';
+const REQ_PREVIEW = 8;
+const HISTORY_PREVIEW = 6;
+const UNMATCHED_PREVIEW = 8;
 
 export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   workspace,
@@ -66,10 +71,11 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   advancedMode,
   onToast,
 }) => {
-  const [subTab, setSubTab] = useState<'calls' | 'webhook' | 'unmatched' | 'csv'>('calls');
+  const [subTab, setSubTab] = useState<'calls' | 'unmatched' | 'csv' | 'webhook'>('calls');
   const [busy, setBusy] = useState(false);
 
-  // Contribution call creation
+  // Contribution call creation (collapsed by default for cleaner layout)
+  const [showIssueForm, setShowIssueForm] = useState(false);
   const [callTitle, setCallTitle] = useState('');
   const [callKind, setCallKind] = useState<ContributionKind>('FIXED_QUOTA');
   const [callAmount, setCallAmount] = useState<number>(1000000);
@@ -77,7 +83,14 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   const [callFundId, setCallFundId] = useState(funds[0]?.id || '');
   const [qrReq, setQrReq] = useState<ContributionRequest | null>(null);
 
-  // Webhook simulator state
+  // Compact filters & pagination
+  const [reqFilter, setReqFilter] = useState<'all' | 'pending' | 'paid'>('all');
+  const [reqLimit, setReqLimit] = useState(REQ_PREVIEW);
+  const [showHistory, setShowHistory] = useState(true);
+  const [historyLimit, setHistoryLimit] = useState(HISTORY_PREVIEW);
+  const [unmatchedLimit, setUnmatchedLimit] = useState(UNMATCHED_PREVIEW);
+
+  // Webhook simulator state (Advanced Mode Only)
   const [whProvider, setWhProvider] = useState<WebhookProvider>('SEPAY');
   const [whExtId, setWhExtId] = useState(`FT${Date.now().toString().slice(-8)}`);
   const [whAmount, setWhAmount] = useState<number>(1500000);
@@ -92,8 +105,10 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   const [allocFundId, setAllocFundId] = useState(funds[0]?.id || '');
 
   // CSV / Excel Bank Statement Importer
+  const [csvFileName, setCsvFileName] = useState('');
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [csvRows, setCsvRows] = useState<Record<string, string>[]>([]);
+  const [showCsvMapping, setShowCsvMapping] = useState(false);
   const savedMapping = useMemo(() => {
     try {
       return JSON.parse(localStorage.getItem(MAPPING_STORAGE_KEY) || '{}') as Record<string, string>;
@@ -106,10 +121,6 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   const [colDesc, setColDesc] = useState(savedMapping.colDesc || '');
   const [colSender, setColSender] = useState(savedMapping.colSender || '');
 
-  const [reqLimit, setReqLimit] = useState(15);
-  const [historyLimit, setHistoryLimit] = useState(15);
-  const [unmatchedLimit, setUnmatchedLimit] = useState(15);
-
   const [scope, setScope] = useState<'cycle' | 'all'>(() => {
     const inCurrent = contributionRequests.some((r) => cycle && r.cycle_id === cycle.id);
     if (!inCurrent && contributionRequests.length > 0) return 'all';
@@ -120,11 +131,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
     return 'cycle';
   });
 
-  const cycleNameById = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const c of cycles) m.set(c.id, c.name);
-    return m;
-  }, [cycles]);
+  const cycleById = useMemo(() => new Map(cycles.map((c) => [c.id, c])), [cycles]);
 
   const cycleRequests = useMemo(
     () =>
@@ -133,6 +140,36 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         : contributionRequests.filter((r) => !cycle || r.cycle_id === cycle.id),
     [contributionRequests, cycle, scope],
   );
+
+  const reqCounts = useMemo(() => {
+    let paid = 0;
+    let verifying = 0;
+    let unpaid = 0;
+    for (const r of cycleRequests) {
+      if (r.status === 'PAID') paid++;
+      else {
+        if (r.status === 'VERIFYING') verifying++;
+        unpaid++;
+      }
+    }
+    return { paid, verifying, unpaid };
+  }, [cycleRequests]);
+
+  const visibleRequests = useMemo(() => {
+    if (reqFilter === 'paid') return cycleRequests.filter((r) => r.status === 'PAID');
+    if (reqFilter === 'pending') return cycleRequests.filter((r) => r.status !== 'PAID');
+    return cycleRequests;
+  }, [cycleRequests, reqFilter]);
+
+  const staleUnpaid = useMemo(
+    () =>
+      cycleRequests.filter((r) => {
+        if (r.status === 'PAID') return false;
+        return cycleById.get(r.cycle_id)?.status === 'CLOSED';
+      }),
+    [cycleRequests, cycleById],
+  );
+
   const contributionHistory = useMemo(
     () =>
       transactions
@@ -145,15 +182,20 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)),
     [transactions, cycle, scope],
   );
+
   const totalContributionHistory = useMemo(
     () => contributionHistory.reduce((s, tx) => s + tx.base_amount, 0),
     [contributionHistory],
   );
+
   const activeUnmatched = useMemo(
     () => unmatchedIncoming.filter((u) => u.status === 'UNMATCHED'),
     [unmatchedIncoming],
   );
-  const bankAcc = accounts.find((a) => a.account_type === 'BANK') || accounts[0];
+
+  const bankAcc =
+    accounts.find((a) => a.account_type === 'BANK' && Boolean(a.bank_bin.trim()) && Boolean(a.account_number.trim())) ||
+    accounts.find((a) => Boolean(a.bank_bin.trim()) && Boolean(a.account_number.trim()));
   const activeMembers = members.filter((m) => m.status === 'ACTIVE');
   const memberName = (id: string) => members.find((m) => m.id === id)?.display_name ?? id;
 
@@ -175,9 +217,10 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         actor: actorMember,
       });
       setCallTitle('');
+      setShowIssueForm(false);
       onToast(
         lang === 'vi'
-          ? `Đã tạo ${count} yêu cầu thu quỹ kèm mã chuyển khoản VietQR.`
+          ? `Đã tạo ${count} yêu cầu thu quỹ kèm mã VietQR.`
           : `Created ${count} contribution request(s) with VietQR codes.`,
       );
     } catch (err) {
@@ -246,7 +289,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
       setAllocItem(null);
       onToast(
         lang === 'vi'
-          ? 'Đã chia khoản tiền cho thành viên và ghi nhận đóng quỹ.'
+          ? 'Đã phân bổ khoản tiền và ghi nhận đóng quỹ.'
           : 'Allocated transfer and recorded contributions.',
       );
     } catch (err) {
@@ -261,6 +304,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
     if (!file) return;
     try {
       const parsed = await parseStatementFile(file);
+      setCsvFileName(file.name);
       setCsvHeaders(parsed.headers);
       setCsvRows(parsed.rows);
       if (parsed.headers.length > 0) {
@@ -309,10 +353,11 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
       }
       setCsvRows([]);
       setCsvHeaders([]);
+      setCsvFileName('');
       onToast(
         lang === 'vi'
-          ? `Nhập sao kê xong: ${matchedCount} tự khớp · ${unmatchedCount} chờ phân loại · ${dupCount} trùng lặp bỏ qua.`
-          : `Imported: ${matchedCount} matched, ${unmatchedCount} need review, ${dupCount} duplicates skipped.`,
+          ? `Nhập sao kê xong: ${matchedCount} tự khớp · ${unmatchedCount} chờ phân loại · ${dupCount} trùng lặp.`
+          : `Imported: ${matchedCount} matched, ${unmatchedCount} need review, ${dupCount} duplicates.`,
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -324,616 +369,578 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   const allocSum = allocRows.reduce((s, r) => s + Math.round(r.amount || 0), 0);
 
   const kindLabel = (kind: ContributionKind) => {
-    if (kind === 'FIXED_QUOTA') return lang === 'vi' ? 'Định mức cố định' : 'Fixed Quota';
-    if (kind === 'TOP_UP') return lang === 'vi' ? 'Thu bổ sung' : 'Top-up';
-    return lang === 'vi' ? 'Đóng tự nguyện' : 'Voluntary';
+    if (kind === 'FIXED_QUOTA') return lang === 'vi' ? 'Định mức' : 'Quota';
+    if (kind === 'TOP_UP') return lang === 'vi' ? 'Bổ sung' : 'Top-up';
+    return lang === 'vi' ? 'Tự nguyện' : 'Voluntary';
   };
 
   const reqStatusLabel = (status: ContributionRequest['status']) => {
     if (status === 'PAID') return lang === 'vi' ? 'Đã đóng' : 'Paid';
-    if (status === 'VERIFYING') return lang === 'vi' ? 'Chờ xác nhận' : 'Verifying';
-    if (status === 'PARTIAL') return lang === 'vi' ? 'Đóng một phần' : 'Partial';
+    if (status === 'VERIFYING') return lang === 'vi' ? 'Chờ duyệt' : 'Verifying';
+    if (status === 'PARTIAL') return lang === 'vi' ? 'Một phần' : 'Partial';
     return lang === 'vi' ? 'Chưa đóng' : 'Unpaid';
   };
 
   return (
-    <div className="space-y-5">
-      {/* Sub-navigation segmented bar */}
-      <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl overflow-x-auto">
-        {[
-          { id: 'calls', label: lang === 'vi' ? `Đợt thu quỹ (${cycleRequests.length})` : `Calls (${cycleRequests.length})` },
-          {
-            id: 'unmatched',
-            label:
-              lang === 'vi'
-                ? `Chuyển khoản chưa rõ người gửi (${activeUnmatched.length})`
-                : `Unmatched (${activeUnmatched.length})`,
-          },
-          { id: 'csv', label: lang === 'vi' ? 'Nhập sao kê ngân hàng' : 'Import Bank Statement' },
-          ...(advancedMode
-            ? [{ id: 'webhook', label: lang === 'vi' ? 'Thử nhận biến động số dư' : 'Test Auto-Match' }]
-            : []),
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setSubTab(tab.id as typeof subTab)}
-            className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              subTab === tab.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+    <div className="space-y-4">
+      {/* Compact Header Strip: Tabs + Quick Stats */}
+      <div className="bg-white border border-slate-200/95 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
+          {[
+            { id: 'calls', label: lang === 'vi' ? `Đợt thu (${cycleRequests.length})` : `Calls (${cycleRequests.length})` },
+            {
+              id: 'unmatched',
+              label: lang === 'vi' ? `Chưa rõ nguồn (${activeUnmatched.length})` : `Unmatched (${activeUnmatched.length})`,
+            },
+            { id: 'csv', label: lang === 'vi' ? 'Nhập sao kê' : 'Statement' },
+            ...(advancedMode
+              ? [{ id: 'webhook', label: lang === 'vi' ? 'Test Webhook' : 'Test Match' }]
+              : []),
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSubTab(tab.id as typeof subTab)}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                subTab === tab.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+            {lang === 'vi' ? 'Đã thu' : 'Collected'}: {formatCurrency(totalContributionHistory, workspace.base_currency)}
+          </span>
+          {reqCounts.unpaid > 0 && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+              {reqCounts.unpaid} {lang === 'vi' ? 'chưa xong' : 'open'}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* TAB 1: CONTRIBUTION CALLS */}
       {subTab === 'calls' && (
-        <div className="space-y-5">
-          <form onSubmit={handleIssueCall} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5">
-            <h3 className="text-sm font-bold text-slate-900">
-              {lang === 'vi' ? 'Phát hành Đợt Thu Quỹ Mới' : 'Issue Contribution Call'}
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-              <input
-                type="text"
-                required
-                value={callTitle}
-                onChange={(e) => setCallTitle(e.target.value)}
-                placeholder={lang === 'vi' ? 'VD: Thu quỹ chuyến đi đợt 2' : 'Call title'}
-                className="lg:col-span-2 h-10 rounded-xl border border-slate-200 px-3 text-xs"
-              />
-              <AppSelect
-                value={callKind}
-                onChange={(val) => setCallKind(val as ContributionKind)}
-                options={[
-                  { value: 'FIXED_QUOTA', label: lang === 'vi' ? 'Định mức cố định' : 'Fixed Quota' },
-                  { value: 'TOP_UP', label: lang === 'vi' ? 'Thu bổ sung' : 'Top-up' },
-                  { value: 'VOLUNTARY', label: lang === 'vi' ? 'Đóng tự nguyện' : 'Voluntary' },
-                ]}
-              />
-              <input
-                type="number"
-                min={0}
-                value={callAmount || ''}
-                onChange={(e) => setCallAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
-              />
-              <AppSelect
-                value={callFundId}
-                onChange={setCallFundId}
-                options={funds.map((f) => ({ value: f.id, label: f.name }))}
-              />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={callWeighted}
-                  onChange={(e) => setCallWeighted(e.target.checked)}
-                  className="w-4 h-4 accent-slate-900"
-                />
-                <span>
-                  {lang === 'vi'
-                    ? 'Nhân theo hệ số từng thành viên / hộ gia đình'
-                    : 'Multiply quota by member weight'}
-                </span>
-              </label>
-              <button
-                type="submit"
-                disabled={busy || cycle?.status !== 'OPEN'}
-                className="min-h-[42px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{lang === 'vi' ? 'Phát hành đợt thu' : 'Issue Call'}</span>
-              </button>
-            </div>
-          </form>
-
-          {qrReq && bankAcc && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-600 px-1">
-                <span>
-                  VietQR: <strong>{memberName(qrReq.member_id)}</strong> · {qrReq.title}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setQrReq(null)}
-                  className="font-semibold text-slate-700 hover:underline"
-                >
-                  {lang === 'vi' ? 'Đóng mã QR' : 'Hide QR'}
-                </button>
+        <div className="space-y-4">
+          <section className="bg-white border border-slate-200/95 rounded-2xl overflow-hidden shadow-xs">
+            {/* Calls Header + Scope + Issue Toggle */}
+            <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {lang === 'vi' ? 'Đợt thu quỹ' : 'Contribution Calls'}
+                </h3>
+                <div className="inline-flex bg-slate-100 p-0.5 rounded-lg gap-0.5 text-[11px] font-semibold">
+                  {(
+                    [
+                      { id: 'all', label: `${lang === 'vi' ? 'Tất cả' : 'All'} (${cycleRequests.length})` },
+                      { id: 'pending', label: `${lang === 'vi' ? 'Chưa xong' : 'Open'} (${reqCounts.unpaid})` },
+                      { id: 'paid', label: `${lang === 'vi' ? 'Đã đóng' : 'Paid'} (${reqCounts.paid})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        setReqFilter(f.id);
+                        setReqLimit(REQ_PREVIEW);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors ${
+                        reqFilter === f.id ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <VietQrCard
-                bankBin={bankAcc.bank_bin}
-                bankName={bankAcc.bank_name}
-                accountNumber={bankAcc.account_number}
-                accountHolder={bankAcc.account_holder}
-                amount={Math.max(0, qrReq.expected_amount - qrReq.paid_amount)}
-                purpose={qrReq.reference_code}
-                cycleStatus={cycle?.status || 'OPEN'}
-                lang={lang}
-              />
-            </div>
-          )}
 
-          {/* Scope Toggle: Current Cycle vs All Cycles */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">
-              {lang === 'vi'
-                ? `Danh sách đợt thu quỹ (${cycleRequests.length})`
-                : `Contribution Calls (${cycleRequests.length})`}
-            </h3>
-            <div className="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
-              <button
-                type="button"
-                onClick={() => setScope('cycle')}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
-                  scope === 'cycle' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                {lang === 'vi' ? 'Kỳ đang xem' : 'Current Cycle'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setScope('all')}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
-                  scope === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                {lang === 'vi' ? 'Tất cả các kỳ' : 'All Cycles'}
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-100">
-            {(() => {
-              const staleUnpaid = cycleRequests.filter((r) => {
-                if (r.status === 'PAID') return false;
-                const rc = cycles.find((c) => c.id === r.cycle_id);
-                return rc?.status === 'CLOSED';
-              });
-              if (staleUnpaid.length === 0) return null;
-              return (
-                <div className="px-4 py-3 bg-amber-50/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-amber-900">
-                    {lang === 'vi'
-                      ? `Có ${staleUnpaid.length} yêu cầu từ các kỳ đã chốt chưa đóng trạng thái (không tự ghi thêm vào sổ kỳ hiện tại).`
-                      : `${staleUnpaid.length} legacy requests from closed cycles are still open.`}
-                  </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex bg-slate-100 p-0.5 rounded-lg gap-0.5 text-[11px] font-semibold">
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const count = await resolveHistoricalContributionRequests(
-                          workspace.id,
-                          staleUnpaid.map((r) => r.id),
-                        );
-                        onToast(
-                          lang === 'vi'
-                            ? `Đã đóng ${count} yêu cầu thu quỹ kỳ cũ (không làm lệch số dư hiện tại).`
-                            : `Closed ${count} legacy requests.`,
-                        );
-                      } catch (err) {
-                        onToast((err as Error).message);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 font-semibold shrink-0 disabled:opacity-50"
+                    onClick={() => setScope('cycle')}
+                    className={`px-2 py-1 rounded-md ${
+                      scope === 'cycle' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                    }`}
                   >
-                    {lang === 'vi' ? 'Đóng tất cả yêu cầu cũ' : 'Close All Legacy'}
+                    {lang === 'vi' ? 'Kỳ này' : 'Cycle'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScope('all')}
+                    className={`px-2 py-1 rounded-md ${
+                      scope === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {lang === 'vi' ? 'Mọi kỳ' : 'All'}
                   </button>
                 </div>
-              );
-            })()}
-            {cycleRequests.slice(0, reqLimit).map((req) => {
-              const remaining = Math.max(0, req.expected_amount - req.paid_amount);
-              const reqCycle = cycles.find((c) => c.id === req.cycle_id) || cycle;
-              const reqCycleName = cycleNameById.get(req.cycle_id);
-              const isReqCycleOpen = reqCycle?.status === 'OPEN';
-              return (
-                <div key={req.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono font-semibold text-slate-800">{req.reference_code}</span>
-                      <span>· {kindLabel(req.kind)} ·</span>
-                      <span
-                        className={
-                          req.status === 'PAID'
-                            ? 'text-emerald-700 font-semibold'
-                            : req.status === 'VERIFYING'
-                              ? 'text-amber-700 font-semibold'
-                              : 'text-slate-700 font-semibold'
-                        }
-                      >
-                        {reqStatusLabel(req.status)}
-                      </span>
-                      {scope === 'all' && reqCycleName && (
-                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
-                          {reqCycleName}
-                        </span>
-                      )}
-                      {!isReqCycleOpen && req.status !== 'PAID' && (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-semibold">
-                          {lang === 'vi' ? 'Kỳ đã chốt' : 'Closed Cycle'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-sm font-semibold text-slate-900">{memberName(req.member_id)}</div>
-                    <div className="text-xs text-slate-500">
-                      {req.title} · {lang === 'vi' ? 'Đã nộp' : 'Paid'}:{' '}
-                      <span className="font-mono text-slate-800">
-                        {formatCurrency(req.paid_amount, workspace.base_currency)} /{' '}
-                        {formatCurrency(req.expected_amount, workspace.base_currency)}
-                      </span>
-                    </div>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    {remaining > 0 && bankAcc && isReqCycleOpen && (
-                      <button
-                        type="button"
-                        onClick={() => setQrReq(qrReq?.id === req.id ? null : req)}
-                        className="min-h-[38px] px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
-                      >
-                        <QrCode className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>VietQR</span>
-                      </button>
-                    )}
-                    {req.status === 'UNPAID' && isReqCycleOpen && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!actorMember || !reqCycle) return;
-                          await markContributionRequestStatus({
-                            workspace,
-                            cycle: reqCycle,
-                            req,
-                            newStatus: 'VERIFYING',
-                            paymentAccountId: bankAcc?.id || '',
-                            actor: actorMember,
-                          });
-                          onToast(
-                            lang === 'vi'
-                              ? 'Đã báo đã chuyển khoản — đang chờ thủ quỹ xác nhận.'
-                              : 'Marked as sent — waiting for confirmation.',
-                          );
-                        }}
-                        className="min-h-[38px] px-3 rounded-lg border border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800"
-                      >
-                        {lang === 'vi' ? 'Báo đã CK' : 'Mark Sent'}
-                      </button>
-                    )}
-                    {req.status !== 'PAID' && isReqCycleOpen && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          if (!actorMember || !reqCycle) return;
-                          setBusy(true);
-                          try {
-                            await markContributionRequestStatus({
-                              workspace,
-                              cycle: reqCycle,
-                              req,
-                              newStatus: 'PAID',
-                              paymentAccountId: bankAcc?.id || '',
-                              actor: actorMember,
-                            });
-                            onToast(
-                              lang === 'vi'
-                                ? 'Đã xác nhận thu quỹ và cập nhật vào sổ.'
-                                : 'Confirmed contribution as paid.',
-                            );
-                          } catch (err) {
-                            onToast((err as Error).message);
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                        className="min-h-[38px] px-3 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold inline-flex items-center gap-1"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{lang === 'vi' ? 'Xác nhận đã thu' : 'Confirm Paid'}</span>
-                      </button>
-                    )}
-                    {req.status !== 'PAID' && !isReqCycleOpen && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await resolveHistoricalContributionRequests(workspace.id, [req.id]);
-                            onToast(
-                              lang === 'vi'
-                                ? 'Đã đóng yêu cầu kỳ cũ (không ghi thêm vào sổ).'
-                                : 'Closed legacy request.',
-                            );
-                          } catch (err) {
-                            onToast((err as Error).message);
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                        className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                      >
-                        {lang === 'vi' ? 'Đóng yêu cầu cũ' : 'Close Legacy'}
-                      </button>
-                    )}
+                {cycle?.status === 'OPEN' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowIssueForm((v) => !v)}
+                    className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                      showIssueForm
+                        ? 'bg-slate-200 text-slate-800'
+                        : 'bg-brand text-white hover:bg-brand-hover'
+                    }`}
+                  >
+                    {showIssueForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                    <span>{lang === 'vi' ? 'Tạo đợt thu' : 'New Call'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Collapsible Create Contribution Call Form */}
+            {showIssueForm && cycle?.status === 'OPEN' && (
+              <form
+                onSubmit={handleIssueCall}
+                className="p-4 bg-slate-50/80 border-b border-slate-200/80 space-y-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={callTitle}
+                    onChange={(e) => setCallTitle(e.target.value)}
+                    placeholder={lang === 'vi' ? 'VD: Thu quỹ tháng 12' : 'Call title'}
+                    className="sm:col-span-5 h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs"
+                  />
+                  <div className="sm:col-span-3">
+                    <AppSelect
+                      value={callKind}
+                      onChange={(val) => setCallKind(val as ContributionKind)}
+                      className="w-full h-9 text-xs"
+                      options={[
+                        { value: 'FIXED_QUOTA', label: lang === 'vi' ? 'Định mức cố định' : 'Fixed Quota' },
+                        { value: 'TOP_UP', label: lang === 'vi' ? 'Thu bổ sung' : 'Top-up' },
+                        { value: 'VOLUNTARY', label: lang === 'vi' ? 'Đóng tự nguyện' : 'Voluntary' },
+                      ]}
+                    />
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    value={callAmount || ''}
+                    onChange={(e) => setCallAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                    placeholder={lang === 'vi' ? 'Số tiền' : 'Amount'}
+                    className="sm:col-span-2 h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono text-right"
+                  />
+                  <div className="sm:col-span-2">
+                    <AppSelect
+                      value={callFundId}
+                      onChange={setCallFundId}
+                      className="w-full h-9 text-xs"
+                      options={funds.map((f) => ({ value: f.id, label: f.name }))}
+                    />
                   </div>
                 </div>
-              );
-            })}
-            {cycleRequests.length === 0 && (
-              <div className="p-8 text-center text-sm text-slate-500">
-                {lang === 'vi' ? 'Chưa có yêu cầu thu quỹ trong kỳ này.' : 'No contribution calls yet.'}
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={callWeighted}
+                      onChange={(e) => setCallWeighted(e.target.checked)}
+                      className="w-4 h-4 accent-slate-900"
+                    />
+                    <span>
+                      {lang === 'vi' ? 'Nhân theo hệ số suất chia' : 'Multiply by member weight'}
+                    </span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="h-9 px-4 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Phát hành ngay' : 'Issue Call'}</span>
+                  </button>
+                </div>
+              </form>
             )}
-            {cycleRequests.length > reqLimit && (
-              <div className="p-3 text-center bg-slate-50/50">
+
+            {/* Legacy Unpaid Cleanup Banner */}
+            {staleUnpaid.length > 0 && (
+              <div className="px-4 py-2.5 bg-amber-50/80 border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-amber-900">
+                  {lang === 'vi'
+                    ? `${staleUnpaid.length} yêu cầu kỳ đã chốt chưa đóng trạng thái.`
+                    : `${staleUnpaid.length} legacy requests from closed cycles are still open.`}
+                </span>
                 <button
                   type="button"
-                  onClick={() => setReqLimit((c) => c + 15)}
-                  className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const count = await resolveHistoricalContributionRequests(
+                        workspace.id,
+                        staleUnpaid.map((r) => r.id),
+                      );
+                      onToast(
+                        lang === 'vi'
+                          ? `Đã đóng ${count} yêu cầu kỳ cũ.`
+                          : `Closed ${count} legacy requests.`,
+                      );
+                    } catch (err) {
+                      onToast((err as Error).message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 text-white hover:bg-amber-700 font-semibold shrink-0 disabled:opacity-50"
                 >
-                  {lang === 'vi'
-                    ? `Xem thêm (${cycleRequests.length - reqLimit} yêu cầu)`
-                    : `Load more (${cycleRequests.length - reqLimit} remaining)`}
+                  {lang === 'vi' ? 'Đóng tất cả kỳ cũ' : 'Close Legacy'}
                 </button>
               </div>
             )}
-          </div>
 
-          {/* Contribution Payment History */}
-          <div className="space-y-3 pt-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-900">
-                {lang === 'vi'
-                  ? `Lịch sử các lần đã đóng quỹ (${contributionHistory.length})`
-                  : `Contribution Payment History (${contributionHistory.length})`}
-              </h3>
-              <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-                {lang === 'vi' ? 'Tổng đã thu: ' : 'Total: '}
-                {formatCurrency(totalContributionHistory, workspace.base_currency)}
-              </span>
-            </div>
+            {/* Compact Request Rows */}
+            <div className="divide-y divide-slate-100">
+              {visibleRequests.slice(0, reqLimit).map((req) => {
+                const remaining = Math.max(0, req.expected_amount - req.paid_amount);
+                const reqCycle = cycleById.get(req.cycle_id) || cycle;
+                const isReqCycleOpen = reqCycle?.status === 'OPEN';
+                const isQrOpen = qrReq?.id === req.id;
+                const statusDot =
+                  req.status === 'PAID'
+                    ? 'bg-emerald-500'
+                    : req.status === 'VERIFYING' || req.status === 'PARTIAL'
+                      ? 'bg-amber-500'
+                      : 'bg-slate-300';
 
-            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-100">
-              {contributionHistory.slice(0, historyLimit).map((tx) => {
-                const txCycleName = cycleNameById.get(tx.cycle_id);
                 return (
-                  <div key={tx.id} className="p-3.5 sm:px-4 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 truncate">
-                        {memberName(tx.payer_member_id)}
+                  <div key={req.id}>
+                    <div className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${statusDot}`}
+                          title={reqStatusLabel(req.status)}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold text-slate-900 truncate">
+                              {memberName(req.member_id)}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500">{req.reference_code}</span>
+                            {scope === 'all' && reqCycle && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">
+                                {reqCycle.name}
+                              </span>
+                            )}
+                            {!isReqCycleOpen && req.status !== 'PAID' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-semibold">
+                                {lang === 'vi' ? 'Kỳ đã chốt' : 'Closed'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {req.title} · {kindLabel(req.kind)} · {reqStatusLabel(req.status)}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-500 truncate mt-0.5">
-                        {tx.title} · <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
-                        {scope === 'all' && txCycleName && (
-                          <span className="ml-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
-                            {txCycleName}
-                          </span>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right font-mono tabular-nums">
+                          <div
+                            className={`text-xs font-bold ${
+                              req.status === 'PAID' ? 'text-emerald-700' : 'text-slate-900'
+                            }`}
+                          >
+                            {formatCurrency(req.paid_amount, workspace.base_currency)}
+                          </div>
+                          {req.expected_amount !== req.paid_amount && (
+                            <div className="text-[10.5px] text-slate-400">
+                              / {formatCurrency(req.expected_amount, workspace.base_currency)}
+                            </div>
+                          )}
+                        </div>
+
+                        {remaining > 0 && bankAcc && isReqCycleOpen && (
+                          <button
+                            type="button"
+                            onClick={() => setQrReq(isQrOpen ? null : req)}
+                            title="VietQR"
+                            className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center transition-colors ${
+                              isQrOpen
+                                ? 'border-brand bg-sky-50 text-brand'
+                                : 'border-slate-200 text-emerald-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <QrCode className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {req.status === 'UNPAID' && isReqCycleOpen && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              if (!actorMember || !reqCycle) return;
+                              setBusy(true);
+                              try {
+                                await markContributionRequestStatus({
+                                  workspace,
+                                  cycle: reqCycle,
+                                  req,
+                                  newStatus: 'VERIFYING',
+                                  paymentAccountId: bankAcc?.id || '',
+                                  actor: actorMember,
+                                });
+                                onToast(
+                                  lang === 'vi'
+                                    ? 'Đã báo đã CK — chờ xác nhận.'
+                                    : 'Marked as sent.',
+                                );
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="h-8 px-2.5 rounded-lg border border-amber-200 bg-amber-50 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            {lang === 'vi' ? 'Đã CK' : 'Sent'}
+                          </button>
+                        )}
+                        {req.status !== 'PAID' && isReqCycleOpen && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              if (!actorMember || !reqCycle) return;
+                              setBusy(true);
+                              try {
+                                await markContributionRequestStatus({
+                                  workspace,
+                                  cycle: reqCycle,
+                                  req,
+                                  newStatus: 'PAID',
+                                  paymentAccountId: bankAcc?.id || '',
+                                  actor: actorMember,
+                                });
+                                if (isQrOpen) setQrReq(null);
+                                onToast(
+                                  lang === 'vi'
+                                    ? 'Đã xác nhận thu quỹ và ghi vào sổ.'
+                                    : 'Confirmed contribution as paid.',
+                                );
+                              } catch (err) {
+                                onToast((err as Error).message);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>{lang === 'vi' ? 'Thu đủ' : 'Paid'}</span>
+                          </button>
+                        )}
+                        {req.status !== 'PAID' && !isReqCycleOpen && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                await resolveHistoricalContributionRequests(workspace.id, [req.id]);
+                                onToast(
+                                  lang === 'vi'
+                                    ? 'Đã đóng yêu cầu kỳ cũ.'
+                                    : 'Closed legacy request.',
+                                );
+                              } catch (err) {
+                                onToast((err as Error).message);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
+                          >
+                            {lang === 'vi' ? 'Đóng cũ' : 'Close'}
+                          </button>
                         )}
                       </div>
                     </div>
-                    <div className="text-sm font-bold font-mono tabular-nums text-emerald-700 shrink-0">
-                      +{formatCurrency(tx.base_amount, workspace.base_currency)}
-                    </div>
+
+                    {isQrOpen && bankAcc && (
+                      <div className="px-4 pb-3 bg-slate-50/70">
+                        <VietQrCard
+                          bankBin={bankAcc.bank_bin}
+                          bankName={bankAcc.bank_name}
+                          accountNumber={bankAcc.account_number}
+                          accountHolder={bankAcc.account_holder}
+                          amount={remaining}
+                          purpose={req.reference_code}
+                          cycleStatus={cycle?.status || 'OPEN'}
+                          lang={lang}
+                          compact
+                          onClose={() => setQrReq(null)}
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}
-              {contributionHistory.length === 0 && (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  {lang === 'vi' ? 'Chưa có giao dịch đóng quỹ nào.' : 'No contribution transactions yet.'}
+
+              {visibleRequests.length === 0 && (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  {lang === 'vi' ? 'Không có yêu cầu thu quỹ nào phù hợp.' : 'No contribution calls found.'}
                 </div>
               )}
-              {contributionHistory.length > historyLimit && (
-                <div className="p-3 text-center bg-slate-50/50">
+
+              {visibleRequests.length > reqLimit && (
+                <div className="p-2.5 text-center bg-slate-50/60">
                   <button
                     type="button"
-                    onClick={() => setHistoryLimit((c) => c + 15)}
-                    className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                    onClick={() => setReqLimit((c) => c + 12)}
+                    className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
                   >
                     {lang === 'vi'
-                      ? `Xem thêm (${contributionHistory.length - historyLimit} giao dịch)`
-                      : `Load more (${contributionHistory.length - historyLimit} remaining)`}
+                      ? `Xem thêm (${visibleRequests.length - reqLimit})`
+                      : `Load more (${visibleRequests.length - reqLimit})`}
                   </button>
                 </div>
               )}
             </div>
-          </div>
+          </section>
+
+          {/* Compact Collapsible Contribution Payment History */}
+          <section className="bg-white border border-slate-200/95 rounded-2xl overflow-hidden shadow-xs">
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-2 hover:bg-slate-50/70 transition-colors"
+            >
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {lang === 'vi' ? 'Lịch sử đã đóng quỹ' : 'Contribution History'}
+                </h3>
+                <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono">
+                  {contributionHistory.length}
+                </span>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-500 transition-transform ${showHistory ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showHistory && (
+              <div className="border-t border-slate-100 divide-y divide-slate-100">
+                {contributionHistory.slice(0, historyLimit).map((tx) => {
+                  const txCycle = cycleById.get(tx.cycle_id);
+                  return (
+                    <div key={tx.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          {memberName(tx.payer_member_id)}
+                          <span className="font-normal text-slate-500"> · {tx.title}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5 flex items-center gap-1.5">
+                          <span>{formatDate(tx.occurred_at)}</span>
+                          {scope === 'all' && txCycle && (
+                            <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-sans">
+                              {txCycle.name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-xs font-bold font-mono tabular-nums text-emerald-700 shrink-0">
+                        +{formatCurrency(tx.base_amount, workspace.base_currency)}
+                      </div>
+                    </div>
+                  );
+                })}
+                {contributionHistory.length === 0 && (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    {lang === 'vi' ? 'Chưa có giao dịch đóng quỹ nào.' : 'No contribution transactions yet.'}
+                  </div>
+                )}
+                {contributionHistory.length > historyLimit && (
+                  <div className="p-2.5 text-center bg-slate-50/60">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryLimit((c) => c + 12)}
+                      className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                    >
+                      {lang === 'vi'
+                        ? `Xem thêm (${contributionHistory.length - historyLimit})`
+                        : `Load more (${contributionHistory.length - historyLimit})`}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
-      {/* TAB 2: BANK WEBHOOK SIMULATOR (Advanced Mode Only) */}
-      {subTab === 'webhook' && advancedMode && (
-        <form onSubmit={handleSimulateWebhook} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <Webhook className="w-4 h-4 text-emerald-600" />
-            <h3 className="text-base font-bold text-slate-900">
-              {lang === 'vi' ? 'Thử tự động khớp chuyển khoản (SePay / Casso / payOS)' : 'Test Bank Auto-Matching'}
-            </h3>
-          </div>
-          <p className="text-xs text-slate-500">
-            {lang === 'vi'
-              ? 'Gửi thử một khoản tiền vào để xem hệ thống tự tránh trùng lặp, tự khớp mã người đóng (VD: "DN26 M02") hoặc đưa vào mục chờ phân loại nếu sai nội dung.'
-              : 'Send a sample bank transfer to test duplicate prevention, automatic code matching, or routing to manual review.'}
-          </p>
-
-          <div className="flex flex-wrap gap-1.5">
-            {cycleRequests
-              .filter((r) => r.status !== 'PAID')
-              .slice(0, 4)
-              .map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => {
-                    setWhContent(`CK QUY ${r.reference_code}`);
-                    setWhAmount(Math.max(0, r.expected_amount - r.paid_amount));
-                    setWhSender(memberName(r.member_id).toUpperCase());
-                    setWhExtId(`FT${Date.now().toString().slice(-8)}`);
-                  }}
-                  className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-mono text-slate-700 hover:bg-slate-100"
-                >
-                  {lang === 'vi' ? 'Điền nhanh' : 'Fill'}: {r.reference_code}
-                </button>
-              ))}
-            <button
-              type="button"
-              onClick={() => {
-                setWhContent('CHUYEN TIEN DONG QUY HO GIA DINH');
-                setWhAmount(3000000);
-                setWhSender('TRAN THI LAN');
-                setWhExtId(`FT${Date.now().toString().slice(-8)}`);
-              }}
-              className="min-h-[34px] px-2.5 rounded-lg border border-amber-200 bg-amber-50 text-xs font-medium text-amber-800"
-            >
-              {lang === 'vi' ? 'Mẫu thiếu mã chuyển khoản' : 'Fill Unmatched Sample'}
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Dịch vụ kết nối' : 'Service'}</label>
-              <AppSelect
-                value={whProvider}
-                onChange={(val) => setWhProvider(val as WebhookProvider)}
-                className="w-full"
-                options={[
-                  { value: 'SEPAY', label: 'SePay' },
-                  { value: 'CASSO', label: 'Casso' },
-                  { value: 'PAYOS', label: 'payOS' },
-                ]}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">
-                {lang === 'vi' ? 'Mã giao dịch ngân hàng' : 'Bank Reference ID'}
-              </label>
-              <input
-                type="text"
-                required
-                value={whExtId}
-                onChange={(e) => setWhExtId(e.target.value)}
-                className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Số tiền chuyển' : 'Transfer Amount'}</label>
-              <input
-                type="number"
-                required
-                min={1}
-                value={whAmount || ''}
-                onChange={(e) => setWhAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
-              />
-            </div>
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Nội dung chuyển khoản' : 'Transfer Description'}</label>
-              <input
-                type="text"
-                required
-                value={whContent}
-                onChange={(e) => setWhContent(e.target.value)}
-                placeholder="VD: NGUYEN VAN A CK DN26 M02"
-                className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Tài khoản nhận' : 'Receiving Account'}</label>
-              <AppSelect
-                value={whAccountId}
-                onChange={setWhAccountId}
-                className="w-full"
-                options={accounts.map((a) => ({ value: a.id, label: a.name }))}
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={busy}
-            className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover"
-          >
-            {busy ? '...' : lang === 'vi' ? 'Gửi thử giao dịch' : 'Send Test Transfer'}
-          </button>
-
-          {whResult && (
-            <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-800 font-medium">
-              {whResult}
-            </div>
-          )}
-        </form>
-      )}
-
-      {/* TAB 3: UNMATCHED INCOMING 1-TO-MANY ALLOCATOR */}
+      {/* TAB 2: UNMATCHED INCOMING 1-TO-MANY ALLOCATOR */}
       {subTab === 'unmatched' && (
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden divide-y divide-slate-100">
+          <div className="bg-white border border-slate-200/95 rounded-2xl overflow-hidden divide-y divide-slate-100 shadow-xs">
             {activeUnmatched.slice(0, unmatchedLimit).map((u) => (
-              <div key={u.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="text-xs text-slate-500 font-mono">
-                    {u.provider} · {u.external_tx_id} · {formatDate(u.created_at)}
+              <div key={u.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-semibold text-slate-900 truncate">{u.sender_name}</span>
+                    <span className="font-mono font-bold text-emerald-700 shrink-0">
+                      +{formatCurrency(u.amount, workspace.base_currency)}
+                    </span>
                   </div>
-                  <div className="text-sm font-semibold text-slate-900">
-                    {u.sender_name} ·{' '}
-                    <span className="font-mono text-emerald-700">{formatCurrency(u.amount, workspace.base_currency)}</span>
+                  <div className="text-[11px] font-mono text-slate-500 truncate">
+                    {u.provider} · {formatDate(u.created_at)} · &ldquo;{u.transfer_content}&rdquo;
                   </div>
-                  <div className="text-xs font-mono text-slate-600">&ldquo;{u.transfer_content}&rdquo;</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => openAllocator(u)}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  className="h-8 px-3 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
                 >
                   <Split className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Chia cho thành viên' : 'Assign to Members'}</span>
+                  <span>{lang === 'vi' ? 'Phân bổ' : 'Assign'}</span>
                 </button>
               </div>
             ))}
             {activeUnmatched.length === 0 && (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="p-6 text-center text-xs text-slate-500">
                 {lang === 'vi'
                   ? 'Không có khoản chuyển khoản nào chưa rõ người gửi.'
                   : 'No unmatched incoming bank transfers.'}
               </div>
             )}
             {activeUnmatched.length > unmatchedLimit && (
-              <div className="p-3 text-center bg-slate-50/50">
+              <div className="p-2.5 text-center bg-slate-50/60">
                 <button
                   type="button"
-                  onClick={() => setUnmatchedLimit((c) => c + 15)}
-                  className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  onClick={() => setUnmatchedLimit((c) => c + 12)}
+                  className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
                 >
                   {lang === 'vi'
-                    ? `Xem thêm (${activeUnmatched.length - unmatchedLimit} khoản)`
-                    : `Load more (${activeUnmatched.length - unmatchedLimit} remaining)`}
+                    ? `Xem thêm (${activeUnmatched.length - unmatchedLimit})`
+                    : `Load more (${activeUnmatched.length - unmatchedLimit})`}
                 </button>
               </div>
             )}
           </div>
 
           {allocItem && (
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
+            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
                   <h4 className="text-sm font-bold text-slate-900">
-                    {lang === 'vi' ? 'Chia khoản chuyển khoản cho thành viên' : 'Assign Transfer to Members'}:{' '}
+                    {lang === 'vi' ? 'Phân bổ khoản tiền' : 'Assign Transfer'}:{' '}
                     <span className="font-mono text-emerald-700">{formatCurrency(allocItem.amount, workspace.base_currency)}</span>
                   </h4>
-                  <p className="text-xs text-slate-500 font-mono">{allocItem.transfer_content}</p>
+                  <p className="text-[11px] text-slate-500 font-mono truncate">{allocItem.transfer_content}</p>
                 </div>
                 <AppSelect
                   value={allocFundId}
                   onChange={setAllocFundId}
-                  className="h-9 rounded-lg"
+                  className="h-8 rounded-lg text-xs"
                   options={funds.map((f) => ({ value: f.id, label: f.name }))}
                 />
               </div>
@@ -946,7 +953,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       onChange={(val) =>
                         setAllocRows((prev) => prev.map((x, i) => (i === idx ? { ...x, member_id: val } : x)))
                       }
-                      className="sm:col-span-5"
+                      className="sm:col-span-5 h-9 text-xs"
                       options={activeMembers.map((m) => ({ value: m.id, label: m.display_name }))}
                     />
                     <AppSelect
@@ -954,9 +961,9 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       onChange={(val) =>
                         setAllocRows((prev) => prev.map((x, i) => (i === idx ? { ...x, request_id: val } : x)))
                       }
-                      className="sm:col-span-4"
+                      className="sm:col-span-4 h-9 text-xs"
                       options={[
-                        { value: '', label: lang === 'vi' ? 'Không gắn đợt thu' : 'No request link' },
+                        { value: '', label: lang === 'vi' ? 'Không gắn đợt thu' : 'No request' },
                         ...cycleRequests
                           .filter((r) => r.status !== 'PAID')
                           .map((r) => ({
@@ -974,7 +981,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                           prev.map((x, i) => (i === idx ? { ...x, amount: Math.round(Number(e.target.value) || 0) } : x)),
                         )
                       }
-                      className="sm:col-span-3 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono text-right"
+                      className="sm:col-span-3 h-9 rounded-lg border border-slate-200 px-2.5 text-xs font-mono text-right"
                     />
                   </div>
                 ))}
@@ -988,21 +995,20 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   }
                   className="text-xs font-semibold text-emerald-700 hover:underline"
                 >
-                  + {lang === 'vi' ? 'Thêm dòng người nộp' : 'Add Split Row'}
+                  + {lang === 'vi' ? 'Thêm người' : 'Add row'}
                 </button>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
                   <span
                     className={`text-xs font-mono font-semibold ${
                       allocSum === allocItem.amount ? 'text-emerald-700' : 'text-red-600'
                     }`}
                   >
-                    {formatCurrency(allocSum, workspace.base_currency)} /{' '}
-                    {formatCurrency(allocItem.amount, workspace.base_currency)}
+                    {formatCurrency(allocSum, workspace.base_currency)} / {formatCurrency(allocItem.amount, workspace.base_currency)}
                   </span>
                   <button
                     type="button"
                     onClick={() => setAllocItem(null)}
-                    className="h-10 px-3 rounded-xl border border-slate-200 text-xs font-medium"
+                    className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-medium"
                   >
                     {lang === 'vi' ? 'Hủy' : 'Cancel'}
                   </button>
@@ -1010,9 +1016,9 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                     type="button"
                     disabled={busy || allocSum !== allocItem.amount}
                     onClick={handleCommitAllocation}
-                    className="h-10 px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold disabled:opacity-40"
+                    className="h-8 px-3.5 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold disabled:opacity-40"
                   >
-                    {lang === 'vi' ? 'Xác nhận phân bổ' : 'Commit Allocation'}
+                    {lang === 'vi' ? 'Xác nhận' : 'Commit'}
                   </button>
                 </div>
               </div>
@@ -1021,67 +1027,88 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         </div>
       )}
 
-      {/* TAB 4: CSV / EXCEL STATEMENT IMPORTER */}
+      {/* TAB 3: CSV / EXCEL STATEMENT IMPORTER */}
       {subTab === 'csv' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3.5 shadow-xs">
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div>
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                <span>{lang === 'vi' ? 'Nhập file sao kê ngân hàng (.CSV / .XLSX)' : 'Import Bank Statement (.CSV / .XLSX)'}</span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{lang === 'vi' ? 'Nhập sao kê ngân hàng (.CSV / .XLSX)' : 'Import Bank Statement (.CSV / .XLSX)'}</span>
               </h3>
-              <p className="text-xs text-slate-500">
-                {lang === 'vi'
-                  ? 'Chọn cột tương ứng với file ngân hàng, xem trước kết quả và tự động khớp người đóng quỹ.'
-                  : 'Match columns to your bank file, preview results, and auto-match member payments.'}
+              <p className="text-xs text-slate-500 mt-0.5">
+                {csvFileName
+                  ? `${csvFileName} · ${csvRows.length} ${lang === 'vi' ? 'dòng' : 'rows'}`
+                  : lang === 'vi'
+                    ? 'Tải file sao kê để tự động đối chiếu người đóng quỹ.'
+                    : 'Upload bank statement to auto-match member transfers.'}
               </p>
             </div>
-            <label className="min-h-[44px] px-4 rounded-xl bg-brand text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer hover:bg-brand-hover">
-              <Upload className="w-4 h-4" />
-              <span>{lang === 'vi' ? 'Chọn file .CSV / .XLSX' : 'Upload .CSV / .XLSX'}</span>
-              <input type="file" accept=".csv,.xlsx" onChange={handleCsvUpload} className="hidden" />
-            </label>
+            <div className="flex items-center gap-2">
+              {csvHeaders.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowCsvMapping((v) => !v)}
+                  className="h-9 px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {showCsvMapping
+                    ? lang === 'vi'
+                      ? 'Ẩn ghép cột'
+                      : 'Hide Mapping'
+                    : lang === 'vi'
+                      ? 'Ghép cột'
+                      : 'Map Columns'}
+                </button>
+              )}
+              <label className="h-9 px-3.5 rounded-lg bg-brand text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-hover">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{csvFileName ? (lang === 'vi' ? 'Chọn file khác' : 'Replace') : lang === 'vi' ? 'Chọn file' : 'Upload'}</span>
+                <input type="file" accept=".csv,.xlsx" onChange={handleCsvUpload} className="hidden" />
+              </label>
+            </div>
           </div>
 
           {csvHeaders.length > 0 && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                {[
-                  { label: lang === 'vi' ? 'Mã giao dịch' : 'Reference ID', val: colRef, set: setColRef },
-                  { label: lang === 'vi' ? 'Số tiền' : 'Amount', val: colAmount, set: setColAmount },
-                  { label: lang === 'vi' ? 'Nội dung chuyển khoản' : 'Description', val: colDesc, set: setColDesc },
-                  { label: lang === 'vi' ? 'Người gửi (Tuỳ chọn)' : 'Sender (Optional)', val: colSender, set: setColSender },
-                ].map((m) => (
-                  <div key={m.label} className="space-y-1">
-                    <label className="text-[11px] font-medium text-slate-600">{m.label}</label>
-                    <AppSelect
-                      value={m.val}
-                      onChange={m.set}
-                      className="w-full h-9 rounded-lg"
-                      options={[
-                        { value: '', label: '—' },
-                        ...csvHeaders.map((h) => ({ value: h, label: h })),
-                      ]}
-                    />
-                  </div>
-                ))}
-              </div>
+            <div className="space-y-3">
+              {showCsvMapping && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                  {[
+                    { label: lang === 'vi' ? 'Mã GD' : 'Ref ID', val: colRef, set: setColRef },
+                    { label: lang === 'vi' ? 'Số tiền' : 'Amount', val: colAmount, set: setColAmount },
+                    { label: lang === 'vi' ? 'Nội dung' : 'Description', val: colDesc, set: setColDesc },
+                    { label: lang === 'vi' ? 'Người gửi' : 'Sender', val: colSender, set: setColSender },
+                  ].map((m) => (
+                    <div key={m.label} className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-600">{m.label}</label>
+                      <AppSelect
+                        value={m.val}
+                        onChange={m.set}
+                        className="w-full h-8 rounded-lg text-xs"
+                        options={[
+                          { value: '', label: '—' },
+                          ...csvHeaders.map((h) => ({ value: h, label: h })),
+                        ]}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div
                 data-table="true"
                 className="border border-slate-200 rounded-xl overflow-x-auto snap-x snap-mandatory"
               >
-                <table className="w-full min-w-[460px] text-left text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200">
+                <table className="w-full min-w-[440px] text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                     <tr>
-                      <th className="py-2 px-3 snap-start">{lang === 'vi' ? 'Mã GD' : 'Ref'}</th>
-                      <th className="py-2 px-3 text-right snap-start">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
-                      <th className="py-2 px-3 snap-start">{lang === 'vi' ? 'Nội dung' : 'Description'}</th>
-                      <th className="py-2 px-3 snap-start">{lang === 'vi' ? 'Dự kiến' : 'Preview'}</th>
+                      <th className="py-2 px-3">{lang === 'vi' ? 'Mã GD' : 'Ref'}</th>
+                      <th className="py-2 px-3 text-right">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
+                      <th className="py-2 px-3">{lang === 'vi' ? 'Nội dung' : 'Description'}</th>
+                      <th className="py-2 px-3">{lang === 'vi' ? 'Dự kiến' : 'Match'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {csvRows.slice(0, 8).map((r, i) => {
+                    {csvRows.slice(0, 6).map((r, i) => {
                       const extId = r[colRef] || '';
                       const desc = (r[colDesc] || '').toUpperCase();
                       const isDup = unmatchedIncoming.some((u) => u.external_tx_id === extId);
@@ -1090,16 +1117,16 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       );
                       return (
                         <tr key={i}>
-                          <td className="py-2 px-3 font-mono snap-start whitespace-nowrap">{extId || `#${i + 1}`}</td>
-                          <td className="py-2 px-3 text-right font-mono snap-start whitespace-nowrap">{r[colAmount]}</td>
-                          <td className="py-2 px-3 truncate max-w-[240px] snap-start">{r[colDesc]}</td>
+                          <td className="py-2 px-3 font-mono whitespace-nowrap">{extId || `#${i + 1}`}</td>
+                          <td className="py-2 px-3 text-right font-mono whitespace-nowrap">{r[colAmount]}</td>
+                          <td className="py-2 px-3 truncate max-w-[220px]">{r[colDesc]}</td>
                           <td className="py-2 px-3 font-semibold whitespace-nowrap">
                             {isDup ? (
-                              <span className="text-slate-400">{lang === 'vi' ? 'Đã có trước đó' : 'Duplicate'}</span>
+                              <span className="text-slate-400">{lang === 'vi' ? 'Trùng lặp' : 'Duplicate'}</span>
                             ) : willMatch ? (
-                              <span className="text-emerald-700">{lang === 'vi' ? 'Tự động khớp' : 'Auto-match'}</span>
+                              <span className="text-emerald-700">{lang === 'vi' ? 'Tự khớp' : 'Auto-match'}</span>
                             ) : (
-                              <span className="text-amber-700">{lang === 'vi' ? 'Chưa rõ người gửi' : 'Needs review'}</span>
+                              <span className="text-amber-700">{lang === 'vi' ? 'Chưa rõ' : 'Review'}</span>
                             )}
                           </td>
                         </tr>
@@ -1109,17 +1136,126 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                 </table>
               </div>
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleImportCsvRows}
-                className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
-              >
-                {busy ? '...' : lang === 'vi' ? `Xác nhận nhập ${csvRows.length} dòng sao kê` : `Commit ${csvRows.length} Rows`}
-              </button>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleImportCsvRows}
+                  className="h-9 px-4 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                >
+                  {busy
+                    ? '...'
+                    : lang === 'vi'
+                      ? `Nhập ${Math.min(csvRows.length, 30)} dòng`
+                      : `Commit ${Math.min(csvRows.length, 30)} Rows`}
+                </button>
+              </div>
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 4: BANK WEBHOOK SIMULATOR (Advanced Mode Only) */}
+      {subTab === 'webhook' && advancedMode && (
+        <form onSubmit={handleSimulateWebhook} className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3.5 shadow-xs">
+          <div className="flex items-center gap-2">
+            <Webhook className="w-4 h-4 text-emerald-600" />
+            <h3 className="text-sm font-bold text-slate-900">
+              {lang === 'vi' ? 'Thử tự động khớp chuyển khoản' : 'Test Bank Auto-Matching'}
+            </h3>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {cycleRequests
+              .filter((r) => r.status !== 'PAID')
+              .slice(0, 4)
+              .map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => {
+                    setWhContent(`CK QUY ${r.reference_code}`);
+                    setWhAmount(Math.max(0, r.expected_amount - r.paid_amount));
+                    setWhSender(memberName(r.member_id).toUpperCase());
+                    setWhExtId(`FT${Date.now().toString().slice(-8)}`);
+                  }}
+                  className="h-7 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-700 hover:bg-slate-100"
+                >
+                  {r.reference_code}
+                </button>
+              ))}
+            <button
+              type="button"
+              onClick={() => {
+                setWhContent('CHUYEN TIEN DONG QUY HO GIA DINH');
+                setWhAmount(3000000);
+                setWhSender('TRAN THI LAN');
+                setWhExtId(`FT${Date.now().toString().slice(-8)}`);
+              }}
+              className="h-7 px-2.5 rounded-lg border border-amber-200 bg-amber-50 text-[11px] font-medium text-amber-800"
+            >
+              {lang === 'vi' ? 'Mẫu thiếu mã' : 'Unmatched Sample'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <AppSelect
+              value={whProvider}
+              onChange={(val) => setWhProvider(val as WebhookProvider)}
+              className="w-full h-9 text-xs"
+              options={[
+                { value: 'SEPAY', label: 'SePay' },
+                { value: 'CASSO', label: 'Casso' },
+                { value: 'PAYOS', label: 'payOS' },
+              ]}
+            />
+            <input
+              type="text"
+              required
+              value={whExtId}
+              onChange={(e) => setWhExtId(e.target.value)}
+              placeholder={lang === 'vi' ? 'Mã GD ngân hàng' : 'Bank Ref ID'}
+              className="w-full h-9 rounded-lg border border-slate-200 px-3 text-xs font-mono"
+            />
+            <input
+              type="number"
+              required
+              min={1}
+              value={whAmount || ''}
+              onChange={(e) => setWhAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+              placeholder={lang === 'vi' ? 'Số tiền' : 'Amount'}
+              className="w-full h-9 rounded-lg border border-slate-200 px-3 text-xs font-mono"
+            />
+            <input
+              type="text"
+              required
+              value={whContent}
+              onChange={(e) => setWhContent(e.target.value)}
+              placeholder="VD: NGUYEN VAN A CK DN26 M02"
+              className="sm:col-span-2 w-full h-9 rounded-lg border border-slate-200 px-3 text-xs font-mono"
+            />
+            <AppSelect
+              value={whAccountId}
+              onChange={setWhAccountId}
+              className="w-full h-9 text-xs"
+              options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={busy}
+            className="h-9 px-4 rounded-lg bg-brand text-white text-xs font-semibold hover:bg-brand-hover"
+          >
+            {busy ? '...' : lang === 'vi' ? 'Gửi thử giao dịch' : 'Send Test Transfer'}
+          </button>
+
+          {whResult && (
+            <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-slate-800 font-medium">
+              {whResult}
+            </div>
+          )}
+        </form>
       )}
     </div>
   );

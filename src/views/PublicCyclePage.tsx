@@ -69,6 +69,10 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   const [selectedMemberId, setSelectedMemberId] = useState<string>(initialMemberId || '');
   const [memberFilter, setMemberFilter] = useState<MemberFilter>('all');
   const [txFilter, setTxFilter] = useState<TxFilter>('all');
+  const [rightTab, setRightTab] = useState<'members' | 'txs'>('members');
+  const [memberLimit, setMemberLimit] = useState(6);
+  const [txLimit, setTxLimit] = useState(6);
+  const [showAllTransfers, setShowAllTransfers] = useState(false);
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string>('');
   const qrSectionRef = useRef<HTMLDivElement | null>(null);
@@ -446,61 +450,59 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 py-5 space-y-5">
-        {/* Hero Summary Banner (Brand Blue Gradient) */}
-        <section className="hero-obsidian rounded-3xl p-5 sm:p-6 text-white space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <div className="text-xs text-sky-100/95 font-medium flex items-center gap-2 flex-wrap">
-                <span>{t.modes[data.workspace_mode]}</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {data.privacy_masked
-                    ? lang === 'vi'
-                      ? 'Đang ẩn tên thành viên'
-                      : 'Names masked'
-                    : lang === 'vi'
-                      ? 'Sao kê công khai'
-                      : 'Public Ledger'}
-                </span>
-                {data.updated_at && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {lang === 'vi' ? 'Cập nhật' : 'Updated'} {formatUpdatedTimestamp(data.updated_at)}
-                    </span>
-                  </>
-                )}
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white text-balance">
+      <main className="max-w-5xl mx-auto px-4 py-4 space-y-4">
+        {/* Compact Hero Summary Banner (Brand Blue Gradient) */}
+        <section className="hero-obsidian rounded-2xl p-4 sm:p-5 text-white space-y-3">
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-[11px] text-sky-100/95 font-medium flex items-center gap-1.5 flex-wrap">
+              <span>{t.modes[data.workspace_mode]}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {data.privacy_masked
+                  ? lang === 'vi'
+                    ? 'Đang ẩn tên'
+                    : 'Masked'
+                  : lang === 'vi'
+                    ? 'Công khai'
+                    : 'Public'}
+              </span>
+              {data.updated_at && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatUpdatedTimestamp(data.updated_at)}</span>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white text-balance">
                 {data.workspace_name}
               </h1>
-              <p className="text-sm text-sky-100 font-medium">{data.cycle_name}</p>
+              <span className="text-xs sm:text-sm text-sky-100 font-medium">{data.cycle_name}</span>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
-            <div className="rounded-2xl bg-white/14 border border-white/20 px-4 py-3">
-              <div className="text-xs text-sky-100 font-medium">
-                {lang === 'vi' ? 'Số dư Quỹ chung' : 'Shared Pool Balance'}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+            <div className="col-span-2 sm:col-span-1 rounded-xl bg-white/14 border border-white/20 px-3 sm:px-3.5 py-2">
+              <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
+                {lang === 'vi' ? 'Tiền quỹ hiện có' : 'Fund Balance'}
               </div>
-              <div className="font-mono text-2xl font-bold text-white tabular-nums mt-0.5">
+              <div className="font-mono text-lg sm:text-lg font-bold text-white tabular-nums mt-0.5">
                 {formatCurrency(data.pool_balance, data.base_currency)}
               </div>
             </div>
-            <div className="rounded-2xl bg-white/12 border border-white/15 px-4 py-3">
-              <div className="text-xs text-sky-100 font-medium">
-                {lang === 'vi' ? 'Tổng thu kỳ này' : 'Total Contributed'}
+            <div className="rounded-xl bg-white/12 border border-white/15 px-3 sm:px-3.5 py-2">
+              <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
+                {lang === 'vi' ? 'Tổng thu' : 'Collected'}
               </div>
-              <div className="font-mono text-xl font-bold text-emerald-200 tabular-nums mt-0.5">
+              <div className="font-mono text-sm sm:text-lg font-bold text-emerald-200 tabular-nums mt-0.5">
                 {formatCurrency(computedTotals.totalIn, data.base_currency)}
               </div>
             </div>
-            <div className="rounded-2xl bg-white/12 border border-white/15 px-4 py-3">
-              <div className="text-xs text-sky-100 font-medium">
-                {lang === 'vi' ? 'Tổng chi kỳ này' : 'Total Spent'}
+            <div className="rounded-xl bg-white/12 border border-white/15 px-3 sm:px-3.5 py-2">
+              <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
+                {lang === 'vi' ? 'Tổng chi' : 'Spent'}
               </div>
-              <div className="font-mono text-xl font-bold text-white tabular-nums mt-0.5">
+              <div className="font-mono text-sm sm:text-lg font-bold text-white tabular-nums mt-0.5">
                 {formatCurrency(computedTotals.totalOut, data.base_currency)}
               </div>
             </div>
@@ -509,14 +511,14 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
 
         {/* Interactive "Bạn là ai?" Picker */}
         {data.members_summary.length > 0 && (
-          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xs">
+          <section className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-2xs">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <UserRound className="w-4 h-4 text-brand shrink-0" />
-                <h2 className="text-sm font-bold text-slate-900">
+                <h2 className="text-xs sm:text-sm font-bold text-slate-900">
                   {lang === 'vi'
-                    ? 'Bạn là ai? Chạm tên để xem phần mình & lấy mã QR'
-                    : 'Who are you? Tap your name for your exact VietQR'}
+                    ? 'Chạm tên bạn để xem phần mình & mã QR'
+                    : 'Tap your name for your exact VietQR'}
                 </h2>
               </div>
               {activeMember && (
@@ -526,12 +528,12 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                   className="text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1"
                 >
                   <X className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Xem chung cả quỹ' : 'Show group view'}</span>
+                  <span>{lang === 'vi' ? 'Xem chung' : 'Reset'}</span>
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch gap-1.5">
               {data.members_summary.map((m) => {
                 const isSelected = activeMember?.member_id === m.member_id;
                 return (
@@ -539,15 +541,15 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                     key={m.member_id}
                     type="button"
                     onClick={() => handleSelectMember(m.member_id, false)}
-                    className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-left shrink-0 transition-all ${
+                    className={`px-3 py-1.5 rounded-xl border text-left transition-all min-w-0 ${
                       isSelected
                         ? 'border-brand bg-brand text-white shadow-xs'
                         : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:bg-white hover:border-slate-300'
                     }`}
                   >
-                    <div className="text-xs font-bold whitespace-nowrap">{m.display_name}</div>
+                    <div className="text-xs font-bold leading-snug break-words">{m.display_name}</div>
                     <div
-                      className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${
+                      className={`text-[10.5px] font-mono tabular-nums mt-0.5 ${
                         isSelected
                           ? 'text-sky-100'
                           : m.net_position < 0
@@ -558,7 +560,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                       }`}
                     >
                       {m.net_position < 0
-                        ? `${lang === 'vi' ? 'Cần đóng' : 'Due'} ${formatCurrency(Math.abs(m.net_position), data.base_currency)}`
+                        ? `${lang === 'vi' ? 'Đóng' : 'Due'} ${formatCurrency(Math.abs(m.net_position), data.base_currency)}`
                         : m.net_position > 0
                           ? `+${formatCurrency(m.net_position, data.base_currency)}`
                           : lang === 'vi'
@@ -698,6 +700,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                   purpose={qrConfig.purpose}
                   cycleStatus={data.cycle_status}
                   lang={lang}
+                  compact
                 />
               </div>
             ) : (
@@ -706,17 +709,32 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
               </div>
             )}
 
-            {/* Settlement Transfers Plan */}
+            {/* Compact Settlement Transfers Plan */}
             {transfers.length > 0 && (
               <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-slate-900">
-                    {lang === 'vi' ? 'Lệnh chuyển khoản quyết toán' : 'Settlement Plan'}
+                    {lang === 'vi' ? 'Lệnh quyết toán' : 'Settlement Plan'}
+                    <span className="ml-1.5 text-slate-500 font-mono">({transfers.length})</span>
                   </h3>
-                  <span className="text-xs text-slate-500 font-mono">{transfers.length}</span>
+                  {transfers.length > 5 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllTransfers((v) => !v)}
+                      className="text-[11px] font-semibold text-brand hover:underline"
+                    >
+                      {showAllTransfers
+                        ? lang === 'vi'
+                          ? 'Thu gọn'
+                          : 'Collapse'
+                        : lang === 'vi'
+                          ? `Xem tất cả (${transfers.length})`
+                          : `Show all (${transfers.length})`}
+                    </button>
+                  )}
                 </div>
                 <div className="divide-y divide-slate-100">
-                  {transfers.map((tr, idx) => {
+                  {(showAllTransfers ? transfers : transfers.slice(0, 5)).map((tr, idx) => {
                     const targetMemberId =
                       tr.to_member_id !== SYSTEM_POOL_ID
                         ? tr.to_member_id
@@ -728,14 +746,14 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                         key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
                         type="button"
                         onClick={() => targetMemberId && handleSelectMember(targetMemberId, true)}
-                        className="w-full text-left px-4 py-3 flex items-center justify-between gap-3 text-sm hover:bg-slate-50 transition-colors"
+                        className="w-full text-left px-4 py-2.5 flex items-center justify-between gap-2.5 text-xs hover:bg-slate-50 transition-colors"
                       >
                         <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
                           <span className="font-semibold text-slate-900 truncate">{tr.from_name}</span>
-                          <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
                           <span className="font-semibold text-slate-800 truncate">{tr.to_name}</span>
                           {tr.status === 'PAID' && (
-                            <span className="text-[11px] font-semibold text-emerald-700">
+                            <span className="text-[10.5px] font-semibold text-emerald-700">
                               · {lang === 'vi' ? 'Đã xong' : 'Paid'}
                             </span>
                           )}
@@ -751,248 +769,305 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
             )}
           </div>
 
-          {/* RIGHT COLUMN: Members Overview + Transparent Transaction Feed */}
-          <div className="lg:col-span-7 space-y-5">
-            {/* Grouped Member Summary List */}
+          {/* RIGHT COLUMN: Tabbed Members Overview & Transparent Transaction Feed (Lazy-paginated) */}
+          <div className="lg:col-span-7">
             <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-              <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <h3 className="text-sm font-bold text-slate-900">
-                  {lang === 'vi'
-                    ? `Tình trạng đóng góp (${data.members_summary.length})`
-                    : `Member Balances (${data.members_summary.length})`}
-                </h3>
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
+              <div className="px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
                   <button
                     type="button"
-                    onClick={() => setMemberFilter('all')}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                      memberFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                    onClick={() => setRightTab('members')}
+                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap ${
+                      rightTab === 'members' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {lang === 'vi' ? 'Tất cả' : 'All'} ({data.members_summary.length})
+                    {lang === 'vi'
+                      ? `Thành viên (${data.members_summary.length})`
+                      : `Members (${data.members_summary.length})`}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setMemberFilter('due')}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                      memberFilter === 'due' ? 'bg-white text-red-600 shadow-2xs' : 'text-slate-600'
+                    onClick={() => setRightTab('txs')}
+                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap ${
+                      rightTab === 'txs' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {lang === 'vi' ? 'Cần đóng' : 'Due'} ({dueCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMemberFilter('settled')}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                      memberFilter === 'settled' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    {lang === 'vi' ? 'Đã đủ / Dư' : 'Settled'} ({settledCount})
+                    {lang === 'vi'
+                      ? `Sao kê (${data.recent_transactions.length})`
+                      : `Ledger (${data.recent_transactions.length})`}
                   </button>
                 </div>
-              </div>
 
-              <div className="divide-y divide-slate-100">
-                {filteredMembers.length === 0 ? (
-                  <div className="px-4 py-8 text-center text-xs text-slate-500">
-                    {lang === 'vi' ? 'Không có thành viên nào trong mục này.' : 'No members in this group.'}
+                {rightTab === 'members' ? (
+                  <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMemberFilter('all');
+                        setMemberLimit(6);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors whitespace-nowrap ${
+                        memberFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {lang === 'vi' ? 'Tất cả' : 'All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMemberFilter('due');
+                        setMemberLimit(6);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors whitespace-nowrap ${
+                        memberFilter === 'due' ? 'bg-white text-red-600 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {lang === 'vi' ? 'Cần đóng' : 'Due'} ({dueCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMemberFilter('settled');
+                        setMemberLimit(6);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors whitespace-nowrap ${
+                        memberFilter === 'settled' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {lang === 'vi' ? 'Đủ / Dư' : 'OK'} ({settledCount})
+                    </button>
                   </div>
                 ) : (
-                  filteredMembers.map((m) => {
-                    const isSelected = activeMember?.member_id === m.member_id;
-                    return (
-                      <button
-                        key={m.member_id}
-                        type="button"
-                        onClick={() => handleSelectMember(m.member_id, true)}
-                        className={`w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left transition-colors ${
-                          isSelected ? 'bg-sky-50/80' : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className={`font-semibold text-sm truncate ${isSelected ? 'text-brand' : 'text-slate-900'}`}>
-                              {m.display_name}
-                            </span>
-                            {isSelected && (
-                              <span className="text-[11px] font-semibold text-brand shrink-0">
-                                · {lang === 'vi' ? 'Đang chọn' : 'Selected'}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs text-slate-600 font-mono tabular-nums mt-0.5">
-                            {lang === 'vi' ? 'Đóng' : 'Paid'}{' '}
-                            {formatCurrency(m.contributions_paid + m.p2p_paid, data.base_currency)} ·{' '}
-                            {lang === 'vi' ? 'Chi' : 'Share'}{' '}
-                            {formatCurrency(m.expense_shares, data.base_currency)}
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div
-                            className={`font-mono text-sm font-bold tabular-nums ${
-                              m.net_position > 0
-                                ? 'text-emerald-700'
-                                : m.net_position < 0
-                                  ? 'text-red-600'
-                                  : 'text-slate-600'
-                            }`}
-                          >
-                            {m.net_position === 0
-                              ? '0 ₫'
-                              : formatCurrency(m.net_position, data.base_currency, true)}
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {m.net_position < 0
-                              ? lang === 'vi'
-                                ? 'Chạm để lấy QR'
-                                : 'Tap for QR'
-                              : m.net_position > 0
-                                ? lang === 'vi'
-                                  ? 'Dư quỹ'
-                                  : 'Credit'
-                                : lang === 'vi'
-                                  ? 'Đã cân bằng'
-                                  : 'Settled'}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })
+                  <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTxFilter('all');
+                        setTxLimit(6);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors whitespace-nowrap ${
+                        txFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {lang === 'vi' ? 'Tất cả' : 'All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTxFilter('in');
+                        setTxLimit(6);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors whitespace-nowrap ${
+                        txFilter === 'in' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {lang === 'vi' ? 'Thu' : 'In'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTxFilter('out');
+                        setTxLimit(6);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors whitespace-nowrap ${
+                        txFilter === 'out' ? 'bg-white text-red-600 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {lang === 'vi' ? 'Chi' : 'Out'}
+                    </button>
+                  </div>
                 )}
               </div>
-            </section>
 
-            {/* Transparent Transaction Feed */}
-            <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-              <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <h3 className="text-sm font-bold text-slate-900">
-                  {lang === 'vi'
-                    ? `Sao kê thu chi (${data.recent_transactions.length})`
-                    : `Transactions (${data.recent_transactions.length})`}
-                </h3>
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => setTxFilter('all')}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                      txFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    {lang === 'vi' ? 'Tất cả' : 'All'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTxFilter('in')}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                      txFilter === 'in' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    {lang === 'vi' ? 'Thu' : 'In'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTxFilter('out')}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                      txFilter === 'out' ? 'bg-white text-red-600 shadow-2xs' : 'text-slate-600'
-                    }`}
-                  >
-                    {lang === 'vi' ? 'Chi' : 'Out'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="divide-y divide-slate-100 text-sm">
-                {filteredTxs.length === 0 ? (
-                  <div className="px-4 py-8 text-center text-xs text-slate-500">
-                    {lang === 'vi' ? 'Chưa có giao dịch nào trong mục này.' : 'No transactions yet.'}
-                  </div>
-                ) : (
-                  filteredTxs.map((tx) => {
-                    const isInflow =
-                      tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'SETTLE_ADVANCE';
-                    const hasSplits = Boolean(tx.splits && tx.splits.length > 0);
-                    const isExpanded = expandedTxId === tx.id;
-                    return (
-                      <div key={tx.id} className="px-4 py-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-2.5 min-w-0">
-                            <div
-                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                                isInflow
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              {isInflow ? (
-                                <ArrowDownLeft className="w-4 h-4" />
-                              ) : (
-                                <ArrowUpRight className="w-4 h-4" />
+              {rightTab === 'members' ? (
+                <div className="divide-y divide-slate-100">
+                  {filteredMembers.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-xs text-slate-500">
+                      {lang === 'vi' ? 'Không có thành viên nào trong mục này.' : 'No members in this group.'}
+                    </div>
+                  ) : (
+                    filteredMembers.slice(0, memberLimit).map((m) => {
+                      const isSelected = activeMember?.member_id === m.member_id;
+                      return (
+                        <button
+                          key={m.member_id}
+                          type="button"
+                          onClick={() => handleSelectMember(m.member_id, true)}
+                          className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                            isSelected ? 'bg-sky-50/80' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`font-semibold text-xs sm:text-sm truncate ${isSelected ? 'text-brand' : 'text-slate-900'}`}>
+                                {m.display_name}
+                              </span>
+                              {isSelected && (
+                                <span className="text-[10.5px] font-semibold text-brand shrink-0">
+                                  · {lang === 'vi' ? 'Đang chọn' : 'Selected'}
+                                </span>
                               )}
                             </div>
-                            <div className="min-w-0">
-                              <div className="font-semibold text-slate-900 break-words">
-                                {tx.title}
+                            <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                              {lang === 'vi' ? 'Đóng' : 'Paid'}{' '}
+                              {formatCurrency(m.contributions_paid + m.p2p_paid, data.base_currency)} ·{' '}
+                              {lang === 'vi' ? 'Chi' : 'Share'}{' '}
+                              {formatCurrency(m.expense_shares, data.base_currency)}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div
+                              className={`font-mono text-xs sm:text-sm font-bold tabular-nums ${
+                                m.net_position > 0
+                                  ? 'text-emerald-700'
+                                  : m.net_position < 0
+                                    ? 'text-red-600'
+                                    : 'text-slate-600'
+                              }`}
+                            >
+                              {m.net_position === 0
+                                ? '0 ₫'
+                                : formatCurrency(m.net_position, data.base_currency, true)}
+                            </div>
+                            <div className="text-[10.5px] text-slate-400">
+                              {m.net_position < 0
+                                ? lang === 'vi'
+                                  ? 'Cần đóng'
+                                  : 'Due'
+                                : m.net_position > 0
+                                  ? lang === 'vi'
+                                    ? 'Nhận lại'
+                                    : 'Refund'
+                                  : lang === 'vi'
+                                    ? 'Đã đủ'
+                                    : 'Settled'}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                  {filteredMembers.length > memberLimit && (
+                    <div className="p-2.5 text-center bg-slate-50/60">
+                      <button
+                        type="button"
+                        onClick={() => setMemberLimit((c) => c + 8)}
+                        className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                      >
+                        {lang === 'vi'
+                          ? `Xem thêm (${filteredMembers.length - memberLimit} người)`
+                          : `Load more (${filteredMembers.length - memberLimit})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 text-xs sm:text-sm">
+                  {filteredTxs.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-xs text-slate-500">
+                      {lang === 'vi' ? 'Chưa có giao dịch nào trong mục này.' : 'No transactions yet.'}
+                    </div>
+                  ) : (
+                    filteredTxs.slice(0, txLimit).map((tx) => {
+                      const isInflow =
+                        tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'SETTLE_ADVANCE';
+                      const hasSplits = Boolean(tx.splits && tx.splits.length > 0);
+                      const isExpanded = expandedTxId === tx.id;
+                      return (
+                        <div key={tx.id} className="px-4 py-2.5">
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <div
+                                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                  isInflow
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {isInflow ? (
+                                  <ArrowDownLeft className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                )}
                               </div>
-                              <div className="text-xs text-slate-600 flex items-center gap-1.5 flex-wrap mt-0.5">
-                                <span>{tx.payer_name}</span>
-                                <span aria-hidden="true" className="text-slate-400">·</span>
-                                <span>{t.txTypes[tx.tx_type]}</span>
-                                <span aria-hidden="true" className="text-slate-400">·</span>
-                                <span>{formatDate(tx.occurred_at)}</span>
+                              <div className="min-w-0">
+                                <div className="font-semibold text-slate-900 break-words">
+                                  {tx.title}
+                                </div>
+                                <div className="text-[11px] text-slate-500 flex items-center gap-1 flex-wrap mt-0.5">
+                                  <span>{tx.payer_name}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{t.txTypes[tx.tx_type]}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{formatDate(tx.occurred_at)}</span>
+                                </div>
                               </div>
+                            </div>
+
+                            <div className="text-right shrink-0 flex flex-col items-end gap-0.5">
+                              <span
+                                className={`font-mono font-bold tabular-nums ${
+                                  isInflow ? 'text-emerald-700' : 'text-slate-900'
+                                }`}
+                              >
+                                {isInflow ? '+' : '-'}
+                                {formatCurrency(tx.base_amount, data.base_currency)}
+                              </span>
+                              {hasSplits && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedTxId(isExpanded ? null : tx.id)}
+                                  className="text-[11px] font-semibold text-brand inline-flex items-center gap-0.5 hover:underline"
+                                >
+                                  <span>
+                                    {lang === 'vi'
+                                      ? `${tx.splits!.length} người`
+                                      : `${tx.splits!.length} splits`}
+                                  </span>
+                                  {isExpanded ? (
+                                    <ChevronUp className="w-3 h-3" />
+                                  ) : (
+                                    <ChevronDown className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
                             </div>
                           </div>
 
-                          <div className="text-right shrink-0 flex flex-col items-end gap-1">
-                            <span
-                              className={`font-mono font-bold tabular-nums ${
-                                isInflow ? 'text-emerald-700' : 'text-slate-900'
-                              }`}
-                            >
-                              {isInflow ? '+' : '-'}
-                              {formatCurrency(tx.base_amount, data.base_currency)}
-                            </span>
-                            {hasSplits && (
-                              <button
-                                type="button"
-                                onClick={() => setExpandedTxId(isExpanded ? null : tx.id)}
-                                className="text-[11px] font-semibold text-brand inline-flex items-center gap-0.5 hover:underline"
-                              >
-                                <span>
-                                  {lang === 'vi'
-                                    ? `Chia ${tx.splits!.length} người`
-                                    : `${tx.splits!.length} splits`}
-                                </span>
-                                {isExpanded ? (
-                                  <ChevronUp className="w-3 h-3" />
-                                ) : (
-                                  <ChevronDown className="w-3 h-3" />
-                                )}
-                              </button>
-                            )}
-                          </div>
+                          {hasSplits && isExpanded && (
+                            <div className="mt-2 ml-9 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-1.5 space-y-1">
+                              {tx.splits!.map((sp, sIdx) => (
+                                <div
+                                  key={`${tx.id}-sp-${sIdx}`}
+                                  className="flex items-center justify-between text-[11px]"
+                                >
+                                  <span className="text-slate-700 font-medium">{sp.name}</span>
+                                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                                    {formatCurrency(sp.amount, data.base_currency)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-
-                        {hasSplits && isExpanded && (
-                          <div className="mt-2.5 ml-10 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 space-y-1.5">
-                            {tx.splits!.map((sp, sIdx) => (
-                              <div
-                                key={`${tx.id}-sp-${sIdx}`}
-                                className="flex items-center justify-between text-xs"
-                              >
-                                <span className="text-slate-700 font-medium">{sp.name}</span>
-                                <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                                  {formatCurrency(sp.amount, data.base_currency)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                      );
+                    })
+                  )}
+                  {filteredTxs.length > txLimit && (
+                    <div className="p-2.5 text-center bg-slate-50/60">
+                      <button
+                        type="button"
+                        onClick={() => setTxLimit((c) => c + 8)}
+                        className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                      >
+                        {lang === 'vi'
+                          ? `Xem thêm (${filteredTxs.length - txLimit} giao dịch)`
+                          : `Load more (${filteredTxs.length - txLimit})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
           </div>
         </div>

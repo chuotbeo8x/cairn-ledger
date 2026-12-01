@@ -47,6 +47,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   onToast,
 }) => {
   const t = useDict(lang);
+  const [showCreate, setShowCreate] = useState(false);
   const [ruleKind, setRuleKind] = useState<RecurringRuleKind>('CONTRIBUTION_CALL');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState<number>(500000);
@@ -67,6 +68,22 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
 
   const today = getLocalTodayIso();
   const dueRules = rules.filter((r) => r.is_active && r.next_run_at <= today);
+  const hasMultipleDestinations = funds.length > 1 || accounts.length > 1;
+
+  const applyPreset = (preset: {
+    kind: RecurringRuleKind;
+    title: string;
+    amount: number;
+    cadence: RecurringCadence;
+    splitMode: 'EQUAL' | 'WEIGHTED';
+  }) => {
+    setRuleKind(preset.kind);
+    setTitle(preset.title);
+    setAmount(preset.amount);
+    setCadence(preset.cadence);
+    setSplitMode(preset.splitMode);
+    setShowCreate(true);
+  };
 
   const startEdit = (r: RecurringRule) => {
     setEditingId(r.id);
@@ -120,6 +137,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
         actor: actorMember,
       });
       setTitle('');
+      setShowCreate(false);
       onToast(lang === 'vi' ? 'Đã lưu quy tắc Thu / Chi định kỳ.' : 'Recurring rule created.');
     } catch (err) {
       onToast((err as Error).message);
@@ -161,7 +179,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
       }
       onToast(
         lang === 'vi'
-          ? `Đã kích hoạt ${dueRules.length} lịch đến hạn (tạo ${totalCreated} bản ghi).`
+          ? `Đã kích hoạt ${dueRules.length} lịch đến hạn (${totalCreated} bản ghi).`
           : `Executed ${dueRules.length} due rule(s) (${totalCreated} records).`,
       );
     } catch (err) {
@@ -172,64 +190,188 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header & Run All Due */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <CalendarClock className="w-4 h-4 text-emerald-600" />
-            <span>{lang === 'vi' ? 'Lịch Thu Quỹ & Chi Cố Định Định Kỳ' : 'Recurring Contributions & Fixed Expenses'}</span>
-          </h3>
-          <p className="text-xs text-slate-500">
-            {lang === 'vi'
-              ? 'Tự động tạo yêu cầu đóng quỹ (theo số suất từng thành viên) hoặc ghi nhận khoản chi định kỳ vào kỳ đang mở.'
-              : 'Schedule automated contribution calls (by member shares) or recurring fixed expenses.'}
-          </p>
+    <div className="space-y-4">
+      <section className="bg-white border border-slate-200/95 rounded-2xl overflow-hidden shadow-xs">
+        {/* Compact Header */}
+        <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{lang === 'vi' ? 'Thu chi định kỳ' : 'Recurring Rules'}</span>
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono">
+                {rules.length}
+              </span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {lang === 'vi'
+                ? 'Tạo mẫu thu quỹ hoặc chi cố định lặp lại theo tuần, tháng hoặc chu kỳ.'
+                : 'Reusable templates for repeating contributions or fixed expenses.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {dueRules.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRunAllDue}
+                disabled={busyId === 'batch' || cycle?.status !== 'OPEN'}
+                className="h-9 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-40 inline-flex items-center gap-1.5"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'vi' ? `Chạy đến hạn (${dueRules.length})` : `Run Due (${dueRules.length})`}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCreate((v) => !v)}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                showCreate
+                  ? 'bg-slate-200 text-slate-800'
+                  : 'bg-brand text-white hover:bg-brand-hover'
+              }`}
+            >
+              {showCreate ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>{showCreate ? (lang === 'vi' ? 'Đóng' : 'Close') : lang === 'vi' ? 'Tạo lịch' : 'New Rule'}</span>
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRunAllDue}
-          disabled={dueRules.length === 0 || busyId === 'batch' || cycle?.status !== 'OPEN'}
-          className="min-h-[44px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40 inline-flex items-center gap-1.5 shrink-0"
-        >
-          <Zap className="w-4 h-4 text-emerald-400" />
-          <span>
-            {lang === 'vi'
-              ? `Kích hoạt lịch đến hạn (${dueRules.length})`
-              : `Run All Due (${dueRules.length})`}
-          </span>
-        </button>
-      </section>
+        {/* Collapsible Compact Creation Form */}
+        {showCreate && (
+          <form onSubmit={handleCreate} className="p-4 bg-slate-50/80 border-b border-slate-200/80 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div className="sm:col-span-3">
+                <AppSelect
+                  value={ruleKind}
+                  onChange={(val) => setRuleKind(val as RecurringRuleKind)}
+                  className="w-full h-9 text-xs"
+                  options={[
+                    { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu quỹ định kỳ' : 'Contribution Call' },
+                    { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi cố định' : 'Fixed Expense' },
+                  ]}
+                />
+              </div>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={lang === 'vi' ? 'VD: Thu quỹ tháng, Tiền sân...' : 'e.g. Monthly dues, Court rent...'}
+                className="sm:col-span-6 h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs"
+              />
+              <input
+                type="number"
+                required
+                min={1}
+                value={amount || ''}
+                onChange={(e) => setAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                placeholder={workspace.base_currency}
+                className="sm:col-span-3 h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono tabular-nums text-right"
+              />
+            </div>
 
-      {/* Active Rules List */}
-      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+              <div className="sm:col-span-3">
+                <AppSelect
+                  value={cadence}
+                  onChange={(val) => setCadence(val as RecurringCadence)}
+                  className="w-full h-9 text-xs"
+                  options={[
+                    { value: 'WEEKLY', label: t.cadences.WEEKLY },
+                    { value: 'MONTHLY', label: t.cadences.MONTHLY },
+                    { value: 'QUARTERLY', label: t.cadences.QUARTERLY },
+                    { value: 'PER_CYCLE', label: t.cadences.PER_CYCLE },
+                  ]}
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <AppSelect
+                  value={splitMode}
+                  onChange={(val) => setSplitMode(val as 'EQUAL' | 'WEIGHTED' | 'NONE')}
+                  className="w-full h-9 text-xs"
+                  options={[
+                    { value: 'WEIGHTED', label: lang === 'vi' ? 'Theo số suất' : 'By shares' },
+                    { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều' : 'Equal' },
+                  ]}
+                />
+              </div>
+              <input
+                type="date"
+                value={nextRunAt}
+                onChange={(e) => {
+                  setNextRunAt(e.target.value);
+                  setDayOfPeriod(Number(e.target.value.slice(8, 10)) || 5);
+                }}
+                title={lang === 'vi' ? 'Ngày chạy tiếp theo' : 'Next run date'}
+                className="sm:col-span-3 h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
+              />
+              <button
+                type="submit"
+                disabled={busyId === 'create'}
+                className="sm:col-span-3 h-9 px-3 rounded-lg bg-brand text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-brand-hover disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Lưu lịch' : 'Save Rule'}</span>
+              </button>
+            </div>
+
+            {hasMultipleDestinations && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                {funds.length > 1 && (
+                  <AppSelect
+                    value={fundId}
+                    onChange={setFundId}
+                    className="w-full h-9 text-xs"
+                    options={funds.map((f) => ({ value: f.id, label: `${lang === 'vi' ? 'Quỹ' : 'Fund'}: ${f.name}` }))}
+                  />
+                )}
+                {accounts.length > 1 && (
+                  <AppSelect
+                    value={accountId}
+                    onChange={setAccountId}
+                    className="w-full h-9 text-xs"
+                    options={accounts.map((a) => ({ value: a.id, label: `${lang === 'vi' ? 'TK' : 'Acc'}: ${a.name}` }))}
+                  />
+                )}
+              </div>
+            )}
+          </form>
+        )}
+
+        {/* Compact Rules Rows */}
         <div className="divide-y divide-slate-100">
           {rules.map((r) => {
             const isDue = r.is_active && r.next_run_at <= today;
             const isEditing = editingId === r.id;
+            const dotClass = !r.is_active
+              ? 'bg-slate-300'
+              : isDue
+                ? 'bg-emerald-500'
+                : 'bg-brand';
 
             if (isEditing) {
               return (
-                <div key={r.id} className="p-4 sm:p-5 bg-slate-50/70 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div key={r.id} className="p-3.5 bg-slate-50/80 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                     <input
                       type="text"
                       value={editTitle}
                       onChange={(e) => setEditTitle(e.target.value)}
-                      className="sm:col-span-5 h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs"
+                      className="sm:col-span-5 h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs"
                     />
                     <input
                       type="number"
                       min={1}
                       value={editAmount}
                       onChange={(e) => setEditAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                      className="sm:col-span-3 h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono tabular-nums"
+                      className="sm:col-span-3 h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono tabular-nums text-right"
                     />
                     <AppSelect
                       value={editCadence}
                       onChange={(val) => setEditCadence(val as RecurringCadence)}
-                      className="sm:col-span-2 rounded-lg"
+                      className="sm:col-span-2 h-9 rounded-lg text-xs"
                       options={[
                         { value: 'WEEKLY', label: t.cadences.WEEKLY },
                         { value: 'MONTHLY', label: t.cadences.MONTHLY },
@@ -241,14 +383,14 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                       type="date"
                       value={editNextRunAt}
                       onChange={(e) => setEditNextRunAt(e.target.value)}
-                      className="sm:col-span-2 h-10 rounded-lg border border-slate-200 bg-white px-2 text-xs font-mono"
+                      className="sm:col-span-2 h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-mono"
                     />
                   </div>
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setEditingId(null)}
-                      className="min-h-[36px] px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 inline-flex items-center gap-1"
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 inline-flex items-center gap-1"
                     >
                       <X className="w-3.5 h-3.5" />
                       <span>{t.common.cancel}</span>
@@ -257,10 +399,10 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                       type="button"
                       disabled={busyId === r.id}
                       onClick={() => handleSaveEdit(r)}
-                      className="min-h-[36px] px-3.5 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1"
+                      className="h-8 px-3 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>{lang === 'vi' ? 'Lưu thay đổi' : 'Save'}</span>
+                      <span>{lang === 'vi' ? 'Lưu' : 'Save'}</span>
                     </button>
                   </div>
                 </div>
@@ -268,82 +410,91 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
             }
 
             return (
-              <div key={r.id} className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500">
-                    <span className={r.rule_kind === 'CONTRIBUTION_CALL' ? 'text-emerald-700 font-semibold' : 'text-slate-800 font-semibold'}>
-                      {r.rule_kind === 'CONTRIBUTION_CALL'
-                        ? lang === 'vi'
-                          ? 'Thu quỹ định kỳ'
-                          : 'Contribution Call'
-                        : lang === 'vi'
-                          ? 'Chi cố định định kỳ'
-                          : 'Fixed Expense'}
-                    </span>
-                    <span>·</span>
-                    <span>{t.cadences[r.cadence]}</span>
-                    <span>·</span>
-                    <span>
+              <div
+                key={r.id}
+                className="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 hover:bg-slate-50/70 transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-slate-900 truncate">{r.title}</span>
+                      <span
+                        className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded ${
+                          r.rule_kind === 'CONTRIBUTION_CALL'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {r.rule_kind === 'CONTRIBUTION_CALL'
+                          ? lang === 'vi'
+                            ? 'Thu'
+                            : 'Call'
+                          : lang === 'vi'
+                            ? 'Chi'
+                            : 'Expense'}
+                      </span>
+                      {!r.is_active && (
+                        <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
+                          {lang === 'vi' ? 'Tạm dừng' : 'Paused'}
+                        </span>
+                      )}
+                      {isDue && (
+                        <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                          {lang === 'vi' ? 'Đến hạn' : 'Due'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500 font-mono truncate mt-0.5">
+                      {t.cadences[r.cadence]}
                       {r.split_mode === 'WEIGHTED'
                         ? lang === 'vi'
-                          ? 'Theo số suất'
-                          : 'By shares'
+                          ? ' · Theo suất'
+                          : ' · Shares'
                         : r.split_mode === 'EQUAL'
                           ? lang === 'vi'
-                            ? 'Chia đều'
-                            : 'Equal'
-                          : '—'}
-                    </span>
-                    {!r.is_active && (
-                      <>
-                        <span>·</span>
-                        <span className="text-amber-700 font-semibold">{lang === 'vi' ? 'Tạm dừng' : 'Paused'}</span>
-                      </>
-                    )}
-                    {isDue && (
-                      <>
-                        <span>·</span>
-                        <span className="text-emerald-700 font-semibold">{lang === 'vi' ? 'Đến hạn chạy' : 'Due Now'}</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="text-sm font-bold text-slate-900">{r.title}</div>
-                  <div className="text-xs text-slate-500 font-mono">
-                    {formatCurrency(r.amount, r.currency)} · {funds.find((f) => f.id === r.fund_id)?.name || '—'} ·{' '}
-                    {lang === 'vi' ? 'Kỳ chạy kế tiếp' : 'Next run'}: {formatDate(r.next_run_at)}
-                    {r.last_run_at && ` · ${lang === 'vi' ? 'Lần cuối' : 'Last'}: ${formatDate(r.last_run_at)}`}
+                            ? ' · Chia đều'
+                            : ' · Equal'
+                          : ''}
+                      {' · '}
+                      {lang === 'vi' ? 'Kế tiếp' : 'Next'}: {formatDate(r.next_run_at)}
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                  <span className="text-xs font-bold font-mono tabular-nums text-slate-900 mr-1">
+                    {formatCurrency(r.amount, r.currency)}
+                  </span>
                   <button
                     type="button"
                     onClick={() => handleRunRule(r)}
                     disabled={busyId === r.id || cycle?.status !== 'OPEN'}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 text-xs font-semibold inline-flex items-center gap-1.5"
+                    title={lang === 'vi' ? 'Chạy ngay vào kỳ đang mở' : 'Run into open cycle'}
+                    className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 text-[11px] font-semibold inline-flex items-center gap-1"
                   >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>{busyId === r.id ? '...' : lang === 'vi' ? 'Chạy ngay' : 'Run Now'}</span>
+                    <Play className="w-3 h-3" />
+                    <span>{busyId === r.id ? '...' : lang === 'vi' ? 'Chạy' : 'Run'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => startEdit(r)}
-                    className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
+                    className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
                     title={lang === 'vi' ? 'Sửa lịch' : 'Edit rule'}
                   >
-                    <Pencil className="w-4 h-4" />
+                    <Pencil className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
                       if (!actorMember) return;
                       await toggleRecurringRule(workspace.id, r, actorMember);
-                      onToast(lang === 'vi' ? 'Đã cập nhật trạng thái lịch.' : 'Rule status updated.');
+                      onToast(lang === 'vi' ? 'Đã cập nhật trạng thái.' : 'Rule status updated.');
                     }}
-                    className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
-                    title={r.is_active ? 'Tạm dừng' : 'Kích hoạt'}
+                    className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
+                    title={r.is_active ? (lang === 'vi' ? 'Tạm dừng' : 'Pause') : lang === 'vi' ? 'Kích hoạt' : 'Resume'}
                   >
-                    {r.is_active ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                    {r.is_active ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                   </button>
                   <button
                     type="button"
@@ -352,136 +503,59 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                       await deleteRecurringRule(workspace.id, r, actorMember);
                       onToast(lang === 'vi' ? 'Đã xóa lịch định kỳ.' : 'Rule deleted.');
                     }}
-                    className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 flex items-center justify-center text-slate-500 hover:text-red-600 hover:border-red-200"
-                    title="Xóa"
+                    className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-400 hover:text-red-600 hover:border-red-200"
+                    title={lang === 'vi' ? 'Xóa' : 'Delete'}
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
             );
           })}
+
           {rules.length === 0 && (
-            <div className="p-8 text-center text-sm text-slate-500">
-              {lang === 'vi' ? 'Chưa có quy tắc Thu / Chi định kỳ nào.' : 'No recurring rules configured.'}
+            <div className="p-6 text-center space-y-3">
+              <p className="text-xs text-slate-500">
+                {lang === 'vi'
+                  ? 'Chưa có lịch thu / chi định kỳ nào. Chọn nhanh mẫu bên dưới để tạo:'
+                  : 'No recurring rules yet. Start from a quick preset:'}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyPreset({
+                      kind: 'CONTRIBUTION_CALL',
+                      title: lang === 'vi' ? 'Đóng quỹ hàng tháng' : 'Monthly Contribution',
+                      amount: 500000,
+                      cadence: 'MONTHLY',
+                      splitMode: 'WEIGHTED',
+                    })
+                  }
+                  className="h-8 px-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
+                >
+                  + {lang === 'vi' ? 'Đóng quỹ tháng (500k)' : 'Monthly Call (500k)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyPreset({
+                      kind: 'FIXED_EXPENSE',
+                      title: lang === 'vi' ? 'Chi phí cố định hàng tháng' : 'Monthly Fixed Expense',
+                      amount: 200000,
+                      cadence: 'MONTHLY',
+                      splitMode: 'EQUAL',
+                    })
+                  }
+                  className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-xs font-semibold hover:bg-slate-100"
+                >
+                  + {lang === 'vi' ? 'Chi cố định tháng (200k)' : 'Monthly Expense (200k)'}
+                </button>
+              </div>
             </div>
           )}
         </div>
       </section>
-
-      {/* Create Recurring Rule Form */}
-      <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-        <h4 className="text-sm font-bold text-slate-900">
-          {lang === 'vi' ? 'Tạo Lịch Thu / Chi Định Kỳ Mới' : 'Create Recurring Rule'}
-        </h4>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Loại lịch' : 'Rule Kind'}</label>
-            <AppSelect
-              value={ruleKind}
-              onChange={(val) => setRuleKind(val as RecurringRuleKind)}
-              className="w-full h-11"
-              options={[
-                { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu quỹ định kỳ (Tạo yêu cầu đóng)' : 'Contribution Call' },
-                { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi cố định định kỳ (Tự động ghi chi)' : 'Fixed Expense' },
-              ]}
-            />
-          </div>
-          <div className="sm:col-span-2 space-y-1">
-            <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Tiêu đề' : 'Title'}</label>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={lang === 'vi' ? 'VD: Thu quỹ sinh hoạt tháng, Thuê sân cầu lông...' : 'e.g. Monthly dues, Office internet...'}
-              className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">
-              {lang === 'vi' ? 'Định mức / Số tiền' : 'Base Amount'} ({workspace.base_currency})
-            </label>
-            <input
-              type="number"
-              required
-              min={1}
-              value={amount || ''}
-              onChange={(e) => setAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-              className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm font-mono tabular-nums"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Chu kỳ lặp' : 'Cadence'}</label>
-            <AppSelect
-              value={cadence}
-              onChange={(val) => setCadence(val as RecurringCadence)}
-              className="w-full"
-              options={[
-                { value: 'WEEKLY', label: t.cadences.WEEKLY },
-                { value: 'MONTHLY', label: t.cadences.MONTHLY },
-                { value: 'QUARTERLY', label: t.cadences.QUARTERLY },
-                { value: 'PER_CYCLE', label: t.cadences.PER_CYCLE },
-              ]}
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Cách phân bổ' : 'Split Mode'}</label>
-            <AppSelect
-              value={splitMode}
-              onChange={(val) => setSplitMode(val as 'EQUAL' | 'WEIGHTED' | 'NONE')}
-              className="w-full"
-              options={[
-                { value: 'WEIGHTED', label: lang === 'vi' ? 'Theo số suất từng người' : 'By shares' },
-                { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều mọi người' : 'Equal' },
-              ]}
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Quỹ mục đích' : 'Fund'}</label>
-            <AppSelect
-              value={fundId}
-              onChange={setFundId}
-              className="w-full"
-              options={funds.map((f) => ({ value: f.id, label: f.name }))}
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Tài khoản' : 'Account'}</label>
-            <AppSelect
-              value={accountId}
-              onChange={setAccountId}
-              className="w-full"
-              options={accounts.map((a) => ({ value: a.id, label: a.name }))}
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">{lang === 'vi' ? 'Ngày chạy tiếp theo' : 'Next Run'}</label>
-            <input
-              type="date"
-              value={nextRunAt}
-              onChange={(e) => {
-                setNextRunAt(e.target.value);
-                setDayOfPeriod(Number(e.target.value.slice(8, 10)) || 5);
-              }}
-              className="w-full h-10 rounded-xl border border-slate-200 px-2.5 text-xs font-mono"
-            />
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={busyId === 'create'}
-          className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-brand-hover"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{lang === 'vi' ? 'Lưu quy tắc định kỳ' : 'Save Recurring Rule'}</span>
-        </button>
-      </form>
     </div>
   );
 };

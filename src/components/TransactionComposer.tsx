@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { CheckCircle2, Clock, FileCode2, QrCode, WifiOff, X } from 'lucide-react';
+import { ChevronDown, Clock, FileCode2, QrCode, SlidersHorizontal, WifiOff, X } from 'lucide-react';
 import {
   Cycle,
   Fund,
@@ -9,6 +9,7 @@ import {
   OfflineQueuedTx,
   PaymentAccount,
   SplitMode,
+  SubGroup,
   SYSTEM_POOL_ID,
   TxType,
   Workspace,
@@ -44,6 +45,7 @@ interface TransactionComposerProps {
   cycle: Cycle | undefined;
   actorMember: WorkspaceMember | undefined;
   members: WorkspaceMember[];
+  subGroups?: SubGroup[];
   funds: Fund[];
   accounts: PaymentAccount[];
   lang: Lang;
@@ -57,7 +59,6 @@ interface TransactionComposerProps {
 }
 
 const CURRENCIES = ['VND', 'USD', 'EUR', 'SGD', 'JPY'];
-const QUICK_AMOUNTS = [50000, 100000, 200000, 500000, 1000000];
 
 export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   open,
@@ -66,6 +67,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   cycle,
   actorMember,
   members,
+  subGroups = [],
   funds,
   accounts,
   lang,
@@ -222,6 +224,16 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [qrOpen, setQrOpen] = useState(false);
+  const [showMoreFields, setShowMoreFields] = useState<boolean>(() =>
+    Boolean(
+      editingTx?.notes ||
+        editingTx?.e_invoice_number ||
+        editingTx?.e_invoice_tax_code ||
+        parentTx ||
+        (editingTx && editingTx.original_currency !== workspace.base_currency) ||
+        (editingTx?.occurred_at && toLocalDateKey(editingTx.occurred_at) !== getLocalTodayIso()),
+    ),
+  );
 
   const baseAmount = useMemo(
     () => computeBaseAmount(originalAmount, exchangeRate),
@@ -318,6 +330,50 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     setSelectedBeneficiaries((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
+  };
+
+  const { subGroupBuckets, subGroupNameById } = useMemo(() => {
+    const nameMap = new Map<string, string>();
+    for (const sg of subGroups) {
+      nameMap.set(sg.id, sg.name);
+    }
+    const buckets = subGroups
+      .map((sg) => ({
+        id: sg.id,
+        name: sg.name,
+        memberIds: activeMembers.filter((m) => m.sub_group_id === sg.id).map((m) => m.id),
+      }))
+      .filter((b) => b.memberIds.length > 0);
+    const unassignedIds = activeMembers
+      .filter((m) => !m.sub_group_id || !nameMap.has(m.sub_group_id))
+      .map((m) => m.id);
+    if (buckets.length > 0 && unassignedIds.length > 0) {
+      buckets.push({
+        id: '__unassigned__',
+        name: lang === 'vi' ? 'Chưa vào nhóm' : 'Unassigned',
+        memberIds: unassignedIds,
+      });
+    }
+    return { subGroupBuckets: buckets, subGroupNameById: nameMap };
+  }, [subGroups, activeMembers, lang]);
+
+  const handleQuickSelectGroup = (groupMemberIds: string[]) => {
+    setSelectedBeneficiaries((prev) => {
+      const allActiveSelected =
+        activeMembers.length > groupMemberIds.length &&
+        activeMembers.every((m) => prev.includes(m.id));
+      // When everyone starts selected by default, clicking a group pill isolates that group immediately
+      if (allActiveSelected) {
+        return groupMemberIds;
+      }
+      const allGroupSelected = groupMemberIds.every((id) => prev.includes(id));
+      if (allGroupSelected) {
+        return prev.filter((id) => !groupMemberIds.includes(id));
+      }
+      const nextSet = new Set(prev);
+      for (const id of groupMemberIds) nextSet.add(id);
+      return activeMembers.map((m) => m.id).filter((id) => nextSet.has(id));
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -557,7 +613,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         </div>
 
         {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
           {isOffline && (
             <div className="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
               <WifiOff className="w-4 h-4 shrink-0" />
@@ -569,170 +625,122 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
             </div>
           )}
 
-          {/* Approval Status Preview Banner */}
-          {!isOffline && (
-            <div
-              className={`flex items-start gap-2 text-xs rounded-xl px-3.5 py-2.5 border ${
-                editingTx || willRequireApproval
-                  ? 'bg-amber-50/70 border-amber-200 text-amber-900'
-                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-              }`}
-            >
-              {editingTx || willRequireApproval ? (
-                <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              )}
+          {/* Pending / Approval Notice (shown only when needed) */}
+          {!isOffline && (editingTx || willRequireApproval) && (
+            <div className="flex items-start gap-2 text-xs rounded-xl px-3.5 py-2 border bg-amber-50/70 border-amber-200 text-amber-900">
+              <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <span>
                 {editingTx
                   ? lang === 'vi'
-                    ? 'Phiếu đang chờ duyệt nên bạn có thể chỉnh sửa thoải mái. Lưu thay đổi vẫn giữ trạng thái chờ duyệt cho đến khi được xác nhận.'
-                    : 'This entry is still Pending, so edits are allowed. Saving keeps it Pending until approved.'
-                  : willRequireApproval
-                    ? lang === 'vi'
-                      ? 'Giao dịch này sẽ được chuyển sang mục Chờ duyệt trước khi tính vào số dư chính thức.'
-                      : 'This entry will wait for approval before affecting official balances.'
-                    : lang === 'vi'
-                      ? 'Giao dịch này sẽ được xác nhận và cập nhật vào sổ ngay lập tức.'
-                      : 'This entry will be confirmed and saved immediately.'}
+                    ? 'Phiếu đang chờ duyệt nên bạn có thể chỉnh sửa thoải mái.'
+                    : 'This entry is Pending, so edits are allowed.'
+                  : lang === 'vi'
+                    ? 'Giao dịch này sẽ chuyển sang mục Chờ duyệt trước khi cộng vào số dư.'
+                    : 'This entry will wait for approval before affecting balances.'}
               </span>
-            </div>
-          )}
-
-          {/* Quick Natural-Language Entry (Desktop & Mobile) */}
-          {!editingTx && !parentTx && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <label className="font-semibold text-brand">
-                  {lang === 'vi' ? 'Gõ nhanh' : 'Quick Type'}
-                </label>
-                <span className="text-[11px] text-slate-400">
-                  {lang === 'vi' ? 'VD: 50k trà đá · 1tr5 ăn nhậu · +200k đóng quỹ' : 'e.g. 50k coffee · +200k topup'}
-                </span>
-              </div>
-              <div className="relative flex items-center">
-                <input
-                  type="text"
-                  autoFocus
-                  value={quickText}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setQuickText(val);
-                    const isContribPrefix = val.trim().startsWith('+');
-                    const cleanVal = isContribPrefix ? val.trim().slice(1).trim() : val;
-                    if (isContribPrefix && allowedTxTypes.includes('CONTRIBUTION')) {
-                      setTxType('CONTRIBUTION');
-                    }
-                    const parsed = parseQuickEntry(cleanVal);
-                    if (parsed.amount !== null) {
-                      setOriginalAmount(parsed.amount);
-                    }
-                    if (parsed.title) {
-                      setTitle(parsed.title);
-                    }
-                  }}
-                  placeholder={lang === 'vi' ? 'Nhập nhanh: 50k trà đá...' : 'Quick entry: 50k lunch...'}
-                  className="w-full h-11 rounded-xl border-2 border-brand/35 bg-sky-50/40 px-3.5 pr-28 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand focus:bg-white transition-all"
-                />
-                {originalAmount > 0 && quickText.trim() && (
-                  <span className="absolute right-2.5 px-2.5 py-1 rounded-lg bg-white border border-brand/25 text-xs font-mono font-bold text-brand shadow-2xs pointer-events-none">
-                    {formatCurrency(originalAmount, originalCurrency, false, { bypassPrivacy: true })}
-                  </span>
-                )}
-              </div>
             </div>
           )}
 
           {/* Transaction Type Segmented Control */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-600">
-              {lang === 'vi' ? 'Loại giao dịch' : 'Transaction Type'}
-            </label>
-            <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 rounded-xl">
-              {allowedTxTypes.map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setTxType(type)}
-                  className={`flex-1 min-w-[88px] min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    txType === type
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {t.txTypes[type]}
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl">
+            {allowedTxTypes.map((type) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => setTxType(type)}
+                className={`flex-1 min-w-[84px] min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  txType === type
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.txTypes[type]}
+              </button>
+            ))}
           </div>
 
-          {/* Amount + Thumb-zone quick chips */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-slate-600">{t.common.amount}</label>
-              <span className="text-xs font-mono tabular-nums text-slate-500">
-                {t.common.baseAmount}: <strong className="text-slate-900">{formatCurrency(baseAmount, workspace.base_currency, false, { bypassPrivacy: true })}</strong>
-              </span>
-            </div>
-            <div className="grid grid-cols-12 gap-2">
+          {/* Quick Natural-Language Entry */}
+          {!editingTx && !parentTx && (
+            <div className="relative flex items-center">
               <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step={1}
-                value={originalAmount || ''}
-                onChange={(e) => setOriginalAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                placeholder="0"
-                className="col-span-8 h-12 rounded-xl border border-slate-200 px-3.5 text-xl font-mono font-bold tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
+                type="text"
+                autoFocus
+                value={quickText}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setQuickText(val);
+                  const isContribPrefix = val.trim().startsWith('+');
+                  const cleanVal = isContribPrefix ? val.trim().slice(1).trim() : val;
+                  if (isContribPrefix && allowedTxTypes.includes('CONTRIBUTION')) {
+                    setTxType('CONTRIBUTION');
+                  }
+                  const parsed = parseQuickEntry(cleanVal);
+                  if (parsed.amount !== null) {
+                    setOriginalAmount(parsed.amount);
+                  }
+                  if (parsed.title) {
+                    setTitle(parsed.title);
+                  }
+                }}
+                placeholder={
+                  lang === 'vi'
+                    ? 'Gõ nhanh: 50k trà đá · 1tr5 ăn nhậu · +200k đóng quỹ...'
+                    : 'Quick entry: 50k coffee · +200k topup...'
+                }
+                className="w-full h-11 rounded-xl border-2 border-brand/35 bg-sky-50/40 px-3.5 pr-28 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand focus:bg-white transition-all"
               />
-              <AppSelect
-                value={originalCurrency}
-                onChange={handleCurrencyChange}
-                className="col-span-4 h-12 font-mono font-semibold text-sm"
-                options={CURRENCIES.map((c) => ({ value: c, label: c }))}
-              />
-            </div>
-
-            {originalCurrency !== workspace.base_currency && (
-              <div className="flex items-center gap-3 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                <span className="text-slate-600 whitespace-nowrap">
-                  1 {originalCurrency} =
+              {originalAmount > 0 && quickText.trim() && (
+                <span className="absolute right-2.5 px-2.5 py-1 rounded-lg bg-white border border-brand/25 text-xs font-mono font-bold text-brand shadow-2xs pointer-events-none">
+                  {formatCurrency(originalAmount, originalCurrency, false, { bypassPrivacy: true })}
                 </span>
+              )}
+            </div>
+          )}
+
+          {/* Core Row 1: Amount + Title */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            <div className="sm:col-span-5 space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600">{t.common.amount}</label>
+                {originalCurrency !== workspace.base_currency && (
+                  <span className="text-[11px] font-mono text-slate-500">
+                    = {formatCurrency(baseAmount, workspace.base_currency, false, { bypassPrivacy: true })}
+                  </span>
+                )}
+              </div>
+              <div className="relative flex items-center">
                 <input
                   type="number"
-                  step="any"
-                  value={exchangeRate}
-                  onChange={(e) => setExchangeRate(Number(e.target.value) || 1)}
-                  className="w-28 h-8 rounded-lg border border-slate-200 px-2 font-mono tabular-nums bg-white"
+                  inputMode="numeric"
+                  min={0}
+                  step={1}
+                  value={originalAmount || ''}
+                  onChange={(e) => setOriginalAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                  placeholder="0"
+                  className="w-full h-11 rounded-xl border border-slate-200 pl-3.5 pr-14 text-base font-mono font-bold tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
                 />
-                <span className="text-slate-600">{workspace.base_currency}</span>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreFields(true)}
+                  title={lang === 'vi' ? 'Đổi đơn vị tiền tệ' : 'Change currency'}
+                  className="absolute right-2 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-mono font-semibold text-slate-700"
+                >
+                  {originalCurrency}
+                </button>
               </div>
-            )}
+            </div>
 
-            {/* One-Hand Quick Amount Shortcuts */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              {QUICK_AMOUNTS.map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => {
-                    setOriginalAmount((prev) => prev + amt);
-                    if (userPrefs.hapticFeedback) PlatformBridge.triggerHaptic();
-                  }}
-                  className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-mono font-medium text-slate-700 whitespace-nowrap shrink-0"
-                >
-                  +{amt >= 1000000 ? `${amt / 1000000}tr` : `${amt / 1000}k`}
-                </button>
-              ))}
-              {originalAmount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setOriginalAmount(0)}
-                  className="min-h-[38px] px-2.5 rounded-lg text-xs text-slate-500 hover:text-slate-800 whitespace-nowrap shrink-0"
-                >
-                  {lang === 'vi' ? 'Xóa' : 'Clear'}
-                </button>
-              )}
+            <div className="sm:col-span-7 space-y-1">
+              <label className="text-xs font-medium text-slate-600">{t.common.title}</label>
+              <input
+                type="text"
+                required
+                maxLength={200}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={lang === 'vi' ? 'Ví dụ: Ăn tối hải sản, Đóng quỹ...' : 'e.g. Dinner, Monthly quota...'}
+                className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
+              />
             </div>
           </div>
 
@@ -763,63 +771,18 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
             </div>
           )}
 
-          {/* Title & Date */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="sm:col-span-8 space-y-1">
-              <label className="text-xs font-medium text-slate-600">{t.common.title}</label>
-              <input
-                type="text"
-                required
-                maxLength={200}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={lang === 'vi' ? 'Ví dụ: Ăn tối hải sản, Đóng quỹ tháng 11...' : 'e.g. Seafood dinner, Monthly quota...'}
-                className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
-              />
-            </div>
-            <div className="sm:col-span-4 space-y-1">
-              <label className="text-xs font-medium text-slate-600">{t.common.date}</label>
-              <input
-                type="date"
-                value={occurredAt}
-                onChange={(e) => setOccurredAt(e.target.value)}
-                className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm font-mono text-slate-900"
-              />
-            </div>
-          </div>
-
-          {/* Payer, Fund, Account */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{t.common.payer}</label>
-              <AppSelect
-                value={payerMemberId}
-                onChange={setPayerMemberId}
-                className="w-full h-11 text-sm"
-                options={[
-                  ...(txType !== 'CONTRIBUTION' ? [{ value: SYSTEM_POOL_ID, label: t.common.pool }] : []),
-                  ...activeMembers.map((m) => ({ value: m.id, label: m.display_name })),
-                ]}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{t.common.fund}</label>
-              <AppSelect
-                value={fundId}
-                onChange={setFundId}
-                className="w-full h-11 text-sm"
-                options={funds.map((f) => ({ value: f.id, label: f.name }))}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600">{t.common.account}</label>
-              <AppSelect
-                value={accountId}
-                onChange={setAccountId}
-                className="w-full h-11 text-sm"
-                options={accounts.map((a) => ({ value: a.id, label: a.name }))}
-              />
-            </div>
+          {/* Core Row 2: Payer */}
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-slate-600">{t.common.payer}</label>
+            <AppSelect
+              value={payerMemberId}
+              onChange={setPayerMemberId}
+              className="w-full h-11 text-sm"
+              options={[
+                ...(txType !== 'CONTRIBUTION' ? [{ value: SYSTEM_POOL_ID, label: t.common.pool }] : []),
+                ...activeMembers.map((m) => ({ value: m.id, label: m.display_name })),
+              ]}
+            />
           </div>
 
           {txType === 'TRANSFER' && (
@@ -892,10 +855,88 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                 )}
               </div>
 
+              {txType !== 'ADVANCE' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(() => {
+                    const isAllSelected =
+                      activeMembers.length > 0 &&
+                      selectedBeneficiaries.length === activeMembers.length;
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBeneficiaries(activeMembers.map((m) => m.id))}
+                          className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                            isAllSelected
+                              ? 'border-brand bg-brand text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {lang === 'vi'
+                            ? `Tất cả (${activeMembers.length})`
+                            : `All (${activeMembers.length})`}
+                        </button>
+                        {selectedBeneficiaries.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBeneficiaries([])}
+                            className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                          >
+                            {lang === 'vi' ? 'Bỏ chọn' : 'Clear'}
+                          </button>
+                        )}
+                        {subGroupBuckets.map((sg) => {
+                          const selectedCount = sg.memberIds.filter((id) =>
+                            selectedBeneficiaries.includes(id),
+                          ).length;
+                          const allInGroup = selectedCount === sg.memberIds.length;
+                          const isIsolatedGroupActive =
+                            allInGroup && (!isAllSelected || subGroupBuckets.length === 1);
+                          const partialInGroup = selectedCount > 0 && !allInGroup;
+                          return (
+                            <button
+                              key={sg.id}
+                              type="button"
+                              onClick={() => handleQuickSelectGroup(sg.memberIds)}
+                              title={
+                                isAllSelected
+                                  ? lang === 'vi'
+                                    ? `Chỉ chọn nhóm ${sg.name}`
+                                    : `Select only ${sg.name}`
+                                  : undefined
+                              }
+                              className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors inline-flex items-center gap-1 ${
+                                isIsolatedGroupActive
+                                  ? 'border-brand bg-brand text-white'
+                                  : partialInGroup
+                                    ? 'border-sky-300 bg-sky-50 text-brand'
+                                    : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
+                              }`}
+                            >
+                              <span>{sg.name}</span>
+                              <span
+                                className={`font-mono text-[10px] ${
+                                  isIsolatedGroupActive ? 'text-sky-100' : 'text-slate-500'
+                                }`}
+                              >
+                                {selectedCount > 0 && !allInGroup
+                                  ? `${selectedCount}/${sg.memberIds.length}`
+                                  : `(${sg.memberIds.length})`}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
               <div className="divide-y divide-slate-100">
                 {activeMembers.map((m) => {
                   const checked = selectedBeneficiaries.includes(m.id);
                   const computed = splitPreview.splits.find((s) => s.member_id === m.id);
+                  const sgName = m.sub_group_id ? subGroupNameById.get(m.sub_group_id) : undefined;
                   return (
                     <div key={m.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                       <label className="flex items-center gap-2.5 min-w-0 cursor-pointer">
@@ -910,6 +951,11 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                           className="w-4 h-4 rounded accent-slate-900"
                         />
                         <span className="truncate font-medium text-slate-800">{m.display_name}</span>
+                        {sgName && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-medium text-slate-600 shrink-0">
+                            {sgName}
+                          </span>
+                        )}
                         {m.default_weight !== 1 && splitMode !== 'WEIGHTED' && (
                           <span className="font-mono text-slate-400 shrink-0">×{m.default_weight}</span>
                         )}
@@ -1006,58 +1052,154 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
             </div>
           )}
 
-          {/* E-Invoice Compliance Block (ORGANIZATION mode) */}
-          {workspace.mode === 'ORGANIZATION' && (
-            <div className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-slate-50/60">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900">
-                  {lang === 'vi' ? 'Thông tin hóa đơn (tự kiểm tra trùng)' : 'Invoice Details (Duplicate Check)'}
+          {/* Collapsible Optional / Secondary Details (Date, Currency, Fund, Account, E-Invoice, Notes) */}
+          <div className="border border-slate-200/90 rounded-xl overflow-hidden bg-slate-50/50">
+            <button
+              type="button"
+              onClick={() => setShowMoreFields((v) => !v)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-100/70 transition-colors"
+            >
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 shrink-0">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                <span>{lang === 'vi' ? 'Tùy chọn thêm' : 'More details'}</span>
+              </span>
+              <span className="flex items-center gap-1.5 min-w-0 text-[11px] text-slate-500 font-mono truncate">
+                <span className="truncate">
+                  {occurredAt === getLocalTodayIso()
+                    ? lang === 'vi'
+                      ? 'Hôm nay'
+                      : 'Today'
+                    : occurredAt}
+                  {funds.find((f) => f.id === fundId)?.name
+                    ? ` · ${funds.find((f) => f.id === fundId)?.name}`
+                    : ''}
+                  {accounts.find((a) => a.id === accountId)?.name
+                    ? ` · ${accounts.find((a) => a.id === accountId)?.name}`
+                    : ''}
                 </span>
-                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 cursor-pointer hover:underline">
-                  <FileCode2 className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Tải hóa đơn (.XML / .PDF)' : 'Upload Invoice (.XML / .PDF)'}</span>
-                  <input type="file" accept=".xml,.pdf,.png,.jpg" onChange={handleXmlUpload} className="hidden" />
-                </label>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  value={taxCode}
-                  onChange={(e) => setTaxCode(e.target.value)}
-                  placeholder={lang === 'vi' ? 'Mã số thuế' : 'Vendor Tax Code'}
-                  className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono"
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    showMoreFields ? 'rotate-180' : ''
+                  }`}
                 />
-                <input
-                  type="text"
-                  value={invoiceNo}
-                  onChange={(e) => setInvoiceNo(e.target.value)}
-                  placeholder={lang === 'vi' ? 'Số hóa đơn' : 'Invoice Number'}
-                  className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-mono"
-                />
-              </div>
-              {receiptFile && <p className="text-[11px] text-slate-500 font-mono">Đính kèm: {receiptFile}</p>}
-            </div>
-          )}
+              </span>
+            </button>
 
-          {/* Notes */}
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">{t.common.notes}</label>
-            <input
-              type="text"
-              maxLength={500}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder={
-                parentTx
-                  ? lang === 'vi'
-                    ? 'Nhập lý do hoàn tác / điều chỉnh (khuyến nghị)...'
-                    : 'Reason for reversal / adjustment (recommended)...'
-                  : lang === 'vi'
-                    ? 'Ghi chú bổ sung (tùy chọn)...'
-                    : 'Optional note...'
-              }
-              className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm text-slate-900"
-            />
+            {showMoreFields && (
+              <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-200/80 space-y-3 bg-white">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600">{t.common.date}</label>
+                    <input
+                      type="date"
+                      value={occurredAt}
+                      onChange={(e) => setOccurredAt(e.target.value)}
+                      className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-mono text-slate-900"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600">
+                      {lang === 'vi' ? 'Tiền tệ' : 'Currency'}
+                    </label>
+                    <AppSelect
+                      value={originalCurrency}
+                      onChange={handleCurrencyChange}
+                      className="w-full h-10 font-mono font-semibold text-sm"
+                      options={CURRENCIES.map((c) => ({ value: c, label: c }))}
+                    />
+                  </div>
+                </div>
+
+                {originalCurrency !== workspace.base_currency && (
+                  <div className="flex items-center gap-3 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                    <span className="text-slate-600 whitespace-nowrap">
+                      1 {originalCurrency} =
+                    </span>
+                    <input
+                      type="number"
+                      step="any"
+                      value={exchangeRate}
+                      onChange={(e) => setExchangeRate(Number(e.target.value) || 1)}
+                      className="w-28 h-8 rounded-lg border border-slate-200 px-2 font-mono tabular-nums bg-white"
+                    />
+                    <span className="text-slate-600">{workspace.base_currency}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600">{t.common.fund}</label>
+                    <AppSelect
+                      value={fundId}
+                      onChange={setFundId}
+                      className="w-full h-10 text-sm"
+                      options={funds.map((f) => ({ value: f.id, label: f.name }))}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600">{t.common.account}</label>
+                    <AppSelect
+                      value={accountId}
+                      onChange={setAccountId}
+                      className="w-full h-10 text-sm"
+                      options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+                    />
+                  </div>
+                </div>
+
+                {workspace.mode === 'ORGANIZATION' && (
+                  <div className="border border-slate-200 rounded-xl p-3 space-y-2 bg-slate-50/60">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-900">
+                        {lang === 'vi' ? 'Thông tin hóa đơn' : 'Invoice Details'}
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 cursor-pointer hover:underline">
+                        <FileCode2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'vi' ? 'Tải .XML / .PDF' : 'Upload .XML / .PDF'}</span>
+                        <input type="file" accept=".xml,.pdf,.png,.jpg" onChange={handleXmlUpload} className="hidden" />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={taxCode}
+                        onChange={(e) => setTaxCode(e.target.value)}
+                        placeholder={lang === 'vi' ? 'Mã số thuế' : 'Vendor Tax Code'}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={invoiceNo}
+                        onChange={(e) => setInvoiceNo(e.target.value)}
+                        placeholder={lang === 'vi' ? 'Số hóa đơn' : 'Invoice Number'}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
+                      />
+                    </div>
+                    {receiptFile && <p className="text-[11px] text-slate-500 font-mono">Đính kèm: {receiptFile}</p>}
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-600">{t.common.notes}</label>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder={
+                      parentTx
+                        ? lang === 'vi'
+                          ? 'Nhập lý do hoàn tác / điều chỉnh (khuyến nghị)...'
+                          : 'Reason for reversal / adjustment (recommended)...'
+                        : lang === 'vi'
+                          ? 'Ghi chú bổ sung (tùy chọn)...'
+                          : 'Optional note...'
+                    }
+                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm text-slate-900"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {errorMsg && (

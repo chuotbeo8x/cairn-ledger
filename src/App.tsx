@@ -932,6 +932,34 @@ export default function App() {
 
   const currentTabTitle =
     navItems.find((n) => n.id === activeTab)?.label || t.nav.overview;
+  const userDisplayName =
+    userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'User';
+  const rawUserAvatar = actorMember?.avatar_url || user.photoURL || '';
+  const userAvatarUrl = /^https:\/\//i.test(rawUserAvatar) ? rawUserAvatar : '';
+  const userInitials =
+    userDisplayName
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(-2)
+      .map((p) => p[0])
+      .join('')
+      .toUpperCase() || 'U';
+  const renderUserAvatar = (sizeClass: string) =>
+    userAvatarUrl ? (
+      <img
+        src={userAvatarUrl}
+        alt={userDisplayName}
+        referrerPolicy="no-referrer"
+        className={`${sizeClass} rounded-lg border border-slate-200 object-cover shrink-0`}
+      />
+    ) : (
+      <div
+        className={`${sizeClass} rounded-lg bg-sky-50 border border-sky-200 text-brand text-[11px] font-bold flex items-center justify-center shrink-0`}
+      >
+        {userInitials}
+      </div>
+    );
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1034,13 +1062,13 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Sidebar Footer: Offline indicator (when testing), PWA Install, Clickable User Profile */}
-        <div className="p-3 border-t border-slate-200 space-y-2">
+        {/* Sidebar Footer: Offline indicator (when testing), Installable PWA button, Compact User Profile */}
+        <div className="p-2.5 border-t border-slate-200/90 space-y-2">
           {advancedMode && simulatedOffline && (
             <button
               type="button"
               onClick={() => setSimulatedOffline(false)}
-              className="w-full h-9 px-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold flex items-center justify-between"
+              className="w-full h-8 px-2.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold flex items-center justify-between"
             >
               <span className="inline-flex items-center gap-1.5">
                 <WifiOff className="w-3.5 h-3.5 text-amber-600" />
@@ -1052,32 +1080,36 @@ export default function App() {
             </button>
           )}
 
-          <PWAInstallButton lang={lang} compact />
+          <PWAInstallButton lang={lang} compact onlyWhenInstallable className="w-full" />
 
-          <div className="pt-1 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-xs">
             <button
               type="button"
               onClick={() => {
                 setSettingsSubTab('personal_profile');
                 setActiveTab('settings');
               }}
-              className="min-w-0 flex-1 text-left rounded-lg px-2 py-1.5 -mx-1 hover:bg-slate-100 transition-colors"
+              className="min-w-0 flex-1 flex items-center gap-2.5 text-left rounded-xl p-1.5 hover:bg-slate-100/90 transition-colors"
               title={lang === 'vi' ? 'Mở Hồ sơ cá nhân & Cài đặt' : 'Open Personal Profile & Settings'}
             >
-              <div className="font-semibold text-slate-900 truncate">
-                {userProfile?.display_name || user.displayName || user.email?.split('@')[0]}
-              </div>
-              <div className="text-[11px] text-slate-500 truncate">
-                {maskEmailAddress(user.email || '')}
+              {renderUserAvatar('w-8 h-8')}
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-slate-900 truncate leading-tight">
+                  {userDisplayName}
+                </div>
+                <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                  {maskEmailAddress(user.email || '')}
+                </div>
               </div>
             </button>
             <button
               type="button"
               onClick={() => logoutUser()}
-              className="h-9 w-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-red-600 shrink-0"
+              className="w-8 h-8 rounded-lg border border-slate-200/80 bg-white flex items-center justify-center text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition-colors shrink-0"
               title={t.signOut}
+              aria-label={t.signOut}
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -1093,8 +1125,9 @@ export default function App() {
         />
 
         {/* Desktop & Mobile Top Header (Frosted glass native app header) */}
-        <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-4 lg:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-4 lg:px-6 flex items-center">
+          <div className={`w-full flex items-center justify-between gap-3 ${!activeWorkspace ? 'max-w-6xl mx-auto' : ''}`}>
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -1106,13 +1139,13 @@ export default function App() {
             >
               <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-7 h-7 object-contain" />
               {!activeWorkspace && (
-                <span className="hidden lg:inline text-sm font-extrabold text-slate-900 tracking-tight">
+                <span className="text-sm font-extrabold text-slate-900 tracking-tight">
                   {t.brand}
                 </span>
               )}
             </button>
             <div className="min-w-0">
-              <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-600">
+              <div className={`${activeWorkspace ? 'hidden lg:flex' : 'flex'} items-center gap-1.5 text-xs text-slate-500 min-w-0`}>
                 {activeWorkspace ? (
                   <>
                     <span className="truncate">{activeWorkspace.name}</span>
@@ -1120,24 +1153,33 @@ export default function App() {
                     <span className="font-bold text-slate-900">{currentTabTitle}</span>
                   </>
                 ) : (
-                  <span className="font-semibold text-slate-800">
-                    {lang === 'vi' ? 'Tổng quan các Quỹ' : 'Funds Overview'}
-                  </span>
+                  <>
+                    <span className="text-slate-300">/</span>
+                    <span className="font-bold text-slate-900 truncate">
+                      {activeTab === 'settings'
+                        ? t.nav.settings
+                        : lang === 'vi'
+                          ? 'Tất cả các Quỹ'
+                          : 'All Funds'}
+                    </span>
+                  </>
                 )}
               </div>
-              <WorkspaceCycleSwitcher
-                variant="mobile-header"
-                workspaces={workspaces}
-                activeWorkspace={activeWorkspace}
-                cycles={wsData.cycles}
-                activeCycle={activeCycle}
-                lang={lang}
-                onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
-                onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
-                onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
-                onCreateWorkspace={() => setNewWsModalOpen(true)}
-                onOpenImportDb={() => setImportDbModalOpen(true)}
-              />
+              {activeWorkspace && (
+                <WorkspaceCycleSwitcher
+                  variant="mobile-header"
+                  workspaces={workspaces}
+                  activeWorkspace={activeWorkspace}
+                  cycles={wsData.cycles}
+                  activeCycle={activeCycle}
+                  lang={lang}
+                  onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
+                  onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
+                  onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
+                  onCreateWorkspace={() => setNewWsModalOpen(true)}
+                  onOpenImportDb={() => setImportDbModalOpen(true)}
+                />
+              )}
             </div>
           </div>
 
@@ -1165,10 +1207,10 @@ export default function App() {
                     ? 'Bật Chế độ riêng tư để ẩn số tiền, STK & QR (Alt+P)'
                     : 'Enable Privacy Mode to mask amounts, accounts & QR (Alt+P)'
               }
-              className={`min-h-[40px] px-2.5 lg:px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`h-9 px-2.5 lg:px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 userPrefs.privacyMode
                   ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100'
-                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
               <AnimatePresence mode="wait" initial={false}>
@@ -1202,7 +1244,7 @@ export default function App() {
               whileTap={{ scale: 0.92 }}
               onClick={handleToggleLang}
               aria-label={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
-              className={`${activeWorkspace ? 'lg:hidden' : ''} min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-white text-xs font-mono font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center justify-center shrink-0`}
+              className={`${activeWorkspace ? 'lg:hidden' : ''} h-9 px-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center shrink-0`}
             >
               <AnimatePresence mode="wait" initial={false}>
                 <motion.span
@@ -1217,25 +1259,31 @@ export default function App() {
               </AnimatePresence>
             </motion.button>
             {!activeWorkspace && (
-              <div className="hidden lg:flex items-center gap-2">
+              <div className="hidden lg:flex items-center gap-1.5 pl-1.5 border-l border-slate-200">
                 <button
                   type="button"
                   onClick={() => {
                     setSettingsSubTab('personal_profile');
                     setActiveTab('settings');
                   }}
-                  className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                  className={`h-9 pl-1.5 pr-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+                    activeTab === 'settings'
+                      ? 'border-brand/40 bg-sky-50 text-brand'
+                      : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                  }`}
+                  title={lang === 'vi' ? 'Mở Hồ sơ cá nhân & Cài đặt' : 'Open Personal Profile & Settings'}
                 >
-                  <Settings className="w-4 h-4 text-slate-500" />
-                  <span>{t.nav.settings}</span>
+                  {renderUserAvatar('w-6 h-6')}
+                  <span className="max-w-[120px] truncate">{userDisplayName}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => logoutUser()}
-                  className="min-h-[40px] w-10 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:text-red-600 text-slate-500 inline-flex items-center justify-center"
+                  className="h-9 w-9 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-400 inline-flex items-center justify-center transition-colors"
                   title={t.signOut}
+                  aria-label={t.signOut}
                 >
-                  <LogOut className="w-4 h-4" />
+                  <LogOut className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
@@ -1255,6 +1303,7 @@ export default function App() {
                 <span>{t.newTransaction}</span>
               </button>
             )}
+          </div>
           </div>
         </header>
 
@@ -1640,6 +1689,7 @@ export default function App() {
             cycle={activeCycle}
             actorMember={actorMember}
             members={wsData.members}
+            subGroups={wsData.subGroups}
             funds={wsData.funds}
             accounts={wsData.accounts}
             lang={lang}

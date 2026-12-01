@@ -112,6 +112,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'INACTIVE' | 'ALL'>('ACTIVE');
   const [showAddMember, setShowAddMember] = useState(false);
+  const [failedAvatarIds, setFailedAvatarIds] = useState<Record<string, boolean>>({});
 
   // Merge state
   const [mergeSourceId, setMergeSourceId] = useState('');
@@ -665,6 +666,11 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 : 'bg-slate-100 text-slate-500 border-slate-200';
 
             const hasMagicLink = m.status === 'ACTIVE' && Boolean(m.claim_token) && Boolean(cycle);
+            const rawAvatarUrl = m.avatar_url;
+            const avatarUrl =
+              rawAvatarUrl && /^https:\/\//i.test(rawAvatarUrl) && !failedAvatarIds[m.id]
+                ? rawAvatarUrl
+                : '';
 
             return (
               <article
@@ -678,11 +684,23 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   className="flex items-center justify-between gap-3 min-w-0 text-left flex-1 group"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-11 h-11 sm:w-10 sm:h-10 rounded-xl border text-xs font-bold flex items-center justify-center shrink-0 ${avatarTone}`}
-                    >
-                      {avatarLetters}
-                    </div>
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt={shownName}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedAvatarIds((prev) => ({ ...prev, [m.id]: true }))
+                        }
+                        className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl border border-slate-200 object-cover shrink-0"
+                      />
+                    ) : (
+                      <div
+                        className={`w-11 h-11 sm:w-10 sm:h-10 rounded-xl border text-xs font-bold flex items-center justify-center shrink-0 ${avatarTone}`}
+                      >
+                        {avatarLetters}
+                      </div>
+                    )}
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-base sm:text-sm font-bold sm:font-semibold text-slate-900 group-hover:text-brand transition-colors break-words">

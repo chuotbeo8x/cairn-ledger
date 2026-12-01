@@ -5,21 +5,27 @@ import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { Lang } from '../types/ledger.ts';
 import { useDict } from '../i18n/translations.ts';
 
-export const PWAInstallButton: React.FC<{ lang: Lang; compact?: boolean }> = ({ lang, compact }) => {
+export const PWAInstallButton: React.FC<{
+  lang: Lang;
+  compact?: boolean;
+  onlyWhenInstallable?: boolean;
+  className?: string;
+}> = ({ lang, compact, onlyWhenInstallable, className = '' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const t = useDict(lang);
 
   if (isInstalled) return null;
+  if (onlyWhenInstallable && !isInstallable) return null;
 
   if (isInstallable) {
     return (
       <button
         onClick={install}
-        className="inline-flex items-center justify-center gap-2 min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+        className={`inline-flex items-center justify-center gap-2 min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 ${className}`}
       >
         <Download className="w-3.5 h-3.5 text-emerald-600" />
-        <span>{compact ? (lang === 'vi' ? 'Cài app' : 'Install') : t.installApp}</span>
+        <span>{compact ? (lang === 'vi' ? 'Cài app' : 'Install App') : t.installApp}</span>
       </button>
     );
   }
@@ -28,7 +34,7 @@ export const PWAInstallButton: React.FC<{ lang: Lang; compact?: boolean }> = ({ 
     <>
       <button
         onClick={() => setShowGuide(true)}
-        className="inline-flex items-center justify-center gap-2 min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+        className={`inline-flex items-center justify-center gap-2 min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 ${className}`}
       >
         <Smartphone className="w-3.5 h-3.5 text-slate-600" />
         <span>{compact ? 'App' : isIOS ? t.installIOS : t.installApp}</span>

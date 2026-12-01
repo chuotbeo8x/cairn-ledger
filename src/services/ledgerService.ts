@@ -2546,6 +2546,60 @@ export async function deleteSettlementItem(
   await deleteDoc(doc(db, 'workspaces', workspaceId, 'settlement_items', itemId));
 }
 
+export async function syncCycleOpeningBalance(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  sourceCycle: Cycle;
+  members: WorkspaceMember[];
+  transactions: LedgerTransaction[];
+  defaultFundId: string;
+  defaultAccountId: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const { workspace, cycle, sourceCycle, members, transactions, defaultFundId, defaultAccountId, actor } = params;
+  const prevMetrics = computeCycleMetrics(sourceCycle, members, transactions);
+  const openingPool = Math.max(0, prevMetrics.pool_balance);
+
+  await updateDoc(doc(db, 'workspaces', workspace.id, 'cycles', cycle.id), {
+    opening_pool_balance: Math.round(openingPool),
+  });
+
+  const carrySplits: TransactionSplit[] = prevMetrics.member_positions
+    .filter((p) => p.net_position !== 0)
+    .map((p) => ({ member_id: p.member_id, weight: 1, amount: p.net_position }));
+
+  const alreadyHasMemberCarry = transactions.some(
+    (tx) =>
+      tx.status !== 'REJECTED' &&
+      tx.cycle_id === cycle.id &&
+      tx.transfer_tag === 'CARRY_OVER_IN' &&
+      tx.title.startsWith('Kết chuyển số dư thành viên'),
+  );
+
+  if (carrySplits.length > 0 && !alreadyHasMemberCarry) {
+    await postLedgerTransaction({
+      workspace,
+      cycle,
+      actorMember: actor,
+      txType: 'TRANSFER',
+      title: `Kết chuyển số dư thành viên từ ${sourceCycle.name}`,
+      notes: `Đồng bộ số dư đầu kỳ & công nợ thành viên từ ${sourceCycle.code}`,
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: defaultFundId,
+      paymentAccountId: defaultAccountId,
+      originalAmount: openingPool,
+      originalCurrency: workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: openingPool,
+      splitMode: 'EXACT_AMOUNT',
+      splits: carrySplits,
+      transferTag: 'CARRY_OVER_IN',
+      forceApproved: true,
+      allowSettling: true,
+    });
+  }
+}
+
 /**
  * Execute Inter-Cycle Rollover (FULL_ROLLOVER, POOL_ONLY_ROLLOVER, PARTIAL_ROLLOVER):
  * Creates paired double-entry CARRY_OVER_OUT (Cycle N) and CARRY_OVER_IN (Cycle N+1),

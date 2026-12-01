@@ -42,6 +42,7 @@ import {
   executeInterCycleRollover,
   settlementItemHasLedgerEntry,
   settleOverdueDebt,
+  syncCycleOpeningBalance,
   syncPaidSettlementToLedger,
   transitionCycleState,
 } from '../services/ledgerService.ts';
@@ -199,6 +200,19 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
   const defaultFundId = funds[0]?.id || '';
   const defaultAccountId = accounts[0]?.id || '';
+
+  // Detect un-transferred pool balance from the most recent previous cycle when active cycle starts at 0
+  const uncarriedPrevCycle = useMemo(() => {
+    if (!cycle || cycle.status === 'CLOSED' || cycle.opening_pool_balance !== 0) return null;
+    const prevCycles = cycles
+      .filter((c) => c.id !== cycle.id && c.created_at < cycle.created_at)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const prevClosed = prevCycles[0];
+    if (!prevClosed) return null;
+    const prevMetrics = computeCycleMetrics(prevClosed, members, transactions);
+    if (prevMetrics.pool_balance <= 0) return null;
+    return { prevCycle: prevClosed, amount: prevMetrics.pool_balance };
+  }, [cycle, cycles, members, transactions]);
 
   const renderPaidItemMaintenance = (st: SettlementItem) => {
     if (st.status !== 'PAID' || !isAdmin || !actorMember) return null;
@@ -418,6 +432,48 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             )}
           </div>
         </div>
+
+        {uncarriedPrevCycle && isAdmin && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-sky-50 border border-sky-200 rounded-xl px-3 py-2.5 text-sky-950">
+            <span>
+              {lang === 'vi'
+                ? `${uncarriedPrevCycle.prevCycle.name} còn số dư ${formatCurrency(uncarriedPrevCycle.amount, workspace.base_currency)} chưa chuyển sang Đầu kỳ của kỳ này.`
+                : `${uncarriedPrevCycle.prevCycle.name} has ${formatCurrency(uncarriedPrevCycle.amount, workspace.base_currency)} not yet carried into this cycle's opening balance.`}
+            </span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                if (!actorMember) return;
+                setBusy(true);
+                try {
+                  await syncCycleOpeningBalance({
+                    workspace,
+                    cycle,
+                    sourceCycle: uncarriedPrevCycle.prevCycle,
+                    members,
+                    transactions,
+                    defaultFundId,
+                    defaultAccountId,
+                    actor: actorMember,
+                  });
+                  onToast(
+                    lang === 'vi'
+                      ? `Đã đồng bộ Đầu kỳ (${formatCurrency(uncarriedPrevCycle.amount, workspace.base_currency)}) và công nợ thành viên từ kỳ trước.`
+                      : 'Synced opening pool & member balances from previous cycle.',
+                  );
+                } catch (err) {
+                  onToast((err as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="h-8 px-3 rounded-lg bg-brand text-white hover:bg-brand-hover font-semibold shrink-0 disabled:opacity-50"
+            >
+              {lang === 'vi' ? 'Đồng bộ Đầu kỳ' : 'Sync Opening Balance'}
+            </button>
+          </div>
+        )}
 
         {guards.canTransitionToSettling ? (
           <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium bg-emerald-50/70 border border-emerald-100 rounded-xl px-3 py-2">

@@ -786,7 +786,7 @@ service cloud.firestore {
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'status', 'settlement_mode', 'rollover_mode',
-            'privacy_masked', 'end_date', 'closed_at'
+            'privacy_masked', 'opening_pool_balance', 'end_date', 'closed_at'
           ]) &&
           isWorkspaceAdmin(workspaceId);
         allow delete: if false;

@@ -2,6 +2,7 @@ import React, { lazy, startTransition, Suspense, useCallback, useEffect, useMemo
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
+  Archive,
   BookOpen,
   CalendarClock,
   Database,
@@ -13,6 +14,7 @@ import {
   Plus,
   Receipt,
   Repeat,
+  RotateCcw,
   Settings,
   ShieldCheck,
   Users,
@@ -42,7 +44,9 @@ import {
   subscribeWorkspaceAuditData,
   subscribeWorkspaceData,
   subscribeWorkspaceRecurringRules,
+  syncUserProfileToWorkspaces,
   updateUserLang,
+  updateWorkspaceSettings,
   upsertUserProfile,
   WorkspaceHydratedData,
 } from './services/ledgerService.ts';
@@ -226,6 +230,9 @@ export default function App() {
   }>({ open: false, scenario: 'summary' });
   const [composerDraft, setComposerDraft] = useState<TransactionDraft | null>(null);
   const [composerParentTx, setComposerParentTx] = useState<LedgerTransaction | null>(null);
+  const [composerCounterIntent, setComposerCounterIntent] = useState<'reverse' | 'refund' | undefined>(
+    undefined,
+  );
   const [composerEditingTx, setComposerEditingTx] = useState<LedgerTransaction | null>(null);
   const [pendingDirAction, setPendingDirAction] = useState<{
     workspaceId: string;
@@ -239,6 +246,7 @@ export default function App() {
     /^\/import\/?$/.test(window.location.pathname),
   );
   const [creatingWs, setCreatingWs] = useState(false);
+  const [restoringWs, setRestoringWs] = useState(false);
 
   // Offline IndexedDB queue & advanced developer sandbox mode (default OFF for everyday users)
   const [advancedMode, setAdvancedMode] = useState(false);
@@ -435,7 +443,7 @@ export default function App() {
         wsRestoreDoneRef.current = true;
         if (loadUserPreferences().rememberLastWorkspace) {
           const last = loadLastWorkspaceId(user.uid);
-          if (last && list.some((w) => w.id === last)) restoreId = last;
+          if (last && list.some((w) => w.id === last && !w.archived)) restoreId = last;
         }
       }
       setActiveWorkspaceId((prev) => {
@@ -617,6 +625,10 @@ export default function App() {
     () => workspaces.find((w) => w.id === activeWorkspaceId),
     [workspaces, activeWorkspaceId],
   );
+  const switcherWorkspaces = useMemo(
+    () => workspaces.filter((w) => !w.archived || w.id === activeWorkspaceId),
+    [workspaces, activeWorkspaceId],
+  );
   const activeCycle = useMemo(
     () => wsData.cycles.find((c) => c.id === activeCycleId) || wsData.cycles[0],
     [wsData.cycles, activeCycleId],
@@ -629,6 +641,32 @@ export default function App() {
       wsData.members[0]
     );
   }, [wsData.members, user]);
+
+  // Auto-inherit personal payout bank info from UserProfile into any workspace where user's member record has none yet
+  const autoSyncedPayoutWsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!user || !activeWorkspace || !actorMember) return;
+    if (actorMember.user_id !== user.uid || actorMember.status !== 'ACTIVE') return;
+    if (!userProfile?.payment_account_no || actorMember.payment_account_no) return;
+    const key = `${activeWorkspace.id}:${actorMember.id}:${userProfile.payment_account_no}`;
+    if (autoSyncedPayoutWsRef.current.has(key)) return;
+    autoSyncedPayoutWsRef.current.add(key);
+    void syncUserProfileToWorkspaces({
+      uid: user.uid,
+      workspaces: [activeWorkspace],
+      paymentBankBin: userProfile.payment_bank_bin || '',
+      paymentAccountNo: userProfile.payment_account_no,
+      paymentAccountName: userProfile.payment_account_name || userProfile.display_name || '',
+    });
+  }, [
+    user,
+    activeWorkspace,
+    actorMember,
+    userProfile?.payment_bank_bin,
+    userProfile?.payment_account_no,
+    userProfile?.payment_account_name,
+    userProfile?.display_name,
+  ]);
 
   // Progressive Disclosure Navigation items based on Workspace Mode (with section grouping)
   const navItems = useMemo(() => {
@@ -778,7 +816,11 @@ export default function App() {
         name: payload.name.trim(),
         mode: payload.mode,
         baseCurrency: payload.baseCurrency,
-        ownerDisplayName: user.displayName || user.email?.split('@')[0] || 'Chủ quỹ',
+        ownerDisplayName:
+          userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'Chủ quỹ',
+        ownerPaymentBankBin: userProfile?.payment_bank_bin,
+        ownerPaymentAccountNo: userProfile?.payment_account_no,
+        ownerPaymentAccountName: userProfile?.payment_account_name,
       });
       setActiveWorkspaceId(created.id);
       setNewWsModalOpen(false);
@@ -790,6 +832,37 @@ export default function App() {
       setCreatingWs(false);
     }
   };
+
+  const handleRestoreWorkspace = useCallback(
+    async (ws: Workspace) => {
+      if (!user || restoringWs) return;
+      setRestoringWs(true);
+      try {
+        await updateWorkspaceSettings(
+          ws.id,
+          { archived: false },
+          {
+            id: actorMember?.id || user.uid,
+            name:
+              userProfile?.display_name ||
+              user.displayName ||
+              user.email?.split('@')[0] ||
+              'Owner',
+          },
+        );
+        showToast(
+          lang === 'vi'
+            ? `Đã khôi phục quỹ "${ws.name}" về trạng thái hoạt động.`
+            : `Restored "${ws.name}" to active status.`,
+        );
+      } catch (err) {
+        showToast((err as Error).message);
+      } finally {
+        setRestoringWs(false);
+      }
+    },
+    [user, restoringWs, actorMember?.id, userProfile?.display_name, lang, showToast],
+  );
 
   // 1. Unauthenticated / Zalo Public Route (/p/:publicToken?m=:claimToken)
   if (publicRoute) {
@@ -823,7 +896,7 @@ export default function App() {
   // 2. Loading Auth
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center gap-3 text-sm text-slate-500">
+      <div className="min-h-screen bg-[#F5F8FC] flex flex-col items-center justify-center gap-3 text-sm text-slate-500">
         <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-10 h-10 object-contain" />
         <span>{lang === 'vi' ? 'Đang kết nối FundHub...' : 'Connecting FundHub...'}</span>
       </div>
@@ -996,7 +1069,7 @@ export default function App() {
         {/* Workspace Switcher & Cycle Picker */}
         <WorkspaceCycleSwitcher
           variant="sidebar"
-          workspaces={workspaces}
+          workspaces={switcherWorkspaces}
           activeWorkspace={activeWorkspace}
           cycles={wsData.cycles}
           activeCycle={activeCycle}
@@ -1149,26 +1222,25 @@ export default function App() {
                 {activeWorkspace ? (
                   <>
                     <span className="truncate">{activeWorkspace.name}</span>
+                    {activeWorkspace.archived && (
+                      <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-800">
+                        {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
+                      </span>
+                    )}
                     <span className="text-slate-400">/</span>
                     <span className="font-bold text-slate-900">{currentTabTitle}</span>
                   </>
                 ) : (
                   <>
                     <span className="text-slate-300">/</span>
-                    <span className="font-bold text-slate-900 truncate">
-                      {activeTab === 'settings'
-                        ? t.nav.settings
-                        : lang === 'vi'
-                          ? 'Tất cả các Quỹ'
-                          : 'All Funds'}
-                    </span>
+                    <span className="text-[10px] font-medium text-slate-500 truncate">Your Funds, One Place</span>
                   </>
                 )}
               </div>
               {activeWorkspace && (
                 <WorkspaceCycleSwitcher
                   variant="mobile-header"
-                  workspaces={workspaces}
+                  workspaces={switcherWorkspaces}
                   activeWorkspace={activeWorkspace}
                   cycles={wsData.cycles}
                   activeCycle={activeCycle}
@@ -1337,10 +1409,10 @@ export default function App() {
               simulatedOffline={simulatedOffline}
               initialSubTab={settingsSubTab}
               onChangeLang={handleChangeLang}
-              onUserProfileUpdated={(newName) =>
+              onUserProfileUpdated={(patch) =>
                 setUserProfile((prev) =>
                   prev
-                    ? { ...prev, display_name: newName, updated_at: new Date().toISOString() }
+                    ? { ...prev, ...patch }
                     : prev,
                 )
               }
@@ -1385,10 +1457,53 @@ export default function App() {
                 void loadDatabaseImportModal();
                 setImportDbModalOpen(true);
               }}
+              onOpenSystemBackup={() => {
+                setSettingsSubTab('system_settings');
+                navigateTab('settings');
+              }}
+              onRestoreWorkspace={handleRestoreWorkspace}
               onToast={showToast}
             />
           ) : (
             <>
+              {activeWorkspace.archived && (
+                <div className="mb-4 rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Archive className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-950 leading-relaxed">
+                      <span className="font-bold">
+                        {lang === 'vi' ? 'Quỹ này đang ở trạng thái Lưu trữ. ' : 'This fund is archived. '}
+                      </span>
+                      <span className="text-amber-900/90">
+                        {lang === 'vi'
+                          ? 'Bạn đang xem lại toàn bộ dữ liệu và lịch sử giao dịch. Khôi phục quỹ để tiếp tục sử dụng thường xuyên.'
+                          : 'You are viewing its full history. Restore the fund to bring it back to your active list.'}
+                      </span>
+                    </div>
+                  </div>
+                  {(activeWorkspace.owner_uid === user.uid ||
+                    activeWorkspace.member_roles?.[user.uid] === 'OWNER' ||
+                    activeWorkspace.member_roles?.[user.uid] === 'ADMIN') && (
+                    <button
+                      type="button"
+                      disabled={restoringWs}
+                      onClick={() => void handleRestoreWorkspace(activeWorkspace)}
+                      className="min-h-[36px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 transition-colors"
+                    >
+                      <RotateCcw className={`w-3.5 h-3.5 ${restoringWs ? 'animate-spin' : ''}`} />
+                      <span>
+                        {restoringWs
+                          ? lang === 'vi'
+                            ? 'Đang khôi phục...'
+                            : 'Restoring...'
+                          : lang === 'vi'
+                            ? 'Khôi phục quỹ'
+                            : 'Restore Fund'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
               {activeTab === 'overview' && (
                 wsDataLoading && wsData.cycles.length === 0 && wsData.transactions.length === 0 ? (
                   <WorkspaceOverviewSkeleton />
@@ -1427,18 +1542,21 @@ export default function App() {
                   transactions={wsData.transactions}
                   actorMember={actorMember}
                   lang={lang}
-                  onCreateCounterTx={(parentTx) => {
+                  onCreateCounterTx={(parentTx, intent) => {
                     setComposerEditingTx(null);
                     setComposerParentTx(parentTx);
+                    setComposerCounterIntent(intent);
                     setComposerOpen(true);
                   }}
                   onEditPendingTx={(pendingTx) => {
                     setComposerParentTx(null);
+                    setComposerCounterIntent(undefined);
                     setComposerEditingTx(pendingTx);
                     setComposerOpen(true);
                   }}
                   onOpenComposer={() => {
                     setComposerParentTx(null);
+                    setComposerCounterIntent(undefined);
                     setComposerEditingTx(null);
                     setComposerOpen(true);
                   }}
@@ -1587,6 +1705,7 @@ export default function App() {
                   transactions={wsData.transactions}
                   auditLogs={wsData.auditLogs}
                   exportBundles={wsData.exportBundles}
+                  workspaceData={wsData}
                   actorMember={actorMember}
                   lang={lang}
                   advancedMode={advancedMode}
@@ -1678,11 +1797,12 @@ export default function App() {
       {activeWorkspace && composerOpen && (
         <Suspense fallback={null}>
           <TransactionComposer
-            key={composerEditingTx?.id || composerParentTx?.id || (composerDraft ? 'from-quick' : 'new')}
+            key={`${composerEditingTx?.id || composerParentTx?.id || (composerDraft ? 'from-quick' : 'new')}-${composerCounterIntent || ''}`}
             open={composerOpen}
             onClose={() => {
               setComposerOpen(false);
               setComposerParentTx(null);
+              setComposerCounterIntent(undefined);
               setComposerEditingTx(null);
               setComposerDraft(null);
             }}
@@ -1697,6 +1817,7 @@ export default function App() {
             simulatedOffline={simulatedOffline}
             initialDraft={composerDraft}
             parentTx={composerParentTx}
+            counterIntent={composerCounterIntent}
             editingTx={composerEditingTx}
             onSuccess={showToast}
             onOfflineQueued={refreshOfflineQueue}

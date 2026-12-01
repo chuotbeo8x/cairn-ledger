@@ -161,6 +161,101 @@ export async function updateUserDisplayName(uid: string, displayName: string): P
   }
 }
 
+export async function updateUserProfileDetails(
+  uid: string,
+  params: {
+    displayName: string;
+    paymentBankBin: string;
+    paymentAccountNo: string;
+    paymentAccountName: string;
+  },
+): Promise<{
+  display_name: string;
+  payment_bank_bin: string;
+  payment_account_no: string;
+  payment_account_name: string;
+  updated_at: string;
+}> {
+  const cleanName = params.displayName.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Tên hiển thị không được để trống.');
+  const cleanBin = params.paymentBankBin.trim().slice(0, 16);
+  const cleanNo = params.paymentAccountNo.trim().slice(0, 32);
+  const cleanAccName = params.paymentAccountName.trim().toUpperCase().slice(0, 120);
+  const updatedAt = nowIso();
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      display_name: cleanName,
+      payment_bank_bin: cleanBin,
+      payment_account_no: cleanNo,
+      payment_account_name: cleanAccName,
+      updated_at: updatedAt,
+    });
+    return {
+      display_name: cleanName,
+      payment_bank_bin: cleanBin,
+      payment_account_no: cleanNo,
+      payment_account_name: cleanAccName,
+      updated_at: updatedAt,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncUserProfileToWorkspaces(params: {
+  uid: string;
+  workspaces: Workspace[];
+  displayName?: string;
+  paymentBankBin: string;
+  paymentAccountNo: string;
+  paymentAccountName: string;
+  skipWorkspaceId?: string;
+}): Promise<number> {
+  const cleanBin = params.paymentBankBin.trim().slice(0, 16);
+  const cleanNo = params.paymentAccountNo.trim().slice(0, 32);
+  const cleanAccName = params.paymentAccountName.trim().toUpperCase().slice(0, 120);
+  const cleanName = params.displayName?.trim().slice(0, 120);
+
+  const targets = params.workspaces.filter((w) => w.id !== params.skipWorkspaceId);
+  let updatedCount = 0;
+  const BATCH_SIZE = 5;
+
+  for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+    const slice = targets.slice(i, i + BATCH_SIZE);
+    await Promise.allSettled(
+      slice.map(async (ws) => {
+        const q = query(
+          collection(db, 'workspaces', ws.id, 'members'),
+          where('workspace_id', '==', ws.id),
+        );
+        const snap = await getDocs(q);
+        for (const memberDoc of snap.docs) {
+          const m = memberDoc.data() as WorkspaceMember;
+          if (m.user_id !== params.uid || m.status !== 'ACTIVE') continue;
+          const nextName = cleanName || m.display_name;
+          if (
+            m.display_name === nextName &&
+            (m.payment_bank_bin || '') === cleanBin &&
+            (m.payment_account_no || '') === cleanNo &&
+            (m.payment_account_name || '') === cleanAccName
+          ) {
+            continue;
+          }
+          await updateDoc(memberDoc.ref, {
+            display_name: nextName,
+            payment_bank_bin: cleanBin,
+            payment_account_no: cleanNo,
+            payment_account_name: cleanAccName,
+          });
+          updatedCount += 1;
+        }
+      }),
+    );
+  }
+  return updatedCount;
+}
+
 export function subscribeUserWorkspaces(
   uid: string,
   onData: (workspaces: Workspace[]) => void,
@@ -180,7 +275,6 @@ export function subscribeUserWorkspaces(
     const merged = new Map<string, Workspace>([...byEmail, ...byUid]);
     const list = Array.from(merged.values())
       .filter((w) => {
-        if (w.archived) return false;
         // Hide funds migrated on behalf of others from the migrator's own dashboard
         if (
           w.migrated_pending_claim &&
@@ -560,6 +654,9 @@ export async function createWorkspace(params: {
   mode: WorkspaceMode;
   baseCurrency: string;
   ownerDisplayName: string;
+  ownerPaymentBankBin?: string;
+  ownerPaymentAccountNo?: string;
+  ownerPaymentAccountName?: string;
 }): Promise<Workspace> {
   const uid = requireUid();
   const wsId = generateId('ws');
@@ -596,9 +693,12 @@ export async function createWorkspace(params: {
     claim_token: '',
     status: 'ACTIVE',
     merged_into_member_id: '',
-    payment_bank_bin: '',
-    payment_account_no: '',
-    payment_account_name: params.ownerDisplayName.toUpperCase().slice(0, 120),
+    payment_bank_bin: (params.ownerPaymentBankBin || '').trim().slice(0, 16),
+    payment_account_no: (params.ownerPaymentAccountNo || '').trim().slice(0, 32),
+    payment_account_name: (params.ownerPaymentAccountName || params.ownerDisplayName)
+      .trim()
+      .toUpperCase()
+      .slice(0, 120),
     created_at: now,
   };
 
@@ -1383,6 +1483,7 @@ export async function addSubGroup(params: {
   kind: SubGroupKind;
   leaderMemberId: string;
   budgetCap: number;
+  memberIds?: string[];
   actor: WorkspaceMember;
 }): Promise<SubGroup> {
   const id = generateId('sg');
@@ -1395,8 +1496,30 @@ export async function addSubGroup(params: {
     budget_cap: Math.max(0, Math.round(params.budgetCap)),
     created_at: nowIso(),
   };
+  const uniqueMemberIds = Array.from(new Set((params.memberIds || []).filter(Boolean)));
   try {
-    await setDoc(doc(db, 'workspaces', params.workspaceId, 'sub_groups', id), sg);
+    if (uniqueMemberIds.length === 0) {
+      await setDoc(doc(db, 'workspaces', params.workspaceId, 'sub_groups', id), sg);
+    } else {
+      const firstChunk = uniqueMemberIds.slice(0, 400);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'workspaces', params.workspaceId, 'sub_groups', id), sg);
+      for (const memberId of firstChunk) {
+        batch.update(doc(db, 'workspaces', params.workspaceId, 'members', memberId), {
+          sub_group_id: id,
+        });
+      }
+      await batch.commit();
+      for (let i = 400; i < uniqueMemberIds.length; i += 400) {
+        const extraBatch = writeBatch(db);
+        for (const memberId of uniqueMemberIds.slice(i, i + 400)) {
+          extraBatch.update(doc(db, 'workspaces', params.workspaceId, 'members', memberId), {
+            sub_group_id: id,
+          });
+        }
+        await extraBatch.commit();
+      }
+    }
     await appendAuditLog({
       workspaceId: params.workspaceId,
       actorMemberId: params.actor.id,
@@ -1404,11 +1527,70 @@ export async function addSubGroup(params: {
       action: 'CREATE_SUB_GROUP',
       entityType: 'SUB_GROUP',
       entityId: id,
-      newSummary: `${sg.name} (${sg.kind})`,
+      newSummary:
+        uniqueMemberIds.length > 0
+          ? `${sg.name} (${sg.kind}, +${uniqueMemberIds.length} thành viên)`
+          : `${sg.name} (${sg.kind})`,
     });
     return sg;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `workspaces/${params.workspaceId}/sub_groups/${id}`);
+  }
+}
+
+export async function assignSubGroupMembers(params: {
+  workspaceId: string;
+  subGroup: SubGroup;
+  memberIds: string[];
+  allMembers: WorkspaceMember[];
+  actor: WorkspaceMember;
+}): Promise<{ addedCount: number; removedCount: number }> {
+  const nextSet = new Set(params.memberIds.filter(Boolean));
+  const toAssign: string[] = [];
+  const toUnassign: string[] = [];
+
+  for (const m of params.allMembers) {
+    if (m.status !== 'ACTIVE') continue;
+    const isSelected = nextSet.has(m.id);
+    if (isSelected && m.sub_group_id !== params.subGroup.id) {
+      toAssign.push(m.id);
+    } else if (!isSelected && m.sub_group_id === params.subGroup.id) {
+      toUnassign.push(m.id);
+    }
+  }
+
+  const updates: Array<{ memberId: string; subGroupId: string }> = [
+    ...toAssign.map((memberId) => ({ memberId, subGroupId: params.subGroup.id })),
+    ...toUnassign.map((memberId) => ({ memberId, subGroupId: '' })),
+  ];
+
+  if (updates.length === 0) {
+    return { addedCount: 0, removedCount: 0 };
+  }
+
+  const path = `workspaces/${params.workspaceId}/sub_groups/${params.subGroup.id}`;
+  try {
+    for (let i = 0; i < updates.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const u of updates.slice(i, i + 400)) {
+        batch.update(doc(db, 'workspaces', params.workspaceId, 'members', u.memberId), {
+          sub_group_id: u.subGroupId,
+        });
+      }
+      await batch.commit();
+    }
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'ASSIGN_SUB_GROUP_MEMBERS',
+      entityType: 'SUB_GROUP',
+      entityId: params.subGroup.id,
+      newSummary: `${params.subGroup.name}: +${toAssign.length} / -${toUnassign.length} thành viên`,
+    });
+    return { addedCount: toAssign.length, removedCount: toUnassign.length };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
@@ -3093,6 +3275,30 @@ export async function claimVirtualMemberViaMagicLink(params: {
     updated_at: nowIso(),
   });
   await batch.commit();
+
+  // Inherit personal payout bank info from /users/{uid} if the claimed member record has none yet
+  try {
+    const [userSnap, memSnap] = await Promise.all([
+      getDoc(doc(db, 'users', uid)),
+      getDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.memberId)),
+    ]);
+    if (userSnap.exists() && memSnap.exists()) {
+      const prof = userSnap.data() as UserProfile;
+      const mem = memSnap.data() as WorkspaceMember;
+      if (prof.payment_account_no && !mem.payment_account_no) {
+        await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.memberId), {
+          payment_bank_bin: (prof.payment_bank_bin || '').trim().slice(0, 16),
+          payment_account_no: prof.payment_account_no.trim().slice(0, 32),
+          payment_account_name: (prof.payment_account_name || prof.display_name || mem.display_name)
+            .trim()
+            .toUpperCase()
+            .slice(0, 120),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal payout inheritance
+  }
 }
 
 // ==========================================
@@ -3318,4 +3524,85 @@ export async function fetchWorkspaceDirectorySummary(
     contributionRequests,
   });
 }
+
+export async function fetchFullWorkspaceSnapshot(workspaceId: string): Promise<WorkspaceHydratedData> {
+  const [
+    subGroups,
+    members,
+    funds,
+    fundPermissions,
+    accounts,
+    cycles,
+    transactions,
+    recurringRules,
+    contributionRequests,
+    unmatchedIncoming,
+    settlementItems,
+    overdueDebts,
+    syncQuarantine,
+    auditLogs,
+    exportBundles,
+  ] = await Promise.all([
+    fetchWorkspaceSubCollectionOnce<SubGroup>(workspaceId, 'sub_groups'),
+    fetchWorkspaceSubCollectionOnce<WorkspaceMember>(workspaceId, 'members'),
+    fetchWorkspaceSubCollectionOnce<Fund>(workspaceId, 'funds'),
+    fetchWorkspaceSubCollectionOnce<FundPermission>(workspaceId, 'fund_permissions'),
+    fetchWorkspaceSubCollectionOnce<PaymentAccount>(workspaceId, 'payment_accounts'),
+    fetchWorkspaceSubCollectionOnce<Cycle>(workspaceId, 'cycles'),
+    fetchWorkspaceSubCollectionOnce<LedgerTransaction>(workspaceId, 'transactions'),
+    fetchWorkspaceSubCollectionOnce<RecurringRule>(workspaceId, 'recurring_rules'),
+    fetchWorkspaceSubCollectionOnce<ContributionRequest>(workspaceId, 'contribution_requests'),
+    fetchWorkspaceSubCollectionOnce<UnmatchedIncoming>(workspaceId, 'unmatched_incoming'),
+    fetchWorkspaceSubCollectionOnce<SettlementItem>(workspaceId, 'settlement_items'),
+    fetchWorkspaceSubCollectionOnce<OverdueDebt>(workspaceId, 'overdue_debts'),
+    fetchWorkspaceSubCollectionOnce<SyncQuarantine>(workspaceId, 'sync_quarantine'),
+    fetchWorkspaceSubCollectionOnce<AuditLog>(workspaceId, 'audit_logs'),
+    fetchWorkspaceSubCollectionOnce<ExportBundle>(workspaceId, 'export_bundles'),
+  ]);
+
+  return {
+    subGroups: [...subGroups].sort((a, b) => a.name.localeCompare(b.name)),
+    members: [...members].sort((a, b) => a.display_name.localeCompare(b.display_name)),
+    funds: [...funds].sort((a, b) => a.name.localeCompare(b.name)),
+    fundPermissions: [...fundPermissions].sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    accounts: [...accounts].sort((a, b) => a.name.localeCompare(b.name)),
+    cycles: [...cycles].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    transactions: [...transactions].sort((a, b) => a.server_seq - b.server_seq),
+    recurringRules: [...recurringRules].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    contributionRequests: [...contributionRequests].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    unmatchedIncoming: [...unmatchedIncoming].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    settlementItems: [...settlementItems].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    overdueDebts: [...overdueDebts].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    syncQuarantine: [...syncQuarantine].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    auditLogs: [...auditLogs].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    exportBundles: [...exportBundles].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+  };
+}
+
+export async function fetchAllWorkspacesFullSnapshot(
+  workspaces: Workspace[],
+  onProgress?: (done: number, total: number, currentName: string) => void,
+): Promise<Array<{ workspace: Workspace; data: WorkspaceHydratedData }>> {
+  const results: Array<{ workspace: Workspace; data: WorkspaceHydratedData }> = [];
+  const total = workspaces.length;
+  const CONCURRENCY = 3;
+  let completed = 0;
+
+  for (let i = 0; i < total; i += CONCURRENCY) {
+    const batch = workspaces.slice(i, i + CONCURRENCY);
+    const batchSnapshots = await Promise.all(
+      batch.map(async (ws) => {
+        const data = await fetchFullWorkspaceSnapshot(ws.id);
+        completed++;
+        onProgress?.(completed, total, ws.name);
+        return { workspace: ws, data };
+      }),
+    );
+    results.push(...batchSnapshots);
+  }
+
+  return results;
+}
+
+
 

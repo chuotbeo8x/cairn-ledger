@@ -294,6 +294,316 @@ export async function buildAuditZipBundle(params: {
   };
 }
 
+function slugifyWorkspaceFilename(name: string): string {
+  const normalized = (name || 'Workspace')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  return normalized || 'Workspace';
+}
+
+export interface FullWorkspaceExportData {
+  subGroups: unknown[];
+  members: WorkspaceMember[];
+  funds: Fund[];
+  fundPermissions: unknown[];
+  accounts: PaymentAccount[];
+  cycles: Cycle[];
+  transactions: LedgerTransaction[];
+  recurringRules: unknown[];
+  contributionRequests: unknown[];
+  unmatchedIncoming: unknown[];
+  settlementItems: unknown[];
+  overdueDebts: unknown[];
+  syncQuarantine: unknown[];
+  auditLogs: AuditLog[];
+  exportBundles: unknown[];
+}
+
+/**
+ * Build a complete local JSON backup of the workspace and all of its subcollections.
+ */
+export function buildWorkspaceJsonExport(params: {
+  workspace: Workspace;
+  data: FullWorkspaceExportData;
+}): { blob: Blob; filename: string; recordCount: number } {
+  const { workspace, data } = params;
+  const exportedAt = new Date().toISOString();
+  const payload = {
+    schema: 'fundhub.workspace.backup.v1',
+    exported_at: exportedAt,
+    workspace,
+    summary: {
+      cycles: data.cycles.length,
+      members: data.members.length,
+      sub_groups: data.subGroups.length,
+      funds: data.funds.length,
+      payment_accounts: data.accounts.length,
+      transactions: data.transactions.length,
+      recurring_rules: data.recurringRules.length,
+      contribution_requests: data.contributionRequests.length,
+      unmatched_incoming: data.unmatchedIncoming.length,
+      settlement_items: data.settlementItems.length,
+      overdue_debts: data.overdueDebts.length,
+      sync_quarantine: data.syncQuarantine.length,
+      audit_logs: data.auditLogs.length,
+      export_bundles: data.exportBundles.length,
+    },
+    data: {
+      cycles: data.cycles,
+      sub_groups: data.subGroups,
+      members: data.members,
+      funds: data.funds,
+      fund_permissions: data.fundPermissions,
+      payment_accounts: data.accounts,
+      transactions: [...data.transactions].sort((a, b) => a.server_seq - b.server_seq),
+      recurring_rules: data.recurringRules,
+      contribution_requests: data.contributionRequests,
+      unmatched_incoming: data.unmatchedIncoming,
+      settlement_items: data.settlementItems,
+      overdue_debts: data.overdueDebts,
+      sync_quarantine: data.syncQuarantine,
+      audit_logs: data.auditLogs,
+      export_bundles: data.exportBundles,
+    },
+  };
+
+  const recordCount =
+    data.cycles.length +
+    data.members.length +
+    data.subGroups.length +
+    data.funds.length +
+    data.accounts.length +
+    data.transactions.length +
+    data.recurringRules.length +
+    data.contributionRequests.length +
+    data.unmatchedIncoming.length +
+    data.settlementItems.length +
+    data.overdueDebts.length +
+    data.syncQuarantine.length +
+    data.auditLogs.length +
+    data.exportBundles.length;
+
+  const json = JSON.stringify(payload, null, 2);
+  const safeName = slugifyWorkspaceFilename(workspace.name);
+  const dateStamp = exportedAt.slice(0, 10);
+  return {
+    blob: new Blob([json], { type: 'application/json;charset=utf-8' }),
+    filename: `FundHub_${safeName}_Backup_${dateStamp}.json`,
+    recordCount,
+  };
+}
+
+/**
+ * Build a complete system-wide JSON backup containing every workspace (active & archived)
+ * and all of their subcollections.
+ */
+export function buildSystemFullJsonExport(params: {
+  account: {
+    uid: string;
+    email: string;
+    display_name: string;
+    preferred_lang: Lang;
+  };
+  items: Array<{ workspace: Workspace; data: FullWorkspaceExportData }>;
+}): { blob: Blob; filename: string; workspaceCount: number; totalRecords: number } {
+  const exportedAt = new Date().toISOString();
+  let totalCycles = 0;
+  let totalMembers = 0;
+  let totalTransactions = 0;
+  let totalRecords = 0;
+  let archivedCount = 0;
+
+  const workspacesPayload = params.items.map(({ workspace, data }) => {
+    if (workspace.archived) archivedCount++;
+    totalCycles += data.cycles.length;
+    totalMembers += data.members.length;
+    totalTransactions += data.transactions.length;
+
+    const wsRecords =
+      data.cycles.length +
+      data.members.length +
+      data.subGroups.length +
+      data.funds.length +
+      data.fundPermissions.length +
+      data.accounts.length +
+      data.transactions.length +
+      data.recurringRules.length +
+      data.contributionRequests.length +
+      data.unmatchedIncoming.length +
+      data.settlementItems.length +
+      data.overdueDebts.length +
+      data.syncQuarantine.length +
+      data.auditLogs.length +
+      data.exportBundles.length;
+    totalRecords += wsRecords;
+
+    return {
+      workspace,
+      summary: {
+        cycles: data.cycles.length,
+        members: data.members.length,
+        funds: data.funds.length,
+        payment_accounts: data.accounts.length,
+        transactions: data.transactions.length,
+        audit_logs: data.auditLogs.length,
+      },
+      data: {
+        cycles: data.cycles,
+        sub_groups: data.subGroups,
+        members: data.members,
+        funds: data.funds,
+        fund_permissions: data.fundPermissions,
+        payment_accounts: data.accounts,
+        transactions: [...data.transactions].sort((a, b) => a.server_seq - b.server_seq),
+        recurring_rules: data.recurringRules,
+        contribution_requests: data.contributionRequests,
+        unmatched_incoming: data.unmatchedIncoming,
+        settlement_items: data.settlementItems,
+        overdue_debts: data.overdueDebts,
+        sync_quarantine: data.syncQuarantine,
+        audit_logs: data.auditLogs,
+        export_bundles: data.exportBundles,
+      },
+    };
+  });
+
+  const payload = {
+    schema: 'fundhub.system.backup.v1',
+    exported_at: exportedAt,
+    account: params.account,
+    summary: {
+      workspaces_count: params.items.length,
+      active_workspaces: params.items.length - archivedCount,
+      archived_workspaces: archivedCount,
+      total_cycles: totalCycles,
+      total_members: totalMembers,
+      total_transactions: totalTransactions,
+      total_records: totalRecords,
+    },
+    workspaces: workspacesPayload,
+  };
+
+  const json = JSON.stringify(payload, null, 2);
+  const dateStamp = exportedAt.slice(0, 10);
+  return {
+    blob: new Blob([json], { type: 'application/json;charset=utf-8' }),
+    filename: `FundHub_FullSystem_Backup_${dateStamp}.json`,
+    workspaceCount: params.items.length,
+    totalRecords,
+  };
+}
+
+/**
+ * Build a UTF-8 BOM CSV export of all workspace transactions across all cycles,
+ * protected against spreadsheet formula injection.
+ */
+export function buildWorkspaceCsvExport(params: {
+  workspace: Workspace;
+  data: Pick<FullWorkspaceExportData, 'cycles' | 'members' | 'funds' | 'accounts' | 'transactions'>;
+}): { blob: Blob; filename: string; rowCount: number } {
+  const { workspace, data } = params;
+  const cycleById = new Map(data.cycles.map((c) => [c.id, c]));
+  const memberById = new Map(data.members.map((m) => [m.id, m.display_name]));
+  const fundById = new Map(data.funds.map((f) => [f.id, f.name]));
+  const accById = new Map(data.accounts.map((a) => [a.id, a.name]));
+
+  const resolveMember = (id: string) => {
+    if (!id) return '';
+    if (id === SYSTEM_POOL_ID) return 'SYSTEM_POOL';
+    return memberById.get(id) ?? id;
+  };
+
+  const csvCell = (value: string | number | boolean | null | undefined) => {
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value);
+    }
+    return `"${sanitizeSpreadsheetText(String(value ?? '')).replace(/"/g, '""')}"`;
+  };
+
+  const headers = [
+    'server_seq',
+    'transaction_id',
+    'cycle_code',
+    'cycle_name',
+    'cycle_status',
+    'occurred_at',
+    'tx_type',
+    'status',
+    'title',
+    'payer',
+    'fund',
+    'to_fund',
+    'payment_account',
+    'to_payment_account',
+    'base_amount',
+    'base_currency',
+    'original_amount',
+    'original_currency',
+    'exchange_rate',
+    'split_mode',
+    'splits_breakdown',
+    'transfer_tag',
+    'e_invoice_tax_code',
+    'e_invoice_number',
+    'receipt_filename',
+    'notes',
+    'created_at',
+  ];
+
+  const sortedTxs = [...data.transactions].sort((a, b) => a.server_seq - b.server_seq);
+  const rows = sortedTxs.map((tx) => {
+    const cyc = cycleById.get(tx.cycle_id);
+    const splitsSummary = (tx.splits || [])
+      .map((sp) => `${resolveMember(sp.member_id)}:${sp.amount}`)
+      .join(' | ');
+    return [
+      tx.server_seq,
+      tx.id,
+      cyc?.code ?? '',
+      cyc?.name ?? '',
+      cyc?.status ?? '',
+      tx.occurred_at,
+      tx.tx_type,
+      tx.status,
+      tx.title,
+      resolveMember(tx.payer_member_id),
+      fundById.get(tx.fund_id) ?? '',
+      fundById.get(tx.to_fund_id) ?? '',
+      accById.get(tx.payment_account_id) ?? '',
+      accById.get(tx.to_payment_account_id) ?? '',
+      tx.base_amount,
+      workspace.base_currency,
+      tx.original_amount,
+      tx.original_currency,
+      tx.exchange_rate,
+      tx.split_mode,
+      splitsSummary,
+      tx.transfer_tag,
+      tx.e_invoice_tax_code,
+      tx.e_invoice_number,
+      tx.receipt_filename,
+      tx.notes,
+      tx.created_at,
+    ]
+      .map(csvCell)
+      .join(',');
+  });
+
+  const csvContent = `\uFEFF${headers.join(',')}\n${rows.join('\n')}`;
+  const safeName = slugifyWorkspaceFilename(workspace.name);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  return {
+    blob: new Blob([csvContent], { type: 'text/csv;charset=utf-8' }),
+    filename: `FundHub_${safeName}_Transactions_${dateStamp}.csv`,
+    rowCount: sortedTxs.length,
+  };
+}
+
 /**
  * Render a crisp vertical PNG Summary Card (ideal for Zalo/Messenger sharing).
  */

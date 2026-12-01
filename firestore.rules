@@ -101,12 +101,19 @@ service cloud.firestore {
     // Entity Validation Blueprints (Anti-Update-Gap)
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'display_name', 'preferred_lang', 'created_at', 'updated_at']) &&
-        data.keys().hasOnly(['uid', 'email', 'display_name', 'preferred_lang', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'display_name', 'preferred_lang',
+          'payment_bank_bin', 'payment_account_no', 'payment_account_name',
+          'created_at', 'updated_at'
+        ]) &&
         isValidId(data.uid) &&
         data.uid == request.auth.uid &&
         data.email is string && data.email.size() <= 200 &&
         data.display_name is string && data.display_name.size() <= 120 &&
         data.preferred_lang in ['vi', 'en'] &&
+        (!('payment_bank_bin' in data) || (data.payment_bank_bin is string && data.payment_bank_bin.size() <= 16)) &&
+        (!('payment_account_no' in data) || (data.payment_account_no is string && data.payment_account_no.size() <= 32)) &&
+        (!('payment_account_name' in data) || (data.payment_account_name is string && data.payment_account_name.size() <= 120)) &&
         data.created_at is string && data.created_at.size() <= 64 &&
         data.updated_at is string && data.updated_at.size() <= 64;
     }
@@ -603,7 +610,11 @@ service cloud.firestore {
         isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().created_at == existing().created_at &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['display_name', 'preferred_lang', 'email', 'updated_at']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'display_name', 'preferred_lang', 'email',
+          'payment_bank_bin', 'payment_account_no', 'payment_account_name',
+          'updated_at'
+        ]);
       allow delete: if false;
     }
 

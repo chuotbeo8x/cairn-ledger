@@ -23,7 +23,11 @@ import {
   ImportFundResult,
   ImportProgress,
   importFundToWorkspace,
+  importNativeWorkspaceBundle,
+  isFundHubNativeBackup,
+  NativeBackupInspection,
   OldDatabaseInspection,
+  parseFundHubBackup,
   parseOldDatabase,
   syncLegacyGoogleMembersToWorkspace,
 } from '../services/importService.ts';
@@ -62,7 +66,9 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   const [loadingFile, setLoadingFile] = useState(false);
   const [syncingGoogle, setSyncingGoogle] = useState(false);
   const [inspection, setInspection] = useState<OldDatabaseInspection | null>(null);
+  const [nativeInspection, setNativeInspection] = useState<NativeBackupInspection | null>(null);
   const [rawDbData, setRawDbData] = useState<Record<string, unknown> | null>(null);
+  const [preserveArchived, setPreserveArchived] = useState(true);
 
   // Selection state
   const [selectedFundId, setSelectedFundId] = useState<string>('');
@@ -83,6 +89,11 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
 
   // Auto-detect default owner mapping when selectedFundId changes
   useEffect(() => {
+    if (nativeInspection && selectedFundId) {
+      const wsEntry = nativeInspection.workspaces.find((w) => w.id === selectedFundId);
+      if (wsEntry) setCustomWsName(wsEntry.name);
+      return;
+    }
     if (!inspection || !selectedFundId) return;
     const fund = inspection.funds.find((f) => f.id === selectedFundId);
     if (!fund) return;
@@ -100,7 +111,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
       // Not a member of this fund -> restore for original members without hijacking anyone
       setSelectedMemberForOwner('__MIGRATOR__');
     }
-  }, [selectedFundId, inspection, userEmail]);
+  }, [selectedFundId, inspection, nativeInspection, userEmail]);
 
   if (!isOpen) return null;
 
@@ -122,13 +133,31 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
         const text = event.target?.result as string;
         const data = JSON.parse(text);
         setRawDbData(data);
-        const parsed = parseOldDatabase(data);
-        setInspection(parsed);
-        if (parsed.funds.length > 0) {
-          setSelectedFundId(parsed.funds[0].id);
+
+        if (isFundHubNativeBackup(data)) {
+          const parsedNative = parseFundHubBackup(data);
+          setNativeInspection(parsedNative);
+          setInspection(null);
+          if (parsedNative.workspaces.length > 0) {
+            setSelectedFundId(parsedNative.workspaces[0].id);
+            setCustomWsName(parsedNative.workspaces[0].name);
+          }
+          setStep('SELECT');
+          onToast(
+            lang === 'vi'
+              ? `Đã đọc bản sao lưu FundHub (${parsedNative.totalWorkspaces} quỹ)!`
+              : `Loaded FundHub backup (${parsedNative.totalWorkspaces} workspaces)!`,
+          );
+        } else {
+          const parsed = parseOldDatabase(data);
+          setInspection(parsed);
+          setNativeInspection(null);
+          if (parsed.funds.length > 0) {
+            setSelectedFundId(parsed.funds[0].id);
+          }
+          setStep('SELECT');
+          onToast(`Đã đọc xong ${parsed.totalFunds} quỹ từ tệp sao lưu!`);
         }
-        setStep('SELECT');
-        onToast(`Đã đọc xong ${parsed.totalFunds} quỹ từ tệp sao lưu!`);
       } catch (err) {
         onToast(`Tệp sao lưu không đúng định dạng: ${(err as Error).message}`);
       } finally {
@@ -253,7 +282,103 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
     }
   };
 
+  const handleStartNativeImport = async () => {
+    if (!nativeInspection || !selectedFundId) return;
+    const entry = nativeInspection.workspaces.find((w) => w.id === selectedFundId);
+    if (!entry) return;
+    setStep('IMPORTING');
+    try {
+      const result = await importNativeWorkspaceBundle({
+        entry,
+        ownerUid: userUid,
+        ownerEmail: userEmail,
+        ownerDisplayName: userProfile?.display_name || 'Chủ quỹ',
+        targetWorkspaceName: customWsName.trim() || entry.name,
+        preserveArchived,
+        onProgress: (p) => setProgress(p),
+      });
+      setImportResult(result);
+      setStep('SUCCESS');
+      onToast(
+        lang === 'vi'
+          ? `Đã khôi phục quỹ "${result.workspaceName}" (${result.transactionsImported} giao dịch)!`
+          : `Restored "${result.workspaceName}" (${result.transactionsImported} transactions)!`,
+      );
+    } catch (err) {
+      setProgress({
+        phase: 'ERROR',
+        message: (err as Error).message,
+        percent: 0,
+        itemsProcessed: 0,
+        totalItems: 0,
+      });
+      onToast(`Lỗi khi khôi phục: ${(err as Error).message}`);
+    }
+  };
+
+  const handleBulkNativeImportAll = async () => {
+    if (!nativeInspection || nativeInspection.workspaces.length === 0) return;
+    setStep('IMPORTING');
+    let totalTx = 0;
+    let totalMembers = 0;
+    let totalCycles = 0;
+    let totalExpense = 0;
+    let lastResult: ImportFundResult | null = null;
+
+    try {
+      for (let i = 0; i < nativeInspection.workspaces.length; i++) {
+        const entry = nativeInspection.workspaces[i];
+        const res = await importNativeWorkspaceBundle({
+          entry,
+          ownerUid: userUid,
+          ownerEmail: userEmail,
+          ownerDisplayName: userProfile?.display_name || 'Chủ quỹ',
+          targetWorkspaceName: entry.name,
+          preserveArchived,
+          onProgress: (p) =>
+            setProgress({
+              ...p,
+              message: `[${i + 1}/${nativeInspection.workspaces.length}] ${entry.name}: ${p.message}`,
+              percent: Math.round(((i + p.percent / 100) / nativeInspection.workspaces.length) * 100),
+            }),
+        });
+        totalTx += res.transactionsImported;
+        totalMembers += res.membersImported;
+        totalCycles += res.cyclesImported;
+        totalExpense += res.totalExpenseAmount;
+        lastResult = res;
+      }
+
+      if (lastResult) {
+        setImportResult({
+          ...lastResult,
+          workspaceName: `${nativeInspection.workspaces.length} Quỹ đã khôi phục`,
+          transactionsImported: totalTx,
+          membersImported: totalMembers,
+          cyclesImported: totalCycles,
+          totalExpenseAmount: totalExpense,
+        });
+      }
+      setStep('SUCCESS');
+      onToast(
+        lang === 'vi'
+          ? `Đã khôi phục toàn bộ ${nativeInspection.workspaces.length} Quỹ (${totalTx} giao dịch)!`
+          : `Restored all ${nativeInspection.workspaces.length} workspaces (${totalTx} transactions)!`,
+      );
+    } catch (err) {
+      setProgress({
+        phase: 'ERROR',
+        message: (err as Error).message,
+        percent: 0,
+        itemsProcessed: 0,
+        totalItems: 0,
+      });
+      onToast(`Lỗi khi khôi phục hàng loạt: ${(err as Error).message}`);
+    }
+  };
+
   const selectedFund = inspection?.funds.find((f) => f.id === selectedFundId);
+  const selectedNativeWs = nativeInspection?.workspaces.find((w) => w.id === selectedFundId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
@@ -266,13 +391,15 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                Khôi phục Quỹ từ bản sao lưu cũ
+                {lang === 'vi' ? 'Nhập & Khôi phục dữ liệu (.json)' : 'Import & Restore Backup (.json)'}
                 <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300">
-                  Chuyển dữ liệu
+                  {lang === 'vi' ? 'Toàn hệ thống' : 'System-wide'}
                 </span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Giữ nguyên toàn bộ lịch sử chi tiêu, thành viên và quyết toán từ bản sao lưu trước
+                {lang === 'vi'
+                  ? 'Hỗ trợ tệp sao lưu toàn hệ thống FundHub, bản sao lưu từng quỹ và bản sao lưu từ phiên bản cũ.'
+                  : 'Supports FundHub full-system backups, single-workspace JSON backups, and legacy backups.'}
               </p>
             </div>
           </div>
@@ -292,10 +419,12 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
               <div className="text-center max-w-lg mx-auto py-2">
                 <FileJson className="w-12 h-12 text-blue-500 mx-auto mb-3" />
                 <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Chọn tệp sao lưu quỹ cần khôi phục
+                  {lang === 'vi' ? 'Chọn tệp sao lưu JSON cần khôi phục' : 'Choose a JSON backup file to restore'}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Hỗ trợ đọc trực tiếp tệp sao lưu (.json) từ phiên bản trước trên thiết bị của bạn.
+                  {lang === 'vi'
+                    ? 'Hỗ trợ tự nhận diện bản sao lưu toàn hệ thống FundHub, bản xuất JSON của từng quỹ và tệp sao lưu cũ.'
+                    : 'Automatically detects FundHub system backups, single-fund JSON exports, and legacy backup files.'}
                 </p>
               </div>
 
@@ -338,7 +467,149 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
             </div>
           )}
 
-          {/* STEP 2: CHỌN QUỸ & CẤU HÌNH THÀNH VIÊN */}
+          {/* STEP 2A: NATIVE FUNDHUB BACKUP SELECTION */}
+          {step === 'SELECT' && nativeInspection && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('SOURCE');
+                    setNativeInspection(null);
+                  }}
+                  className="inline-flex items-center text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  {lang === 'vi' ? 'Chọn lại nguồn file' : 'Choose another file'}
+                </button>
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  {nativeInspection.schema === 'fundhub.system.backup.v1'
+                    ? lang === 'vi'
+                      ? `Bản sao lưu toàn hệ thống · ${nativeInspection.totalWorkspaces} quỹ`
+                      : `Full System Backup · ${nativeInspection.totalWorkspaces} workspaces`
+                    : lang === 'vi'
+                      ? 'Bản sao lưu quỹ FundHub'
+                      : 'FundHub Workspace Backup'}
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {lang === 'vi' ? 'Chọn quỹ muốn khôi phục (hoặc khôi phục tất cả):' : 'Select a workspace to restore (or restore all):'}
+                </label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-60 overflow-y-auto pr-1">
+                  {nativeInspection.workspaces.map((ws) => {
+                    const isSelected = ws.id === selectedFundId;
+                    return (
+                      <div
+                        key={ws.id}
+                        onClick={() => setSelectedFundId(ws.id)}
+                        className={`p-3.5 rounded-xl border text-left cursor-pointer transition-all ${
+                          isSelected
+                            ? 'border-blue-500 bg-blue-50/60 dark:bg-blue-950/40 ring-2 ring-blue-500/20'
+                            : 'border-slate-200 dark:border-slate-700/80 hover:border-slate-300 bg-white dark:bg-slate-800/60'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                                {ws.name}
+                              </h4>
+                              {ws.archived && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
+                                  {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {t.modes[ws.mode]} · {ws.memberCount} {lang === 'vi' ? 'thành viên' : 'members'} · {ws.cycleCount}{' '}
+                              {lang === 'vi' ? 'kỳ quỹ' : 'cycles'} · {ws.transactionCount} GD
+                            </p>
+                          </div>
+                          <div
+                            className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 ${
+                              isSelected ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300'
+                            }`}
+                          >
+                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {selectedNativeWs && (
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                        {lang === 'vi' ? 'Tên quỹ sau khi khôi phục:' : 'Restored workspace name:'}
+                      </label>
+                      <input
+                        type="text"
+                        value={customWsName}
+                        onChange={(e) => setCustomWsName(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer pb-2">
+                        <input
+                          type="checkbox"
+                          checked={preserveArchived}
+                          onChange={(e) => setPreserveArchived(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        <span>
+                          {lang === 'vi'
+                            ? 'Giữ nguyên trạng thái Lưu trữ nếu quỹ đã lưu trữ'
+                            : 'Preserve Archived status for archived workspaces'}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 text-sm text-slate-600 hover:text-slate-800 font-medium"
+                >
+                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                </button>
+                {nativeInspection.workspaces.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleBulkNativeImportAll}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-all"
+                  >
+                    <Database className="w-4 h-4" />
+                    <span>
+                      {lang === 'vi'
+                        ? `Khôi phục tất cả ${nativeInspection.workspaces.length} Quỹ`
+                        : `Restore All ${nativeInspection.workspaces.length} Workspaces`}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleStartNativeImport}
+                  disabled={!selectedFundId || !customWsName.trim()}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm transition-all"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>{lang === 'vi' ? 'Khôi phục quỹ này' : 'Restore This Workspace'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 2B: CHỌN QUỸ & CẤU HÌNH THÀNH VIÊN (LEGACY) */}
           {step === 'SELECT' && inspection && (
             <div className="space-y-6">
               {/* Back button & overview */}

@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Database,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -18,6 +19,7 @@ import {
   Share2,
   ShieldAlert,
   Trash2,
+  UploadCloud,
   UserCircle,
   UserCog,
   Wifi,
@@ -52,13 +54,17 @@ import {
   saveUserPreferences,
   USER_PREFS_EVENT,
 } from '../core/userPreferences.ts';
+import { buildSystemFullJsonExport } from '../core/exportEngine.ts';
 import {
   anonymizeMemberAccount,
+  buildAnonymizedMemberLabel,
+  fetchAllWorkspacesFullSnapshot,
+  syncUserProfileToWorkspaces,
   transferWorkspaceOwnership,
   updateCycleDetails,
   updateFundProfile,
   updateMemberProfile,
-  updateUserDisplayName,
+  updateUserProfileDetails,
   updateWorkspaceSettings,
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
@@ -106,7 +112,13 @@ interface SettingsProfileViewProps {
   simulatedOffline: boolean;
   initialSubTab?: SettingsSubTab;
   onChangeLang: (next: Lang) => Promise<void>;
-  onUserProfileUpdated: (displayName: string) => void;
+  onUserProfileUpdated: (patch: {
+    display_name: string;
+    payment_bank_bin: string;
+    payment_account_no: string;
+    payment_account_name: string;
+    updated_at: string;
+  }) => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onOpenPublicRoute: (publicToken: string) => void;
   onToggleAdvancedMode: () => void;
@@ -144,6 +156,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   onOpenPublicRoute,
   onToggleAdvancedMode,
   onToggleSimulatedOffline,
+  onOpenImportDbModal,
   onOpenShareSheet,
   onSignOut,
   onToast,
@@ -160,14 +173,21 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
     setActiveTab(mapInitialTab(initialSubTab, Boolean(workspace)));
   }, [initialSubTab, workspace]);
 
-  // --- 1. Personal Profile & Bank ---
+  // --- 1. Personal Profile & Bank (global UserProfile is primary source of truth) ---
+  const ownMember = actorMember && actorMember.user_id === userUid ? actorMember : undefined;
   const [displayName, setDisplayName] = useState(
-    userProfile?.display_name || actorMember?.display_name || userEmail.split('@')[0] || '',
+    userProfile?.display_name || ownMember?.display_name || userEmail.split('@')[0] || '',
   );
   const [memberWeight, setMemberWeight] = useState<string>(String(actorMember?.default_weight ?? 1));
-  const [bankBin, setBankBin] = useState(actorMember?.payment_bank_bin || '970436');
-  const [bankAccountNo, setBankAccountNo] = useState(actorMember?.payment_account_no || '');
-  const [bankAccountName, setBankAccountName] = useState(actorMember?.payment_account_name || '');
+  const [bankBin, setBankBin] = useState(
+    userProfile?.payment_bank_bin || ownMember?.payment_bank_bin || '970436',
+  );
+  const [bankAccountNo, setBankAccountNo] = useState(
+    userProfile?.payment_account_no || ownMember?.payment_account_no || '',
+  );
+  const [bankAccountName, setBankAccountName] = useState(
+    userProfile?.payment_account_name || ownMember?.payment_account_name || '',
+  );
   const [savingProfile, setSavingProfile] = useState(false);
   const [personalQrUrl, setPersonalQrUrl] = useState('');
   const [revealPersonalQr, setRevealPersonalQr] = useState(false);
@@ -180,20 +200,23 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   }, [privacyActive]);
 
   useEffect(() => {
-    setDisplayName(userProfile?.display_name || actorMember?.display_name || userEmail.split('@')[0] || '');
-  }, [userProfile?.display_name, actorMember?.display_name, userEmail]);
+    setDisplayName(userProfile?.display_name || ownMember?.display_name || userEmail.split('@')[0] || '');
+  }, [userProfile?.display_name, ownMember?.display_name, userEmail]);
 
   useEffect(() => {
     setMemberWeight(String(actorMember?.default_weight ?? 1));
-    setBankBin(actorMember?.payment_bank_bin || '970436');
-    setBankAccountNo(actorMember?.payment_account_no || '');
-    setBankAccountName(actorMember?.payment_account_name || '');
+    setBankBin(userProfile?.payment_bank_bin || ownMember?.payment_bank_bin || '970436');
+    setBankAccountNo(userProfile?.payment_account_no || ownMember?.payment_account_no || '');
+    setBankAccountName(userProfile?.payment_account_name || ownMember?.payment_account_name || '');
   }, [
     actorMember?.id,
     actorMember?.default_weight,
-    actorMember?.payment_bank_bin,
-    actorMember?.payment_account_no,
-    actorMember?.payment_account_name,
+    userProfile?.payment_bank_bin,
+    userProfile?.payment_account_no,
+    userProfile?.payment_account_name,
+    ownMember?.payment_bank_bin,
+    ownMember?.payment_account_no,
+    ownMember?.payment_account_name,
   ]);
 
   useEffect(() => {
@@ -295,9 +318,11 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
     setConfirmTransferStep(false);
   }, [workspace]);
 
-  // --- 5. System Cache ---
+  // --- 5. System Cache & System-Wide Export ---
   const [cachedWsCount, setCachedWsCount] = useState(0);
   const [clearingCache, setClearingCache] = useState(false);
+  const [exportingSystem, setExportingSystem] = useState(false);
+  const [exportSystemStatus, setExportSystemStatus] = useState('');
 
   useEffect(() => {
     countCachedWorkspaces().then(setCachedWsCount);
@@ -354,24 +379,49 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
     }
     setSavingProfile(true);
     try {
-      const cleanName = await updateUserDisplayName(userUid, displayName);
-      onUserProfileUpdated(cleanName);
-      if (workspace && actorMember) {
+      const saved = await updateUserProfileDetails(userUid, {
+        displayName,
+        paymentBankBin: bankBin,
+        paymentAccountNo: bankAccountNo,
+        paymentAccountName: bankAccountName,
+      });
+      onUserProfileUpdated(saved);
+
+      let syncedCount = 0;
+      const canUpdateCurrentMember = Boolean(workspace && actorMember && actorMember.user_id === userUid);
+      if (canUpdateCurrentMember && workspace && actorMember) {
         await updateMemberProfile({
           workspaceId: workspace.id,
           member: actorMember,
-          displayName: cleanName,
+          displayName: saved.display_name,
           defaultWeight: Number(memberWeight) || 1,
-          paymentBankBin: bankBin,
-          paymentAccountNo: bankAccountNo,
-          paymentAccountName: bankAccountName,
+          paymentBankBin: saved.payment_bank_bin,
+          paymentAccountNo: saved.payment_account_no,
+          paymentAccountName: saved.payment_account_name,
           actor: actorMember,
         });
+        syncedCount += 1;
       }
+
+      const otherSynced = await syncUserProfileToWorkspaces({
+        uid: userUid,
+        workspaces,
+        displayName: saved.display_name,
+        paymentBankBin: saved.payment_bank_bin,
+        paymentAccountNo: saved.payment_account_no,
+        paymentAccountName: saved.payment_account_name,
+        skipWorkspaceId: canUpdateCurrentMember && workspace ? workspace.id : undefined,
+      });
+      syncedCount += otherSynced;
+
       onToast(
-        lang === 'vi'
-          ? 'Đã cập nhật hồ sơ cá nhân & tài khoản nhận tiền.'
-          : 'Personal profile and payout account updated.',
+        syncedCount > 0
+          ? lang === 'vi'
+            ? `Đã lưu hồ sơ cá nhân & đồng bộ tài khoản nhận tiền sang ${syncedCount} quỹ.`
+            : `Saved profile & synced payout account across ${syncedCount} funds.`
+          : lang === 'vi'
+            ? 'Đã lưu hồ sơ cá nhân & tài khoản nhận tiền.'
+            : 'Personal profile and payout account saved.',
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -568,6 +618,48 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
     }
   };
 
+  const handleExportFullSystem = async () => {
+    if (workspaces.length === 0) {
+      onToast(lang === 'vi' ? 'Chưa có quỹ nào để xuất.' : 'No workspaces available to export.');
+      return;
+    }
+    setExportingSystem(true);
+    setExportSystemStatus(
+      lang === 'vi'
+        ? `Đang chuẩn bị xuất ${workspaces.length} quỹ...`
+        : `Preparing export of ${workspaces.length} workspaces...`,
+    );
+    try {
+      const items = await fetchAllWorkspacesFullSnapshot(workspaces, (done, total, currentName) => {
+        setExportSystemStatus(
+          lang === 'vi'
+            ? `Đang gom dữ liệu (${done}/${total}): ${currentName}`
+            : `Collecting (${done}/${total}): ${currentName}`,
+        );
+      });
+      const res = buildSystemFullJsonExport({
+        account: {
+          uid: userUid,
+          email: userEmail,
+          display_name: userProfile?.display_name || displayName || userEmail,
+          preferred_lang: lang,
+        },
+        items,
+      });
+      PlatformBridge.triggerBlobDownload(res.blob, res.filename);
+      onToast(
+        lang === 'vi'
+          ? `Đã xuất toàn hệ thống (${res.workspaceCount} quỹ · ${res.totalRecords} bản ghi) thành ${res.filename}.`
+          : `Exported full system backup (${res.workspaceCount} workspaces · ${res.totalRecords} records).`,
+      );
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setExportingSystem(false);
+      setExportSystemStatus('');
+    }
+  };
+
   const tabs: Array<{ id: GroupedTab; label: string; icon: React.ReactNode }> = [
     {
       id: 'personal',
@@ -690,7 +782,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-8 space-y-1">
+                <div className={`${actorMember ? 'sm:col-span-8' : 'sm:col-span-12'} space-y-1`}>
                   <label className="text-xs font-medium text-slate-600">
                     {lang === 'vi' ? 'Tên hiển thị' : 'Display Name'}
                   </label>
@@ -703,32 +795,39 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                     className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
                   />
                 </div>
-                <div className="sm:col-span-4 space-y-1">
-                  <label className="text-xs font-medium text-slate-600">
-                    {lang === 'vi' ? 'Suất chia mặc định' : 'Default Shares'}
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    max="100"
-                    disabled={!actorMember}
-                    value={memberWeight}
-                    onChange={(e) => setMemberWeight(e.target.value)}
-                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-mono tabular-nums text-slate-900 disabled:bg-slate-50"
-                  />
-                </div>
+                {actorMember && (
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="text-xs font-medium text-slate-600">
+                      {lang === 'vi' ? 'Suất chia mặc định' : 'Default Shares'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      max="100"
+                      value={memberWeight}
+                      onChange={(e) => setMemberWeight(e.target.value)}
+                      className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-mono tabular-nums text-slate-900"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                <div className="text-xs font-bold text-slate-900">
-                  {lang === 'vi' ? 'Tài khoản nhận hoàn tiền (VietQR)' : 'Payout Bank Account (VietQR)'}
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    {lang === 'vi' ? 'Tài khoản nhận hoàn tiền (VietQR)' : 'Payout Bank Account (VietQR)'}
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {lang === 'vi'
+                      ? 'Lưu trong hồ sơ cá nhân — tự động áp dụng khi tạo quỹ mới và đồng bộ sang các quỹ bạn tham gia.'
+                      : 'Saved on your account profile — automatically inherited by new funds and synced across your funds.'}
+                  </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <AppSelect
                     value={bankBin}
                     onChange={setBankBin}
-                    disabled={!actorMember}
                     searchable
                     className="w-full h-10 text-xs"
                     options={VIETNAM_BANKS.map((b) => ({
@@ -739,20 +838,18 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <input
                     type="text"
                     maxLength={32}
-                    disabled={!actorMember}
                     value={bankAccountNo}
                     onChange={(e) => setBankAccountNo(e.target.value)}
                     placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account number'}
-                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono tabular-nums disabled:bg-slate-50"
+                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
                   />
                   <input
                     type="text"
                     maxLength={120}
-                    disabled={!actorMember}
                     value={bankAccountName}
                     onChange={(e) => setBankAccountName(e.target.value)}
                     placeholder={lang === 'vi' ? 'Tên chủ TK (IN HOA)' : 'Account holder'}
-                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs uppercase disabled:bg-slate-50"
+                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs uppercase focus:outline-none focus:ring-2 focus:ring-brand/30"
                   />
                 </div>
               </div>
@@ -1001,45 +1098,85 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 </button>
               </div>
 
-              {workspace && actorMember && actorMember.status === 'ACTIVE' && (
-                <div className="pt-2.5 border-t border-slate-100 space-y-2">
-                  {!confirmAnonymize ? (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAnonymize(true)}
-                      className="text-xs font-semibold text-rose-700 hover:underline"
-                    >
-                      {lang === 'vi'
-                        ? 'Ẩn danh thông tin của tôi trong quỹ này'
-                        : 'Anonymize my profile in this workspace'}
-                    </button>
-                  ) : (
-                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 space-y-2">
-                      <p className="text-[11px] font-medium text-rose-800">
+              {workspace && actorMember && actorMember.status === 'ACTIVE' && (() => {
+                const previewAnonCode = buildAnonymizedMemberLabel(actorMember.id);
+                const isOwner = actorMember.base_role === 'OWNER';
+                return (
+                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                    <div className="space-y-1">
+                      <div className="text-xs font-bold text-slate-900">
                         {lang === 'vi'
-                          ? 'Đổi tên & xóa STK trong quỹ này thành "Cựu thành viên" (số liệu giữ nguyên)?'
-                          : 'Replace name and bank info with "Former Member" while preserving ledger totals?'}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleSelfAnonymize}
-                          className="h-7 px-2.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold"
-                        >
-                          {t.common.confirm}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmAnonymize(false)}
-                          className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-600"
-                        >
-                          {t.common.cancel}
-                        </button>
+                          ? `Rời quỹ & xóa thông tin cá nhân (${workspace.name})`
+                          : `Leave & remove personal info (${workspace.name})`}
                       </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        {lang === 'vi'
+                          ? `Dùng khi bạn không còn tham gia quỹ này và muốn xóa tên thật cùng số tài khoản khỏi sổ quỹ. Số liệu thu chi cũ vẫn được giữ nguyên dưới tên "${previewAnonCode}" để không làm lệch quỹ (không ảnh hưởng đến tài khoản hay các quỹ khác của bạn).`
+                          : `Use if you are leaving this fund and want your real name and bank details removed. Past transaction totals remain intact under "${previewAnonCode}" without affecting your account or other funds.`}
+                      </p>
                     </div>
-                  )}
-                </div>
-              )}
+
+                    {isOwner ? (
+                      <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3 py-2 text-[11px] text-amber-900 leading-relaxed">
+                        {lang === 'vi'
+                          ? 'Bạn đang là Chủ quỹ nên chưa thể tự ẩn danh. Hãy chuyển quyền Chủ quỹ cho thành viên khác ở tab "Quỹ hiện tại" trước khi thực hiện.'
+                          : 'You are the fund Owner and cannot anonymize yourself yet. Transfer ownership to another member in the "Current Fund" tab first.'}
+                      </div>
+                    ) : !confirmAnonymize ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAnonymize(true)}
+                        className="min-h-[34px] px-3 rounded-lg border border-rose-200 bg-rose-50/50 hover:bg-rose-50 text-xs font-semibold text-rose-700 transition-colors"
+                      >
+                        {lang === 'vi'
+                          ? 'Xóa tên & STK của tôi khỏi quỹ này'
+                          : 'Remove my name & bank info from this fund'}
+                      </button>
+                    ) : (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-2.5">
+                        <div className="text-xs font-bold text-rose-900">
+                          {lang === 'vi'
+                            ? 'Xác nhận ẩn danh? Thao tác này không thể hoàn tác:'
+                            : 'Confirm anonymization? This cannot be undone:'}
+                        </div>
+                        <ul className="list-disc pl-4 space-y-1 text-[11px] text-rose-800 leading-relaxed">
+                          <li>
+                            {lang === 'vi'
+                              ? `Tên của bạn trong quỹ "${workspace.name}" sẽ đổi thành "${previewAnonCode}".`
+                              : `Your name in "${workspace.name}" will change to "${previewAnonCode}".`}
+                          </li>
+                          <li>
+                            {lang === 'vi'
+                              ? 'Số tài khoản ngân hàng và liên kết đăng nhập của bạn trong quỹ này sẽ bị gỡ bỏ.'
+                              : 'Your bank details and login link in this fund will be removed.'}
+                          </li>
+                          <li>
+                            {lang === 'vi'
+                              ? 'Các khoản thu chi trước đây vẫn giữ nguyên số tiền; hồ sơ và các quỹ khác không bị ảnh hưởng.'
+                              : 'Past ledger amounts stay intact; your profile and other funds are unaffected.'}
+                          </li>
+                        </ul>
+                        <div className="flex items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={handleSelfAnonymize}
+                            className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition-colors"
+                          >
+                            {lang === 'vi' ? 'Xác nhận xóa & ẩn danh' : 'Confirm anonymize'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAnonymize(false)}
+                            className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-600 transition-colors"
+                          >
+                            {t.common.cancel}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -1532,6 +1669,67 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 </span>
               </div>
               <PWAInstallButton lang={lang} />
+            </div>
+
+            {/* System-Wide Backup & Restore (All Active + Archived Workspaces) */}
+            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Database className="w-4 h-4 text-brand" />
+                    <span>
+                      {lang === 'vi'
+                        ? 'Sao lưu & Khôi phục toàn hệ thống'
+                        : 'System-Wide Export & Import'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {lang === 'vi'
+                      ? `Xuất toàn bộ ${workspaces.length} quỹ (bao gồm cả quỹ đang hoạt động và quỹ đã lưu trữ) ra 1 tệp JSON duy nhất, hoặc nhập lại tệp sao lưu bất kỳ.`
+                      : `Export all ${workspaces.length} workspaces (active & archived) into a single JSON backup, or restore from any FundHub/legacy JSON file.`}
+                  </p>
+                </div>
+              </div>
+
+              {exportSystemStatus && (
+                <div className="text-xs text-brand bg-sky-50 border border-sky-200/80 rounded-xl px-3 py-2 font-medium">
+                  {exportSystemStatus}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={exportingSystem || workspaces.length === 0}
+                  onClick={() => void handleExportFullSystem()}
+                  className="min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {exportingSystem
+                      ? lang === 'vi'
+                        ? 'Đang xuất toàn hệ thống...'
+                        : 'Exporting system...'
+                      : lang === 'vi'
+                        ? `Xuất toàn bộ (${workspaces.length} quỹ · .json)`
+                        : `Export All (${workspaces.length} funds · .json)`}
+                  </span>
+                </button>
+
+                {onOpenImportDbModal && (
+                  <button
+                    type="button"
+                    disabled={exportingSystem}
+                    onClick={onOpenImportDbModal}
+                    className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <UploadCloud className="w-4 h-4 text-brand" />
+                    <span>
+                      {lang === 'vi' ? 'Nhập / Khôi phục (.json)' : 'Import / Restore (.json)'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">

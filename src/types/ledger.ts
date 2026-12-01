@@ -43,6 +43,9 @@ export interface UserProfile {
   email: string;
   display_name: string;
   preferred_lang: Lang;
+  payment_bank_bin?: string;
+  payment_account_no?: string;
+  payment_account_name?: string;
   created_at: string;
   updated_at: string;
 }

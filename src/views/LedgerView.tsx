@@ -32,6 +32,7 @@ import { reviewPendingTransaction } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { LedgerCardView } from '../components/LedgerCardView.tsx';
+import { ActionIconButton } from '../components/ActionIconButton.tsx';
 
 interface LedgerViewProps {
   workspace: Workspace;
@@ -42,7 +43,7 @@ interface LedgerViewProps {
   transactions: LedgerTransaction[];
   actorMember?: WorkspaceMember;
   lang: Lang;
-  onCreateCounterTx: (parentTx: LedgerTransaction) => void;
+  onCreateCounterTx: (parentTx: LedgerTransaction, intent?: 'reverse' | 'refund') => void;
   onEditPendingTx?: (tx: LedgerTransaction) => void;
   onOpenComposer: () => void;
   onToast?: (msg: string) => void;
@@ -290,15 +291,17 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           className="bg-white border border-slate-200/95 shadow-xs rounded-2xl overflow-hidden"
         >
           <div className="overflow-x-auto snap-x snap-mandatory">
-            <table className="w-full min-w-[760px] text-left border-collapse">
+            <table className="w-full min-w-[840px] text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                <th className="py-3 px-4 w-16 snap-start">#</th>
+                <th className="py-3 px-4 w-14 whitespace-nowrap snap-start">#</th>
                 <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Nội dung giao dịch' : 'Transaction'}</th>
                 <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Người chi & Nguồn tiền' : 'Payer & Source'}</th>
-                <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
-                <th className="py-3 px-4 text-right snap-start">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
-                <th className="py-3 px-4 text-right snap-start">{lang === 'vi' ? 'Thao tác' : 'Action'}</th>
+                <th className="py-3 px-3 whitespace-nowrap snap-start">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
+                <th className="py-3 px-4 text-right min-w-[156px] whitespace-nowrap snap-start">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
+                <th className="py-3 px-4 text-right w-24 whitespace-nowrap snap-start">
+                  {lang === 'vi' ? 'Thao tác' : 'Action'}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/80 text-sm">
@@ -378,7 +381,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                         {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
                       </div>
                     </td>
-                    <td className="py-3 px-3 text-xs align-top snap-start">
+                    <td className="py-3 px-3 text-xs align-top whitespace-nowrap snap-start">
                       <span
                         className={`font-semibold ${
                           tx.status === 'APPROVED'
@@ -395,9 +398,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             : t.common.rejected}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right align-top snap-start">
+                    <td className="py-3 px-4 text-right align-top whitespace-nowrap min-w-[156px] snap-start">
                       <div
-                        className={`font-mono font-bold tabular-nums ${
+                        className={`font-mono font-bold tabular-nums whitespace-nowrap ${
                           isInflow ? 'text-emerald-700' : 'text-slate-900'
                         }`}
                       >
@@ -405,73 +408,89 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                         {formatCurrency(tx.base_amount, workspace.base_currency)}
                       </div>
                       {tx.original_currency !== workspace.base_currency && (
-                        <div className="text-[11px] font-mono text-slate-600 tabular-nums">
+                        <div className="text-[11px] font-mono text-slate-600 tabular-nums whitespace-nowrap">
                           {formatCurrency(tx.original_amount, tx.original_currency)} @ {tx.exchange_rate}
                         </div>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right align-top snap-start">
-                      {tx.status === 'PENDING' && cycle?.status === 'OPEN' && actorMember && (
-                        <div className="inline-flex items-center gap-1.5">
-                          {onEditPendingTx && (
-                            <button
-                              type="button"
+                    <td className="py-3 px-4 text-right align-top whitespace-nowrap snap-start">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {tx.status === 'PENDING' && cycle?.status === 'OPEN' && actorMember && (
+                          <>
+                            {onEditPendingTx && (
+                              <ActionIconButton
+                                icon={<Pencil className="w-3.5 h-3.5" />}
+                                tooltip={lang === 'vi' ? 'Sửa phiếu chờ duyệt' : 'Edit pending entry'}
+                                disabled={reviewingId === tx.id}
+                                onClick={() => onEditPendingTx(tx)}
+                              />
+                            )}
+                            <ActionIconButton
+                              icon={<Check className="w-3.5 h-3.5" />}
+                              tooltip={lang === 'vi' ? 'Duyệt giao dịch' : 'Approve transaction'}
+                              tone="solid-emerald"
                               disabled={reviewingId === tx.id}
-                              onClick={() => onEditPendingTx(tx)}
-                              className="min-h-[34px] px-2.5 rounded-lg border border-slate-300 text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              <span>{lang === 'vi' ? 'Sửa' : 'Edit'}</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={reviewingId === tx.id}
-                            onClick={() => handleReviewPending(tx, 'APPROVED')}
-                            className="min-h-[34px] px-2.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>{lang === 'vi' ? 'Duyệt' : 'Approve'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reviewingId === tx.id}
-                            onClick={() => handleReviewPending(tx, 'REJECTED')}
-                            className="min-h-[34px] px-2.5 rounded-lg border border-rose-300 text-rose-800 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50 inline-flex items-center gap-1"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            <span>{lang === 'vi' ? 'Từ chối' : 'Reject'}</span>
-                          </button>
-                        </div>
-                      )}
-                      {canReverseTx(tx) && (
-                        <button
-                          type="button"
-                          onClick={() => onCreateCounterTx(tx)}
-                          className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>
-                            {tx.tx_type === 'EXPENSE'
-                              ? lang === 'vi'
-                                ? 'Hoàn tác / Hoàn tiền'
-                                : 'Reverse / Refund'
-                              : lang === 'vi'
-                                ? 'Hoàn tác'
-                                : 'Reverse'}
-                          </span>
-                        </button>
-                      )}
-                      {tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE' && (
-                        <button
-                          type="button"
-                          onClick={() => onCreateCounterTx(tx)}
-                          className="min-h-[34px] px-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1"
-                        >
-                          <FileCheck2 className="w-3.5 h-3.5" />
-                          <span>{t.common.settleAdvance}</span>
-                        </button>
-                      )}
+                              onClick={() => handleReviewPending(tx, 'APPROVED')}
+                            />
+                            <ActionIconButton
+                              icon={<X className="w-3.5 h-3.5" />}
+                              tooltip={lang === 'vi' ? 'Từ chối giao dịch' : 'Reject transaction'}
+                              tone="rose"
+                              disabled={reviewingId === tx.id}
+                              onClick={() => handleReviewPending(tx, 'REJECTED')}
+                            />
+                          </>
+                        )}
+
+                        {canReverseTx(tx) && tx.tx_type === 'EXPENSE' && (
+                          <>
+                            <ActionIconButton
+                              icon={<RotateCcw className="w-3.5 h-3.5" />}
+                              tooltip={
+                                lang === 'vi'
+                                  ? 'Hoàn tác giao dịch (hủy bút toán sai)'
+                                  : 'Reverse transaction'
+                              }
+                              onClick={() => onCreateCounterTx(tx, 'reverse')}
+                            />
+                            <ActionIconButton
+                              icon={<ArrowDownLeft className="w-3.5 h-3.5" />}
+                              tooltip={
+                                lang === 'vi'
+                                  ? 'Ghi nhận hoàn tiền (một phần hoặc toàn bộ)'
+                                  : 'Record refund'
+                              }
+                              tone="emerald"
+                              onClick={() => onCreateCounterTx(tx, 'refund')}
+                            />
+                          </>
+                        )}
+
+                        {canReverseTx(tx) && tx.tx_type !== 'EXPENSE' && (
+                          <ActionIconButton
+                            icon={<RotateCcw className="w-3.5 h-3.5" />}
+                            tooltip={
+                              tx.tx_type === 'CONTRIBUTION'
+                                ? lang === 'vi'
+                                  ? 'Hoàn tác khoản thu quỹ'
+                                  : 'Reverse contribution'
+                                : lang === 'vi'
+                                  ? 'Hoàn tác lệnh chuyển quỹ'
+                                  : 'Reverse transfer'
+                            }
+                            onClick={() => onCreateCounterTx(tx, 'reverse')}
+                          />
+                        )}
+
+                        {tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE' && (
+                          <ActionIconButton
+                            icon={<FileCheck2 className="w-3.5 h-3.5" />}
+                            tooltip={t.common.settleAdvance}
+                            tone="emerald"
+                            onClick={() => onCreateCounterTx(tx)}
+                          />
+                        )}
+                      </div>
                     </td>
                   </tr>
                   {isExpanded && (

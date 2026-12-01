@@ -53,6 +53,7 @@ interface TransactionComposerProps {
   initialTxType?: TxType;
   initialDraft?: TransactionDraft | null;
   parentTx?: LedgerTransaction | null;
+  counterIntent?: 'reverse' | 'refund';
   editingTx?: LedgerTransaction | null;
   onSuccess: (msg: string) => void;
   onOfflineQueued: () => void;
@@ -75,6 +76,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   initialTxType,
   initialDraft,
   parentTx,
+  counterIntent,
   editingTx,
   onSuccess,
   onOfflineQueued,
@@ -114,7 +116,11 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       : parentTx?.tx_type === 'ADVANCE'
         ? `Hoàn ứng: ${parentTx.title}`
         : parentTx?.tx_type === 'EXPENSE'
-          ? `Hoàn tác / Hoàn tiền: ${parentTx.title}`
+          ? counterIntent === 'refund'
+            ? `Hoàn tiền: ${parentTx.title}`
+            : counterIntent === 'reverse'
+              ? `Hoàn tác: ${parentTx.title}`
+              : `Hoàn tác / Hoàn tiền: ${parentTx.title}`
           : parentTx?.tx_type === 'CONTRIBUTION'
             ? `Hoàn tác thu quỹ: ${parentTx.title}`
             : parentTx?.tx_type === 'TRANSFER'

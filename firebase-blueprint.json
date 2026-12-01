@@ -9,6 +9,9 @@
         "email": { "type": "string", "format": "email", "maxLength": 200 },
         "display_name": { "type": "string", "maxLength": 120 },
         "preferred_lang": { "type": "string", "enum": ["vi", "en"] },
+        "payment_bank_bin": { "type": "string", "maxLength": 16 },
+        "payment_account_no": { "type": "string", "maxLength": 32 },
+        "payment_account_name": { "type": "string", "maxLength": 120 },
         "created_at": { "type": "string", "format": "date-time", "maxLength": 64 },
         "updated_at": { "type": "string", "format": "date-time", "maxLength": 64 }
       },

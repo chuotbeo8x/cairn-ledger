@@ -33,11 +33,12 @@ export const PWAInstallButton: React.FC<{
   return (
     <>
       <button
-        onClick={install}
-        className={`inline-flex items-center justify-center gap-2 min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 w-full ${className}`}
+        type="button"
+        onClick={() => setShowGuide(true)}
+        className={`inline-flex items-center justify-center gap-2 min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 ${className}`}
       >
-        <Download className="w-3.5 h-3.5 text-emerald-600" />
-        <span>{compact ? (lang === 'vi' ? 'Cài app' : 'Install App') : t.installApp}</span>
+        {isIOS ? <Smartphone className="w-3.5 h-3.5 text-emerald-600" /> : <Download className="w-3.5 h-3.5 text-emerald-600" />}
+        <span>{compact ? (lang === 'vi' ? 'Cài app' : 'Install App') : (isIOS ? t.installIOS : t.installApp)}</span>
       </button>
 
       {showGuide &&

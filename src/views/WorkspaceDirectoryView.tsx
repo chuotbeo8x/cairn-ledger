@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  Archive,
   ArrowRight,
   ArrowUpDown,
   Building2,
   ChevronDown,
   Clock,
+  Database,
   LayoutGrid,
   List,
   Plus,
+  RotateCcw,
   Search,
   Share2,
   Star,
@@ -20,6 +23,7 @@ import { Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { useDict } from '../i18n/translations.ts';
 import { WorkspaceDirectorySkeleton } from '../components/LoadingSkeletons.tsx';
+import { AppSelect } from '../components/AppSelect.tsx';
 import {
   computeWorkspaceDirectorySummary,
   fetchWorkspaceDirectorySummary,
@@ -52,6 +56,8 @@ interface WorkspaceDirectoryViewProps {
   onPrefetchWorkspace?: (workspaceId: string) => void;
   onCreateWorkspace: () => void;
   onImportDb: () => void;
+  onOpenSystemBackup?: () => void;
+  onRestoreWorkspace?: (ws: Workspace) => Promise<void>;
   onToast?: (msg: string) => void;
 }
 
@@ -102,15 +108,19 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
   onQuickShareWorkspace,
   onPrefetchWorkspace,
   onCreateWorkspace,
+  onImportDb,
+  onOpenSystemBackup,
+  onRestoreWorkspace,
   onToast,
 }) => {
   const t = useDict(lang);
   const [query, setQuery] = useState('');
-  const [modeFilter, setModeFilter] = useState<'ALL' | WorkspaceMode>('ALL');
+  const [modeFilter, setModeFilter] = useState<'ALL' | WorkspaceMode | 'ARCHIVED'>('ALL');
   const [sortBy, setSortBy] = useState<SortOption>('most_used');
   const [viewMode, setViewMode] = useState<DirectoryViewMode>(() => loadDirectoryViewMode());
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadPinnedWorkspaceIds(userUid));
   const [showAll, setShowAll] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
 
   // Instant memory + IndexedDB summaries hydrated progressively with live Firestore data
   const [summaries, setSummaries] = useState<Record<string, WorkspaceDirectorySummary>>(() => {
@@ -245,7 +255,34 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
     onSelectWorkspace(wsId);
   };
 
-  // Portfolio aggregate metrics across all workspaces
+  const activeWorkspaces = useMemo(
+    () => workspaces.filter((w) => !w.archived),
+    [workspaces],
+  );
+  const archivedWorkspaces = useMemo(
+    () => workspaces.filter((w) => Boolean(w.archived)),
+    [workspaces],
+  );
+
+  // If user unarchives the last archived fund while on the ARCHIVED tab, bounce back to ALL
+  useEffect(() => {
+    if (modeFilter === 'ARCHIVED' && archivedWorkspaces.length === 0) {
+      setModeFilter('ALL');
+    }
+  }, [modeFilter, archivedWorkspaces.length]);
+
+  const handleRestoreClick = async (e: React.MouseEvent, ws: Workspace) => {
+    e.stopPropagation();
+    if (!onRestoreWorkspace || restoringId) return;
+    setRestoringId(ws.id);
+    try {
+      await onRestoreWorkspace(ws);
+    } finally {
+      setRestoringId((curr) => (curr === ws.id ? null : curr));
+    }
+  };
+
+  // Portfolio aggregate metrics across active (non-archived) workspaces
   const portfolioStats = useMemo(() => {
     const totalsByCurrency = new Map<string, number>();
     let totalPending = 0;
@@ -255,7 +292,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
     let orgCount = 0;
     let hydratedCount = 0;
 
-    for (const w of workspaces) {
+    for (const w of activeWorkspaces) {
       if (w.mode === 'GROUP') groupCount++;
       else if (w.mode === 'PERSONAL') personalCount++;
       else orgCount++;
@@ -284,9 +321,10 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
       groupCount,
       personalCount,
       orgCount,
+      archivedCount: archivedWorkspaces.length,
       hydratedCount,
     };
-  }, [workspaces, summaries]);
+  }, [activeWorkspaces, archivedWorkspaces.length, summaries]);
 
   const sortedWorkspaces = useMemo(() => {
     let usageMap: Record<string, number> = {};
@@ -326,7 +364,12 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
   const filteredWorkspaces = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sortedWorkspaces.filter((w) => {
-      if (modeFilter !== 'ALL' && w.mode !== modeFilter) return false;
+      if (modeFilter === 'ARCHIVED') {
+        if (!w.archived) return false;
+      } else {
+        if (w.archived) return false;
+        if (modeFilter !== 'ALL' && w.mode !== modeFilter) return false;
+      }
       if (!q) return true;
       const sum = summaries[w.id];
       return (
@@ -379,7 +422,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               : 'Get started by creating your first personal, group, or organization fund.'}
           </p>
         </div>
-        <div className="flex items-center justify-center">
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
           <button
             type="button"
             onClick={onCreateWorkspace}
@@ -387,6 +430,14 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
             <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onImportDb}
+            className="min-h-[48px] px-5 rounded-xl bg-white border border-slate-300 text-slate-800 text-sm font-semibold hover:bg-slate-50 inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+          >
+            <Database className="w-4 h-4 text-brand" />
+            <span>{lang === 'vi' ? 'Khôi phục từ tệp sao lưu' : 'Restore Backup'}</span>
           </button>
         </div>
       </motion.div>
@@ -396,7 +447,11 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
   const renderGridCard = (w: Workspace, idx: number) => {
     const accent = modeAccent(w.mode);
     const isOwner = w.owner_uid === userUid;
-    const isPinned = pinnedSet.has(w.id);
+    const isArchived = Boolean(w.archived);
+    const canRestore =
+      isArchived &&
+      (isOwner || w.member_roles?.[userUid] === 'OWNER' || w.member_roles?.[userUid] === 'ADMIN');
+    const isPinned = !isArchived && pinnedSet.has(w.id);
     const sum = summaries[w.id];
 
     return (
@@ -425,25 +480,36 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             handleOpenWorkspace(w.id);
           }
         }}
-        className={`group cursor-pointer bg-white border rounded-2xl p-4 sm:p-5 text-left flex flex-col justify-between gap-3.5 shadow-xs hover:shadow-md transition-colors focus:outline-none focus:ring-2 focus:ring-brand/30 ${
-          isPinned
-            ? 'border-amber-300/90 hover:border-brand/70 ring-1 ring-amber-200/40'
-            : 'border-slate-200/95 hover:border-brand/60'
+        className={`group cursor-pointer border rounded-2xl p-4 sm:p-5 text-left flex flex-col justify-between gap-3.5 shadow-xs hover:shadow-md transition-colors focus:outline-none focus:ring-2 focus:ring-brand/30 ${
+          isArchived
+            ? 'bg-slate-50/70 border-slate-200/90 hover:border-amber-400/70'
+            : isPinned
+              ? 'bg-white border-amber-300/90 hover:border-brand/70 ring-1 ring-amber-200/40'
+              : 'bg-white border-slate-200/95 hover:border-brand/60'
         }`}
       >
         <div className="space-y-3 w-full">
-          {/* Header: Mode Icon + Name + Pin Star */}
+          {/* Header: Mode Icon + Name + Pin Star / Archived Badge */}
           <div className="flex items-start justify-between gap-2.5">
             <div className="flex items-start gap-3 min-w-0">
               <div
-                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${accent.iconBox}`}
+                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+                  isArchived ? 'bg-slate-100 text-slate-500 border-slate-200' : accent.iconBox
+                }`}
               >
-                <ModeIcon mode={w.mode} className="w-5 h-5" />
+                {isArchived ? <Archive className="w-5 h-5" /> : <ModeIcon mode={w.mode} className="w-5 h-5" />}
               </div>
               <div className="min-w-0">
-                <h3 className="text-base font-bold text-slate-900 group-hover:text-brand transition-colors truncate leading-snug">
-                  {w.name}
-                </h3>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 group-hover:text-brand transition-colors truncate leading-snug">
+                    {w.name}
+                  </h3>
+                  {isArchived && (
+                    <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100/90 border border-amber-200 text-[10px] font-bold text-amber-800">
+                      {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
                   <span className="font-semibold text-slate-700">{t.modes[w.mode]}</span>
                   <span>·</span>
@@ -461,36 +527,38 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               </div>
             </div>
 
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.78 }}
-              onClick={(e) => handleTogglePin(e, w)}
-              aria-label={
-                isPinned
-                  ? lang === 'vi'
-                    ? 'Bỏ ghim quỹ'
-                    : 'Unpin fund'
-                  : lang === 'vi'
-                    ? 'Ghim quỹ lên đầu'
-                    : 'Pin fund to top'
-              }
-              title={
-                isPinned
-                  ? lang === 'vi'
-                    ? 'Bỏ ghim'
-                    : 'Unpin'
-                  : lang === 'vi'
-                    ? 'Ghim lên đầu'
-                    : 'Pin to top'
-              }
-              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                isPinned
-                  ? 'bg-amber-50 text-amber-500 hover:bg-amber-100'
-                  : 'text-slate-300 hover:text-amber-500 hover:bg-slate-100'
-              }`}
-            >
-              <Star className={`w-4 h-4 ${isPinned ? 'fill-amber-400 text-amber-500' : ''}`} />
-            </motion.button>
+            {!isArchived && (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.78 }}
+                onClick={(e) => handleTogglePin(e, w)}
+                aria-label={
+                  isPinned
+                    ? lang === 'vi'
+                      ? 'Bỏ ghim quỹ'
+                      : 'Unpin fund'
+                    : lang === 'vi'
+                      ? 'Ghim quỹ lên đầu'
+                      : 'Pin fund to top'
+                }
+                title={
+                  isPinned
+                    ? lang === 'vi'
+                      ? 'Bỏ ghim'
+                      : 'Unpin'
+                    : lang === 'vi'
+                      ? 'Ghim lên đầu'
+                      : 'Pin to top'
+                }
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                  isPinned
+                    ? 'bg-amber-50 text-amber-500 hover:bg-amber-100'
+                    : 'text-slate-300 hover:text-amber-500 hover:bg-slate-100'
+                }`}
+              >
+                <Star className={`w-4 h-4 ${isPinned ? 'fill-amber-400 text-amber-500' : ''}`} />
+              </motion.button>
+            )}
           </div>
 
           {/* Focal Balance & Active Cycle Block */}
@@ -569,40 +637,69 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
         {/* Footer: 1-Tap Quick Actions + Open Indicator */}
         <div className="w-full pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            {onQuickAddTransaction && (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.93 }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  recordWorkspaceUsage(w.id);
-                  onQuickAddTransaction(w.id);
-                }}
-                className="min-h-[34px] px-2.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[11px] font-bold text-[#0066CC] inline-flex items-center gap-1 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>{lang === 'vi' ? 'Thu/Chi' : 'Add'}</span>
-              </motion.button>
-            )}
-            {onQuickShareWorkspace && w.mode !== 'PERSONAL' && (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.93 }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  recordWorkspaceUsage(w.id);
-                  onQuickShareWorkspace(w.id);
-                }}
-                className="min-h-[34px] px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 transition-colors"
-              >
-                <Share2 className="w-3 h-3" />
-                <span>{lang === 'vi' ? 'Chia sẻ' : 'Share'}</span>
-              </motion.button>
+            {isArchived ? (
+              canRestore && onRestoreWorkspace ? (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.93 }}
+                  disabled={restoringId === w.id}
+                  onClick={(e) => void handleRestoreClick(e, w)}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-900 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${restoringId === w.id ? 'animate-spin' : ''}`} />
+                  <span>
+                    {restoringId === w.id
+                      ? lang === 'vi'
+                        ? 'Đang khôi phục...'
+                        : 'Restoring...'
+                      : lang === 'vi'
+                        ? 'Khôi phục quỹ'
+                        : 'Restore'}
+                  </span>
+                </motion.button>
+              ) : (
+                <span className="text-[11px] text-slate-500">
+                  {lang === 'vi' ? 'Chỉ xem lịch sử' : 'Read-only archive'}
+                </span>
+              )
+            ) : (
+              <>
+                {onQuickAddTransaction && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.93 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      recordWorkspaceUsage(w.id);
+                      onQuickAddTransaction(w.id);
+                    }}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[11px] font-bold text-[#0066CC] inline-flex items-center gap-1 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <span>{lang === 'vi' ? 'Thu/Chi' : 'Add'}</span>
+                  </motion.button>
+                )}
+                {onQuickShareWorkspace && w.mode !== 'PERSONAL' && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.93 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      recordWorkspaceUsage(w.id);
+                      onQuickShareWorkspace(w.id);
+                    }}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 transition-colors"
+                  >
+                    <Share2 className="w-3 h-3" />
+                    <span>{lang === 'vi' ? 'Chia sẻ' : 'Share'}</span>
+                  </motion.button>
+                )}
+              </>
             )}
           </div>
 
           <span className="text-xs font-bold text-brand inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform shrink-0">
-            <span>{lang === 'vi' ? 'Mở' : 'Open'}</span>
+            <span>{isArchived ? (lang === 'vi' ? 'Xem lại' : 'View') : (lang === 'vi' ? 'Mở' : 'Open')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </span>
         </div>
@@ -612,7 +709,13 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
 
   const renderCompactRow = (w: Workspace, idx: number) => {
     const accent = modeAccent(w.mode);
-    const isPinned = pinnedSet.has(w.id);
+    const isArchived = Boolean(w.archived);
+    const canRestore =
+      isArchived &&
+      (w.owner_uid === userUid ||
+        w.member_roles?.[userUid] === 'OWNER' ||
+        w.member_roles?.[userUid] === 'ADMIN');
+    const isPinned = !isArchived && pinnedSet.has(w.id);
     const sum = summaries[w.id];
 
     return (
@@ -637,17 +740,28 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             handleOpenWorkspace(w.id);
           }
         }}
-        className="group cursor-pointer min-h-[66px] px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2.5 bg-white hover:bg-slate-50/90 active:bg-slate-100/70 transition-colors focus:outline-none focus:bg-sky-50/50"
+        className={`group cursor-pointer min-h-[66px] px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2.5 transition-colors focus:outline-none focus:bg-sky-50/50 ${
+          isArchived ? 'bg-slate-50/60 hover:bg-amber-50/40' : 'bg-white hover:bg-slate-50/90 active:bg-slate-100/70'
+        }`}
       >
         <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${accent.iconBox}`}>
-            <ModeIcon mode={w.mode} className="w-4 h-4" />
+          <div
+            className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+              isArchived ? 'bg-slate-100 text-slate-500 border-slate-200' : accent.iconBox
+            }`}
+          >
+            {isArchived ? <Archive className="w-4 h-4" /> : <ModeIcon mode={w.mode} className="w-4 h-4" />}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-bold text-slate-900 group-hover:text-brand truncate transition-colors">
                 {w.name}
               </span>
+              {isArchived && (
+                <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-800">
+                  {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
+                </span>
+              )}
               {isPinned && <Star className="w-3 h-3 fill-amber-400 text-amber-500 shrink-0" />}
             </div>
             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5 flex-wrap">
@@ -686,36 +800,53 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             </div>
           </div>
 
-          {onQuickAddTransaction && (
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.88 }}
-              onClick={(e) => {
-                e.stopPropagation();
-                recordWorkspaceUsage(w.id);
-                onQuickAddTransaction(w.id);
-              }}
-              aria-label={lang === 'vi' ? `Ghi thu chi vào ${w.name}` : `Quick add to ${w.name}`}
-              title={lang === 'vi' ? 'Ghi nhanh thu/chi' : 'Quick add transaction'}
-              className="w-8 h-8 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[#0080EE] flex items-center justify-center shrink-0"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-            </motion.button>
-          )}
+          {isArchived ? (
+            canRestore && onRestoreWorkspace ? (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                disabled={restoringId === w.id}
+                onClick={(e) => void handleRestoreClick(e, w)}
+                className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-900 inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+              >
+                <RotateCcw className={`w-3.5 h-3.5 ${restoringId === w.id ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{lang === 'vi' ? 'Khôi phục' : 'Restore'}</span>
+              </motion.button>
+            ) : null
+          ) : (
+            <>
+              {onQuickAddTransaction && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.88 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    recordWorkspaceUsage(w.id);
+                    onQuickAddTransaction(w.id);
+                  }}
+                  aria-label={lang === 'vi' ? `Ghi thu chi vào ${w.name}` : `Quick add to ${w.name}`}
+                  title={lang === 'vi' ? 'Ghi nhanh thu/chi' : 'Quick add transaction'}
+                  className="w-8 h-8 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[#0080EE] flex items-center justify-center shrink-0"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                </motion.button>
+              )}
 
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.8 }}
-            onClick={(e) => handleTogglePin(e, w)}
-            aria-label={isPinned ? (lang === 'vi' ? 'Bỏ ghim' : 'Unpin') : (lang === 'vi' ? 'Ghim' : 'Pin')}
-            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-              isPinned
-                ? 'bg-amber-50 text-amber-500'
-                : 'text-slate-300 hover:text-amber-500 hover:bg-slate-100'
-            }`}
-          >
-            <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-amber-400 text-amber-500' : ''}`} />
-          </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.8 }}
+                onClick={(e) => handleTogglePin(e, w)}
+                aria-label={isPinned ? (lang === 'vi' ? 'Bỏ ghim' : 'Unpin') : (lang === 'vi' ? 'Ghim' : 'Pin')}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                  isPinned
+                    ? 'bg-amber-50 text-amber-500'
+                    : 'text-slate-300 hover:text-amber-500 hover:bg-slate-100'
+                }`}
+              >
+                <Star className={`w-3.5 h-3.5 ${isPinned ? 'fill-amber-400 text-amber-500' : ''}`} />
+              </motion.button>
+            </>
+          )}
         </div>
       </motion.div>
     );
@@ -751,9 +882,9 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div className="space-y-1.5 min-w-0">
             <div className="flex items-center gap-2 text-xs text-slate-300 font-medium">
-              <span>{lang === 'vi' ? 'Tổng số dư các Quỹ đang quản lý' : 'Combined Balance Across Funds'}</span>
+              <span>{lang === 'vi' ? 'Tổng số dư các Quỹ đang hoạt động' : 'Combined Balance Across Active Funds'}</span>
               <span className="px-2 py-0.5 rounded-full bg-white/12 border border-white/15 font-mono text-[11px] text-white font-bold">
-                {workspaces.length} {lang === 'vi' ? 'quỹ' : 'funds'}
+                {activeWorkspaces.length} {lang === 'vi' ? 'quỹ' : 'funds'}
               </span>
             </div>
 
@@ -770,6 +901,10 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                     + {formatCurrency(amt, cur)}
                   </span>
                 ))}
+              </div>
+            ) : activeWorkspaces.length === 0 ? (
+              <div className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums tracking-tight text-white/80">
+                {formatCurrency(0, 'VND')}
               </div>
             ) : (
               <div className="h-9 w-48 rounded-xl bg-white/15 animate-pulse" />
@@ -825,6 +960,22 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                   </span>
                 </button>
               )}
+              {portfolioStats.archivedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setModeFilter((m) => (m === 'ARCHIVED' ? 'ALL' : 'ARCHIVED'))}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors ${
+                    modeFilter === 'ARCHIVED'
+                      ? 'bg-amber-500 border-amber-300 text-slate-950 font-bold'
+                      : 'bg-white/10 hover:bg-white/18 border-white/15 text-slate-200'
+                  }`}
+                >
+                  <Archive className={`w-3.5 h-3.5 ${modeFilter === 'ARCHIVED' ? 'text-slate-950' : 'text-amber-300'}`} />
+                  <span>
+                    {lang === 'vi' ? 'Đã lưu trữ' : 'Archived'} ({portfolioStats.archivedCount})
+                  </span>
+                </button>
+              )}
 
               {portfolioStats.totalPending > 0 && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-300/35 text-amber-100 font-semibold">
@@ -846,15 +997,31 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             </div>
           </div>
 
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={onCreateWorkspace}
-            className="min-h-[44px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs sm:text-sm font-bold shadow-sm shadow-brand/30 inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}</span>
-          </motion.button>
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={onOpenSystemBackup || onImportDb}
+              className="min-h-[44px] px-3.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              title={
+                lang === 'vi'
+                  ? 'Xuất sao lưu toàn hệ thống hoặc khôi phục từ tệp JSON'
+                  : 'Export full system backup or restore from JSON'
+              }
+            >
+              <Database className="w-4 h-4 text-sky-300" />
+              <span>{lang === 'vi' ? 'Sao lưu / Nhập' : 'Backup / Import'}</span>
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={onCreateWorkspace}
+              className="min-h-[44px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs sm:text-sm font-bold shadow-sm shadow-brand/30 inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}</span>
+            </motion.button>
+          </div>
         </div>
       </motion.section>
 
@@ -887,28 +1054,23 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
 
           {/* Sort + View Mode Toggle */}
           <div className="flex items-center gap-2 shrink-0">
-            <div className="relative flex-1 sm:flex-initial">
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <select
+            <div className="flex-1 sm:flex-initial">
+              <AppSelect
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
-                aria-label={lang === 'vi' ? 'Sắp xếp danh sách quỹ' : 'Sort funds'}
-                className="w-full sm:w-auto h-10 pl-8 pr-7 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 appearance-none cursor-pointer"
-              >
-                <option value="most_used">
-                  {lang === 'vi' ? 'Hay dùng nhất' : 'Most used'}
-                </option>
-                <option value="recent">
-                  {lang === 'vi' ? 'Mới cập nhật' : 'Recently updated'}
-                </option>
-                <option value="highest_balance">
-                  {lang === 'vi' ? 'Số dư cao nhất' : 'Highest balance'}
-                </option>
-                <option value="name_asc">
-                  {lang === 'vi' ? 'Tên A → Z' : 'Name A → Z'}
-                </option>
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                onChange={(val) => setSortBy(val as SortOption)}
+                ariaLabel={lang === 'vi' ? 'Sắp xếp danh sách quỹ' : 'Sort funds'}
+                leadingIcon={<ArrowUpDown className="w-3.5 h-3.5 text-slate-500" />}
+                className="w-full sm:w-auto sm:min-w-[164px] border-slate-300 font-semibold"
+                options={[
+                  { value: 'most_used', label: lang === 'vi' ? 'Hay dùng nhất' : 'Most used' },
+                  { value: 'recent', label: lang === 'vi' ? 'Mới cập nhật' : 'Recently updated' },
+                  {
+                    value: 'highest_balance',
+                    label: lang === 'vi' ? 'Số dư cao nhất' : 'Highest balance',
+                  },
+                  { value: 'name_asc', label: lang === 'vi' ? 'Tên A → Z' : 'Name A → Z' },
+                ]}
+              />
             </div>
 
             {/* Grid vs Compact List Toggle */}
@@ -959,8 +1121,8 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           </div>
         </div>
 
-        {/* Mode Filter Pills */}
-        {workspaces.length > 1 && (
+        {/* Mode Filter Pills (including Archived tab when archived funds exist) */}
+        {(activeWorkspaces.length > 1 || archivedWorkspaces.length > 0) && (
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {(['ALL', 'GROUP', 'PERSONAL', 'ORGANIZATION'] as const).map((m) => {
               const active = modeFilter === m;
@@ -984,32 +1146,95 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                     />
                   )}
                   <span className="relative z-10">
-                    {m === 'ALL' ? (lang === 'vi' ? 'Tất cả' : 'All') : t.modes[m]}
+                    {m === 'ALL'
+                      ? lang === 'vi'
+                        ? `Đang hoạt động (${activeWorkspaces.length})`
+                        : `Active (${activeWorkspaces.length})`
+                      : t.modes[m]}
                   </span>
                 </motion.button>
               );
             })}
+
+            {archivedWorkspaces.length > 0 && (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => setModeFilter('ARCHIVED')}
+                className={`relative px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                  modeFilter === 'ARCHIVED'
+                    ? 'border-amber-400 text-amber-900'
+                    : 'border-slate-300 bg-white text-slate-600 hover:bg-amber-50/50'
+                }`}
+              >
+                {modeFilter === 'ARCHIVED' && (
+                  <motion.span
+                    layoutId="directory-mode-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute inset-0 rounded-xl bg-amber-50"
+                  />
+                )}
+                <Archive className="relative z-10 w-3.5 h-3.5 text-amber-600" />
+                <span className="relative z-10">
+                  {lang === 'vi'
+                    ? `Đã lưu trữ (${archivedWorkspaces.length})`
+                    : `Archived (${archivedWorkspaces.length})`}
+                </span>
+              </motion.button>
+            )}
           </div>
         )}
       </div>
 
       {/* 3. FUNDS LIST (With Pinned Section Separation) */}
+      {modeFilter === 'ARCHIVED' && filteredWorkspaces.length > 0 && (
+        <div className="rounded-2xl bg-amber-50/80 border border-amber-200/90 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+          <Archive className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            {lang === 'vi'
+              ? 'Các quỹ đã lưu trữ không tính vào tổng số dư đang hoạt động và được ẩn khỏi thanh chuyển nhanh. Bạn vẫn có thể bấm vào từng quỹ để xem toàn bộ lịch sử giao dịch hoặc bấm Khôi phục quỹ bất cứ lúc nào.'
+              : 'Archived funds are excluded from active balance totals and hidden from the quick switcher. You can open any fund to inspect its full history or restore it anytime.'}
+          </p>
+        </div>
+      )}
+
       {filteredWorkspaces.length === 0 ? (
-        <div className="bg-white border border-slate-200/95 rounded-2xl p-10 text-center space-y-2">
+        <div className="bg-white border border-slate-200/95 rounded-2xl p-10 text-center space-y-2.5">
           <div className="text-sm font-semibold text-slate-700">
-            {lang === 'vi' ? 'Không tìm thấy quỹ nào phù hợp.' : 'No matching funds found.'}
+            {!query && modeFilter === 'ALL' && archivedWorkspaces.length > 0
+              ? lang === 'vi'
+                ? 'Hiện không có quỹ đang hoạt động nào.'
+                : 'No active funds right now.'
+              : lang === 'vi'
+                ? 'Không tìm thấy quỹ nào phù hợp.'
+                : 'No matching funds found.'}
           </div>
-          {(query || modeFilter !== 'ALL') && (
+          {!query && modeFilter === 'ALL' && archivedWorkspaces.length > 0 ? (
             <button
               type="button"
-              onClick={() => {
-                setQuery('');
-                setModeFilter('ALL');
-              }}
-              className="text-xs font-bold text-brand hover:underline"
+              onClick={() => setModeFilter('ARCHIVED')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900 hover:bg-amber-100"
             >
-              {lang === 'vi' ? 'Xóa bộ lọc' : 'Reset filters'}
+              <Archive className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'vi'
+                  ? `Xem ${archivedWorkspaces.length} quỹ đã lưu trữ`
+                  : `View ${archivedWorkspaces.length} archived funds`}
+              </span>
             </button>
+          ) : (
+            (query || modeFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setModeFilter('ALL');
+                }}
+                className="text-xs font-bold text-brand hover:underline"
+              >
+                {lang === 'vi' ? 'Xóa bộ lọc' : 'Reset filters'}
+              </button>
+            )
           )}
         </div>
       ) : (

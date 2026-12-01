@@ -1,8 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   CheckCircle2,
+  ChevronDown,
+  Download,
+  FileJson,
   FileSpreadsheet,
+  FileText,
   Image as ImageIcon,
   Printer,
   Search,
@@ -34,15 +38,19 @@ import { AppSelect } from '../components/AppSelect.tsx';
 import {
   buildAuditZipBundle,
   buildLedgerWorkbook,
+  buildWorkspaceCsvExport,
+  buildWorkspaceJsonExport,
   computeSha256Hex,
   renderSettlementCardPng,
 } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import {
+  fetchFullWorkspaceSnapshot,
   ImmutabilityProbeResult,
   registerExportBundle,
   runLiveDatabaseImmutabilityProbe,
   verifyPublicBundleHash,
+  WorkspaceHydratedData,
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 
@@ -55,6 +63,7 @@ interface AuditExportsViewProps {
   transactions: LedgerTransaction[];
   auditLogs: AuditLog[];
   exportBundles: ExportBundle[];
+  workspaceData?: WorkspaceHydratedData;
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
   advancedMode?: boolean;
@@ -70,6 +79,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   transactions,
   auditLogs,
   exportBundles,
+  workspaceData,
   actorMember,
   lang,
   advancedMode,
@@ -77,6 +87,8 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
 }) => {
   const t = useDict(lang);
   const [busyExport, setBusyExport] = useState('');
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const [probeResult, setProbeResult] = useState<ImmutabilityProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
 
@@ -88,6 +100,24 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   const [voucherType, setVoucherType] = useState<'RECEIPT' | 'PAYMENT' | 'CASHBOOK' | null>(null);
   const [voucherTxId, setVoucherTxId] = useState('');
   const [visibleAuditCount, setVisibleAuditCount] = useState(20);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [exportMenuOpen]);
 
   const metrics = useMemo(() => computeCycleMetrics(cycle, members, transactions), [cycle, members, transactions]);
   const transfers = useMemo(
@@ -300,6 +330,57 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
     }
   };
 
+  const handleExportLocalCopy = async (format: 'json' | 'csv') => {
+    setExportMenuOpen(false);
+    setBusyExport(format);
+    try {
+      let fullData: WorkspaceHydratedData;
+      try {
+        fullData = await fetchFullWorkspaceSnapshot(workspace.id);
+      } catch {
+        fullData = workspaceData ?? {
+          subGroups: [],
+          members,
+          funds,
+          fundPermissions: [],
+          accounts,
+          cycles: cycle ? [cycle] : [],
+          transactions,
+          recurringRules: [],
+          contributionRequests: [],
+          unmatchedIncoming: [],
+          settlementItems: [],
+          overdueDebts: [],
+          syncQuarantine: [],
+          auditLogs,
+          exportBundles,
+        };
+      }
+
+      if (format === 'json') {
+        const res = buildWorkspaceJsonExport({ workspace, data: fullData });
+        PlatformBridge.triggerBlobDownload(res.blob, res.filename);
+        onToast(
+          lang === 'vi'
+            ? `Đã tải bản sao lưu toàn bộ quỹ (${res.filename} · ${res.recordCount} bản ghi).`
+            : `Downloaded full workspace backup (${res.filename} · ${res.recordCount} records).`,
+        );
+      } else {
+        const res = buildWorkspaceCsvExport({ workspace, data: fullData });
+        PlatformBridge.triggerBlobDownload(res.blob, res.filename);
+        onToast(
+          lang === 'vi'
+            ? `Đã tải sổ giao dịch toàn quỹ (${res.filename} · ${res.rowCount} dòng).`
+            : `Downloaded workspace CSV (${res.filename} · ${res.rowCount} rows).`,
+        );
+      }
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setBusyExport('');
+    }
+  };
+
   const handleRunProbe = async () => {
     setProbing(true);
     try {
@@ -332,15 +413,85 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
     <div className="space-y-6">
       {/* Export Center */}
       <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-        <div>
-          <h3 className="text-base font-bold text-slate-900">
-            {lang === 'vi' ? 'Xuất báo cáo & Chứng từ' : 'Reports, Exports & Vouchers'}
-          </h3>
-          <p className="text-xs text-slate-500">
-            {lang === 'vi'
-              ? 'Tải ảnh tổng kết gửi Zalo, bảng tính Excel có sẵn công thức, bộ hồ sơ lưu trữ có mã xác thực và mẫu Phiếu Thu / Phiếu Chi / Sổ Quỹ theo Thông tư 200.'
-              : 'Download Zalo summary images, formula-ready Excel sheets, verifiable archive bundles, and printable accounting vouchers.'}
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              {lang === 'vi' ? 'Xuất báo cáo & Chứng từ' : 'Reports, Exports & Vouchers'}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {lang === 'vi'
+                ? 'Tải ảnh tổng kết gửi Zalo, bảng tính Excel có sẵn công thức, bộ hồ sơ lưu trữ có mã xác thực, mẫu chứng từ TT 200 hoặc tải bản sao cục bộ JSON/CSV toàn quỹ.'
+                : 'Download Zalo summary images, formula-ready Excel sheets, verifiable archive bundles, printable vouchers, or a full local JSON/CSV copy of your workspace.'}
+            </p>
+          </div>
+
+          {/* Export to JSON/CSV Dropdown Button */}
+          <div ref={exportMenuRef} className="relative shrink-0 self-start">
+            <button
+              type="button"
+              disabled={busyExport !== ''}
+              aria-expanded={exportMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setExportMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-60 text-xs font-semibold transition-colors whitespace-nowrap shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>
+                {busyExport === 'json' || busyExport === 'csv'
+                  ? lang === 'vi'
+                    ? 'Đang xuất dữ liệu...'
+                    : 'Exporting...'
+                  : lang === 'vi'
+                    ? 'Xuất JSON / CSV'
+                    : 'Export to JSON/CSV'}
+              </span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${exportMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {exportMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 rounded-2xl border border-slate-200 bg-white shadow-xl p-1.5 z-30"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExportLocalCopy('json')}
+                  className="w-full flex items-start gap-2.5 p-2.5 rounded-xl hover:bg-slate-50 text-left transition-colors"
+                >
+                  <FileJson className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900">
+                      {lang === 'vi' ? 'Sao lưu toàn bộ quỹ (.json)' : 'Full Workspace Backup (.json)'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                      {lang === 'vi'
+                        ? 'Tất cả kỳ quỹ, thành viên, quỹ con, tài khoản, giao dịch & lịch sử.'
+                        : 'All cycles, members, funds, accounts, transactions & audit logs.'}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExportLocalCopy('csv')}
+                  className="w-full flex items-start gap-2.5 p-2.5 rounded-xl hover:bg-slate-50 text-left transition-colors"
+                >
+                  <FileText className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900">
+                      {lang === 'vi' ? 'Toàn bộ sổ giao dịch (.csv)' : 'All Transactions (.csv)'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                      {lang === 'vi'
+                        ? 'Mọi giao dịch qua tất cả các kỳ, tương thích Excel & Google Sheets.'
+                        : 'Every transaction across all cycles, ready for Excel & Sheets.'}
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

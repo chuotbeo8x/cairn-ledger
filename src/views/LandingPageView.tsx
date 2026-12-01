@@ -215,7 +215,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <div className="min-h-screen bg-[#F5F7FA] text-slate-900 flex flex-col">
         {/* TOP BAR CONTRACT: 3 clean zones (Wordmark — 4 single-line nav links — 1 primary CTA) */}
         <header className="sticky top-0 z-30 bg-white/92 backdrop-blur-md border-b border-slate-200/90">
-          <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6 lg:gap-8">
+          <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-6 lg:gap-8">
             {/* Zone 1: Single-line Brand Wordmark */}
             <a
               href="#top"
@@ -260,22 +260,34 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               </a>
             </nav>
 
-            {/* Zone 3: Single Primary Action */}
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              disabled={signingIn}
-              onClick={onSignIn}
-              className="min-h-[40px] px-4 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs sm:text-sm font-bold shadow-xs shadow-brand/25 transition-colors whitespace-nowrap shrink-0"
-            >
-              {signingIn
-                ? lang === 'vi'
-                  ? 'Đang đăng nhập...'
-                  : 'Signing in...'
-                : lang === 'vi'
-                  ? 'Đăng nhập Google'
-                  : 'Sign in with Google'}
-            </motion.button>
+            {/* Zone 3: Language Switcher + Primary Action */}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onToggleLang}
+                aria-label={lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="sm:hidden font-mono">{lang === 'vi' ? 'EN' : 'VI'}</span>
+                <span className="hidden sm:inline">{lang === 'vi' ? 'English' : 'Tiếng Việt'}</span>
+              </button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                disabled={signingIn}
+                onClick={onSignIn}
+                className="min-h-[40px] px-3.5 sm:px-4 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs sm:text-sm font-bold shadow-xs shadow-brand/25 transition-colors whitespace-nowrap shrink-0"
+              >
+                {signingIn
+                  ? lang === 'vi'
+                    ? 'Đang vào...'
+                    : 'Signing in...'
+                  : lang === 'vi'
+                    ? 'Đăng nhập'
+                    : 'Sign in'}
+              </motion.button>
+            </div>
           </div>
         </header>
 
@@ -290,21 +302,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
                 className="lg:col-span-6 space-y-6"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs font-semibold text-brand tracking-tight">
-                    {lang === 'vi'
-                      ? 'Your Funds, One Place · Sổ quỹ minh bạch cho cá nhân, nhóm & tổ chức'
-                      : 'Your Funds, One Place · Transparent fund ledger for individuals, groups & teams'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={onToggleLang}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Globe className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'English' : 'Tiếng Việt'}</span>
-                  </button>
-                </div>
+                <p className="text-xs font-semibold text-brand tracking-tight">
+                  {lang === 'vi'
+                    ? 'Your Funds, One Place · Sổ quỹ minh bạch cho cá nhân, nhóm & tổ chức'
+                    : 'Your Funds, One Place · Transparent fund ledger for individuals, groups & teams'}
+                </p>
 
                 <h1
                   className="font-extrabold text-slate-950 tracking-tight leading-[1.12] [text-wrap:balance]"
@@ -900,9 +902,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               {/* Conversion Anchor Band */}
               <div
                 id="trust"
-                className="hero-obsidian text-white rounded-3xl p-7 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-8"
+                className="hero-obsidian text-white rounded-3xl p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6 lg:gap-8 overflow-hidden"
               >
-                <div className="space-y-3 max-w-xl">
+                <div className="space-y-3 max-w-xl min-w-0">
                   <p className="text-xs font-semibold text-sky-300">
                     {lang === 'vi' ? 'Minh bạch · Miễn phí · An toàn dữ liệu' : 'Transparent · Free · Secure'}
                   </p>
@@ -918,7 +920,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                   </p>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-3 shrink-0">
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.97 }}
@@ -937,7 +939,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                           : 'Sign in with Google'}
                     </span>
                   </motion.button>
-                  <PWAInstallButton lang={lang} />
+                  <PWAInstallButton lang={lang} className="min-h-[52px] px-5 text-sm" />
                 </div>
               </div>
             </div>

@@ -20,6 +20,7 @@ interface AppSelectProps {
   className?: string;
   emptyText?: string;
   ariaLabel?: string;
+  leadingIcon?: React.ReactNode;
 }
 
 export const AppSelect: React.FC<AppSelectProps> = ({
@@ -33,6 +34,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
   className = '',
   emptyText = 'Không có lựa chọn phù hợp',
   ariaLabel,
+  leadingIcon,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -172,8 +174,11 @@ export const AppSelect: React.FC<AppSelectProps> = ({
           open ? 'border-brand ring-2 ring-brand/20' : ''
         } ${className}`}
       >
-        <span className={`truncate ${selectedOption ? 'text-slate-900' : 'text-slate-400'}`}>
-          {selectedOption ? selectedOption.label : placeholder}
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          {leadingIcon && <span className="shrink-0 inline-flex items-center">{leadingIcon}</span>}
+          <span className={`truncate ${selectedOption ? 'text-slate-900' : 'text-slate-400'}`}>
+            {selectedOption ? selectedOption.label : placeholder}
+          </span>
         </span>
         <ChevronDown
           className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${

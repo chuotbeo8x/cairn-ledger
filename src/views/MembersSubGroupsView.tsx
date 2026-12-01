@@ -7,6 +7,7 @@ import {
   GitMerge,
   Pencil,
   Plus,
+  QrCode,
   RotateCcw,
   Search,
   Share2,
@@ -48,6 +49,7 @@ import { MemberProfilePanel } from '../components/MemberProfilePanel.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { ActionIconButton } from '../components/ActionIconButton.tsx';
 import { ActionOverflowMenu, OverflowMenuItem } from '../components/ActionOverflowMenu.tsx';
+import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
 
 interface MembersSubGroupsViewProps {
   workspace: Workspace;
@@ -60,6 +62,7 @@ interface MembersSubGroupsViewProps {
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
   onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
+  onOpenJoinRoute?: (joinToken: string) => void;
   onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onToast: (msg: string) => void;
 }
@@ -75,6 +78,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   actorMember,
   lang,
   onOpenPublicRoute,
+  onOpenJoinRoute,
   onOpenShareSheet,
   onToast,
 }) => {
@@ -99,6 +103,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
 
   // Add sub-group state
+  const [showAddSubGroup, setShowAddSubGroup] = useState(false);
   const [sgName, setSgName] = useState('');
   const [sgKind, setSgKind] = useState<SubGroupKind>(
     workspace.mode === 'ORGANIZATION' ? 'DEPARTMENT' : workspace.mode === 'GROUP' ? 'GROUP' : 'FAMILY_UNIT',
@@ -108,12 +113,11 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [sgMemberIds, setSgMemberIds] = useState<string[]>([]);
   const [sgMemberSearch, setSgMemberSearch] = useState('');
 
-  // Edit / Manage members / Delete sub-group state
+  // Unified Edit (details + members) / Delete sub-group state
   const [editingSgId, setEditingSgId] = useState<string | null>(null);
   const [editSgName, setEditSgName] = useState('');
   const [editSgLeaderId, setEditSgLeaderId] = useState('');
   const [editSgCap, setEditSgCap] = useState(0);
-  const [managingSgMembersId, setManagingSgMembersId] = useState<string | null>(null);
   const [editSgMemberIds, setEditSgMemberIds] = useState<string[]>([]);
   const [editSgMemberSearch, setEditSgMemberSearch] = useState('');
   const [confirmDeleteSgId, setConfirmDeleteSgId] = useState<string | null>(null);
@@ -121,6 +125,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'INACTIVE' | 'ALL'>('ACTIVE');
   const [showAddMember, setShowAddMember] = useState(false);
+  const [showQuickJoinModal, setShowQuickJoinModal] = useState(false);
   const [failedAvatarIds, setFailedAvatarIds] = useState<Record<string, boolean>>({});
 
   // Merge state
@@ -128,6 +133,10 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  const canOpenQuickJoin = Boolean(
+    actorMember && !workspace.archived && (isAdmin || Boolean(workspace.join_token)),
+  );
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
   const activeRealMembers = members.filter((m) => m.status === 'ACTIVE' && m.member_kind === 'REAL');
   const activeVirtualMembers = members.filter((m) => m.status === 'ACTIVE' && m.member_kind !== 'REAL');
@@ -252,6 +261,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
       setSgCap(0);
       setSgMemberIds([]);
       setSgMemberSearch('');
+      setShowAddSubGroup(false);
       onToast(
         assignedCount > 0
           ? lang === 'vi'
@@ -273,46 +283,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
     setEditSgName(sg.name);
     setEditSgLeaderId(sg.leader_member_id || '');
     setEditSgCap(sg.budget_cap);
-    setManagingSgMembersId(null);
-    setConfirmDeleteSgId(null);
-  };
-
-  const startManageSubGroupMembers = (sg: SubGroup) => {
-    setManagingSgMembersId((prev) => (prev === sg.id ? null : sg.id));
     setEditSgMemberIds(
       activeMembers.filter((m) => m.sub_group_id === sg.id).map((m) => m.id),
     );
     setEditSgMemberSearch('');
-    setEditingSgId(null);
     setConfirmDeleteSgId(null);
-  };
-
-  const handleSaveSubGroupMembers = async (sg: SubGroup) => {
-    if (!actorMember) return;
-    setBusy(true);
-    try {
-      const result = await assignSubGroupMembers({
-        workspaceId: workspace.id,
-        subGroup: sg,
-        memberIds: editSgMemberIds,
-        allMembers: members,
-        actor: actorMember,
-      });
-      setManagingSgMembersId(null);
-      if (result.addedCount === 0 && result.removedCount === 0) {
-        onToast(lang === 'vi' ? 'Danh sách thành viên nhóm không thay đổi.' : 'No member changes.');
-      } else {
-        onToast(
-          lang === 'vi'
-            ? `Đã cập nhật thành viên nhóm "${sg.name}" (${editSgMemberIds.length} thành viên).`
-            : `Updated members for "${sg.name}" (${editSgMemberIds.length} members).`,
-        );
-      }
-    } catch (err) {
-      onToast((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    setShowAddSubGroup(false);
   };
 
   const handleSaveSubGroup = async (sg: SubGroup) => {
@@ -327,8 +303,19 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         budgetCap: editSgCap,
         actor: actorMember,
       });
+      await assignSubGroupMembers({
+        workspaceId: workspace.id,
+        subGroup: { ...sg, name: editSgName.trim() },
+        memberIds: editSgMemberIds,
+        allMembers: members,
+        actor: actorMember,
+      });
       setEditingSgId(null);
-      onToast(lang === 'vi' ? `Đã cập nhật nhóm "${editSgName}".` : `Updated "${editSgName}".`);
+      onToast(
+        lang === 'vi'
+          ? `Đã cập nhật nhóm "${editSgName.trim()}" (${editSgMemberIds.length} thành viên).`
+          : `Updated "${editSgName.trim()}" (${editSgMemberIds.length} members).`,
+      );
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -451,27 +438,42 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   : 'Tap any member to open their profile, balance, VietQR payout details, and history.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAddMember((v) => !v)}
-              className={`min-h-[40px] px-3 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-                showAddMember
-                  ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  : 'bg-brand text-white hover:bg-brand-hover'
-              }`}
-            >
-              {showAddMember ? (
-                <>
-                  <X className="w-4 h-4 shrink-0" />
-                  <span>{t.common.cancel}</span>
-                </>
-              ) : (
-                <>
-                  <UserPlus className="w-4 h-4 shrink-0" />
-                  <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
-                </>
+            <div className="flex items-center gap-2 shrink-0">
+              {canOpenQuickJoin && (
+                <button
+                  type="button"
+                  onClick={() => setShowQuickJoinModal(true)}
+                  className="min-h-[40px] px-3 sm:px-3.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                >
+                  <QrCode className="w-4 h-4 text-brand shrink-0" />
+                  <span className="hidden sm:inline">
+                    {lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}
+                  </span>
+                  <span className="sm:hidden">QR</span>
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setShowAddMember((v) => !v)}
+                className={`min-h-[40px] px-3 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                  showAddMember
+                    ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'bg-brand text-white hover:bg-brand-hover'
+                }`}
+              >
+                {showAddMember ? (
+                  <>
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>{t.common.cancel}</span>
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-4 h-4 shrink-0" />
+                    <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           {/* Overflow-free segmented status filter */}
@@ -1001,516 +1003,579 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         </div>
       </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
-        {/* Atomic Deduplication Merge */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0">
+      {/* Sub-Groups / Departments (Full-width primary section) */}
+      {(() => {
+        const renderSubGroupMemberPicker = (opts: {
+          title: string;
+          selectedIds: string[];
+          setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
+          searchValue: string;
+          setSearchValue: (val: string) => void;
+          currentSubGroupId?: string;
+        }) => {
+          if (activeMembers.length === 0) return null;
+          const q = opts.searchValue.trim().toLowerCase();
+          const filteredList = activeMembers.filter(
+            (m) => !q || m.display_name.toLowerCase().includes(q),
+          );
+          return (
+            <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                <span className="font-semibold text-slate-800">
+                  {opts.title}
+                  <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-brand/10 text-brand font-mono font-bold text-[11px]">
+                    {opts.selectedIds.length}
+                  </span>
+                </span>
+                <div className="flex items-center gap-2 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      opts.setSelectedIds(
+                        activeMembers
+                          .filter(
+                            (m) =>
+                              !m.sub_group_id ||
+                              (opts.currentSubGroupId && m.sub_group_id === opts.currentSubGroupId),
+                          )
+                          .map((m) => m.id),
+                      )
+                    }
+                    className="text-brand hover:underline"
+                  >
+                    {lang === 'vi' ? 'Chưa có nhóm' : 'Unassigned'}
+                  </button>
+                  <span className="text-slate-300">·</span>
+                  <button
+                    type="button"
+                    onClick={() => opts.setSelectedIds(activeMembers.map((m) => m.id))}
+                    className="text-slate-600 hover:text-slate-900 hover:underline"
+                  >
+                    {lang === 'vi' ? 'Tất cả' : 'All'}
+                  </button>
+                  {opts.selectedIds.length > 0 && (
+                    <>
+                      <span className="text-slate-300">·</span>
+                      <button
+                        type="button"
+                        onClick={() => opts.setSelectedIds([])}
+                        className="text-slate-500 hover:text-slate-800 hover:underline"
+                      >
+                        {lang === 'vi' ? 'Bỏ chọn' : 'Clear'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {activeMembers.length > 6 && (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={opts.searchValue}
+                    onChange={(e) => opts.setSearchValue(e.target.value)}
+                    placeholder={lang === 'vi' ? 'Tìm nhanh thành viên...' : 'Filter members...'}
+                    className="w-full h-9 pl-8 pr-2.5 rounded-lg border border-slate-200 bg-slate-50/60 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25"
+                  />
+                </div>
+              )}
+
+              <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 pr-0.5 text-xs">
+                {filteredList.map((m) => {
+                  const checked = opts.selectedIds.includes(m.id);
+                  const otherGroup =
+                    m.sub_group_id && m.sub_group_id !== opts.currentSubGroupId
+                      ? subGroups.find((g) => g.id === m.sub_group_id)?.name
+                      : '';
+                  return (
+                    <label
+                      key={m.id}
+                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border cursor-pointer transition-colors ${
+                        checked
+                          ? 'bg-brand/5 border-brand/35 text-slate-900'
+                          : 'bg-slate-50/40 border-slate-200 text-slate-700 hover:bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          opts.setSelectedIds((prev) =>
+                            prev.includes(m.id)
+                              ? prev.filter((id) => id !== m.id)
+                              : [...prev, m.id],
+                          )
+                        }
+                        className="rounded border-slate-300 text-brand focus:ring-brand/30"
+                      />
+                      <span className="truncate font-medium flex-1">
+                        {maskDisplayName(m.display_name)}
+                      </span>
+                      {otherGroup && (
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 truncate max-w-[96px]"
+                          title={otherGroup}
+                        >
+                          {otherGroup}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden min-w-0">
+            <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-0.5">
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                  <Users className="w-4 h-4 text-brand shrink-0" />
+                  <span>{lang === 'vi' ? 'Phòng ban & Nhóm nhỏ' : 'Sub-Groups & Departments'}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-xs font-mono font-semibold text-slate-700">
+                    {subGroups.length}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  {lang === 'vi'
+                    ? 'Gom thành viên theo phòng ban, hộ gia đình hoặc nhóm nhỏ để quản lý hạn mức và lọc nhanh khi chia tiền.'
+                    : 'Group members into departments, family units, or sub-teams for clearer tracking and budget caps.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddSubGroup((v) => !v);
+                  setEditingSgId(null);
+                  setConfirmDeleteSgId(null);
+                }}
+                className={`min-h-[40px] px-3 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                  showAddSubGroup
+                    ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'bg-brand text-white hover:bg-brand-hover'
+                }`}
+              >
+                {showAddSubGroup ? (
+                  <>
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>{t.common.cancel}</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>{lang === 'vi' ? 'Tạo nhóm' : 'New Group'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Collapsible Create Sub-Group Form */}
+            {showAddSubGroup && (
+              <form
+                onSubmit={handleAddSubGroup}
+                className="p-4 sm:p-5 border-b border-slate-200 bg-sky-50/40 space-y-3"
+              >
+                <div className="text-xs font-bold text-slate-800">
+                  {lang === 'vi' ? 'Tạo phòng ban / nhóm nhỏ mới' : 'Create New Sub-Group'}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    value={sgName}
+                    onChange={(e) => setSgName(e.target.value)}
+                    placeholder={lang === 'vi' ? 'Tên phòng ban / hộ / nhóm...' : 'Sub-group name...'}
+                    className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                  />
+                  <AppSelect
+                    value={sgKind}
+                    onChange={(val) => setSgKind(val as SubGroupKind)}
+                    className="h-11 rounded-xl"
+                    options={[
+                      { value: 'DEPARTMENT', label: lang === 'vi' ? 'Phòng ban' : 'Department' },
+                      { value: 'FAMILY_UNIT', label: lang === 'vi' ? 'Hộ gia đình' : 'Family Unit' },
+                      { value: 'GROUP', label: lang === 'vi' ? 'Nhóm' : 'Group' },
+                    ]}
+                  />
+                  <AppSelect
+                    value={sgLeaderId}
+                    onChange={(val) => {
+                      setSgLeaderId(val);
+                      if (val && !sgMemberIds.includes(val)) {
+                        setSgMemberIds((prev) => [...prev, val]);
+                      }
+                    }}
+                    className="h-11 rounded-xl"
+                    options={[
+                      { value: '', label: lang === 'vi' ? 'Chưa chọn trưởng nhóm' : 'No leader' },
+                      ...activeMembers.map((m) => ({
+                        value: m.id,
+                        label: `${lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}: ${m.display_name}`,
+                      })),
+                    ]}
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={sgCap || ''}
+                    onChange={(e) => setSgCap(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                    placeholder={lang === 'vi' ? 'Hạn mức chi (tuỳ chọn)' : 'Budget cap (optional)'}
+                    className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-mono"
+                  />
+                </div>
+
+                {renderSubGroupMemberPicker({
+                  title: lang === 'vi' ? 'Thêm nhanh thành viên vào nhóm' : 'Quick-add members',
+                  selectedIds: sgMemberIds,
+                  setSelectedIds: setSgMemberIds,
+                  searchValue: sgMemberSearch,
+                  setSearchValue: setSgMemberSearch,
+                })}
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddSubGroup(false)}
+                    className="min-h-[40px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600"
+                  >
+                    {t.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="min-h-[40px] px-5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>
+                      {sgMemberIds.length > 0
+                        ? lang === 'vi'
+                          ? `Lưu nhóm (${sgMemberIds.length} thành viên)`
+                          : `Create Group (${sgMemberIds.length} members)`
+                        : lang === 'vi'
+                          ? 'Lưu nhóm mới'
+                          : 'Create Group'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Existing Sub-Groups Grid */}
+            <div className="p-4 sm:p-5">
+              {subGroups.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  {subGroups.map((sg) => {
+                    const isEditing = editingSgId === sg.id;
+                    const isConfirmingDelete = confirmDeleteSgId === sg.id;
+                    const sgMembers = activeMembers.filter((m) => m.sub_group_id === sg.id);
+                    const kindLabel =
+                      sg.kind === 'DEPARTMENT'
+                        ? lang === 'vi'
+                          ? 'Phòng ban'
+                          : 'Department'
+                        : sg.kind === 'GROUP'
+                          ? lang === 'vi'
+                            ? 'Nhóm'
+                            : 'Group'
+                          : lang === 'vi'
+                            ? 'Hộ gia đình'
+                            : 'Family Unit';
+
+                    if (isEditing) {
+                      return (
+                        <div
+                          key={sg.id}
+                          className="md:col-span-2 p-4 rounded-2xl border border-brand/30 bg-slate-50/80 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-900">
+                              {lang === 'vi'
+                                ? `Chỉnh sửa nhóm & thành viên — ${sg.name}`
+                                : `Edit group & members — ${sg.name}`}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <input
+                              type="text"
+                              value={editSgName}
+                              onChange={(e) => setEditSgName(e.target.value)}
+                              placeholder={lang === 'vi' ? 'Tên nhóm' : 'Group name'}
+                              className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium"
+                            />
+                            <AppSelect
+                              value={editSgLeaderId}
+                              onChange={(val) => {
+                                setEditSgLeaderId(val);
+                                if (val && !editSgMemberIds.includes(val)) {
+                                  setEditSgMemberIds((prev) => [...prev, val]);
+                                }
+                              }}
+                              className="h-10 rounded-xl"
+                              options={[
+                                { value: '', label: lang === 'vi' ? 'Chưa chọn trưởng nhóm' : 'No leader' },
+                                ...activeMembers.map((m) => ({
+                                  value: m.id,
+                                  label: `${lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}: ${m.display_name}`,
+                                })),
+                              ]}
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={editSgCap || ''}
+                              onChange={(e) =>
+                                setEditSgCap(Math.max(0, Math.round(Number(e.target.value) || 0)))
+                              }
+                              placeholder={lang === 'vi' ? 'Hạn mức chi (0 = không giới hạn)' : 'Budget cap'}
+                              className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono"
+                            />
+                          </div>
+
+                          {renderSubGroupMemberPicker({
+                            title:
+                              lang === 'vi'
+                                ? 'Thành viên trong nhóm (tích để thêm / bỏ tích để gỡ)'
+                                : 'Members in this group',
+                            selectedIds: editSgMemberIds,
+                            setSelectedIds: setEditSgMemberIds,
+                            searchValue: editSgMemberSearch,
+                            setSearchValue: setEditSgMemberSearch,
+                            currentSubGroupId: sg.id,
+                          })}
+
+                          <div className="flex items-center justify-end gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingSgId(null)}
+                              className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 inline-flex items-center gap-1"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>{t.common.cancel}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || !editSgName.trim()}
+                              onClick={() => handleSaveSubGroup(sg)}
+                              className="min-h-[38px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{lang === 'vi' ? 'Lưu thay đổi' : 'Save Changes'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={sg.id}
+                        className="rounded-xl border border-slate-200/90 bg-slate-50/40 hover:bg-white p-3.5 flex flex-col justify-between gap-2.5 transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-sm text-slate-900 truncate">
+                                {sg.name}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-medium text-slate-600">
+                                {kindLabel}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-brand/10 text-brand text-[11px] font-mono font-semibold">
+                                {sgMembers.length} {lang === 'vi' ? 'người' : 'members'}
+                              </span>
+                            </div>
+                            <div className="text-slate-500 leading-snug">
+                              {lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}:{' '}
+                              <span className="font-medium text-slate-700">
+                                {members.find((m) => m.id === sg.leader_member_id)?.display_name || '—'}
+                              </span>
+                              {sg.budget_cap > 0 && (
+                                <>
+                                  {' · '}
+                                  <span className="font-mono font-semibold text-slate-700">
+                                    {formatCurrency(sg.budget_cap, workspace.base_currency)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {!isConfirmingDelete ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => startEditSubGroup(sg)}
+                                  className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-slate-500" />
+                                  <span>{lang === 'vi' ? 'Sửa' : 'Edit'}</span>
+                                </button>
+                                <ActionIconButton
+                                  icon={<Trash2 className="w-3.5 h-3.5" />}
+                                  tooltip={lang === 'vi' ? 'Xóa nhóm' : 'Delete sub-group'}
+                                  tone="rose"
+                                  onClick={() => setConfirmDeleteSgId(sg.id)}
+                                  className="h-[32px] w-[32px] text-slate-500 border-slate-200 hover:text-red-600 hover:border-red-200"
+                                />
+                              </>
+                            ) : (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleDeleteSubGroup(sg)}
+                                  className="min-h-[32px] px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                                >
+                                  {lang === 'vi' ? 'Xóa' : 'Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteSgId(null)}
+                                  className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600"
+                                >
+                                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {sgMembers.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/70">
+                            {sgMembers.slice(0, 5).map((m) => (
+                              <span
+                                key={m.id}
+                                className="px-2 py-0.5 rounded-md bg-white border border-slate-200/90 text-[11px] font-medium text-slate-700"
+                              >
+                                {maskDisplayName(m.display_name)}
+                              </span>
+                            ))}
+                            {sgMembers.length > 5 && (
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-mono font-semibold text-slate-600">
+                                +{sgMembers.length - 5}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                            <span>{lang === 'vi' ? 'Chưa có thành viên nào.' : 'No members assigned yet.'}</span>
+                            <button
+                              type="button"
+                              onClick={() => startEditSubGroup(sg)}
+                              className="font-semibold text-brand hover:underline"
+                            >
+                              {lang === 'vi' ? '+ Thêm thành viên' : '+ Add members'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                !showAddSubGroup && (
+                  <div className="py-6 text-center space-y-2.5">
+                    <p className="text-xs text-slate-500">
+                      {lang === 'vi'
+                        ? 'Chưa có phòng ban hay nhóm nhỏ nào. Bạn có thể tạo nhóm và chọn hàng loạt thành viên cùng lúc.'
+                        : 'No sub-groups yet. Create a group and assign multiple members at once.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddSubGroup(true)}
+                      className="min-h-[38px] px-4 rounded-xl border border-brand/30 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{lang === 'vi' ? 'Tạo nhóm đầu tiên' : 'Create First Group'}</span>
+                    </button>
+                  </div>
+                )
+              )}
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* Compact Utility Bar: Atomic Deduplication Merge */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
           <div className="flex items-center gap-2">
             <GitMerge className="w-4 h-4 text-emerald-600 shrink-0" />
             <h3 className="text-sm font-bold text-slate-900">
               {lang === 'vi' ? 'Gộp khách trùng vào tài khoản thành viên' : 'Merge Guest into Registered Member'}
             </h3>
           </div>
-          <p className="text-xs text-slate-500 leading-relaxed">
+          <span className="text-[11px] text-slate-500">
             {lang === 'vi'
-              ? 'Khi khách đã được ghi tên trước đó sau này đăng ký tài khoản, bạn có thể gộp lại mà vẫn giữ nguyên toàn bộ lịch sử thu chi.'
-              : 'Merge a guest entry into a registered account while keeping all historical transactions intact.'}
-          </p>
-          <form onSubmit={handleMerge} className="space-y-2.5">
-            <AppSelect
-              value={mergeSourceId}
-              onChange={setMergeSourceId}
-              className="w-full h-11 rounded-xl"
-              options={[
-                { value: '', label: lang === 'vi' ? 'Chọn khách nguồn...' : 'Select source guest...' },
-                ...activeVirtualMembers.map((m) => ({
-                  value: m.id,
-                  label: `${m.display_name} (${t.memberKinds[m.member_kind]})`,
-                })),
-              ]}
-            />
-            <AppSelect
-              value={mergeTargetId}
-              onChange={setMergeTargetId}
-              className="w-full h-11 rounded-xl"
-              options={[
-                { value: '', label: lang === 'vi' ? 'Chọn thành viên đích...' : 'Select target member...' },
-                ...activeRealMembers.map((m) => ({
-                  value: m.id,
-                  label: m.display_name,
-                })),
-              ]}
-            />
-            <button
-              type="submit"
-              disabled={busy || !mergeSourceId || !mergeTargetId}
-              className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold disabled:opacity-40"
-            >
-              {lang === 'vi' ? 'Xác nhận gộp thành viên' : 'Merge Member'}
-            </button>
-          </form>
-        </section>
+              ? 'Giữ nguyên toàn bộ lịch sử thu chi khi khách đăng ký tài khoản'
+              : 'Preserves full ledger history when a guest registers'}
+          </span>
+        </div>
 
-        {/* Sub-Groups / Departments */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0">
-          <h3 className="text-sm font-bold text-slate-900">
-            {lang === 'vi' ? 'Phòng ban & Nhóm nhỏ' : 'Sub-Groups & Departments'}
-          </h3>
-          <div className="space-y-2 sm:space-y-0 sm:divide-y sm:divide-slate-100 text-xs">
-            {subGroups.map((sg) => {
-              const isEditing = editingSgId === sg.id;
-              const isManagingMembers = managingSgMembersId === sg.id;
-              const isConfirmingDelete = confirmDeleteSgId === sg.id;
-              const sgMembers = activeMembers.filter((m) => m.sub_group_id === sg.id);
+        <form onSubmit={handleMerge} className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-2.5 items-center">
+          <AppSelect
+            value={mergeSourceId}
+            onChange={setMergeSourceId}
+            className="w-full h-11 rounded-xl"
+            options={[
+              {
+                value: '',
+                label:
+                  activeVirtualMembers.length === 0
+                    ? lang === 'vi'
+                      ? 'Không có khách chưa có tài khoản'
+                      : 'No guest entries available'
+                    : lang === 'vi'
+                      ? 'Chọn khách nguồn cần gộp...'
+                      : 'Select source guest...',
+              },
+              ...activeVirtualMembers.map((m) => ({
+                value: m.id,
+                label: `${m.display_name} (${t.memberKinds[m.member_kind]})`,
+              })),
+            ]}
+          />
+          <AppSelect
+            value={mergeTargetId}
+            onChange={setMergeTargetId}
+            className="w-full h-11 rounded-xl"
+            options={[
+              { value: '', label: lang === 'vi' ? 'Chọn tài khoản đích...' : 'Select target account...' },
+              ...activeRealMembers.map((m) => ({
+                value: m.id,
+                label: m.display_name,
+              })),
+            ]}
+          />
+          <button
+            type="submit"
+            disabled={busy || !mergeSourceId || !mergeTargetId}
+            className="w-full md:w-auto min-h-[44px] px-5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold whitespace-nowrap disabled:opacity-40 transition-colors"
+          >
+            {lang === 'vi' ? 'Xác nhận gộp' : 'Merge Member'}
+          </button>
+        </form>
+      </section>
 
-              if (isEditing) {
-                return (
-                  <div key={sg.id} className="p-3 sm:py-3 space-y-2.5 bg-slate-50/80 border border-slate-200 sm:border-0 rounded-xl">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={editSgName}
-                        onChange={(e) => setEditSgName(e.target.value)}
-                        className="h-11 sm:h-9 rounded-xl sm:rounded-lg border border-slate-200 bg-white px-3 sm:px-2.5 text-sm sm:text-xs"
-                      />
-                      <input
-                        type="number"
-                        min={0}
-                        value={editSgCap}
-                        onChange={(e) => setEditSgCap(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                        placeholder={lang === 'vi' ? 'Hạn mức' : 'Budget cap'}
-                        className="h-11 sm:h-9 rounded-xl sm:rounded-lg border border-slate-200 bg-white px-3 sm:px-2.5 text-sm sm:text-xs font-mono"
-                      />
-                    </div>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <AppSelect
-                        value={editSgLeaderId}
-                        onChange={setEditSgLeaderId}
-                        className="h-11 sm:h-9 rounded-xl sm:rounded-lg w-full sm:flex-1"
-                        options={[
-                          { value: '', label: lang === 'vi' ? 'Chưa chọn trưởng nhóm' : 'No leader' },
-                          ...activeMembers.map((m) => ({
-                            value: m.id,
-                            label: `${lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}: ${m.display_name}`,
-                          })),
-                        ]}
-                      />
-                      <div className="grid grid-cols-2 sm:flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setEditingSgId(null)}
-                          className="min-h-[42px] sm:min-h-[34px] px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600"
-                        >
-                          {t.common.cancel}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleSaveSubGroup(sg)}
-                          className="min-h-[42px] sm:min-h-[34px] px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold"
-                        >
-                          {lang === 'vi' ? 'Lưu' : 'Save'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              }
-
-              const filteredEditMembers = activeMembers.filter((m) => {
-                const q = editSgMemberSearch.trim().toLowerCase();
-                if (!q) return true;
-                return m.display_name.toLowerCase().includes(q);
-              });
-
-              return (
-                <div
-                  key={sg.id}
-                  className="rounded-xl sm:rounded-none border border-slate-200/80 sm:border-0 bg-slate-50/40 sm:bg-transparent p-3 sm:px-0 sm:py-3 space-y-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-sm sm:text-xs text-slate-900 truncate">
-                          {sg.name}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-[11px] font-mono font-semibold text-slate-700">
-                          {sgMembers.length} {lang === 'vi' ? 'thành viên' : 'members'}
-                        </span>
-                      </div>
-                      <div className="text-slate-500 leading-snug">
-                        {sg.kind === 'DEPARTMENT'
-                          ? lang === 'vi'
-                            ? 'Phòng ban'
-                            : 'Department'
-                          : sg.kind === 'GROUP'
-                            ? lang === 'vi'
-                              ? 'Nhóm'
-                              : 'Group'
-                            : lang === 'vi'
-                              ? 'Hộ gia đình'
-                              : 'Family Unit'}{' '}
-                        · {lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}:{' '}
-                        {members.find((m) => m.id === sg.leader_member_id)?.display_name || '—'}
-                        {sg.budget_cap > 0 && ` · ${formatCurrency(sg.budget_cap, workspace.base_currency)}`}
-                      </div>
-                      {sgMembers.length > 0 && (
-                        <div className="text-[11px] text-slate-600 truncate">
-                          {sgMembers
-                            .slice(0, 4)
-                            .map((m) => maskDisplayName(m.display_name))
-                            .join(', ')}
-                          {sgMembers.length > 4 && ` +${sgMembers.length - 4}`}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <ActionIconButton
-                        icon={<UserPlus className="w-3.5 h-3.5" />}
-                        tooltip={
-                          lang === 'vi'
-                            ? 'Thêm / bớt thành viên trong nhóm'
-                            : 'Add / remove group members'
-                        }
-                        tone={isManagingMembers ? 'solid-brand' : 'brand'}
-                        onClick={() => startManageSubGroupMembers(sg)}
-                        className="h-9 w-9 sm:h-[32px] sm:w-[32px]"
-                      />
-                      <ActionIconButton
-                        icon={<Pencil className="w-3.5 h-3.5" />}
-                        tooltip={lang === 'vi' ? 'Sửa thông tin nhóm' : 'Edit sub-group'}
-                        onClick={() => startEditSubGroup(sg)}
-                        className="h-9 w-9 sm:h-[32px] sm:w-[32px]"
-                      />
-                      {!isConfirmingDelete ? (
-                        <ActionIconButton
-                          icon={<Trash2 className="w-3.5 h-3.5" />}
-                          tooltip={lang === 'vi' ? 'Xóa nhóm' : 'Delete sub-group'}
-                          tone="rose"
-                          onClick={() => setConfirmDeleteSgId(sg.id)}
-                          className="h-9 w-9 sm:h-[32px] sm:w-[32px] text-slate-500 border-slate-200 hover:text-red-600 hover:border-red-200"
-                        />
-                      ) : (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleDeleteSubGroup(sg)}
-                            className="min-h-[36px] sm:min-h-[32px] px-2.5 rounded-xl sm:rounded-lg bg-red-600 text-white text-xs font-semibold"
-                          >
-                            {lang === 'vi' ? 'Xóa' : 'Delete'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteSgId(null)}
-                            className="min-h-[36px] sm:min-h-[32px] px-2.5 rounded-xl sm:rounded-lg border border-slate-200 bg-white text-xs text-slate-600"
-                          >
-                            {lang === 'vi' ? 'Hủy' : 'Cancel'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Quick inline member checklist for existing sub-group */}
-                  {isManagingMembers && (
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="font-semibold text-slate-800">
-                          {lang === 'vi'
-                            ? `Chọn thành viên cho "${sg.name}" (${editSgMemberIds.length})`
-                            : `Select members for "${sg.name}" (${editSgMemberIds.length})`}
-                        </span>
-                        <div className="flex items-center gap-2 text-[11px] font-semibold">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditSgMemberIds(
-                                activeMembers
-                                  .filter((m) => !m.sub_group_id || m.sub_group_id === sg.id)
-                                  .map((m) => m.id),
-                              )
-                            }
-                            className="text-brand hover:underline"
-                          >
-                            {lang === 'vi' ? 'Chưa có nhóm' : 'Unassigned'}
-                          </button>
-                          <span className="text-slate-300">·</span>
-                          <button
-                            type="button"
-                            onClick={() => setEditSgMemberIds(activeMembers.map((m) => m.id))}
-                            className="text-slate-600 hover:text-slate-900 hover:underline"
-                          >
-                            {lang === 'vi' ? 'Tất cả' : 'All'}
-                          </button>
-                          <span className="text-slate-300">·</span>
-                          <button
-                            type="button"
-                            onClick={() => setEditSgMemberIds([])}
-                            className="text-slate-500 hover:text-slate-800 hover:underline"
-                          >
-                            {lang === 'vi' ? 'Bỏ chọn' : 'Clear'}
-                          </button>
-                        </div>
-                      </div>
-
-                      {activeMembers.length > 6 && (
-                        <div className="relative">
-                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={editSgMemberSearch}
-                            onChange={(e) => setEditSgMemberSearch(e.target.value)}
-                            placeholder={lang === 'vi' ? 'Tìm nhanh thành viên...' : 'Filter members...'}
-                            className="w-full h-9 pl-8 pr-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/25"
-                          />
-                        </div>
-                      )}
-
-                      <div className="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-0.5">
-                        {filteredEditMembers.map((m) => {
-                          const checked = editSgMemberIds.includes(m.id);
-                          const otherGroup =
-                            m.sub_group_id && m.sub_group_id !== sg.id
-                              ? subGroups.find((g) => g.id === m.sub_group_id)?.name
-                              : '';
-                          return (
-                            <label
-                              key={m.id}
-                              className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border cursor-pointer transition-colors ${
-                                checked
-                                  ? 'bg-brand/5 border-brand/35 text-slate-900'
-                                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() =>
-                                  setEditSgMemberIds((prev) =>
-                                    prev.includes(m.id)
-                                      ? prev.filter((id) => id !== m.id)
-                                      : [...prev, m.id],
-                                  )
-                                }
-                                className="rounded border-slate-300 text-brand focus:ring-brand/30"
-                              />
-                              <span className="truncate font-medium flex-1">
-                                {maskDisplayName(m.display_name)}
-                              </span>
-                              {otherGroup && (
-                                <span
-                                  className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 truncate max-w-[92px]"
-                                  title={otherGroup}
-                                >
-                                  {otherGroup}
-                                </span>
-                              )}
-                            </label>
-                          );
-                        })}
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setManagingSgMembersId(null)}
-                          className="min-h-[34px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600"
-                        >
-                          {t.common.cancel}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleSaveSubGroupMembers(sg)}
-                          className="min-h-[34px] px-3.5 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{lang === 'vi' ? 'Lưu thành viên' : 'Save Members'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {subGroups.length === 0 && (
-              <p className="py-3 text-slate-500">{lang === 'vi' ? 'Chưa có nhóm con.' : 'No sub-groups yet.'}</p>
-            )}
-          </div>
-
-          <form onSubmit={handleAddSubGroup} className="pt-3 border-t border-slate-100 space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="text"
-                required
-                value={sgName}
-                onChange={(e) => setSgName(e.target.value)}
-                placeholder={lang === 'vi' ? 'Tên phòng ban / hộ...' : 'Sub-group name...'}
-                className="h-11 rounded-xl border border-slate-200 px-3 text-sm"
-              />
-              <AppSelect
-                value={sgKind}
-                onChange={(val) => setSgKind(val as SubGroupKind)}
-                className="h-11 rounded-xl"
-                options={[
-                  { value: 'DEPARTMENT', label: lang === 'vi' ? 'Phòng ban' : 'Department' },
-                  { value: 'FAMILY_UNIT', label: lang === 'vi' ? 'Hộ gia đình' : 'Family Unit' },
-                  { value: 'GROUP', label: lang === 'vi' ? 'Nhóm' : 'Group' },
-                ]}
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <AppSelect
-                value={sgLeaderId}
-                onChange={(val) => {
-                  setSgLeaderId(val);
-                  if (val && !sgMemberIds.includes(val)) {
-                    setSgMemberIds((prev) => [...prev, val]);
-                  }
-                }}
-                className="h-11 rounded-xl"
-                options={activeMembers.map((m) => ({
-                  value: m.id,
-                  label: `${lang === 'vi' ? 'Trưởng nhóm' : 'Leader'}: ${m.display_name}`,
-                }))}
-              />
-              <input
-                type="number"
-                min={0}
-                value={sgCap || ''}
-                onChange={(e) => setSgCap(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                placeholder={lang === 'vi' ? 'Hạn mức chi (tuỳ chọn)' : 'Budget cap'}
-                className="h-11 rounded-xl border border-slate-200 px-3 text-sm font-mono"
-              />
-            </div>
-
-            {/* Quick multi-member assignment right while creating a sub-group */}
-            {activeMembers.length > 0 && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-                  <span className="font-semibold text-slate-700">
-                    {lang === 'vi' ? 'Thêm nhanh thành viên vào nhóm' : 'Quick-add members'}
-                    {sgMemberIds.length > 0 && (
-                      <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-brand/10 text-brand font-mono font-bold text-[11px]">
-                        {sgMemberIds.length}
-                      </span>
-                    )}
-                  </span>
-                  <div className="flex items-center gap-2 text-[11px] font-semibold">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSgMemberIds(
-                          activeMembers.filter((m) => !m.sub_group_id).map((m) => m.id),
-                        )
-                      }
-                      className="text-brand hover:underline"
-                    >
-                      {lang === 'vi' ? 'Chưa có nhóm' : 'Unassigned'}
-                    </button>
-                    <span className="text-slate-300">·</span>
-                    <button
-                      type="button"
-                      onClick={() => setSgMemberIds(activeMembers.map((m) => m.id))}
-                      className="text-slate-600 hover:text-slate-900 hover:underline"
-                    >
-                      {lang === 'vi' ? 'Tất cả' : 'All'}
-                    </button>
-                    {sgMemberIds.length > 0 && (
-                      <>
-                        <span className="text-slate-300">·</span>
-                        <button
-                          type="button"
-                          onClick={() => setSgMemberIds([])}
-                          className="text-slate-500 hover:text-slate-800 hover:underline"
-                        >
-                          {lang === 'vi' ? 'Bỏ chọn' : 'Clear'}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {activeMembers.length > 6 && (
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={sgMemberSearch}
-                      onChange={(e) => setSgMemberSearch(e.target.value)}
-                      placeholder={lang === 'vi' ? 'Tìm nhanh thành viên...' : 'Filter members...'}
-                      className="w-full h-9 pl-8 pr-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/25"
-                    />
-                  </div>
-                )}
-
-                <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-0.5 text-xs">
-                  {activeMembers
-                    .filter((m) => {
-                      const q = sgMemberSearch.trim().toLowerCase();
-                      if (!q) return true;
-                      return m.display_name.toLowerCase().includes(q);
-                    })
-                    .map((m) => {
-                      const checked = sgMemberIds.includes(m.id);
-                      const currentGroup = m.sub_group_id
-                        ? subGroups.find((g) => g.id === m.sub_group_id)?.name
-                        : '';
-                      return (
-                        <label
-                          key={m.id}
-                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                            checked
-                              ? 'bg-brand/5 border-brand/35 text-slate-900'
-                              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setSgMemberIds((prev) =>
-                                prev.includes(m.id)
-                                  ? prev.filter((id) => id !== m.id)
-                                  : [...prev, m.id],
-                              )
-                            }
-                            className="rounded border-slate-300 text-brand focus:ring-brand/30"
-                          />
-                          <span className="truncate font-medium flex-1">
-                            {maskDisplayName(m.display_name)}
-                          </span>
-                          {currentGroup && (
-                            <span
-                              className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 truncate max-w-[92px]"
-                              title={currentGroup}
-                            >
-                              {currentGroup}
-                            </span>
-                          )}
-                        </label>
-                      );
-                    })}
-                </div>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold"
-            >
-              {sgMemberIds.length > 0
-                ? lang === 'vi'
-                  ? `Tạo nhóm con (${sgMemberIds.length} thành viên)`
-                  : `Create Sub-Group (${sgMemberIds.length} members)`
-                : lang === 'vi'
-                  ? 'Tạo nhóm con'
-                  : 'Create Sub-Group'}
-            </button>
-          </form>
-        </section>
-      </div>
+      {showQuickJoinModal && actorMember && (
+        <QuickJoinQrModal
+          workspace={workspace}
+          activeMemberCount={activeMembers.length}
+          actorMember={actorMember}
+          lang={lang}
+          onClose={() => setShowQuickJoinModal(false)}
+          onPreviewJoinLink={(joinToken) => {
+            setShowQuickJoinModal(false);
+            onOpenJoinRoute?.(joinToken);
+          }}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 };

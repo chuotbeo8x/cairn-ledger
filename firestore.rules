@@ -128,7 +128,7 @@ service cloud.firestore {
           'id', 'name', 'mode', 'base_currency', 'approval_required',
           'default_settlement_mode', 'default_rollover_mode', 'owner_uid',
           'member_uids', 'member_emails', 'member_roles', 'next_server_seq',
-          'last_claimed_member_id', 'migrated_pending_claim', 'archived', 'created_at', 'updated_at'
+          'last_claimed_member_id', 'join_token', 'migrated_pending_claim', 'archived', 'created_at', 'updated_at'
         ]) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -143,9 +143,35 @@ service cloud.firestore {
         (!('member_emails' in data) || (data.member_emails is list && data.member_emails.size() <= 50)) &&
         (!('member_roles' in data) || (data.member_roles is map && data.member_roles.size() <= 50)) &&
         (!('migrated_pending_claim' in data) || data.migrated_pending_claim is bool) &&
+        (!('join_token' in data) || (data.join_token is string && (data.join_token == '' || (data.join_token.size() >= 12 && data.join_token.size() <= 64 && data.join_token.matches('^[a-zA-Z0-9_\\-]+$'))))) &&
         data.next_server_seq is int && data.next_server_seq >= 0 &&
         data.last_claimed_member_id is string && data.last_claimed_member_id.size() <= 128 &&
         data.archived is bool &&
+        data.created_at is string && data.created_at.size() <= 64 &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    function isValidWorkspaceInvite(data, joinToken) {
+      return data.keys().hasAll([
+          'join_token', 'workspace_id', 'workspace_name', 'workspace_mode',
+          'base_currency', 'default_role', 'inviter_name', 'member_count',
+          'is_active', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'join_token', 'workspace_id', 'workspace_name', 'workspace_mode',
+          'base_currency', 'default_role', 'inviter_name', 'member_count',
+          'is_active', 'created_at', 'updated_at'
+        ]) &&
+        isValidId(joinToken) && joinToken.size() >= 12 && joinToken.size() <= 64 &&
+        data.join_token == joinToken &&
+        isValidId(data.workspace_id) &&
+        data.workspace_name is string && data.workspace_name.size() >= 1 && data.workspace_name.size() <= 120 &&
+        data.workspace_mode in ['PERSONAL', 'GROUP', 'ORGANIZATION'] &&
+        data.base_currency is string && data.base_currency.size() >= 3 && data.base_currency.size() <= 8 &&
+        data.default_role in ['MEMBER', 'VIEWER'] &&
+        data.inviter_name is string && data.inviter_name.size() >= 1 && data.inviter_name.size() <= 120 &&
+        data.member_count is int && data.member_count >= 1 && data.member_count <= 500 &&
+        data.is_active is bool &&
         data.created_at is string && data.created_at.size() <= 64 &&
         data.updated_at is string && data.updated_at.size() <= 64;
     }
@@ -644,7 +670,7 @@ service cloud.firestore {
             existing().owner_uid in incoming().member_uids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'approval_required', 'default_settlement_mode', 'default_rollover_mode',
-              'member_uids', 'member_emails', 'member_roles', 'archived', 'updated_at'
+              'member_uids', 'member_emails', 'member_roles', 'join_token', 'archived', 'updated_at'
             ])) ||
           // Action 1b: Monotonic +1 increment of next_server_seq by non-VIEWER workspace member
           (canWorkspaceWriteDoc(existing()) &&
@@ -680,7 +706,28 @@ service cloud.firestore {
             incoming().member_uids.size() <= existing().member_uids.size() + 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['member_uids', 'last_claimed_member_id', 'updated_at']) &&
             get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.member_kind != 'REAL' &&
-            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.user_id == request.auth.uid)
+            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.user_id == request.auth.uid) ||
+          // Action 4: Atomic Quick Join via active workspace join_token (QR deep-link)
+          (incoming().owner_uid == existing().owner_uid &&
+            'join_token' in existing() &&
+            existing().join_token is string &&
+            existing().join_token.size() >= 12 &&
+            !(request.auth.uid in existing().member_uids) &&
+            incoming().last_claimed_member_id == 'mem_join_' + request.auth.uid &&
+            request.auth.uid in incoming().member_uids &&
+            incoming().member_uids.hasAll(existing().member_uids) &&
+            incoming().member_uids.size() == existing().member_uids.size() + 1 &&
+            exists(/databases/$(database)/documents/workspace_invites/$(existing().join_token)) &&
+            get(/databases/$(database)/documents/workspace_invites/$(existing().join_token)).data.workspace_id == workspaceId &&
+            get(/databases/$(database)/documents/workspace_invites/$(existing().join_token)).data.is_active == true &&
+            'member_roles' in incoming() &&
+            incoming().member_roles[request.auth.uid] == get(/databases/$(database)/documents/workspace_invites/$(existing().join_token)).data.default_role &&
+            (!('member_roles' in existing())
+              ? incoming().member_roles.keys().hasOnly([request.auth.uid])
+              : incoming().member_roles.diff(existing().member_roles).affectedKeys().hasOnly([request.auth.uid])) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['member_uids', 'member_roles', 'last_claimed_member_id', 'updated_at']) &&
+            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.user_id == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.claimed_with_token == existing().join_token)
         );
       allow delete: if false;
 
@@ -702,8 +749,28 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(memberId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(memberId) &&
-          isValidMember(incoming(), workspaceId) && incoming().id == memberId &&
-          isWorkspaceAdmin(workspaceId);
+          isValidMember(incoming(), workspaceId) && incoming().id == memberId && (
+            isWorkspaceAdmin(workspaceId) ||
+            // Atomic Quick Join self-registration verified against active workspace join_token
+            (isSignedIn() &&
+              memberId == 'mem_join_' + request.auth.uid &&
+              incoming().user_id == request.auth.uid &&
+              incoming().member_kind == 'REAL' &&
+              incoming().status == 'ACTIVE' &&
+              incoming().claim_token == '' &&
+              'claimed_with_token' in incoming() &&
+              isValidId(incoming().claimed_with_token) &&
+              incoming().claimed_with_token.size() >= 12 &&
+              exists(/databases/$(database)/documents/workspace_invites/$(incoming().claimed_with_token)) &&
+              get(/databases/$(database)/documents/workspace_invites/$(incoming().claimed_with_token)).data.workspace_id == workspaceId &&
+              get(/databases/$(database)/documents/workspace_invites/$(incoming().claimed_with_token)).data.is_active == true &&
+              getWorkspace(workspaceId) != null &&
+              'join_token' in getWorkspace(workspaceId).data &&
+              getWorkspace(workspaceId).data.join_token == incoming().claimed_with_token &&
+              incoming().base_role in ['MEMBER', 'VIEWER'] &&
+              incoming().base_role == get(/databases/$(database)/documents/workspace_invites/$(incoming().claimed_with_token)).data.default_role &&
+              request.auth.uid in getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.member_uids)
+          );
         allow update: if isValidId(workspaceId) && isValidId(memberId) &&
           isValidMember(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at && (
@@ -1021,6 +1088,26 @@ service cloud.firestore {
         isValidPublicBundleHash(incoming(), sha256Hash) &&
         canWorkspaceWrite(incoming().workspace_id);
       allow update, delete: if false;
+    }
+
+    // 5. Tokenized Quick Join Invite Metadata (Anti-Enumeration: get ONLY, no list; Admin-only write)
+    match /workspace_invites/{joinToken} {
+      allow get: if isValidId(joinToken);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(joinToken) &&
+        isValidWorkspaceInvite(incoming(), joinToken) &&
+        isWorkspaceAdmin(incoming().workspace_id);
+      allow update: if isSignedIn() && isValidId(joinToken) &&
+        isValidWorkspaceInvite(incoming(), joinToken) &&
+        incoming().join_token == existing().join_token &&
+        incoming().workspace_id == existing().workspace_id &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'workspace_name', 'default_role', 'inviter_name', 'member_count', 'is_active', 'updated_at'
+        ]) &&
+        isWorkspaceAdmin(existing().workspace_id);
+      allow delete: if isSignedIn() && isValidId(joinToken) &&
+        isWorkspaceAdmin(existing().workspace_id);
     }
   }
 }

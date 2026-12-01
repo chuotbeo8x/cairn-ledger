@@ -34,6 +34,7 @@
         "member_roles": { "type": "object", "description": "Map of UID -> BaseRole for database-layer RBAC enforcement" },
         "next_server_seq": { "type": "integer" },
         "last_claimed_member_id": { "type": "string", "maxLength": 128 },
+        "join_token": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "archived": { "type": "boolean" },
         "created_at": { "type": "string", "format": "date-time", "maxLength": 64 },
         "updated_at": { "type": "string", "format": "date-time", "maxLength": 64 }
@@ -413,6 +414,25 @@
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["sha256_hash", "workspace_id", "owner_uid", "workspace_name", "cycle_name", "filename", "tx_count", "total_volume", "created_at"]
+    },
+    "WorkspaceInvite": {
+      "title": "WorkspaceInvite",
+      "description": "Tokenized non-PII invite record enabling Quick Join via QR deep-link",
+      "type": "object",
+      "properties": {
+        "join_token": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspace_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "workspace_mode": { "type": "string", "enum": ["PERSONAL", "GROUP", "ORGANIZATION"] },
+        "base_currency": { "type": "string", "minLength": 3, "maxLength": 8 },
+        "default_role": { "type": "string", "enum": ["MEMBER", "VIEWER"] },
+        "inviter_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "member_count": { "type": "integer" },
+        "is_active": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updated_at": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["join_token", "workspace_id", "workspace_name", "workspace_mode", "base_currency", "default_role", "inviter_name", "member_count", "is_active", "created_at", "updated_at"]
     }
   },
   "firestore": {
@@ -495,6 +515,10 @@
     "/public_bundle_hashes/{sha256Hash}": {
       "schema": { "$ref": "#/entities/PublicBundleHash" },
       "description": "Append-only SHA-256 verification lookup for Audit Bundles"
+    },
+    "/workspace_invites/{joinToken}": {
+      "schema": { "$ref": "#/entities/WorkspaceInvite" },
+      "description": "Tokenized non-PII invite metadata for Quick Join QR code deep-links"
     }
   }
 }

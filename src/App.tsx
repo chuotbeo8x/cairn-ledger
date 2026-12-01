@@ -95,6 +95,7 @@ const loadOfflineSyncView = () => import('./views/OfflineSyncView.tsx');
 const loadAuditExportsView = () => import('./views/AuditExportsView.tsx');
 const loadSettingsProfileView = () => import('./views/SettingsProfileView.tsx');
 const loadPublicCyclePage = () => import('./views/PublicCyclePage.tsx');
+const loadQuickJoinPage = () => import('./views/QuickJoinPage.tsx');
 const loadLegalPageView = () => import('./views/LegalPageView.tsx');
 const loadTransactionComposer = () => import('./components/TransactionComposer.tsx');
 const loadDatabaseImportModal = () => import('./components/DatabaseImportModal.tsx');
@@ -110,6 +111,7 @@ const OfflineSyncView = lazy(() => loadOfflineSyncView().then((m) => ({ default:
 const AuditExportsView = lazy(() => loadAuditExportsView().then((m) => ({ default: m.AuditExportsView })));
 const SettingsProfileView = lazy(() => loadSettingsProfileView().then((m) => ({ default: m.SettingsProfileView })));
 const PublicCyclePage = lazy(() => loadPublicCyclePage().then((m) => ({ default: m.PublicCyclePage })));
+const QuickJoinPage = lazy(() => loadQuickJoinPage().then((m) => ({ default: m.QuickJoinPage })));
 const LegalPageView = lazy(() => loadLegalPageView().then((m) => ({ default: m.LegalPageView })));
 const TransactionComposer = lazy(() => loadTransactionComposer().then((m) => ({ default: m.TransactionComposer })));
 const DatabaseImportModal = lazy(() => loadDatabaseImportModal().then((m) => ({ default: m.DatabaseImportModal })));
@@ -163,6 +165,15 @@ function parsePublicRoute(): { publicToken: string; claimToken?: string; memberI
   };
 }
 
+function parseJoinRoute(): string | null {
+  const path = window.location.pathname;
+  const match = path.match(/^\/join\/([A-Za-z0-9_-]+)/);
+  if (match) return match[1];
+  const queryToken = new URLSearchParams(window.location.search).get('join');
+  if (queryToken && /^[A-Za-z0-9_-]{8,128}$/.test(queryToken)) return queryToken;
+  return null;
+}
+
 function parseLegalRoute(): LegalPageType | null {
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
   if (path === '/privacy') return 'privacy';
@@ -174,17 +185,19 @@ export default function App() {
   const [lang, setLang] = useState<Lang>('vi');
   const t = useDict(lang);
 
-  // Client-side routing for unauthenticated /p/:publicToken#m=:claimToken|#u=:memberId and /privacy, /terms
+  // Client-side routing for unauthenticated /p/:publicToken, /join/:joinToken, and /privacy, /terms
   const [publicRoute, setPublicRoute] = useState<{
     publicToken: string;
     claimToken?: string;
     memberId?: string;
   } | null>(() => parsePublicRoute());
+  const [joinTokenRoute, setJoinTokenRoute] = useState<string | null>(() => parseJoinRoute());
   const [legalRoute, setLegalRoute] = useState<LegalPageType | null>(() => parseLegalRoute());
 
   useEffect(() => {
     const onPopState = () => {
       setPublicRoute(parsePublicRoute());
+      setJoinTokenRoute(parseJoinRoute());
       setLegalRoute(parseLegalRoute());
       const onImport = /^\/import\/?$/.test(window.location.pathname);
       setIsImportRoute(onImport);
@@ -212,6 +225,7 @@ export default function App() {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
   // True once the last-viewed fund has been restored for the current signed-in session
   const wsRestoreDoneRef = useRef(false);
+  const pendingJoinWorkspaceIdRef = useRef('');
   const wsMemoryCacheRef = useRef<Map<string, WorkspaceHydratedData>>(new Map());
   const [activeCycleId, setActiveCycleId] = useState<string>('');
   const [wsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
@@ -436,6 +450,13 @@ export default function App() {
       setWorkspaces(list);
       if (!fromCache || list.length > 0) {
         setWorkspacesLoading(false);
+      }
+      const pendingJoinId = pendingJoinWorkspaceIdRef.current;
+      if (pendingJoinId && list.some((w) => w.id === pendingJoinId)) {
+        pendingJoinWorkspaceIdRef.current = '';
+        wsRestoreDoneRef.current = true;
+        setActiveWorkspaceId(pendingJoinId);
+        return;
       }
       // Restore the last viewed fund exactly once per session (when enabled in Settings).
       let restoreId = '';
@@ -804,6 +825,33 @@ export default function App() {
     setPublicRoute(null);
   };
 
+  const handleOpenJoinRoute = (joinToken: string) => {
+    window.history.pushState({}, '', `/join/${encodeURIComponent(joinToken)}`);
+    setJoinTokenRoute(joinToken);
+  };
+
+  const handleExitJoinRoute = () => {
+    window.history.pushState({}, '', '/');
+    setJoinTokenRoute(null);
+  };
+
+  const handleJoinedWorkspace = (workspaceId: string) => {
+    window.history.pushState({}, '', '/');
+    setJoinTokenRoute(null);
+    pendingJoinWorkspaceIdRef.current = workspaceId;
+    wsRestoreDoneRef.current = true;
+    if (user && userPrefs.rememberLastWorkspace) {
+      saveLastWorkspaceId(user.uid, workspaceId);
+    }
+    setActiveWorkspaceId(workspaceId);
+    setActiveTab('overview');
+    showToast(
+      lang === 'vi'
+        ? 'Chào mừng bạn đã tham gia sổ quỹ!'
+        : 'Welcome! You have joined the workspace.',
+    );
+  };
+
   const handleCreateWorkspace = async (payload: {
     name: string;
     mode: WorkspaceMode;
@@ -896,10 +944,28 @@ export default function App() {
   // 2. Loading Auth
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#F5F8FC] flex flex-col items-center justify-center gap-3 text-sm text-slate-500">
-        <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-10 h-10 object-contain" />
+      <div className="min-h-screen bg-white flex flex-col items-center justify-center gap-3 text-sm text-slate-500">
+        <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-12 h-12 object-contain" />
         <span>{lang === 'vi' ? 'Đang kết nối FundHub...' : 'Connecting FundHub...'}</span>
       </div>
+    );
+  }
+
+  // 2b. Quick Join QR Deep-Link Route (/join/:joinToken or ?join=:joinToken)
+  if (joinTokenRoute) {
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#EDF1F7] p-6 max-w-md mx-auto"><ViewChunkSkeleton /></div>}>
+        <QuickJoinPage
+          joinToken={joinTokenRoute}
+          user={user}
+          userProfile={userProfile}
+          workspaces={workspaces}
+          lang={lang}
+          onToggleLang={handleToggleLang}
+          onJoinedWorkspace={handleJoinedWorkspace}
+          onExitToApp={handleExitJoinRoute}
+        />
+      </Suspense>
     );
   }
 
@@ -1593,6 +1659,7 @@ export default function App() {
                   actorMember={actorMember}
                   lang={lang}
                   onOpenPublicRoute={handleOpenPublicRoute}
+                  onOpenJoinRoute={handleOpenJoinRoute}
                   onOpenShareSheet={openShareSheet}
                   onToast={showToast}
                 />

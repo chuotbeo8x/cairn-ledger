@@ -158,6 +158,8 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       CYCLE_TRANSITION: ['Đổi trạng thái kỳ quỹ', 'Changed cycle status'],
       INTER_CYCLE_ROLLOVER: ['Chốt kỳ & chuyển số dư', 'Closed cycle & rolled over'],
       ADD_MEMBER: ['Thêm thành viên', 'Added member'],
+      QUICK_JOIN_QR: ['Tham gia nhanh qua mã QR', 'Quick-joined via QR'],
+      ROTATE_JOIN_TOKEN: ['Tạo mã QR mời tham gia mới', 'Rotated Quick Join QR token'],
       UPDATE_MEMBER: ['Cập nhật thành viên', 'Updated member'],
       DELETE_MEMBER: ['Xóa thành viên', 'Removed member'],
       MERGE_MEMBERS: ['Gộp thành viên', 'Merged members'],
@@ -193,6 +195,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   const formatEntityType = (entity: string): string => {
     const map: Record<string, [string, string]> = {
       WORKSPACE: ['Quỹ', 'Fund'],
+      WORKSPACE_INVITE: ['Mã QR mời tham gia', 'Quick Join QR'],
       TRANSACTION: ['Giao dịch', 'Transaction'],
       CYCLE: ['Kỳ quỹ', 'Cycle'],
       MEMBER: ['Thành viên', 'Member'],

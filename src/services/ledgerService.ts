@@ -53,6 +53,7 @@ import {
   UserProfile,
   WebhookProvider,
   Workspace,
+  WorkspaceInvite,
   WorkspaceMember,
   WorkspaceMode,
 } from '../types/ledger.ts';
@@ -3298,6 +3299,289 @@ export async function claimVirtualMemberViaMagicLink(params: {
     }
   } catch {
     // Non-fatal payout inheritance
+  }
+}
+
+// ==========================================
+// QUICK JOIN VIA QR CODE DEEP-LINK (JOIN TOKEN)
+// ==========================================
+
+export function buildWorkspaceJoinUrl(joinToken: string): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://fundhub.app';
+  return `${origin}/join/${encodeURIComponent(joinToken)}`;
+}
+
+export async function fetchWorkspaceInvite(joinToken: string): Promise<WorkspaceInvite | null> {
+  const clean = joinToken.trim();
+  if (!/^[a-zA-Z0-9_-]{12,64}$/.test(clean)) return null;
+  const path = `workspace_invites/${clean}`;
+  try {
+    const snap = await getDoc(doc(db, 'workspace_invites', clean));
+    if (!snap.exists()) return null;
+    return snap.data() as WorkspaceInvite;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function ensureWorkspaceJoinInvite(params: {
+  workspace: Workspace;
+  activeMemberCount: number;
+  actor: WorkspaceMember;
+  defaultRole?: 'MEMBER' | 'VIEWER';
+}): Promise<WorkspaceInvite> {
+  const now = nowIso();
+  const safeMemberCount = Math.max(1, Math.min(500, Math.round(params.activeMemberCount || 1)));
+  const safeInviter = (params.actor.display_name || 'Quản trị quỹ').trim().slice(0, 120) || 'Quản trị quỹ';
+
+  if (params.workspace.join_token && /^[a-zA-Z0-9_-]{12,64}$/.test(params.workspace.join_token)) {
+    const existingRef = doc(db, 'workspace_invites', params.workspace.join_token);
+    const existingSnap = await getDoc(existingRef);
+    if (existingSnap.exists()) {
+      const existing = existingSnap.data() as WorkspaceInvite;
+      if (
+        existing.workspace_name !== params.workspace.name ||
+        existing.member_count !== safeMemberCount
+      ) {
+        try {
+          await updateDoc(existingRef, {
+            workspace_name: params.workspace.name.trim().slice(0, 120),
+            member_count: safeMemberCount,
+            updated_at: now,
+          });
+          return {
+            ...existing,
+            workspace_name: params.workspace.name.trim().slice(0, 120),
+            member_count: safeMemberCount,
+            updated_at: now,
+          };
+        } catch {
+          return existing;
+        }
+      }
+      return existing;
+    }
+  }
+
+  const token = generateToken(20);
+  const invite: WorkspaceInvite = {
+    join_token: token,
+    workspace_id: params.workspace.id,
+    workspace_name: params.workspace.name.trim().slice(0, 120),
+    workspace_mode: params.workspace.mode,
+    base_currency: params.workspace.base_currency,
+    default_role: params.defaultRole || 'MEMBER',
+    inviter_name: safeInviter,
+    member_count: safeMemberCount,
+    is_active: true,
+    created_at: now,
+    updated_at: now,
+  };
+
+  const path = `workspace_invites/${token}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'workspace_invites', token), invite);
+    batch.update(doc(db, 'workspaces', params.workspace.id), {
+      join_token: token,
+      updated_at: now,
+    });
+    await batch.commit();
+    return invite;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function updateWorkspaceJoinInvite(params: {
+  joinToken: string;
+  defaultRole?: 'MEMBER' | 'VIEWER';
+  isActive?: boolean;
+}): Promise<void> {
+  const clean = params.joinToken.trim();
+  const path = `workspace_invites/${clean}`;
+  const patch: Record<string, unknown> = { updated_at: nowIso() };
+  if (params.defaultRole) patch.default_role = params.defaultRole;
+  if (typeof params.isActive === 'boolean') patch.is_active = params.isActive;
+  try {
+    await updateDoc(doc(db, 'workspace_invites', clean), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function rotateWorkspaceJoinToken(params: {
+  workspace: Workspace;
+  oldToken?: string;
+  defaultRole: 'MEMBER' | 'VIEWER';
+  activeMemberCount: number;
+  actor: WorkspaceMember;
+}): Promise<WorkspaceInvite> {
+  const now = nowIso();
+  const nextToken = generateToken(20);
+  const safeMemberCount = Math.max(1, Math.min(500, Math.round(params.activeMemberCount || 1)));
+  const safeInviter = (params.actor.display_name || 'Quản trị quỹ').trim().slice(0, 120) || 'Quản trị quỹ';
+
+  const invite: WorkspaceInvite = {
+    join_token: nextToken,
+    workspace_id: params.workspace.id,
+    workspace_name: params.workspace.name.trim().slice(0, 120),
+    workspace_mode: params.workspace.mode,
+    base_currency: params.workspace.base_currency,
+    default_role: params.defaultRole,
+    inviter_name: safeInviter,
+    member_count: safeMemberCount,
+    is_active: true,
+    created_at: now,
+    updated_at: now,
+  };
+
+  const path = `workspace_invites/${nextToken}`;
+  try {
+    let oldExists = false;
+    const cleanOld = (params.oldToken || params.workspace.join_token || '').trim();
+    if (cleanOld && /^[a-zA-Z0-9_-]{12,64}$/.test(cleanOld)) {
+      const oldSnap = await getDoc(doc(db, 'workspace_invites', cleanOld));
+      oldExists = oldSnap.exists();
+    }
+
+    const batch = writeBatch(db);
+    if (oldExists && cleanOld) {
+      batch.update(doc(db, 'workspace_invites', cleanOld), {
+        is_active: false,
+        updated_at: now,
+      });
+    }
+    batch.set(doc(db, 'workspace_invites', nextToken), invite);
+    batch.update(doc(db, 'workspaces', params.workspace.id), {
+      join_token: nextToken,
+      updated_at: now,
+    });
+    await batch.commit();
+
+    try {
+      await appendAuditLog({
+        workspaceId: params.workspace.id,
+        actorMemberId: params.actor.id,
+        actorName: params.actor.display_name,
+        action: 'ROTATE_JOIN_TOKEN',
+        entityType: 'WORKSPACE',
+        entityId: params.workspace.id,
+        newSummary: `Đổi mã QR mời tham gia mới (${params.defaultRole})`,
+      });
+    } catch {
+      // Non-fatal audit log
+    }
+    return invite;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function joinWorkspaceViaToken(params: {
+  joinToken: string;
+  displayName: string;
+  email?: string;
+  avatarUrl?: string;
+  userProfile?: UserProfile | null;
+}): Promise<{ workspaceId: string; memberId: string; role: 'MEMBER' | 'VIEWER' }> {
+  const uid = requireUid();
+  const cleanToken = params.joinToken.trim();
+  if (!/^[a-zA-Z0-9_-]{12,64}$/.test(cleanToken)) {
+    throw new Error('Mã mời tham gia không hợp lệ.');
+  }
+
+  const invite = await fetchWorkspaceInvite(cleanToken);
+  if (!invite || !invite.is_active) {
+    throw new Error('Liên kết mời tham gia đã hết hạn hoặc bị tạm khóa bởi quản trị quỹ.');
+  }
+
+  const cleanName = params.displayName.trim().slice(0, 120);
+  if (!cleanName) {
+    throw new Error('Vui lòng nhập tên hiển thị của bạn trong quỹ.');
+  }
+
+  // Inherit global payout bank info from /users/{uid} if available
+  let bankBin = (params.userProfile?.payment_bank_bin || '').trim().slice(0, 16);
+  let accountNo = (params.userProfile?.payment_account_no || '').trim().slice(0, 32);
+  let accountName = (params.userProfile?.payment_account_name || '').trim().toUpperCase().slice(0, 120);
+  if (!accountNo) {
+    try {
+      const userSnap = await getDoc(doc(db, 'users', uid));
+      if (userSnap.exists()) {
+        const prof = userSnap.data() as UserProfile;
+        bankBin = (prof.payment_bank_bin || '').trim().slice(0, 16);
+        accountNo = (prof.payment_account_no || '').trim().slice(0, 32);
+        accountName = (prof.payment_account_name || '').trim().toUpperCase().slice(0, 120);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const now = nowIso();
+  const memberId = `mem_join_${uid}`;
+  const cleanEmail = (params.email || auth.currentUser?.email || '').trim().toLowerCase().slice(0, 200);
+  const rawAvatar = (params.avatarUrl || auth.currentUser?.photoURL || '').trim();
+  const safeAvatar = /^https:\/\/.+/i.test(rawAvatar) ? rawAvatar.slice(0, 500) : '';
+
+  const newMember: WorkspaceMember = {
+    id: memberId,
+    workspace_id: invite.workspace_id,
+    user_id: uid,
+    display_name: cleanName,
+    member_kind: 'REAL',
+    base_role: invite.default_role,
+    default_weight: 1,
+    sponsored_by_member_id: '',
+    sub_group_id: '',
+    claim_token: '',
+    claimed_with_token: cleanToken,
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: bankBin,
+    payment_account_no: accountNo,
+    payment_account_name: accountName,
+    ...(cleanEmail ? { email: cleanEmail } : {}),
+    ...(safeAvatar ? { avatar_url: safeAvatar } : {}),
+    created_at: now,
+  };
+
+  const path = `workspaces/${invite.workspace_id}/members/${memberId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'workspaces', invite.workspace_id, 'members', memberId), newMember);
+    batch.update(doc(db, 'workspaces', invite.workspace_id), {
+      member_uids: arrayUnion(uid),
+      [`member_roles.${uid}`]: invite.default_role,
+      last_claimed_member_id: memberId,
+      updated_at: now,
+    });
+    await batch.commit();
+
+    if (invite.default_role !== 'VIEWER') {
+      try {
+        await appendAuditLog({
+          workspaceId: invite.workspace_id,
+          actorMemberId: memberId,
+          actorName: cleanName,
+          action: 'QUICK_JOIN_QR',
+          entityType: 'MEMBER',
+          entityId: memberId,
+          newSummary: `${cleanName} tham gia nhanh qua mã QR (${invite.default_role})`,
+        });
+      } catch {
+        // Non-fatal audit log
+      }
+    }
+
+    return {
+      workspaceId: invite.workspace_id,
+      memberId,
+      role: invite.default_role,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 

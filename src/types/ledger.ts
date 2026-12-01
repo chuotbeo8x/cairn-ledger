@@ -64,8 +64,23 @@ export interface Workspace {
   member_roles?: Record<string, BaseRole>;
   next_server_seq: number;
   last_claimed_member_id: string;
+  join_token?: string;
   migrated_pending_claim?: boolean;
   archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkspaceInvite {
+  join_token: string;
+  workspace_id: string;
+  workspace_name: string;
+  workspace_mode: WorkspaceMode;
+  base_currency: string;
+  default_role: 'MEMBER' | 'VIEWER';
+  inviter_name: string;
+  member_count: number;
+  is_active: boolean;
   created_at: string;
   updated_at: string;
 }

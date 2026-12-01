@@ -12,14 +12,21 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['assets/aistudio/logo-fundhub_9886d8fa.svg', 'icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'assets/aistudio/logo-fundhub_9886d8fa.svg',
+          'icon.svg',
+          'icons/fundhub-apple-180.png',
+          'icons/fundhub-192.png',
+          'icons/fundhub-512.png',
+          'icons/fundhub-maskable-512.png',
+        ],
         manifest: {
           id: '/',
           name: 'FundHub — Your Funds, One Place',
           short_name: 'FundHub',
           description: 'FundHub — Your Funds, One Place. Nền tảng quản lý quỹ và sổ cái minh bạch cho Cá nhân, Nhóm và Tổ chức.',
           theme_color: '#0080EE',
-          background_color: '#F5F8FC',
+          background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
@@ -27,19 +34,19 @@ export default defineConfig(() => {
           lang: 'vi',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/icons/fundhub-192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/icons/fundhub-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/icons/fundhub-maskable-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

@@ -1264,7 +1264,10 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                         options={[
                           { value: 'POOL_ONLY', label: lang === 'vi' ? 'Thanh toán qua Quỹ chung' : 'Pool Only' },
                           ...(workspace.mode !== 'ORGANIZATION'
-                            ? [{ value: 'DIRECT_P2P', label: lang === 'vi' ? 'Chuyển trực tiếp giữa thành viên' : 'Direct P2P' }]
+                            ? [
+                                { value: 'P2P_ONLY', label: lang === 'vi' ? 'Chuyển trực tiếp giữa thành viên' : 'Direct P2P' },
+                                { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ chung & Ứng chi' : 'Hybrid (Pool + P2P)' },
+                              ]
                             : []),
                         ]}
                       />
@@ -1281,8 +1284,8 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                         className="w-full h-11 text-sm"
                         options={[
                           { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển toàn bộ sang kỳ mới' : 'Full Rollover' },
-                          { value: 'PARTIAL_REFUND', label: lang === 'vi' ? 'Giữ một phần & hoàn phần dư' : 'Partial Refund' },
-                          { value: 'FULL_REFUND', label: lang === 'vi' ? 'Hoàn trả 100% cuối kỳ' : 'Full Refund' },
+                          { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ kết chuyển Quỹ chung' : 'Pool Only Rollover' },
+                          { value: 'PARTIAL_ROLLOVER', label: lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Partial Rollover' },
                         ]}
                       />
                     </div>

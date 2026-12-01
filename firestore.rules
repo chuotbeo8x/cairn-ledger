@@ -640,14 +640,23 @@ service cloud.firestore {
             incoming().owner_uid == existing().owner_uid &&
             incoming().next_server_seq == existing().next_server_seq + 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['next_server_seq', 'updated_at'])) ||
-          // Action 1c: Verified email member auto-linking their own UID (append-only)
+          // Action 1c: Verified email member auto-linking their UID, role & migrated ownership
           (isWorkspaceEmailMember(existing()) &&
-            !(request.auth.uid in existing().member_uids) &&
-            incoming().owner_uid == existing().owner_uid &&
             request.auth.uid in incoming().member_uids &&
             incoming().member_uids.hasAll(existing().member_uids) &&
-            incoming().member_uids.size() == existing().member_uids.size() + 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['member_uids', 'updated_at'])) ||
+            incoming().member_uids.size() <= existing().member_uids.size() + 1 &&
+            isValidId(incoming().last_claimed_member_id) &&
+            get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.email == request.auth.token.email.lower() &&
+            'member_roles' in incoming() &&
+            incoming().member_roles[request.auth.uid] == get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.base_role &&
+            (incoming().owner_uid == existing().owner_uid ||
+              ('migrated_pending_claim' in existing() &&
+                existing().migrated_pending_claim == true &&
+                get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.base_role == 'OWNER' &&
+                incoming().owner_uid == request.auth.uid)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'member_uids', 'member_roles', 'last_claimed_member_id', 'owner_uid', 'migrated_pending_claim', 'updated_at'
+            ])) ||
           // Action 2: Owner transferring ownership
           (existing().owner_uid == request.auth.uid &&
             incoming().owner_uid in incoming().member_uids &&

@@ -259,15 +259,15 @@ export async function claimWorkspaceByEmail(
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail || !uid) return;
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId), {
-      member_uids: arrayUnion(uid),
-      updated_at: nowIso(),
-    });
     const memSnap = await getDocs(
       query(collection(db, 'workspaces', workspaceId, 'members'), where('email', '==', cleanEmail)),
     );
+    let claimedMember: WorkspaceMember | undefined;
     for (const mDoc of memSnap.docs) {
       const m = mDoc.data() as WorkspaceMember;
+      if (!claimedMember || m.base_role === 'OWNER') {
+        claimedMember = m;
+      }
       if (m.user_id !== uid) {
         await updateDoc(mDoc.ref, {
           user_id: uid,
@@ -276,6 +276,28 @@ export async function claimWorkspaceByEmail(
         });
       }
     }
+
+    const wsRef = doc(db, 'workspaces', workspaceId);
+    const wsSnap = await getDoc(wsRef);
+    if (!wsSnap.exists()) return;
+    const ws = wsSnap.data() as Workspace;
+
+    const patch: Record<string, unknown> = {
+      member_uids: arrayUnion(uid),
+      updated_at: nowIso(),
+    };
+    if (claimedMember) {
+      patch.last_claimed_member_id = claimedMember.id;
+      patch.member_roles = {
+        ...(ws.member_roles || {}),
+        [uid]: claimedMember.base_role,
+      };
+      if (ws.migrated_pending_claim && claimedMember.base_role === 'OWNER') {
+        patch.owner_uid = uid;
+        patch.migrated_pending_claim = false;
+      }
+    }
+    await updateDoc(wsRef, patch);
   } catch {
     // Non-fatal background claim
   }

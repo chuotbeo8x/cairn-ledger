@@ -456,10 +456,15 @@ export default function App() {
       (list) => {
         applyWorkspaceList(list, false);
         scheduleWorkspaceSnapshotCache(`ws_list_${user.uid}`, list, 350);
-        // Auto-link current UID if workspace was matched via member_emails
+        // Auto-link current UID, role & migrated ownership if workspace matched via member_emails
         if (user.email) {
+          const cleanEmail = user.email.trim().toLowerCase();
           for (const w of list) {
-            if (!w.member_uids.includes(user.uid)) {
+            const needsClaim =
+              !w.member_uids.includes(user.uid) ||
+              !w.member_roles?.[user.uid] ||
+              (w.migrated_pending_claim && (w.member_emails || []).includes(cleanEmail));
+            if (needsClaim) {
               void claimWorkspaceByEmail(w.id, user.uid, user.email);
             }
           }

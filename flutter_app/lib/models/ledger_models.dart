@@ -5,6 +5,9 @@ class UserProfile {
   final String email;
   final String displayName;
   final String preferredLang;
+  final String paymentBankBin;
+  final String paymentAccountNo;
+  final String paymentAccountName;
   final String createdAt;
   final String updatedAt;
 
@@ -13,6 +16,9 @@ class UserProfile {
     required this.email,
     required this.displayName,
     required this.preferredLang,
+    this.paymentBankBin = '',
+    this.paymentAccountNo = '',
+    this.paymentAccountName = '',
     required this.createdAt,
     required this.updatedAt,
   });
@@ -22,6 +28,9 @@ class UserProfile {
         email: (map['email'] ?? '').toString(),
         displayName: (map['display_name'] ?? '').toString(),
         preferredLang: (map['preferred_lang'] ?? 'vi').toString(),
+        paymentBankBin: (map['payment_bank_bin'] ?? '').toString(),
+        paymentAccountNo: (map['payment_account_no'] ?? '').toString(),
+        paymentAccountName: (map['payment_account_name'] ?? '').toString(),
         createdAt: (map['created_at'] ?? '').toString(),
         updatedAt: (map['updated_at'] ?? '').toString(),
       );
@@ -31,6 +40,9 @@ class UserProfile {
         'email': email,
         'display_name': displayName,
         'preferred_lang': preferredLang,
+        if (paymentBankBin.isNotEmpty) 'payment_bank_bin': paymentBankBin,
+        if (paymentAccountNo.isNotEmpty) 'payment_account_no': paymentAccountNo,
+        if (paymentAccountName.isNotEmpty) 'payment_account_name': paymentAccountName,
         'created_at': createdAt,
         'updated_at': updatedAt,
       };
@@ -46,8 +58,11 @@ class Workspace {
   final String defaultRolloverMode; // FULL_ROLLOVER | POOL_ONLY_ROLLOVER | PARTIAL_ROLLOVER
   final String ownerUid;
   final List<String> memberUids;
+  final List<String> memberEmails;
+  final Map<String, String> memberRoles;
   final int nextServerSeq;
   final String lastClaimedMemberId;
+  final String joinToken;
   final bool archived;
   final String createdAt;
   final String updatedAt;
@@ -62,31 +77,62 @@ class Workspace {
     required this.defaultRolloverMode,
     required this.ownerUid,
     required this.memberUids,
+    this.memberEmails = const [],
+    this.memberRoles = const {},
     required this.nextServerSeq,
     required this.lastClaimedMemberId,
+    this.joinToken = '',
     required this.archived,
     required this.createdAt,
     required this.updatedAt,
   });
 
-  factory Workspace.fromMap(Map<String, dynamic> map) => Workspace(
-        id: (map['id'] ?? '').toString(),
-        name: (map['name'] ?? '').toString(),
-        mode: (map['mode'] ?? 'GROUP').toString(),
-        baseCurrency: (map['base_currency'] ?? 'VND').toString(),
-        approvalRequired: map['approval_required'] == true,
-        defaultSettlementMode:
-            (map['default_settlement_mode'] ?? 'HYBRID').toString(),
-        defaultRolloverMode:
-            (map['default_rollover_mode'] ?? 'FULL_ROLLOVER').toString(),
-        ownerUid: (map['owner_uid'] ?? '').toString(),
-        memberUids: List<String>.from(map['member_uids'] ?? const []),
-        nextServerSeq: (map['next_server_seq'] as num?)?.toInt() ?? 0,
-        lastClaimedMemberId: (map['last_claimed_member_id'] ?? '').toString(),
-        archived: map['archived'] == true,
-        createdAt: (map['created_at'] ?? '').toString(),
-        updatedAt: (map['updated_at'] ?? '').toString(),
-      );
+  String roleForUid(String uid) {
+    if (memberRoles.containsKey(uid)) return memberRoles[uid]!;
+    if (ownerUid == uid) return 'OWNER';
+    return 'MEMBER';
+  }
+
+  bool isAdminUid(String uid) {
+    final role = roleForUid(uid);
+    return role == 'OWNER' || role == 'ADMIN';
+  }
+
+  bool isApproverUid(String uid) {
+    final role = roleForUid(uid);
+    return role == 'OWNER' || role == 'ADMIN' || role == 'APPROVER';
+  }
+
+  factory Workspace.fromMap(Map<String, dynamic> map) {
+    final rawRoles = map['member_roles'];
+    final roles = <String, String>{};
+    if (rawRoles is Map) {
+      for (final e in rawRoles.entries) {
+        roles[e.key.toString()] = e.value.toString();
+      }
+    }
+    return Workspace(
+      id: (map['id'] ?? '').toString(),
+      name: (map['name'] ?? '').toString(),
+      mode: (map['mode'] ?? 'GROUP').toString(),
+      baseCurrency: (map['base_currency'] ?? 'VND').toString(),
+      approvalRequired: map['approval_required'] == true,
+      defaultSettlementMode:
+          (map['default_settlement_mode'] ?? 'HYBRID').toString(),
+      defaultRolloverMode:
+          (map['default_rollover_mode'] ?? 'FULL_ROLLOVER').toString(),
+      ownerUid: (map['owner_uid'] ?? '').toString(),
+      memberUids: List<String>.from(map['member_uids'] ?? const []),
+      memberEmails: List<String>.from(map['member_emails'] ?? const []),
+      memberRoles: roles,
+      nextServerSeq: (map['next_server_seq'] as num?)?.toInt() ?? 0,
+      lastClaimedMemberId: (map['last_claimed_member_id'] ?? '').toString(),
+      joinToken: (map['join_token'] ?? '').toString(),
+      archived: map['archived'] == true,
+      createdAt: (map['created_at'] ?? '').toString(),
+      updatedAt: (map['updated_at'] ?? '').toString(),
+    );
+  }
 
   Map<String, dynamic> toMap() => {
         'id': id,
@@ -98,8 +144,11 @@ class Workspace {
         'default_rollover_mode': defaultRolloverMode,
         'owner_uid': ownerUid,
         'member_uids': memberUids,
+        if (memberEmails.isNotEmpty) 'member_emails': memberEmails,
+        if (memberRoles.isNotEmpty) 'member_roles': memberRoles,
         'next_server_seq': nextServerSeq,
         'last_claimed_member_id': lastClaimedMemberId,
+        if (joinToken.isNotEmpty) 'join_token': joinToken,
         'archived': archived,
         'created_at': createdAt,
         'updated_at': updatedAt,
@@ -282,6 +331,43 @@ class PaymentAccount {
       };
 }
 
+class CycleSummarySnapshot {
+  final int totalContributions;
+  final int totalExpenses;
+  final int poolBalance;
+  final int approvedTxCount;
+  final int pendingTxCount;
+  final String computedAt;
+
+  const CycleSummarySnapshot({
+    required this.totalContributions,
+    required this.totalExpenses,
+    required this.poolBalance,
+    required this.approvedTxCount,
+    required this.pendingTxCount,
+    required this.computedAt,
+  });
+
+  factory CycleSummarySnapshot.fromMap(Map<String, dynamic> map) =>
+      CycleSummarySnapshot(
+        totalContributions: (map['total_contributions'] as num?)?.toInt() ?? 0,
+        totalExpenses: (map['total_expenses'] as num?)?.toInt() ?? 0,
+        poolBalance: (map['pool_balance'] as num?)?.toInt() ?? 0,
+        approvedTxCount: (map['approved_tx_count'] as num?)?.toInt() ?? 0,
+        pendingTxCount: (map['pending_tx_count'] as num?)?.toInt() ?? 0,
+        computedAt: (map['computed_at'] ?? '').toString(),
+      );
+
+  Map<String, dynamic> toMap() => {
+        'total_contributions': totalContributions,
+        'total_expenses': totalExpenses,
+        'pool_balance': poolBalance,
+        'approved_tx_count': approvedTxCount,
+        'pending_tx_count': pendingTxCount,
+        'computed_at': computedAt,
+      };
+}
+
 class Cycle {
   final String id;
   final String workspaceId;
@@ -297,6 +383,7 @@ class Cycle {
   final String startDate;
   final String endDate;
   final String closedAt;
+  final CycleSummarySnapshot? closedSummary;
   final String createdAt;
 
   const Cycle({
@@ -314,6 +401,7 @@ class Cycle {
     required this.startDate,
     required this.endDate,
     required this.closedAt,
+    this.closedSummary,
     required this.createdAt,
   });
 
@@ -332,6 +420,10 @@ class Cycle {
         startDate: (map['start_date'] ?? '').toString(),
         endDate: (map['end_date'] ?? '').toString(),
         closedAt: (map['closed_at'] ?? '').toString(),
+        closedSummary: map['closed_summary'] is Map
+            ? CycleSummarySnapshot.fromMap(
+                Map<String, dynamic>.from(map['closed_summary'] as Map))
+            : null,
         createdAt: (map['created_at'] ?? '').toString(),
       );
 
@@ -350,6 +442,7 @@ class Cycle {
         'start_date': startDate,
         'end_date': endDate,
         'closed_at': closedAt,
+        if (closedSummary != null) 'closed_summary': closedSummary!.toMap(),
         'created_at': createdAt,
       };
 }
@@ -576,6 +669,225 @@ class AuditLog {
         'entity_id': entityId,
         'old_summary': oldSummary,
         'new_summary': newSummary,
+        'created_at': createdAt,
+      };
+}
+
+class WorkspaceInvite {
+  final String joinToken;
+  final String workspaceId;
+  final String workspaceName;
+  final String workspaceMode;
+  final String baseCurrency;
+  final String defaultRole; // MEMBER | VIEWER
+  final String inviterName;
+  final int memberCount;
+  final bool isActive;
+  final String createdAt;
+  final String updatedAt;
+
+  const WorkspaceInvite({
+    required this.joinToken,
+    required this.workspaceId,
+    required this.workspaceName,
+    required this.workspaceMode,
+    required this.baseCurrency,
+    required this.defaultRole,
+    required this.inviterName,
+    required this.memberCount,
+    required this.isActive,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  factory WorkspaceInvite.fromMap(Map<String, dynamic> map) => WorkspaceInvite(
+        joinToken: (map['join_token'] ?? '').toString(),
+        workspaceId: (map['workspace_id'] ?? '').toString(),
+        workspaceName: (map['workspace_name'] ?? '').toString(),
+        workspaceMode: (map['workspace_mode'] ?? 'GROUP').toString(),
+        baseCurrency: (map['base_currency'] ?? 'VND').toString(),
+        defaultRole: (map['default_role'] ?? 'MEMBER').toString(),
+        inviterName: (map['inviter_name'] ?? '').toString(),
+        memberCount: (map['member_count'] as num?)?.toInt() ?? 1,
+        isActive: map['is_active'] != false,
+        createdAt: (map['created_at'] ?? '').toString(),
+        updatedAt: (map['updated_at'] ?? '').toString(),
+      );
+
+  Map<String, dynamic> toMap() => {
+        'join_token': joinToken,
+        'workspace_id': workspaceId,
+        'workspace_name': workspaceName,
+        'workspace_mode': workspaceMode,
+        'base_currency': baseCurrency,
+        'default_role': defaultRole,
+        'inviter_name': inviterName,
+        'member_count': memberCount,
+        'is_active': isActive,
+        'created_at': createdAt,
+        'updated_at': updatedAt,
+      };
+}
+
+class ContributionRequest {
+  final String id;
+  final String workspaceId;
+  final String cycleId;
+  final String memberId;
+  final String fundId;
+  final String kind; // FIXED_QUOTA | VOLUNTARY | TOP_UP
+  final String title;
+  final String referenceCode;
+  final int expectedAmount;
+  final int paidAmount;
+  final int prepaidCreditApplied;
+  final int openingDebtAdded;
+  final String status; // UNPAID | PARTIAL | VERIFYING | PAID
+  final String dueDate;
+  final String createdAt;
+
+  const ContributionRequest({
+    required this.id,
+    required this.workspaceId,
+    required this.cycleId,
+    required this.memberId,
+    required this.fundId,
+    required this.kind,
+    required this.title,
+    required this.referenceCode,
+    required this.expectedAmount,
+    required this.paidAmount,
+    required this.prepaidCreditApplied,
+    required this.openingDebtAdded,
+    required this.status,
+    required this.dueDate,
+    required this.createdAt,
+  });
+
+  int get remainingAmount {
+    final rem = expectedAmount + openingDebtAdded - paidAmount - prepaidCreditApplied;
+    return rem > 0 ? rem : 0;
+  }
+
+  factory ContributionRequest.fromMap(Map<String, dynamic> map) =>
+      ContributionRequest(
+        id: (map['id'] ?? '').toString(),
+        workspaceId: (map['workspace_id'] ?? '').toString(),
+        cycleId: (map['cycle_id'] ?? '').toString(),
+        memberId: (map['member_id'] ?? '').toString(),
+        fundId: (map['fund_id'] ?? '').toString(),
+        kind: (map['kind'] ?? 'FIXED_QUOTA').toString(),
+        title: (map['title'] ?? '').toString(),
+        referenceCode: (map['reference_code'] ?? '').toString(),
+        expectedAmount: (map['expected_amount'] as num?)?.toInt() ?? 0,
+        paidAmount: (map['paid_amount'] as num?)?.toInt() ?? 0,
+        prepaidCreditApplied:
+            (map['prepaid_credit_applied'] as num?)?.toInt() ?? 0,
+        openingDebtAdded: (map['opening_debt_added'] as num?)?.toInt() ?? 0,
+        status: (map['status'] ?? 'UNPAID').toString(),
+        dueDate: (map['due_date'] ?? '').toString(),
+        createdAt: (map['created_at'] ?? '').toString(),
+      );
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'workspace_id': workspaceId,
+        'cycle_id': cycleId,
+        'member_id': memberId,
+        'fund_id': fundId,
+        'kind': kind,
+        'title': title,
+        'reference_code': referenceCode,
+        'expected_amount': expectedAmount,
+        'paid_amount': paidAmount,
+        'prepaid_credit_applied': prepaidCreditApplied,
+        'opening_debt_added': openingDebtAdded,
+        'status': status,
+        'due_date': dueDate,
+        'created_at': createdAt,
+      };
+}
+
+class RecurringRule {
+  final String id;
+  final String workspaceId;
+  final String ruleKind; // CONTRIBUTION_CALL | FIXED_EXPENSE
+  final String title;
+  final String txType; // CONTRIBUTION | EXPENSE
+  final int amount;
+  final String currency;
+  final String fundId;
+  final String paymentAccountId;
+  final String payerMemberId;
+  final String splitMode; // EQUAL | WEIGHTED | NONE
+  final String cadence; // WEEKLY | MONTHLY | QUARTERLY | PER_CYCLE
+  final int dayOfPeriod;
+  final String nextRunAt;
+  final String lastRunAt;
+  final bool isActive;
+  final String createdByMemberId;
+  final String createdAt;
+
+  const RecurringRule({
+    required this.id,
+    required this.workspaceId,
+    required this.ruleKind,
+    required this.title,
+    required this.txType,
+    required this.amount,
+    required this.currency,
+    required this.fundId,
+    required this.paymentAccountId,
+    required this.payerMemberId,
+    required this.splitMode,
+    required this.cadence,
+    required this.dayOfPeriod,
+    required this.nextRunAt,
+    required this.lastRunAt,
+    required this.isActive,
+    required this.createdByMemberId,
+    required this.createdAt,
+  });
+
+  factory RecurringRule.fromMap(Map<String, dynamic> map) => RecurringRule(
+        id: (map['id'] ?? '').toString(),
+        workspaceId: (map['workspace_id'] ?? '').toString(),
+        ruleKind: (map['rule_kind'] ?? 'FIXED_EXPENSE').toString(),
+        title: (map['title'] ?? '').toString(),
+        txType: (map['tx_type'] ?? 'EXPENSE').toString(),
+        amount: (map['amount'] as num?)?.toInt() ?? 0,
+        currency: (map['currency'] ?? 'VND').toString(),
+        fundId: (map['fund_id'] ?? '').toString(),
+        paymentAccountId: (map['payment_account_id'] ?? '').toString(),
+        payerMemberId: (map['payer_member_id'] ?? kSystemPoolId).toString(),
+        splitMode: (map['split_mode'] ?? 'EQUAL').toString(),
+        cadence: (map['cadence'] ?? 'MONTHLY').toString(),
+        dayOfPeriod: (map['day_of_period'] as num?)?.toInt() ?? 1,
+        nextRunAt: (map['next_run_at'] ?? '').toString(),
+        lastRunAt: (map['last_run_at'] ?? '').toString(),
+        isActive: map['is_active'] != false,
+        createdByMemberId: (map['created_by_member_id'] ?? '').toString(),
+        createdAt: (map['created_at'] ?? '').toString(),
+      );
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'workspace_id': workspaceId,
+        'rule_kind': ruleKind,
+        'title': title,
+        'tx_type': txType,
+        'amount': amount,
+        'currency': currency,
+        'fund_id': fundId,
+        'payment_account_id': paymentAccountId,
+        'payer_member_id': payerMemberId,
+        'split_mode': splitMode,
+        'cadence': cadence,
+        'day_of_period': dayOfPeriod,
+        'next_run_at': nextRunAt,
+        'last_run_at': lastRunAt,
+        'is_active': isActive,
+        'created_by_member_id': createdByMemberId,
         'created_at': createdAt,
       };
 }

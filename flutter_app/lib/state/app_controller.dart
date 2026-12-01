@@ -22,17 +22,22 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   bool privacyMaskNames = false;
   bool privacyAutoHideOnBackground = true;
   bool hapticFeedback = true;
+  bool rememberLastWorkspace = true;
 
-  // Workspace state
+  // Workspace state (null = All Funds directory)
   List<Workspace> workspaces = [];
   String? activeWorkspaceId;
   String? activeCycleId;
+  bool _wsRestoreDone = false;
 
   List<WorkspaceMember> members = [];
   List<Fund> funds = [];
   List<PaymentAccount> accounts = [];
   List<Cycle> cycles = [];
   List<LedgerTransaction> transactions = [];
+  List<ContributionRequest> contributionRequests = [];
+  List<RecurringRule> recurringRules = [];
+  List<AuditLog> auditLogs = [];
 
   StreamSubscription<User?>? _authSub;
   StreamSubscription<List<Workspace>>? _wsSub;
@@ -51,6 +56,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     privacyAutoHideOnBackground =
         prefs.getBool('fh_privacy_autohide') ?? true;
     hapticFeedback = prefs.getBool('fh_haptics') ?? true;
+    rememberLastWorkspace = prefs.getBool('fh_remember_last_ws') ?? true;
     notifyListeners();
 
     _authSub = service.authStateChanges().listen((u) async {
@@ -60,9 +66,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         try {
           userProfile = await service.upsertUserProfile(u, lang: lang);
         } catch (_) {}
+        _wsRestoreDone = false;
         _subscribeWorkspaces(u.uid);
       } else {
         userProfile = null;
+        _wsRestoreDone = false;
         _clearWorkspaceData();
       }
       notifyListeners();
@@ -88,28 +96,73 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await prefs.setBool('fh_privacy_names', privacyMaskNames);
     await prefs.setBool('fh_privacy_autohide', privacyAutoHideOnBackground);
     await prefs.setBool('fh_haptics', hapticFeedback);
+    await prefs.setBool('fh_remember_last_ws', rememberLastWorkspace);
+    if (!rememberLastWorkspace && user != null) {
+      await prefs.remove('fh_last_ws_${user!.uid}');
+    }
+  }
+
+  Future<void> _persistLastWorkspace(String? wsId) async {
+    final uid = user?.uid;
+    if (uid == null || !rememberLastWorkspace) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('fh_last_ws_$uid', wsId ?? '');
   }
 
   void _subscribeWorkspaces(String uid) {
     _wsSub?.cancel();
-    _wsSub = service.streamWorkspaces(uid).listen((list) {
+    _wsSub = service.streamWorkspaces(uid).listen((list) async {
       workspaces = list;
       if (list.isEmpty) {
         activeWorkspaceId = null;
         _clearSubCollections();
-      } else if (activeWorkspaceId == null ||
+        notifyListeners();
+        return;
+      }
+      if (!_wsRestoreDone) {
+        _wsRestoreDone = true;
+        if (rememberLastWorkspace) {
+          final prefs = await SharedPreferences.getInstance();
+          final last = prefs.getString('fh_last_ws_$uid');
+          if (last != null && last.isNotEmpty && list.any((w) => w.id == last)) {
+            selectWorkspace(last, persist: false);
+            return;
+          }
+          // If user has never stored a preference, open the first fund by default
+          if (last == null) {
+            selectWorkspace(list.first.id, persist: true);
+            return;
+          }
+          // last == '' means user intentionally left on All Funds
+          activeWorkspaceId = null;
+          _clearSubCollections();
+          notifyListeners();
+          return;
+        }
+        // rememberLastWorkspace == false -> stay on All Funds directory
+        activeWorkspaceId = null;
+        _clearSubCollections();
+        notifyListeners();
+        return;
+      }
+
+      if (activeWorkspaceId != null &&
           !list.any((w) => w.id == activeWorkspaceId)) {
-        selectWorkspace(list.first.id);
+        activeWorkspaceId = null;
+        _clearSubCollections();
       }
       notifyListeners();
     });
   }
 
-  void selectWorkspace(String wsId) {
+  void selectWorkspace(String wsId, {bool persist = true}) {
     if (activeWorkspaceId == wsId) return;
     activeWorkspaceId = wsId;
     activeCycleId = null;
     _clearSubCollections();
+    if (persist) {
+      _persistLastWorkspace(wsId);
+    }
 
     _wsDataSubs.addAll([
       service.streamMembers(wsId).listen((d) {
@@ -137,7 +190,28 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         transactions = d;
         notifyListeners();
       }),
+      service.streamContributionRequests(wsId).listen((d) {
+        contributionRequests = d;
+        notifyListeners();
+      }),
+      service.streamRecurringRules(wsId).listen((d) {
+        recurringRules = d;
+        notifyListeners();
+      }),
+      service.streamAuditLogs(wsId).listen((d) {
+        auditLogs = d;
+        notifyListeners();
+      }),
     ]);
+    notifyListeners();
+  }
+
+  void openAllWorkspaces() {
+    if (activeWorkspaceId == null) return;
+    activeWorkspaceId = null;
+    activeCycleId = null;
+    _clearSubCollections();
+    _persistLastWorkspace('');
     notifyListeners();
   }
 
@@ -156,6 +230,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     accounts = [];
     cycles = [];
     transactions = [];
+    contributionRequests = [];
+    recurringRules = [];
+    auditLogs = [];
   }
 
   void _clearWorkspaceData() {
@@ -189,6 +266,23 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
     return members.first;
   }
+
+  bool get isAdmin {
+    final ws = activeWorkspace;
+    final u = user;
+    if (ws == null || u == null) return false;
+    return ws.isAdminUid(u.uid);
+  }
+
+  bool get isApprover {
+    final ws = activeWorkspace;
+    final u = user;
+    if (ws == null || u == null) return false;
+    return ws.isApproverUid(u.uid);
+  }
+
+  int get pendingApprovalCount =>
+      transactions.where((t) => t.status == 'PENDING').length;
 
   CycleLedgerMetrics get cycleMetrics => LedgerMath.computeCycleMetrics(
         cycle: activeCycle,
@@ -246,9 +340,36 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  void setRememberLastWorkspace(bool value) {
+    rememberLastWorkspace = value;
+    _savePrefs();
+    if (value && activeWorkspaceId != null) {
+      _persistLastWorkspace(activeWorkspaceId);
+    }
+    notifyListeners();
+  }
+
   void toggleLang() {
     lang = lang == 'vi' ? 'en' : 'vi';
     _savePrefs();
+    notifyListeners();
+  }
+
+  Future<void> saveUserProfilePayment({
+    required String displayName,
+    required String bankBin,
+    required String accountNo,
+    required String accountName,
+  }) async {
+    final current = userProfile;
+    if (current == null) return;
+    userProfile = await service.updateUserProfilePayment(
+      current: current,
+      displayName: displayName,
+      bankBin: bankBin,
+      accountNo: accountNo,
+      accountName: accountName,
+    );
     notifyListeners();
   }
 

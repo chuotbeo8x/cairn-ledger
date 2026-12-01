@@ -165,6 +165,7 @@ class FirestoreLedgerService {
       defaultRolloverMode: 'FULL_ROLLOVER',
       ownerUid: user.uid,
       memberUids: [user.uid],
+      memberRoles: {user.uid: 'OWNER'},
       nextServerSeq: 0,
       lastClaimedMemberId: '',
       archived: false,
@@ -437,4 +438,597 @@ class FirestoreLedgerService {
         .doc(logId)
         .set(log.toMap());
   }
+
+  Stream<List<ContributionRequest>> streamContributionRequests(String wsId) => _db
+      .collection('workspaces')
+      .doc(wsId)
+      .collection('contribution_requests')
+      .snapshots()
+      .map((s) {
+        final list = s.docs
+            .map((d) => ContributionRequest.fromMap(d.data()))
+            .toList();
+        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return list;
+      });
+
+  Stream<List<RecurringRule>> streamRecurringRules(String wsId) => _db
+      .collection('workspaces')
+      .doc(wsId)
+      .collection('recurring_rules')
+      .snapshots()
+      .map((s) {
+        final list =
+            s.docs.map((d) => RecurringRule.fromMap(d.data())).toList();
+        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return list;
+      });
+
+  Stream<List<AuditLog>> streamAuditLogs(String wsId) => _db
+      .collection('workspaces')
+      .doc(wsId)
+      .collection('audit_logs')
+      .snapshots()
+      .map((s) {
+        final list = s.docs.map((d) => AuditLog.fromMap(d.data())).toList();
+        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return list;
+      });
+
+  Future<UserProfile> updateUserProfilePayment({
+    required UserProfile current,
+    required String displayName,
+    required String bankBin,
+    required String accountNo,
+    required String accountName,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final updated = UserProfile(
+      uid: current.uid,
+      email: current.email,
+      displayName: displayName.trim().isEmpty ? current.displayName : displayName.trim(),
+      preferredLang: current.preferredLang,
+      paymentBankBin: bankBin.trim(),
+      paymentAccountNo: accountNo.trim(),
+      paymentAccountName: accountName.trim(),
+      createdAt: current.createdAt,
+      updatedAt: now,
+    );
+    await _db.collection('users').doc(current.uid).update({
+      'display_name': updated.displayName,
+      'payment_bank_bin': updated.paymentBankBin,
+      'payment_account_no': updated.paymentAccountNo,
+      'payment_account_name': updated.paymentAccountName,
+      'updated_at': now,
+    });
+    return updated;
+  }
+
+  Future<void> addMember({
+    required Workspace workspace,
+    required User user,
+    required WorkspaceMember actorMember,
+    required String displayName,
+    String memberKind = 'VIRTUAL_INDIVIDUAL',
+    String baseRole = 'MEMBER',
+    double defaultWeight = 1.0,
+    String paymentBankBin = '',
+    String paymentAccountNo = '',
+    String paymentAccountName = '',
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final memId = LedgerMath.generateId('mem');
+    final member = WorkspaceMember(
+      id: memId,
+      workspaceId: workspace.id,
+      userId: '',
+      displayName: displayName.trim(),
+      memberKind: memberKind,
+      baseRole: baseRole,
+      defaultWeight: defaultWeight,
+      sponsoredByMemberId: '',
+      subGroupId: '',
+      claimToken: LedgerMath.generateToken(16),
+      status: 'ACTIVE',
+      mergedIntoMemberId: '',
+      paymentBankBin: paymentBankBin.trim(),
+      paymentAccountNo: paymentAccountNo.trim(),
+      paymentAccountName: paymentAccountName.trim(),
+      createdAt: now,
+    );
+    await _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('members')
+        .doc(memId)
+        .set(member.toMap());
+    await _writeAuditLog(
+      workspaceId: workspace.id,
+      actorUid: user.uid,
+      actorMember: actorMember,
+      action: 'CREATE_MEMBER',
+      entityType: 'MEMBER',
+      entityId: memId,
+      oldSummary: '',
+      newSummary: '${member.displayName} (${member.memberKind})',
+    );
+  }
+
+  Future<void> addFund({
+    required Workspace workspace,
+    required User user,
+    required WorkspaceMember actorMember,
+    required String name,
+    required String code,
+    int budgetCap = 0,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final fundId = LedgerMath.generateId('fnd');
+    final fund = Fund(
+      id: fundId,
+      workspaceId: workspace.id,
+      name: name.trim(),
+      code: code.trim().toUpperCase(),
+      budgetCap: budgetCap,
+      subGroupId: '',
+      isActive: true,
+      createdAt: now,
+    );
+    await _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('funds')
+        .doc(fundId)
+        .set(fund.toMap());
+    await _writeAuditLog(
+      workspaceId: workspace.id,
+      actorUid: user.uid,
+      actorMember: actorMember,
+      action: 'CREATE_FUND',
+      entityType: 'FUND',
+      entityId: fundId,
+      oldSummary: '',
+      newSummary: '${fund.name} [${fund.code}]',
+    );
+  }
+
+  Future<void> addPaymentAccount({
+    required Workspace workspace,
+    required User user,
+    required WorkspaceMember actorMember,
+    required String name,
+    required String accountType,
+    String bankBin = '',
+    String bankName = '',
+    String accountNumber = '',
+    String accountHolder = '',
+    int openingBalance = 0,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final accId = LedgerMath.generateId('acc');
+    final acc = PaymentAccount(
+      id: accId,
+      workspaceId: workspace.id,
+      name: name.trim(),
+      accountType: accountType,
+      bankBin: bankBin.trim(),
+      bankName: bankName.trim(),
+      accountNumber: accountNumber.trim(),
+      accountHolder: accountHolder.trim(),
+      openingBalance: openingBalance,
+      currency: workspace.baseCurrency,
+      createdAt: now,
+    );
+    await _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('payment_accounts')
+        .doc(accId)
+        .set(acc.toMap());
+    await _writeAuditLog(
+      workspaceId: workspace.id,
+      actorUid: user.uid,
+      actorMember: actorMember,
+      action: 'CREATE_ACCOUNT',
+      entityType: 'ACCOUNT',
+      entityId: accId,
+      oldSummary: '',
+      newSummary: '${acc.name} (${acc.accountType})',
+    );
+  }
+
+  Future<String> createCycle({
+    required Workspace workspace,
+    required User user,
+    required WorkspaceMember actorMember,
+    required String name,
+    required String code,
+    int openingPoolBalance = 0,
+    String sourceCycleId = '',
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final cycleId = LedgerMath.generateId('cyc');
+    final cycle = Cycle(
+      id: cycleId,
+      workspaceId: workspace.id,
+      name: name.trim(),
+      code: code.trim().toUpperCase(),
+      status: 'OPEN',
+      settlementMode: workspace.defaultSettlementMode,
+      rolloverMode: workspace.defaultRolloverMode,
+      publicToken: LedgerMath.generateToken(16),
+      privacyMasked: false,
+      openingPoolBalance: openingPoolBalance,
+      sourceCycleId: sourceCycleId,
+      startDate: now.substring(0, 10),
+      endDate: '',
+      closedAt: '',
+      createdAt: now,
+    );
+    await _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('cycles')
+        .doc(cycleId)
+        .set(cycle.toMap());
+    await _writeAuditLog(
+      workspaceId: workspace.id,
+      actorUid: user.uid,
+      actorMember: actorMember,
+      action: 'CREATE_CYCLE',
+      entityType: 'CYCLE',
+      entityId: cycleId,
+      oldSummary: '',
+      newSummary: '${cycle.name} (${cycle.code})',
+    );
+    return cycleId;
+  }
+
+  /// Close an open cycle, writing its immutable CycleSummarySnapshot, and optionally open the next cycle.
+  Future<String?> closeCycleWithSnapshot({
+    required Workspace workspace,
+    required Cycle cycle,
+    required CycleLedgerMetrics metrics,
+    required int approvedTxCount,
+    required User user,
+    required WorkspaceMember actorMember,
+    bool openNextCycle = true,
+    String? nextCycleName,
+    String? nextCycleCode,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final summary = CycleSummarySnapshot(
+      totalContributions: metrics.totalContributions,
+      totalExpenses: metrics.totalExpenses,
+      poolBalance: metrics.poolBalance,
+      approvedTxCount: approvedTxCount,
+      pendingTxCount: metrics.pendingTxs.length,
+      computedAt: now,
+    );
+
+    await _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('cycles')
+        .doc(cycle.id)
+        .update({
+      'status': 'CLOSED',
+      'end_date': now.substring(0, 10),
+      'closed_at': now,
+      'closed_summary': summary.toMap(),
+    });
+
+    await _writeAuditLog(
+      workspaceId: workspace.id,
+      actorUid: user.uid,
+      actorMember: actorMember,
+      action: 'CLOSE_CYCLE',
+      entityType: 'CYCLE',
+      entityId: cycle.id,
+      oldSummary: cycle.status,
+      newSummary:
+          'CLOSED (Pool: ${LedgerMath.formatCurrency(metrics.poolBalance, currency: workspace.baseCurrency)})',
+    );
+
+    if (!openNextCycle) return null;
+    final dt = DateTime.now();
+    final nextMonth = dt.month == 12 ? 1 : dt.month + 1;
+    final nextYear = dt.month == 12 ? dt.year + 1 : dt.year;
+    return createCycle(
+      workspace: workspace,
+      user: user,
+      actorMember: actorMember,
+      name: (nextCycleName != null && nextCycleName.trim().isNotEmpty)
+          ? nextCycleName.trim()
+          : 'Kỳ tháng $nextMonth/$nextYear',
+      code: (nextCycleCode != null && nextCycleCode.trim().isNotEmpty)
+          ? nextCycleCode.trim().toUpperCase()
+          : 'T$nextMonth-$nextYear',
+      openingPoolBalance: metrics.poolBalance,
+      sourceCycleId: cycle.id,
+    );
+  }
+
+  Future<void> createContributionRequestsBatch({
+    required Workspace workspace,
+    required Cycle cycle,
+    required List<WorkspaceMember> targetMembers,
+    required String fundId,
+    required String title,
+    required int amountPerMember,
+    required String dueDate,
+    required User user,
+    required WorkspaceMember actorMember,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final batch = _db.batch();
+    final col = _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('contribution_requests');
+
+    for (final m in targetMembers) {
+      final reqId = LedgerMath.generateId('creq');
+      final refCode =
+          'FH${cycle.code.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase()}${reqId.substring(reqId.length - 4).toUpperCase()}';
+      final req = ContributionRequest(
+        id: reqId,
+        workspaceId: workspace.id,
+        cycleId: cycle.id,
+        memberId: m.id,
+        fundId: fundId,
+        kind: 'FIXED_QUOTA',
+        title: title.trim(),
+        referenceCode: refCode,
+        expectedAmount: amountPerMember,
+        paidAmount: 0,
+        prepaidCreditApplied: 0,
+        openingDebtAdded: 0,
+        status: 'UNPAID',
+        dueDate: dueDate,
+        createdAt: now,
+      );
+      batch.set(col.doc(reqId), req.toMap());
+    }
+    await batch.commit();
+
+    await _writeAuditLog(
+      workspaceId: workspace.id,
+      actorUid: user.uid,
+      actorMember: actorMember,
+      action: 'CREATE_CONTRIBUTION_BATCH',
+      entityType: 'CONTRIBUTION_REQUEST',
+      entityId: cycle.id,
+      oldSummary: '',
+      newSummary:
+          '$title (${targetMembers.length} TV × ${LedgerMath.formatCurrency(amountPerMember, currency: workspace.baseCurrency)})',
+    );
+  }
+
+  Future<void> markContributionPaid({
+    required Workspace workspace,
+    required Cycle cycle,
+    required ContributionRequest req,
+    required String paymentAccountId,
+    required User user,
+    required WorkspaceMember actorMember,
+  }) async {
+    final remaining = req.remainingAmount;
+    if (remaining > 0) {
+      await recordTransaction(
+        workspace: workspace,
+        cycle: cycle,
+        user: user,
+        actorMember: actorMember,
+        txType: 'CONTRIBUTION',
+        title: req.title,
+        notes: 'Thu quỹ theo mã ${req.referenceCode}',
+        payerMemberId: req.memberId,
+        fundId: req.fundId,
+        paymentAccountId: paymentAccountId,
+        originalAmount: remaining,
+        originalCurrency: workspace.baseCurrency,
+        exchangeRate: 1.0,
+        baseAmount: remaining,
+        splitMode: 'NONE',
+        splits: const [],
+      );
+    }
+    await _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('contribution_requests')
+        .doc(req.id)
+        .update({
+      'paid_amount': req.paidAmount + remaining,
+      'status': 'PAID',
+    });
+  }
+
+  Future<void> createRecurringRule({
+    required Workspace workspace,
+    required User user,
+    required WorkspaceMember actorMember,
+    required String title,
+    required String txType, // CONTRIBUTION | EXPENSE
+    required int amount,
+    required String fundId,
+    required String paymentAccountId,
+    required String payerMemberId,
+    required String cadence, // WEEKLY | MONTHLY | QUARTERLY | PER_CYCLE
+    int dayOfPeriod = 1,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final ruleId = LedgerMath.generateId('rec');
+    final rule = RecurringRule(
+      id: ruleId,
+      workspaceId: workspace.id,
+      ruleKind: txType == 'CONTRIBUTION' ? 'CONTRIBUTION_CALL' : 'FIXED_EXPENSE',
+      title: title.trim(),
+      txType: txType,
+      amount: amount,
+      currency: workspace.baseCurrency,
+      fundId: fundId,
+      paymentAccountId: paymentAccountId,
+      payerMemberId: payerMemberId,
+      splitMode: txType == 'EXPENSE' ? 'EQUAL' : 'NONE',
+      cadence: cadence,
+      dayOfPeriod: dayOfPeriod,
+      nextRunAt: now.substring(0, 10),
+      lastRunAt: '',
+      isActive: true,
+      createdByMemberId: actorMember.id,
+      createdAt: now,
+    );
+    await _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('recurring_rules')
+        .doc(ruleId)
+        .set(rule.toMap());
+  }
+
+  Future<void> toggleRecurringRule(String wsId, RecurringRule rule) async {
+    await _db
+        .collection('workspaces')
+        .doc(wsId)
+        .collection('recurring_rules')
+        .doc(rule.id)
+        .update({'is_active': !rule.isActive});
+  }
+
+  Future<void> runRecurringRuleNow({
+    required Workspace workspace,
+    required Cycle cycle,
+    required RecurringRule rule,
+    required List<WorkspaceMember> activeMembers,
+    required User user,
+    required WorkspaceMember actorMember,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final splits = rule.txType == 'EXPENSE' && rule.splitMode != 'NONE'
+        ? LedgerMath.calculateSplits(
+            baseAmount: rule.amount,
+            mode: rule.splitMode,
+            payerMemberId: rule.payerMemberId,
+            beneficiaries: activeMembers
+                .map((m) => SplitBeneficiaryInput(
+                      memberId: m.id,
+                      weight: m.defaultWeight,
+                    ))
+                .toList(),
+          ).splits
+        : const <TransactionSplit>[];
+
+    await recordTransaction(
+      workspace: workspace,
+      cycle: cycle,
+      user: user,
+      actorMember: actorMember,
+      txType: rule.txType,
+      title: rule.title,
+      notes: 'Tạo tự động từ quy tắc định kỳ (${rule.cadence})',
+      payerMemberId: rule.payerMemberId,
+      fundId: rule.fundId,
+      paymentAccountId: rule.paymentAccountId,
+      originalAmount: rule.amount,
+      originalCurrency: rule.currency,
+      exchangeRate: 1.0,
+      baseAmount: rule.amount,
+      splitMode: rule.splitMode,
+      splits: splits,
+    );
+
+    await _db
+        .collection('workspaces')
+        .doc(workspace.id)
+        .collection('recurring_rules')
+        .doc(rule.id)
+        .update({'last_run_at': now});
+  }
+
+  /// Create or rotate a quick-join invite token (matching web QuickJoinQrModal).
+  Future<WorkspaceInvite> createOrRotateWorkspaceInvite({
+    required Workspace workspace,
+    required WorkspaceMember actorMember,
+    required int memberCount,
+    String defaultRole = 'MEMBER',
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final token = LedgerMath.generateToken(16);
+    final invite = WorkspaceInvite(
+      joinToken: token,
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      workspaceMode: workspace.mode,
+      baseCurrency: workspace.baseCurrency,
+      defaultRole: defaultRole,
+      inviterName: actorMember.displayName,
+      memberCount: memberCount < 1 ? 1 : memberCount,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await _db.collection('workspace_invites').doc(token).set(invite.toMap());
+    await _db.collection('workspaces').doc(workspace.id).update({
+      'join_token': token,
+      'updated_at': now,
+    });
+    return invite;
+  }
+
+  Future<WorkspaceInvite?> getWorkspaceInvite(String joinToken) async {
+    final clean = joinToken.trim();
+    if (clean.length < 12) return null;
+    final snap = await _db.collection('workspace_invites').doc(clean).get();
+    if (!snap.exists || snap.data() == null) return null;
+    return WorkspaceInvite.fromMap(snap.data()!);
+  }
+
+  Future<String> quickJoinWorkspaceByToken({
+    required String joinToken,
+    required User user,
+    UserProfile? userProfile,
+  }) async {
+    final invite = await getWorkspaceInvite(joinToken);
+    if (invite == null || !invite.isActive) {
+      throw Exception('Mã mời không hợp lệ hoặc đã hết hạn.');
+    }
+    final now = DateTime.now().toUtc().toIso8601String();
+    final wsRef = _db.collection('workspaces').doc(invite.workspaceId);
+    final memId = 'mem_join_${user.uid}';
+    final memRef = wsRef.collection('members').doc(memId);
+
+    final batch = _db.batch();
+    batch.update(wsRef, {
+      'member_uids': FieldValue.arrayUnion([user.uid]),
+      'updated_at': now,
+    });
+    batch.set(
+      memRef,
+      WorkspaceMember(
+        id: memId,
+        workspaceId: invite.workspaceId,
+        userId: user.uid,
+        displayName: userProfile?.displayName.isNotEmpty == true
+            ? userProfile!.displayName
+            : (user.displayName ?? user.email?.split('@').first ?? 'Thành viên'),
+        memberKind: 'REAL',
+        baseRole: invite.defaultRole,
+        defaultWeight: 1.0,
+        sponsoredByMemberId: '',
+        subGroupId: '',
+        claimToken: '',
+        status: 'ACTIVE',
+        mergedIntoMemberId: '',
+        paymentBankBin: userProfile?.paymentBankBin ?? '',
+        paymentAccountNo: userProfile?.paymentAccountNo ?? '',
+        paymentAccountName: userProfile?.paymentAccountName ?? '',
+        createdAt: now,
+      ).toMap(),
+    );
+    await batch.commit();
+    return invite.workspaceId;
+  }
 }
+

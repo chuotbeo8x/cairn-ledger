@@ -472,7 +472,7 @@ export function computeCycleMetrics(
       }
     } else if (tx.tx_type === 'TRANSFER') {
       if (tx.transfer_tag === 'CARRY_OVER_OUT') {
-        if (cycle) {
+        if (cycle || tx.title.startsWith('Chi quyết toán')) {
           poolBalance -= tx.base_amount;
         }
       } else if (tx.transfer_tag === 'CARRY_OVER_IN') {
@@ -486,7 +486,9 @@ export function computeCycleMetrics(
             const sid = resolveMemberId(sp.member_id, members);
             const rec = posMap.get(sid);
             if (rec) {
-              carryOverInMemberNet += sp.amount;
+              if (isInterCycleRollover) {
+                carryOverInMemberNet += sp.amount;
+              }
               if (sp.amount >= 0) {
                 rec.contributions_paid += sp.amount;
               } else {
@@ -773,6 +775,16 @@ export function computeFundAndAccountBalances(
         }
       }
     } else if (tx.tx_type === 'TRANSFER') {
+      // Settlement payout from the pool to a member (cash actually leaves the fund).
+      // Inter-cycle rollover CARRY_OVER_OUT/IN pairs stay neutral in the cumulative view.
+      if (tx.transfer_tag === 'CARRY_OVER_OUT' && tx.title.startsWith('Chi quyết toán')) {
+        if (f) {
+          f.balance -= tx.base_amount;
+        }
+        if (tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
+          accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) - tx.base_amount);
+        }
+      }
       if (tx.fund_id && tx.to_fund_id && tx.fund_id !== tx.to_fund_id) {
         const fromF = fundBalances.get(tx.fund_id);
         const toF = fundBalances.get(tx.to_fund_id);

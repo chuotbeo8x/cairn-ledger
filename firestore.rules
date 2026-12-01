@@ -809,8 +809,8 @@ service cloud.firestore {
           isAllowedCreateTxStatus(getWorkspace(workspaceId).data, incoming()) && (
             getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incoming().cycle_id)).data.status == 'OPEN' ||
             (getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incoming().cycle_id)).data.status == 'SETTLING' &&
-              incoming().tx_type == 'TRANSFER' &&
-              incoming().transfer_tag == 'CARRY_OVER_OUT' &&
+              (incoming().tx_type == 'CONTRIBUTION' ||
+                (incoming().tx_type == 'TRANSFER' && incoming().transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN'])) &&
               isWorkspaceAdmin(workspaceId))
           );
         allow update: if isValidId(workspaceId) && isValidId(txId) &&

@@ -151,6 +151,15 @@ export interface PaymentAccount {
   created_at: string;
 }
 
+export interface CycleSummarySnapshot {
+  total_contributions: number;
+  total_expenses: number;
+  pool_balance: number;
+  approved_tx_count: number;
+  pending_tx_count: number;
+  computed_at: string;
+}
+
 export interface Cycle {
   id: string;
   workspace_id: string;
@@ -166,6 +175,7 @@ export interface Cycle {
   start_date: string;
   end_date: string;
   closed_at: string;
+  closed_summary?: CycleSummarySnapshot;
   created_at: string;
 }
 
@@ -452,6 +462,7 @@ export type ActiveNavTab =
   | 'overview'
   | 'ledger'
   | 'funds'
+  | 'cycles'
   | 'members'
   | 'recurring'
   | 'collections'

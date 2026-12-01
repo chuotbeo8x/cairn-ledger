@@ -4,6 +4,7 @@ import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   Archive,
   BookOpen,
+  Calendar,
   CalendarClock,
   Database,
   Eye,
@@ -39,7 +40,10 @@ import {
 } from './lib/firebase.ts';
 import {
   claimWorkspaceByEmail,
+  clearCycleTransactionsCache,
   createWorkspace,
+  subscribeAllWorkspaceTransactions,
+  subscribeCycleTransactions,
   subscribeUserWorkspaces,
   subscribeWorkspaceAuditData,
   subscribeWorkspaceData,
@@ -86,6 +90,7 @@ import type { ShareScenario } from './components/ShareSheetModal.tsx';
 
 // Code-split secondary views & heavy modals so initial page load stays lean and snappy
 const loadFundsAccountsView = () => import('./views/FundsAccountsView.tsx');
+const loadCycleHistoryView = () => import('./views/CycleHistoryView.tsx');
 const loadMembersSubGroupsView = () => import('./views/MembersSubGroupsView.tsx');
 const loadRecurringRulesView = () => import('./views/RecurringRulesView.tsx');
 const loadCollectionsBankView = () => import('./views/CollectionsBankView.tsx');
@@ -98,10 +103,12 @@ const loadPublicCyclePage = () => import('./views/PublicCyclePage.tsx');
 const loadQuickJoinPage = () => import('./views/QuickJoinPage.tsx');
 const loadLegalPageView = () => import('./views/LegalPageView.tsx');
 const loadTransactionComposer = () => import('./components/TransactionComposer.tsx');
+const loadReverseTransactionModal = () => import('./components/ReverseTransactionModal.tsx');
 const loadDatabaseImportModal = () => import('./components/DatabaseImportModal.tsx');
 const loadShareSheetModal = () => import('./components/ShareSheetModal.tsx');
 
 const FundsAccountsView = lazy(() => loadFundsAccountsView().then((m) => ({ default: m.FundsAccountsView })));
+const CycleHistoryView = lazy(() => loadCycleHistoryView().then((m) => ({ default: m.CycleHistoryView })));
 const MembersSubGroupsView = lazy(() => loadMembersSubGroupsView().then((m) => ({ default: m.MembersSubGroupsView })));
 const RecurringRulesView = lazy(() => loadRecurringRulesView().then((m) => ({ default: m.RecurringRulesView })));
 const CollectionsBankView = lazy(() => loadCollectionsBankView().then((m) => ({ default: m.CollectionsBankView })));
@@ -114,11 +121,15 @@ const PublicCyclePage = lazy(() => loadPublicCyclePage().then((m) => ({ default:
 const QuickJoinPage = lazy(() => loadQuickJoinPage().then((m) => ({ default: m.QuickJoinPage })));
 const LegalPageView = lazy(() => loadLegalPageView().then((m) => ({ default: m.LegalPageView })));
 const TransactionComposer = lazy(() => loadTransactionComposer().then((m) => ({ default: m.TransactionComposer })));
+const ReverseTransactionModal = lazy(() =>
+  loadReverseTransactionModal().then((m) => ({ default: m.ReverseTransactionModal })),
+);
 const DatabaseImportModal = lazy(() => loadDatabaseImportModal().then((m) => ({ default: m.DatabaseImportModal })));
 const ShareSheetModal = lazy(() => loadShareSheetModal().then((m) => ({ default: m.ShareSheetModal })));
 
 const PRELOADERS: Partial<Record<ActiveNavTab, () => Promise<unknown>>> = {
   funds: loadFundsAccountsView,
+  cycles: loadCycleHistoryView,
   members: loadMembersSubGroupsView,
   recurring: loadRecurringRulesView,
   collections: loadCollectionsBankView,
@@ -226,6 +237,13 @@ export default function App() {
   // True once the last-viewed fund has been restored for the current signed-in session
   const wsRestoreDoneRef = useRef(false);
   const pendingJoinWorkspaceIdRef = useRef('');
+  const confirmedWorkspaceIdsRef = useRef<Set<string>>(new Set());
+  const [workspacesConfirmedTick, setWorkspacesConfirmedTick] = useState(0);
+  const wsListUnsubRef = useRef<(() => void) | null>(null);
+  const wsDataUnsubRef = useRef<(() => void) | null>(null);
+  const wsTxUnsubRef = useRef<(() => void) | null>(null);
+  const wsLazyUnsubRef = useRef<(() => void) | null>(null);
+  const signingOutRef = useRef(false);
   const wsMemoryCacheRef = useRef<Map<string, WorkspaceHydratedData>>(new Map());
   const [activeCycleId, setActiveCycleId] = useState<string>('');
   const [wsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
@@ -247,6 +265,10 @@ export default function App() {
   const [composerCounterIntent, setComposerCounterIntent] = useState<'reverse' | 'refund' | undefined>(
     undefined,
   );
+  const [reverseModalState, setReverseModalState] = useState<{
+    parentTx: LedgerTransaction;
+    intent: 'reverse' | 'refund';
+  } | null>(null);
   const [composerEditingTx, setComposerEditingTx] = useState<LedgerTransaction | null>(null);
   const [pendingDirAction, setPendingDirAction] = useState<{
     workspaceId: string;
@@ -440,14 +462,22 @@ export default function App() {
 
   // Subscribe user workspaces (with instant IndexedDB hydration so directory never flashes empty)
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      confirmedWorkspaceIdsRef.current.clear();
+      return;
+    }
     let cancelled = false;
     wsRestoreDoneRef.current = false;
+    confirmedWorkspaceIdsRef.current.clear();
     setWorkspacesLoading(true);
 
     const applyWorkspaceList = (list: Workspace[], fromCache: boolean) => {
       if (cancelled) return;
       setWorkspaces(list);
+      if (!fromCache) {
+        confirmedWorkspaceIdsRef.current = new Set(list.map((w) => w.id));
+        setWorkspacesConfirmedTick((n) => n + 1);
+      }
       if (!fromCache || list.length > 0) {
         setWorkspacesLoading(false);
       }
@@ -455,20 +485,29 @@ export default function App() {
       if (pendingJoinId && list.some((w) => w.id === pendingJoinId)) {
         pendingJoinWorkspaceIdRef.current = '';
         wsRestoreDoneRef.current = true;
+        confirmedWorkspaceIdsRef.current.add(pendingJoinId);
         setActiveWorkspaceId(pendingJoinId);
         return;
       }
-      // Restore the last viewed fund exactly once per session (when enabled in Settings).
+      // Only restore last-viewed workspace after live Firestore confirms membership,
+      // preventing unauthorized subcollection listeners on stale/revoked cached workspaces.
+      if (fromCache) return;
+
       let restoreId = '';
       if (!wsRestoreDoneRef.current && list.length > 0) {
         wsRestoreDoneRef.current = true;
         if (loadUserPreferences().rememberLastWorkspace) {
           const last = loadLastWorkspaceId(user.uid);
-          if (last && list.some((w) => w.id === last && !w.archived)) restoreId = last;
+          if (last && list.some((w) => w.id === last && !w.archived)) {
+            restoreId = last;
+          } else if (last) {
+            clearLastWorkspaceId(user.uid);
+          }
         }
       }
       setActiveWorkspaceId((prev) => {
         if (prev && list.some((w) => w.id === prev)) return prev;
+        if (prev && pendingJoinWorkspaceIdRef.current === prev) return prev;
         return restoreId;
       });
     };
@@ -505,8 +544,10 @@ export default function App() {
       },
       user.email || undefined,
     );
+    wsListUnsubRef.current = unsub;
     return () => {
       cancelled = true;
+      if (wsListUnsubRef.current === unsub) wsListUnsubRef.current = null;
       unsub();
     };
   }, [user, showToast]);
@@ -523,11 +564,42 @@ export default function App() {
     saveLastWorkspaceId(user.uid, activeWorkspaceId);
   }, [user, activeWorkspaceId, userPrefs.rememberLastWorkspace]);
 
-  // Subscribe active workspace collections with 2-tier progressive hydration, memory cache & debounced IDB writes
-  useEffect(() => {
-    if (!activeWorkspaceId) {
+  const handleWorkspacePermissionDenied = useCallback(
+    (deniedWorkspaceId: string) => {
+      if (signingOutRef.current) return;
+      confirmedWorkspaceIdsRef.current.delete(deniedWorkspaceId);
+      wsMemoryCacheRef.current.delete(deniedWorkspaceId);
+      clearCycleTransactionsCache(deniedWorkspaceId);
+      if (user) {
+        const last = loadLastWorkspaceId(user.uid);
+        if (last === deniedWorkspaceId) clearLastWorkspaceId(user.uid);
+      }
+      setActiveWorkspaceId((prev) => (prev === deniedWorkspaceId ? '' : prev));
       setWsData(EMPTY_DATA);
       setWsDataLoading(false);
+      showToast(
+        lang === 'vi'
+          ? 'Bạn không còn quyền truy cập quỹ này hoặc quỹ không tồn tại.'
+          : 'You no longer have access to this workspace.',
+      );
+    },
+    [user, lang, showToast],
+  );
+
+  // Subscribe active workspace collections with 2-tier progressive hydration, memory cache & debounced IDB writes
+  useEffect(() => {
+    if (!user || !activeWorkspaceId || signingOutRef.current) {
+      setWsData(EMPTY_DATA);
+      setWsDataLoading(false);
+      return;
+    }
+
+    // Only attach Firestore subcollection listeners once membership is verified against live Firestore
+    // (or immediately after creating/joining the workspace in this session).
+    const isVerifiedMember =
+      confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
+      pendingJoinWorkspaceIdRef.current === activeWorkspaceId;
+    if (!isVerifiedMember) {
       return;
     }
 
@@ -573,19 +645,37 @@ export default function App() {
         onCoreReady: () => {
           if (!cancelled) setWsDataLoading(false);
         },
+        onPermissionDenied: () => {
+          if (!cancelled) handleWorkspacePermissionDenied(activeWorkspaceId);
+        },
       },
     );
+    wsDataUnsubRef.current = unsub;
     return () => {
       cancelled = true;
+      if (wsDataUnsubRef.current === unsub) wsDataUnsubRef.current = null;
       flushWorkspaceSnapshotCache(cacheKey);
       unsub();
     };
-  }, [activeWorkspaceId, putMemoryCache, showToast]);
+  }, [
+    user,
+    activeWorkspaceId,
+    workspacesConfirmedTick,
+    putMemoryCache,
+    showToast,
+    handleWorkspacePermissionDenied,
+  ]);
 
   // Lazy-subscribe secondary collections only when their tab is active
   useEffect(() => {
-    if (!activeWorkspaceId) return;
+    if (!user || !activeWorkspaceId || signingOutRef.current) return;
     if (activeTab !== 'recurring' && activeTab !== 'audit') return;
+    if (
+      !confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) &&
+      pendingJoinWorkspaceIdRef.current !== activeWorkspaceId
+    ) {
+      return;
+    }
     let cancelled = false;
     const cacheKey = `ws_${activeWorkspaceId}`;
 
@@ -599,16 +689,40 @@ export default function App() {
       });
     };
 
+    const onPermDenied = () => {
+      if (!cancelled) handleWorkspacePermissionDenied(activeWorkspaceId);
+    };
+
     const unsub =
       activeTab === 'recurring'
-        ? subscribeWorkspaceRecurringRules(activeWorkspaceId, handlePartial, (err) => showToast(err.message))
-        : subscribeWorkspaceAuditData(activeWorkspaceId, handlePartial, (err) => showToast(err.message));
+        ? subscribeWorkspaceRecurringRules(
+            activeWorkspaceId,
+            handlePartial,
+            (err) => showToast(err.message),
+            onPermDenied,
+          )
+        : subscribeWorkspaceAuditData(
+            activeWorkspaceId,
+            handlePartial,
+            (err) => showToast(err.message),
+            onPermDenied,
+          );
+    wsLazyUnsubRef.current = unsub;
 
     return () => {
       cancelled = true;
+      if (wsLazyUnsubRef.current === unsub) wsLazyUnsubRef.current = null;
       unsub();
     };
-  }, [activeWorkspaceId, activeTab, putMemoryCache, showToast]);
+  }, [
+    user,
+    activeWorkspaceId,
+    activeTab,
+    workspacesConfirmedTick,
+    putMemoryCache,
+    showToast,
+    handleWorkspacePermissionDenied,
+  ]);
 
   // Keep activeCycleId synchronized with active workspace cycles
   useEffect(() => {
@@ -618,6 +732,77 @@ export default function App() {
       return openOne?.id || wsData.cycles[0]?.id || '';
     });
   }, [wsData.cycles]);
+
+  const resolvedTxCycleId = useMemo(
+    () =>
+      activeCycleId && wsData.cycles.some((c) => c.id === activeCycleId)
+        ? activeCycleId
+        : wsData.cycles.find((c) => c.status === 'OPEN')?.id || wsData.cycles[0]?.id || '',
+    [activeCycleId, wsData.cycles],
+  );
+
+  // Cycle-scoped real-time transactions subscription (O(cycle_size) Firestore reads).
+  // Lazily expands to all workspace transactions ONLY when Funds or Collections tab needs cumulative balances.
+  useEffect(() => {
+    if (!user || !activeWorkspaceId || signingOutRef.current) return;
+    if (
+      !confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) &&
+      pendingJoinWorkspaceIdRef.current !== activeWorkspaceId
+    ) {
+      return;
+    }
+
+    const needsAllHistory = activeTab === 'funds' || activeTab === 'collections';
+    if (!needsAllHistory && !resolvedTxCycleId) return;
+
+    let cancelled = false;
+    const cacheKey = `ws_${activeWorkspaceId}`;
+
+    const handleTransactions = (txs: LedgerTransaction[]) => {
+      if (cancelled) return;
+      setWsData((prev) => {
+        const next = { ...prev, transactions: txs };
+        putMemoryCache(activeWorkspaceId, next);
+        scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+        return next;
+      });
+    };
+
+    const onPermDenied = () => {
+      if (!cancelled) handleWorkspacePermissionDenied(activeWorkspaceId);
+    };
+
+    const unsub = needsAllHistory
+      ? subscribeAllWorkspaceTransactions(
+          activeWorkspaceId,
+          handleTransactions,
+          (err) => showToast(err.message),
+          onPermDenied,
+        )
+      : subscribeCycleTransactions(
+          activeWorkspaceId,
+          resolvedTxCycleId,
+          handleTransactions,
+          (err) => showToast(err.message),
+          { onPermissionDenied: onPermDenied },
+        );
+
+    wsTxUnsubRef.current = unsub;
+    return () => {
+      cancelled = true;
+      if (wsTxUnsubRef.current === unsub) wsTxUnsubRef.current = null;
+      unsub();
+    };
+  }, [
+    user,
+    activeWorkspaceId,
+    resolvedTxCycleId,
+    activeTab,
+    workspacesConfirmedTick,
+    putMemoryCache,
+    showToast,
+    handleWorkspacePermissionDenied,
+  ]);
 
   // Execute queued 1-tap directory actions (Quick Add Transaction / Share) once workspace hydrates
   useEffect(() => {
@@ -653,6 +838,10 @@ export default function App() {
   const activeCycle = useMemo(
     () => wsData.cycles.find((c) => c.id === activeCycleId) || wsData.cycles[0],
     [wsData.cycles, activeCycleId],
+  );
+  const openCycle = useMemo(
+    () => wsData.cycles.find((c) => c.status === 'OPEN'),
+    [wsData.cycles],
   );
   const actorMember = useMemo(() => {
     if (!user) return undefined;
@@ -835,10 +1024,39 @@ export default function App() {
     setJoinTokenRoute(null);
   };
 
+  const handleSignOut = useCallback(async () => {
+    signingOutRef.current = true;
+    try {
+      // Detach every active Firestore listener BEFORE invalidating the Firebase Auth token
+      // so sign-out never triggers spurious "Missing or insufficient permissions" errors.
+      wsDataUnsubRef.current?.();
+      wsDataUnsubRef.current = null;
+      wsTxUnsubRef.current?.();
+      wsTxUnsubRef.current = null;
+      wsLazyUnsubRef.current?.();
+      wsLazyUnsubRef.current = null;
+      clearCycleTransactionsCache();
+      wsListUnsubRef.current?.();
+      wsListUnsubRef.current = null;
+
+      confirmedWorkspaceIdsRef.current.clear();
+      pendingJoinWorkspaceIdRef.current = '';
+      wsMemoryCacheRef.current.clear();
+      setActiveWorkspaceId('');
+      setWsData(EMPTY_DATA);
+      setWorkspaces([]);
+      await logoutUser();
+    } finally {
+      signingOutRef.current = false;
+    }
+  }, []);
+
   const handleJoinedWorkspace = (workspaceId: string) => {
     window.history.pushState({}, '', '/');
     setJoinTokenRoute(null);
     pendingJoinWorkspaceIdRef.current = workspaceId;
+    confirmedWorkspaceIdsRef.current.add(workspaceId);
+    setWorkspacesConfirmedTick((n) => n + 1);
     wsRestoreDoneRef.current = true;
     if (user && userPrefs.rememberLastWorkspace) {
       saveLastWorkspaceId(user.uid, workspaceId);
@@ -870,6 +1088,8 @@ export default function App() {
         ownerPaymentAccountNo: userProfile?.payment_account_no,
         ownerPaymentAccountName: userProfile?.payment_account_name,
       });
+      confirmedWorkspaceIdsRef.current.add(created.id);
+      setWorkspacesConfirmedTick((n) => n + 1);
       setActiveWorkspaceId(created.id);
       setNewWsModalOpen(false);
       setActiveTab('overview');
@@ -1070,7 +1290,9 @@ export default function App() {
   }
 
   const currentTabTitle =
-    navItems.find((n) => n.id === activeTab)?.label || t.nav.overview;
+    activeTab === 'cycles'
+      ? t.nav.cycles
+      : navItems.find((n) => n.id === activeTab)?.label || t.nav.overview;
   const userDisplayName =
     userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'User';
   const rawUserAvatar = actorMember?.avatar_url || user.photoURL || '';
@@ -1132,16 +1354,18 @@ export default function App() {
           </button>
         </div>
 
-        {/* Workspace Switcher & Cycle Picker */}
+        {/* Workspace Switcher & Active Cycle Button */}
         <WorkspaceCycleSwitcher
           variant="sidebar"
           workspaces={switcherWorkspaces}
           activeWorkspace={activeWorkspace}
           cycles={wsData.cycles}
           activeCycle={activeCycle}
+          isCyclePageActive={activeTab === 'cycles'}
           lang={lang}
           onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
           onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
+          onOpenCycleHistory={() => navigateTab('cycles')}
           onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
           onCreateWorkspace={() => setNewWsModalOpen(true)}
           onOpenImportDb={() => {
@@ -1243,7 +1467,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => logoutUser()}
+              onClick={() => void handleSignOut()}
               className="w-8 h-8 rounded-lg border border-slate-200/80 bg-white flex items-center justify-center text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition-colors shrink-0"
               title={t.signOut}
               aria-label={t.signOut}
@@ -1310,9 +1534,11 @@ export default function App() {
                   activeWorkspace={activeWorkspace}
                   cycles={wsData.cycles}
                   activeCycle={activeCycle}
+                  isCyclePageActive={activeTab === 'cycles'}
                   lang={lang}
                   onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
                   onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
+                  onOpenCycleHistory={() => navigateTab('cycles')}
                   onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
                   onCreateWorkspace={() => setNewWsModalOpen(true)}
                   onOpenImportDb={() => setImportDbModalOpen(true)}
@@ -1416,7 +1642,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => logoutUser()}
+                  onClick={() => void handleSignOut()}
                   className="h-9 w-9 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-400 inline-flex items-center justify-center transition-colors"
                   title={t.signOut}
                   aria-label={t.signOut}
@@ -1496,7 +1722,7 @@ export default function App() {
                 setImportDbModalOpen(true);
               }}
               onOpenShareSheet={openShareSheet}
-              onSignOut={() => logoutUser()}
+              onSignOut={handleSignOut}
               onToast={showToast}
             />
           ) : !activeWorkspace ? (
@@ -1570,6 +1796,47 @@ export default function App() {
                   )}
                 </div>
               )}
+              {activeCycle &&
+                activeCycle.status === 'CLOSED' &&
+                openCycle &&
+                openCycle.id !== activeCycle.id &&
+                activeTab !== 'cycles' && (
+                  <div className="mb-4 rounded-2xl bg-slate-100/90 border border-slate-200 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2 min-w-0 text-xs text-slate-700">
+                      <Calendar className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="truncate">
+                        {lang === 'vi' ? 'Bạn đang xem kỳ đã khóa: ' : 'Viewing closed cycle: '}
+                        <strong className="text-slate-900">{activeCycle.name}</strong>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => navigateTab('cycles')}
+                        className="min-h-[34px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
+                      >
+                        {lang === 'vi' ? 'Lịch sử kỳ' : 'All cycles'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveCycleId(openCycle.id);
+                          showToast(
+                            lang === 'vi'
+                              ? `Đã chuyển về kỳ đang mở: ${openCycle.name}`
+                              : `Switched to open cycle: ${openCycle.name}`,
+                          );
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'vi' ? `Về ${openCycle.name}` : `Back to ${openCycle.name}`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               {activeTab === 'overview' && (
                 wsDataLoading && wsData.cycles.length === 0 && wsData.transactions.length === 0 ? (
                   <WorkspaceOverviewSkeleton />
@@ -1591,6 +1858,7 @@ export default function App() {
                   }}
                   onNavigate={navigateTab}
                   onOpenPublicRoute={handleOpenPublicRoute}
+                  onOpenJoinRoute={handleOpenJoinRoute}
                   onOpenShareSheet={openShareSheet}
                   onSelectCycle={setActiveCycleId}
                   onToast={showToast}
@@ -1609,10 +1877,18 @@ export default function App() {
                   actorMember={actorMember}
                   lang={lang}
                   onCreateCounterTx={(parentTx, intent) => {
-                    setComposerEditingTx(null);
-                    setComposerParentTx(parentTx);
-                    setComposerCounterIntent(intent);
-                    setComposerOpen(true);
+                    if (parentTx.tx_type === 'ADVANCE') {
+                      setComposerEditingTx(null);
+                      setComposerParentTx(parentTx);
+                      setComposerCounterIntent(intent);
+                      setComposerOpen(true);
+                    } else {
+                      void loadReverseTransactionModal();
+                      setReverseModalState({
+                        parentTx,
+                        intent: intent || 'reverse',
+                      });
+                    }
                   }}
                   onEditPendingTx={(pendingTx) => {
                     setComposerParentTx(null);
@@ -1643,6 +1919,25 @@ export default function App() {
                   actorMember={actorMember}
                   lang={lang}
                   advancedMode={advancedMode}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'cycles' && (
+                <CycleHistoryView
+                  workspace={activeWorkspace}
+                  cycles={wsData.cycles}
+                  activeCycle={activeCycle}
+                  members={wsData.members}
+                  transactions={wsData.transactions}
+                  actorMember={actorMember}
+                  lang={lang}
+                  onSelectCycle={(cycleId, nextTab) => {
+                    setActiveCycleId(cycleId);
+                    if (nextTab) {
+                      navigateTab(nextTab);
+                    }
+                  }}
                   onToast={showToast}
                 />
               )}
@@ -1820,7 +2115,7 @@ export default function App() {
         onTogglePrivacyMode={handleTogglePrivacyMode}
         onToggleLang={handleToggleLang}
         onExitSimulatedOffline={() => setSimulatedOffline(false)}
-        onSignOut={() => logoutUser()}
+        onSignOut={() => void handleSignOut()}
       />
 
       {/* REDESIGNED CREATE WORKSPACE MODAL */}
@@ -1892,6 +2187,28 @@ export default function App() {
         </Suspense>
       )}
 
+      {/* DEDICATED REVERSAL & REFUND CONFIRMATION MODAL */}
+      {activeWorkspace && reverseModalState && (
+        <Suspense fallback={null}>
+          <ReverseTransactionModal
+            key={`${reverseModalState.parentTx.id}-${reverseModalState.intent}`}
+            open={true}
+            onClose={() => setReverseModalState(null)}
+            workspace={activeWorkspace}
+            cycle={activeCycle}
+            actorMember={actorMember}
+            members={wsData.members}
+            funds={wsData.funds}
+            accounts={wsData.accounts}
+            parentTx={reverseModalState.parentTx}
+            intent={reverseModalState.intent}
+            lang={lang}
+            simulatedOffline={simulatedOffline}
+            onSuccess={showToast}
+          />
+        </Suspense>
+      )}
+
       {/* UNIFIED SHARE & COLLECT MODAL */}
       {activeWorkspace && shareSheetState.open && (
         <Suspense fallback={null}>
@@ -1932,7 +2249,11 @@ export default function App() {
                 window.history.replaceState({}, '', '/');
               }
             }}
-            onSelectWorkspace={(newWsId) => selectWorkspaceSmooth(newWsId, true)}
+            onSelectWorkspace={(newWsId) => {
+              confirmedWorkspaceIdsRef.current.add(newWsId);
+              setWorkspacesConfirmedTick((n) => n + 1);
+              selectWorkspaceSmooth(newWsId, true);
+            }}
             onToast={showToast}
           />
         </Suspense>

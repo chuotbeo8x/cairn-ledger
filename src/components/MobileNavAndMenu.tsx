@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useDragControls } from 'motion/react';
 import {
   BookOpen,
   Building2,
+  Calendar,
   CalendarClock,
   ChevronRight,
   Database,
@@ -17,6 +18,7 @@ import {
   Plus,
   Receipt,
   Repeat,
+  RotateCcw,
   Settings,
   Share2,
   ShieldCheck,
@@ -116,6 +118,14 @@ const MENU_META: Record<ActiveNavTab, MenuItemMeta> = {
     iconBg: 'bg-indigo-50 text-indigo-600',
     subVi: 'Hũ quỹ con, ví tiền mặt & ngân hàng',
     subEn: 'Sub-funds, cash wallets & bank accounts',
+  },
+  cycles: {
+    id: 'cycles',
+    group: 'core',
+    icon: <Calendar className="w-4 h-4" />,
+    iconBg: 'bg-sky-50 text-sky-700',
+    subVi: 'Xem danh sách & chuyển đổi giữa các kỳ quỹ',
+    subEn: 'Browse history & switch between cycles',
   },
   recurring: {
     id: 'recurring',
@@ -601,39 +611,60 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                       </button>
                     )}
 
-                    {/* Cycle Switcher Chips */}
-                    {cycles.length > 1 && (
+                    {/* Active Cycle Entry Card -> Dedicated Cycle History Page */}
+                    {cycles.length > 0 && activeCycle && (
                       <div className="space-y-1.5">
                         <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
-                          {lang === 'vi' ? 'Chuyển nhanh kỳ quỹ' : 'Switch Cycle'}
+                          {lang === 'vi' ? 'Kỳ quỹ đang xem' : 'Active Cycle'}
                         </div>
-                        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                          {cycles.map((c) => {
-                            const active = c.id === activeCycle?.id;
-                            return (
-                              <button
-                                key={c.id}
-                                type="button"
-                                onClick={() => {
-                                  onSelectCycle(c.id);
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNav('cycles')}
+                          className={`w-full p-3 rounded-2xl border flex items-center justify-between gap-3 text-left transition-all active:scale-[0.99] ${
+                            activeTab === 'cycles'
+                              ? 'border-brand/50 bg-sky-50/70'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/70 flex items-center justify-center shrink-0">
+                              <Calendar className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">
+                                {activeCycle.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                <span className="font-mono">{activeCycle.code}</span>
+                                {' · '}
+                                {lang === 'vi'
+                                  ? `Xem tất cả ${cycles.length} kỳ quỹ`
+                                  : `View all ${cycles.length} cycles`}
+                              </div>
+                            </div>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                        </button>
+
+                        {activeCycle.status !== 'OPEN' &&
+                          cycles.some((c) => c.status === 'OPEN') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const openOne = cycles.find((c) => c.status === 'OPEN');
+                                if (openOne) {
+                                  onSelectCycle(openOne.id);
                                   onSetMenuOpen(false);
-                                }}
-                                className={`min-h-[38px] px-3 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all ${
-                                  active
-                                    ? 'border-brand bg-sky-50 text-brand shadow-2xs'
-                                    : 'border-slate-200 bg-white text-slate-700'
-                                }`}
-                              >
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${
-                                    c.status === 'OPEN' ? 'bg-emerald-500' : 'bg-slate-400'
-                                  }`}
-                                />
-                                <span>{c.name}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                                }
+                              }}
+                              className="w-full min-h-[40px] px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>
+                                {lang === 'vi' ? 'Quay về kỳ đang mở' : 'Back to open cycle'}
+                              </span>
+                            </button>
+                          )}
                       </div>
                     )}
 

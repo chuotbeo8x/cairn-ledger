@@ -23,6 +23,7 @@ import {
   ContributionKind,
   ContributionRequest,
   Cycle,
+  CycleSummarySnapshot,
   ExportBundle,
   Fund,
   FundPermission,
@@ -310,6 +311,7 @@ export function subscribeUserWorkspaces(
         scheduleEmit();
       },
       (error) => {
+        if (disposed || !auth.currentUser) return;
         try {
           handleFirestoreError(error, OperationType.LIST, 'workspaces');
         } catch (wrapped) {
@@ -423,6 +425,14 @@ export interface WorkspaceSubscriptionOptions {
   eagerSecondary?: boolean;
   /** Fired once all Tier-1 critical collections have delivered their initial snapshot (cache or server). */
   onCoreReady?: () => void;
+  /** Fired once if Firestore denies access to this workspace (e.g. removed membership or stale workspace). */
+  onPermissionDenied?: () => void;
+}
+
+function isFirestorePermissionDenied(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code || '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return code === 'permission-denied' || /permission[-_ ]denied|missing or insufficient permissions/i.test(msg);
 }
 
 export function subscribeWorkspaceData(
@@ -433,17 +443,38 @@ export function subscribeWorkspaceData(
 ): () => void {
   const unsubs: Array<() => void> = [];
   let disposed = false;
+  let permissionDeniedHandled = false;
   let pendingPatch: Partial<WorkspaceHydratedData> = {};
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let secondaryAttached = false;
   let secondaryFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const disposeAll = () => {
+    if (disposed) return;
+    disposed = true;
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (secondaryFallbackTimer) {
+      clearTimeout(secondaryFallbackTimer);
+      secondaryFallbackTimer = null;
+    }
+    const toClose = unsubs.splice(0, unsubs.length);
+    for (const u of toClose) {
+      try {
+        u();
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+  };
 
   const CORE_KEYS: ReadonlyArray<keyof WorkspaceHydratedData> = [
     'cycles',
     'members',
     'funds',
     'accounts',
-    'transactions',
     'contributionRequests',
   ];
   const coreSeen = new Set<keyof WorkspaceHydratedData>();
@@ -473,6 +504,7 @@ export function subscribeWorkspaceData(
     sortFn?: (a: T, b: T) => number,
     isCore = false,
   ) => {
+    if (disposed) return;
     const path = `workspaces/${workspaceId}/${subName}`;
     const q = query(collection(db, 'workspaces', workspaceId, subName), where('workspace_id', '==', workspaceId));
     const unsub = onSnapshot(
@@ -496,6 +528,23 @@ export function subscribeWorkspaceData(
         scheduleFlush(coreReadyFired ? 16 : 30);
       },
       (error) => {
+        if (disposed || !auth.currentUser) return;
+        if (isFirestorePermissionDenied(error)) {
+          disposeAll();
+          if (!permissionDeniedHandled) {
+            permissionDeniedHandled = true;
+            if (options?.onPermissionDenied) {
+              options.onPermissionDenied();
+            } else {
+              try {
+                handleFirestoreError(error, OperationType.LIST, path);
+              } catch (wrapped) {
+                onError(wrapped as Error);
+              }
+            }
+          }
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.LIST, path);
         } catch (wrapped) {
@@ -503,7 +552,11 @@ export function subscribeWorkspaceData(
         }
       },
     );
-    unsubs.push(unsub);
+    if (disposed) {
+      unsub();
+    } else {
+      unsubs.push(unsub);
+    }
   };
 
   const attachSecondary = () => {
@@ -526,41 +579,183 @@ export function subscribeWorkspaceData(
   sub<WorkspaceMember>('members', 'members', (a, b) => a.created_at.localeCompare(b.created_at), true);
   sub<Fund>('funds', 'funds', (a, b) => a.created_at.localeCompare(b.created_at), true);
   sub<PaymentAccount>('payment_accounts', 'accounts', (a, b) => a.created_at.localeCompare(b.created_at), true);
-  sub<LedgerTransaction>('transactions', 'transactions', (a, b) => b.server_seq - a.server_seq, true);
+  // Transactions are subscribed per active cycle via subscribeCycleTransactions to avoid loading all historical cycles
   sub<ContributionRequest>('contribution_requests', 'contributionRequests', (a, b) => b.created_at.localeCompare(a.created_at), true);
 
   // Tier 2: Secondary collections attach right after Tier-1 settles (or after 180ms fallback)
-  if (options?.eagerSecondary) {
-    attachSecondary();
-  } else {
-    secondaryFallbackTimer = setTimeout(attachSecondary, 180);
+  if (!disposed) {
+    if (options?.eagerSecondary) {
+      attachSecondary();
+    } else {
+      secondaryFallbackTimer = setTimeout(attachSecondary, 180);
+    }
   }
+
+  return disposeAll;
+}
+
+const cycleTxMemoryCache = new Map<string, LedgerTransaction[]>();
+const cycleTxClosedImmutableCache = new Map<string, LedgerTransaction[]>();
+
+export function getCachedCycleTransactions(
+  workspaceId: string,
+  cycleId: string,
+): LedgerTransaction[] | undefined {
+  const key = `${workspaceId}:${cycleId}`;
+  return cycleTxClosedImmutableCache.get(key) ?? cycleTxMemoryCache.get(key);
+}
+
+export function clearCycleTransactionsCache(workspaceId?: string): void {
+  if (!workspaceId) {
+    cycleTxMemoryCache.clear();
+    cycleTxClosedImmutableCache.clear();
+    return;
+  }
+  const prefix = `${workspaceId}:`;
+  for (const k of Array.from(cycleTxMemoryCache.keys())) {
+    if (k.startsWith(prefix)) cycleTxMemoryCache.delete(k);
+  }
+  for (const k of Array.from(cycleTxClosedImmutableCache.keys())) {
+    if (k.startsWith(prefix)) cycleTxClosedImmutableCache.delete(k);
+  }
+}
+
+function isFirestoreIndexPrecondition(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code || '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return code === 'failed-precondition' || /requires an index|failed[-_ ]precondition/i.test(msg);
+}
+
+/**
+ * Subscribe ONLY to transactions belonging to the active cycle.
+ * Keeps Firestore reads O(cycle_size) instead of O(all_history).
+ * Includes automatic fallback if a custom Firestore instance requires an index.
+ */
+export function subscribeCycleTransactions(
+  workspaceId: string,
+  cycleId: string,
+  onUpdate: (transactions: LedgerTransaction[]) => void,
+  onError: (err: Error) => void,
+  options?: { onPermissionDenied?: () => void },
+): () => void {
+  let disposed = false;
+  let activeUnsub: (() => void) | null = null;
+  const cacheKey = `${workspaceId}:${cycleId}`;
+  const path = `workspaces/${workspaceId}/transactions`;
+
+  const cached = getCachedCycleTransactions(workspaceId, cycleId);
+  if (cached) {
+    onUpdate(cached);
+  }
+
+  const attach = (useCycleWhere: boolean) => {
+    if (disposed) return;
+    if (activeUnsub) {
+      try {
+        activeUnsub();
+      } catch {
+        // Ignore teardown errors
+      }
+      activeUnsub = null;
+    }
+
+    const q = useCycleWhere
+      ? query(
+          collection(db, 'workspaces', workspaceId, 'transactions'),
+          where('workspace_id', '==', workspaceId),
+          where('cycle_id', '==', cycleId),
+        )
+      : query(
+          collection(db, 'workspaces', workspaceId, 'transactions'),
+          where('workspace_id', '==', workspaceId),
+        );
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        if (disposed) return;
+        const raw = snap.docs.map((d) => d.data() as LedgerTransaction);
+        const items = (useCycleWhere ? raw : raw.filter((tx) => tx.cycle_id === cycleId)).sort(
+          (a, b) => b.server_seq - a.server_seq,
+        );
+        cycleTxMemoryCache.set(cacheKey, items);
+        onUpdate(items);
+      },
+      (error) => {
+        if (disposed || !auth.currentUser) return;
+        if (useCycleWhere && isFirestoreIndexPrecondition(error)) {
+          attach(false);
+          return;
+        }
+        if (isFirestorePermissionDenied(error) && options?.onPermissionDenied) {
+          disposed = true;
+          if (activeUnsub) activeUnsub();
+          options.onPermissionDenied();
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped as Error);
+        }
+      },
+    );
+
+    if (disposed) {
+      unsub();
+    } else {
+      activeUnsub = unsub;
+    }
+  };
+
+  attach(true);
 
   return () => {
     disposed = true;
-    if (flushTimer) clearTimeout(flushTimer);
-    if (secondaryFallbackTimer) clearTimeout(secondaryFallbackTimer);
-    for (const u of unsubs) u();
+    if (activeUnsub) {
+      try {
+        activeUnsub();
+      } catch {
+        // Ignore teardown errors
+      }
+      activeUnsub = null;
+    }
   };
 }
 
-/** Lazy-subscribe recurring rules only when the Recurring tab is active. */
-export function subscribeWorkspaceRecurringRules(
+/**
+ * Lazy-subscribe all workspace transactions ONLY for cumulative views (e.g. Funds & Accounts
+ * physical wallet balances across cycles).
+ */
+export function subscribeAllWorkspaceTransactions(
   workspaceId: string,
-  onUpdate: (partial: Partial<WorkspaceHydratedData>) => void,
+  onUpdate: (transactions: LedgerTransaction[]) => void,
   onError: (err: Error) => void,
+  onPermissionDenied?: () => void,
 ): () => void {
-  const path = `workspaces/${workspaceId}/recurring_rules`;
-  const q = query(collection(db, 'workspaces', workspaceId, 'recurring_rules'), where('workspace_id', '==', workspaceId));
-  return onSnapshot(
+  let disposed = false;
+  const path = `workspaces/${workspaceId}/transactions`;
+  const q = query(
+    collection(db, 'workspaces', workspaceId, 'transactions'),
+    where('workspace_id', '==', workspaceId),
+  );
+  const unsub = onSnapshot(
     q,
     (snap) => {
+      if (disposed) return;
       const items = snap.docs
-        .map((d) => d.data() as RecurringRule)
-        .sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
-      onUpdate({ recurringRules: items });
+        .map((d) => d.data() as LedgerTransaction)
+        .sort((a, b) => b.server_seq - a.server_seq);
+      onUpdate(items);
     },
     (error) => {
+      if (disposed || !auth.currentUser) return;
+      if (isFirestorePermissionDenied(error) && onPermissionDenied) {
+        disposed = true;
+        unsub();
+        onPermissionDenied();
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, path);
       } catch (wrapped) {
@@ -568,6 +763,134 @@ export function subscribeWorkspaceRecurringRules(
       }
     },
   );
+  return () => {
+    disposed = true;
+    unsub();
+  };
+}
+
+/**
+ * One-shot cycle-scoped fetch for paginated Cycle History rows that lack a stored closed_summary.
+ * Closed cycles are cached permanently for the session since closed cycles are immutable.
+ */
+export async function fetchCycleTransactionsOnce(
+  workspaceId: string,
+  cycleId: string,
+  isClosed = false,
+): Promise<LedgerTransaction[]> {
+  const key = `${workspaceId}:${cycleId}`;
+  if (isClosed && cycleTxClosedImmutableCache.has(key)) {
+    return cycleTxClosedImmutableCache.get(key)!;
+  }
+  const path = `workspaces/${workspaceId}/transactions`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'workspaces', workspaceId, 'transactions'),
+        where('workspace_id', '==', workspaceId),
+        where('cycle_id', '==', cycleId),
+      ),
+    );
+    const items = snap.docs
+      .map((d) => d.data() as LedgerTransaction)
+      .sort((a, b) => b.server_seq - a.server_seq);
+    cycleTxMemoryCache.set(key, items);
+    if (isClosed) cycleTxClosedImmutableCache.set(key, items);
+    return items;
+  } catch (err) {
+    if (isFirestoreIndexPrecondition(err)) {
+      const snap = await getDocs(
+        query(
+          collection(db, 'workspaces', workspaceId, 'transactions'),
+          where('workspace_id', '==', workspaceId),
+        ),
+      );
+      const items = snap.docs
+        .map((d) => d.data() as LedgerTransaction)
+        .filter((tx) => tx.cycle_id === cycleId)
+        .sort((a, b) => b.server_seq - a.server_seq);
+      cycleTxMemoryCache.set(key, items);
+      if (isClosed) cycleTxClosedImmutableCache.set(key, items);
+      return items;
+    }
+    handleFirestoreError(err, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export function buildCycleSummarySnapshot(
+  cycle: Cycle,
+  members: WorkspaceMember[],
+  transactions: LedgerTransaction[],
+): CycleSummarySnapshot {
+  const cycleTxs = transactions.filter((tx) => tx.cycle_id === cycle.id);
+  const metrics = computeCycleMetrics(cycle, members, cycleTxs);
+  return {
+    total_contributions: Math.max(0, Math.round(metrics.total_contributions)),
+    total_expenses: Math.max(0, Math.round(metrics.total_expenses)),
+    pool_balance: Math.round(metrics.pool_balance),
+    approved_tx_count: cycleTxs.filter((tx) => tx.status === 'APPROVED').length,
+    pending_tx_count: cycleTxs.filter((tx) => tx.status === 'PENDING').length,
+    computed_at: nowIso(),
+  };
+}
+
+/**
+ * Best-effort one-time immutable backfill of closed_summary on legacy CLOSED cycles.
+ * Succeeds silently for OWNER/ADMIN and ignores non-admin or already-populated docs.
+ */
+export async function backfillCycleClosedSummary(
+  workspaceId: string,
+  cycleId: string,
+  summary: CycleSummarySnapshot,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'cycles', cycleId), {
+      closed_summary: summary,
+    });
+  } catch {
+    // Best-effort optimization only; ignore permission or already-set conflicts
+  }
+}
+
+/** Lazy-subscribe recurring rules only when the Recurring tab is active. */
+export function subscribeWorkspaceRecurringRules(
+  workspaceId: string,
+  onUpdate: (partial: Partial<WorkspaceHydratedData>) => void,
+  onError: (err: Error) => void,
+  onPermissionDenied?: () => void,
+): () => void {
+  let disposed = false;
+  const path = `workspaces/${workspaceId}/recurring_rules`;
+  const q = query(collection(db, 'workspaces', workspaceId, 'recurring_rules'), where('workspace_id', '==', workspaceId));
+  const unsub = onSnapshot(
+    q,
+    (snap) => {
+      if (disposed) return;
+      const items = snap.docs
+        .map((d) => d.data() as RecurringRule)
+        .sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
+      onUpdate({ recurringRules: items });
+    },
+    (error) => {
+      if (disposed || !auth.currentUser) return;
+      if (isFirestorePermissionDenied(error) && onPermissionDenied) {
+        disposed = true;
+        unsub();
+        onPermissionDenied();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    },
+  );
+  return () => {
+    disposed = true;
+    unsub();
+  };
 }
 
 /** Lazy-subscribe audit logs (capped to latest 100) & export bundles (latest 50) only when Audit tab is active. */
@@ -575,14 +898,30 @@ export function subscribeWorkspaceAuditData(
   workspaceId: string,
   onUpdate: (partial: Partial<WorkspaceHydratedData>) => void,
   onError: (err: Error) => void,
+  onPermissionDenied?: () => void,
 ): () => void {
   const unsubs: Array<() => void> = [];
+  let disposed = false;
+  let permHandled = false;
+
+  const disposeAll = () => {
+    if (disposed) return;
+    disposed = true;
+    for (const u of unsubs.splice(0, unsubs.length)) {
+      try {
+        u();
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+  };
 
   const subLimited = <T extends { created_at: string }>(
     subName: string,
     key: keyof WorkspaceHydratedData,
     maxDocs: number,
   ) => {
+    if (disposed) return;
     const path = `workspaces/${workspaceId}/${subName}`;
     const q = query(
       collection(db, 'workspaces', workspaceId, subName),
@@ -592,12 +931,22 @@ export function subscribeWorkspaceAuditData(
     const unsub = onSnapshot(
       q,
       (snap) => {
+        if (disposed) return;
         const items = snap.docs
           .map((d) => d.data() as T)
           .sort((a, b) => b.created_at.localeCompare(a.created_at));
         onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
       },
       (error) => {
+        if (disposed || !auth.currentUser) return;
+        if (isFirestorePermissionDenied(error) && onPermissionDenied) {
+          disposeAll();
+          if (!permHandled) {
+            permHandled = true;
+            onPermissionDenied();
+          }
+          return;
+        }
         try {
           handleFirestoreError(error, OperationType.LIST, path);
         } catch (wrapped) {
@@ -605,15 +954,17 @@ export function subscribeWorkspaceAuditData(
         }
       },
     );
-    unsubs.push(unsub);
+    if (disposed) {
+      unsub();
+    } else {
+      unsubs.push(unsub);
+    }
   };
 
   subLimited<AuditLog>('audit_logs', 'auditLogs', 100);
   subLimited<ExportBundle>('export_bundles', 'exportBundles', 50);
 
-  return () => {
-    for (const u of unsubs) u();
-  };
+  return disposeAll;
 }
 
 export async function appendAuditLog(params: {
@@ -2552,7 +2903,19 @@ export async function transitionCycleState(params: {
   } else if (params.targetStatus === 'OPEN') {
     await updateDoc(cycleRef, { status: 'OPEN' });
   } else if (params.targetStatus === 'CLOSED') {
-    await updateDoc(cycleRef, { status: 'CLOSED', closed_at: now, end_date: now.slice(0, 10) });
+    const txsForSummary =
+      params.transactions ?? (await fetchCycleTransactionsOnce(params.workspace.id, params.cycle.id, false));
+    const closedSummary = buildCycleSummarySnapshot(
+      params.cycle,
+      params.members ?? [],
+      txsForSummary,
+    );
+    await updateDoc(cycleRef, {
+      status: 'CLOSED',
+      closed_at: now,
+      end_date: now.slice(0, 10),
+      closed_summary: closedSummary,
+    });
   }
 
   await appendAuditLog({
@@ -2844,8 +3207,9 @@ export async function executeInterCycleRollover(params: {
   });
 
   // 2. Post CARRY_OVER_OUT in Cycle N if pool balance > 0
+  let carryOutTx: LedgerTransaction | null = null;
   if (nextPoolOpening > 0) {
-    await postLedgerTransaction({
+    carryOutTx = await postLedgerTransaction({
       workspace: params.workspace,
       cycle: params.sourceCycle,
       actorMember: params.actor,
@@ -2939,10 +3303,14 @@ export async function executeInterCycleRollover(params: {
       });
     }
   }
+  const finalSourceTxs = carryOutTx ? [...params.transactions, carryOutTx] : params.transactions;
+  const closedSummary = buildCycleSummarySnapshot(params.sourceCycle, params.members, finalSourceTxs);
+  const closeNow = nowIso();
   batch.update(doc(db, 'workspaces', params.workspace.id, 'cycles', params.sourceCycle.id), {
     status: 'CLOSED',
-    closed_at: nowIso(),
-    end_date: nowIso().slice(0, 10),
+    closed_at: closeNow,
+    end_date: closeNow.slice(0, 10),
+    closed_summary: closedSummary,
   });
   await batch.commit();
 

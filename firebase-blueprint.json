@@ -149,6 +149,10 @@
         "start_date": { "type": "string", "maxLength": 32 },
         "end_date": { "type": "string", "maxLength": 32 },
         "closed_at": { "type": "string", "maxLength": 64 },
+        "closed_summary": {
+          "type": "object",
+          "description": "Immutable financial totals snapshot recorded when a cycle is closed for O(1) history pagination"
+        },
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "workspace_id", "name", "code", "status", "settlement_mode", "rollover_mode", "public_token", "privacy_masked", "opening_pool_balance", "source_cycle_id", "start_date", "end_date", "closed_at", "created_at"]

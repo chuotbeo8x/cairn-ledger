@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   Plus,
+  QrCode,
   RotateCcw,
   Share2,
   ShieldCheck,
@@ -46,6 +47,7 @@ import {
   publishPublicCycleProjection,
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
 
 interface OverviewViewProps {
   workspace: Workspace;
@@ -60,6 +62,7 @@ interface OverviewViewProps {
   onOpenComposer: () => void;
   onNavigate: (tab: ActiveNavTab) => void;
   onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
+  onOpenJoinRoute?: (joinToken: string) => void;
   onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onSelectCycle: (cycleId: string) => void;
   onToast: (msg: string) => void;
@@ -112,12 +115,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onOpenComposer,
   onNavigate,
   onOpenPublicRoute,
+  onOpenJoinRoute,
   onOpenShareSheet,
   onSelectCycle,
   onToast,
 }) => {
   const t = useDict(lang);
   const [syncingPublic, setSyncingPublic] = useState(false);
+  const [showQuickJoinModal, setShowQuickJoinModal] = useState(false);
   const [showNewCycle, setShowNewCycle] = useState(false);
   const [newCycleName, setNewCycleName] = useState('');
   const [newCycleCode, setNewCycleCode] = useState('');
@@ -126,6 +131,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const chartScrollRef = useRef<HTMLDivElement | null>(null);
   const barRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const todayIso = getLocalTodayIso();
+
+  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  const canOpenQuickJoin = Boolean(
+    actorMember && !workspace.archived && (isAdmin || Boolean(workspace.join_token)),
+  );
+  const activeMemberCount = useMemo(
+    () => members.filter((m) => m.status === 'ACTIVE').length,
+    [members],
+  );
 
   const metrics = computeCycleMetrics(cycle, members, transactions);
   const invariantOk = metrics.invariant_diff === 0;
@@ -441,7 +455,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           {/* Action Row inside Hero */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-2 pt-3 border-t border-white/20">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 pt-3 border-t border-white/20">
             {cycle && workspace.mode !== 'PERSONAL' && (
               <>
                 <button
@@ -479,11 +493,24 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </>
             )}
 
+            {canOpenQuickJoin && (
+              <button
+                type="button"
+                onClick={() => setShowQuickJoinModal(true)}
+                className="min-h-[40px] px-3 rounded-xl bg-white/16 hover:bg-white/26 border border-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <QrCode className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>{lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setShowNewCycle((v) => !v)}
               className={`min-h-[40px] px-3 rounded-xl bg-white/14 hover:bg-white/24 border border-white/22 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto transition-colors ${
-                !cycle || workspace.mode === 'PERSONAL' ? 'col-span-2 sm:col-span-1' : ''
+                (!cycle || workspace.mode === 'PERSONAL') && !canOpenQuickJoin
+                  ? 'col-span-2 sm:col-span-1'
+                  : ''
               }`}
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -1158,72 +1185,95 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               const isIn = tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'REFUND';
               const isTransfer = tx.tx_type === 'TRANSFER';
               const isRefund = tx.tx_type === 'REFUND';
+              const fundLabel = funds.find((f) => f.id === tx.fund_id)?.name;
               return (
                 <div
                   key={tx.id}
                   onClick={() => onNavigate('ledger')}
-                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/90 transition-colors cursor-pointer"
+                  className="px-4 sm:px-5 py-3.5 flex items-start gap-3 hover:bg-slate-50/90 transition-colors cursor-pointer"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
-                        isRefund
-                          ? 'bg-amber-50 border-amber-300/80 text-amber-800'
-                          : isTransfer
-                            ? 'bg-sky-50 border-sky-300/80 text-brand'
-                            : isIn
-                              ? 'bg-emerald-50 border-emerald-300/80 text-emerald-800'
-                              : 'bg-slate-100 border-slate-300/80 text-slate-800'
-                      }`}
-                    >
-                      {isRefund ? (
-                        <RotateCcw className="w-4 h-4" />
-                      ) : isTransfer ? (
-                        <ArrowLeftRight className="w-4 h-4" />
-                      ) : isIn ? (
-                        <ArrowDownLeft className="w-4 h-4" />
-                      ) : (
-                        <ArrowUpRight className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-950 truncate">{tx.title}</div>
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-600 truncate mt-0.5">
-                        <span className="font-mono font-medium">#{tx.server_seq}</span>
-                        <span className="text-slate-400">·</span>
-                        <span className="truncate">{memberName(tx.payer_member_id)}</span>
-                        <span className="text-slate-400">·</span>
-                        <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
-                        {tx.status !== 'APPROVED' && (
-                          <>
-                            <span>·</span>
-                            <span
-                              className={
-                                tx.status === 'PENDING'
-                                  ? 'text-amber-700 font-semibold'
-                                  : 'text-rose-600 font-semibold'
-                              }
-                            >
-                              {tx.status === 'PENDING'
-                                ? lang === 'vi'
-                                  ? 'Chờ duyệt'
-                                  : 'Pending'
-                                : lang === 'vi'
-                                  ? 'Từ chối'
-                                  : 'Rejected'}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
                   <div
-                    className={`font-mono text-sm font-bold tabular-nums shrink-0 ${
-                      isIn ? 'text-emerald-700' : 'text-slate-900'
+                    className={`w-9 h-9 mt-0.5 rounded-xl border flex items-center justify-center shrink-0 ${
+                      isRefund
+                        ? 'bg-amber-50 border-amber-300/80 text-amber-800'
+                        : isTransfer
+                          ? 'bg-sky-50 border-sky-300/80 text-brand'
+                          : isIn
+                            ? 'bg-emerald-50 border-emerald-300/80 text-emerald-800'
+                            : 'bg-slate-100 border-slate-300/80 text-slate-800'
                     }`}
                   >
-                    {isIn ? '+' : '-'}
-                    {formatCurrency(tx.base_amount, workspace.base_currency)}
+                    {isRefund ? (
+                      <RotateCcw className="w-4 h-4" />
+                    ) : isTransfer ? (
+                      <ArrowLeftRight className="w-4 h-4" />
+                    ) : isIn ? (
+                      <ArrowDownLeft className="w-4 h-4" />
+                    ) : (
+                      <ArrowUpRight className="w-4 h-4" />
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1 sm:gap-3">
+                      <div className="text-sm font-semibold text-slate-950 break-words leading-snug">
+                        {tx.title}
+                      </div>
+                      <div
+                        className={`font-mono text-sm font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                          isIn ? 'text-emerald-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {isIn ? '+' : '-'}
+                        {formatCurrency(tx.base_amount, workspace.base_currency)}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs sm:text-[11px] text-slate-600 leading-relaxed">
+                      <span className="font-mono font-medium text-slate-700">#{tx.server_seq}</span>
+                      <span className="text-slate-400" aria-hidden="true">·</span>
+                      <span className="font-medium text-slate-700">{t.txTypes[tx.tx_type]}</span>
+                      <span className="text-slate-400" aria-hidden="true">·</span>
+                      <span className="break-words">{memberName(tx.payer_member_id)}</span>
+                      {fundLabel && (
+                        <>
+                          <span className="text-slate-400" aria-hidden="true">·</span>
+                          <span className="break-words text-slate-500">{fundLabel}</span>
+                        </>
+                      )}
+                      <span className="text-slate-400" aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums whitespace-nowrap">
+                        {formatDate(tx.occurred_at)}
+                      </span>
+                      {tx.original_currency !== workspace.base_currency && (
+                        <>
+                          <span className="text-slate-400" aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                            {formatCurrency(tx.original_amount, tx.original_currency)}
+                          </span>
+                        </>
+                      )}
+                      {tx.status !== 'APPROVED' && (
+                        <>
+                          <span className="text-slate-400" aria-hidden="true">·</span>
+                          <span
+                            className={
+                              tx.status === 'PENDING'
+                                ? 'text-amber-700 font-semibold whitespace-nowrap'
+                                : 'text-rose-600 font-semibold whitespace-nowrap'
+                            }
+                          >
+                            {tx.status === 'PENDING'
+                              ? lang === 'vi'
+                                ? 'Chờ duyệt'
+                                : 'Pending'
+                              : lang === 'vi'
+                                ? 'Từ chối'
+                                : 'Rejected'}
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -1243,6 +1293,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </section>
       </div>
+
+      {showQuickJoinModal && actorMember && (
+        <QuickJoinQrModal
+          workspace={workspace}
+          activeMemberCount={activeMemberCount}
+          actorMember={actorMember}
+          lang={lang}
+          onClose={() => setShowQuickJoinModal(false)}
+          onPreviewJoinLink={(joinToken) => {
+            setShowQuickJoinModal(false);
+            onOpenJoinRoute?.(joinToken);
+          }}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 };

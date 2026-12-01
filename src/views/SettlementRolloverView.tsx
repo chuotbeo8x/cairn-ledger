@@ -233,9 +233,12 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
     const prevClosed = prevCycles[0];
     if (!prevClosed) return null;
-    const prevMetrics = computeCycleMetrics(prevClosed, members, transactions);
-    if (prevMetrics.pool_balance <= 0) return null;
-    return { prevCycle: prevClosed, amount: prevMetrics.pool_balance };
+    const prevBalance =
+      prevClosed.closed_summary !== undefined
+        ? prevClosed.closed_summary.pool_balance
+        : computeCycleMetrics(prevClosed, members, transactions).pool_balance;
+    if (prevBalance <= 0) return null;
+    return { prevCycle: prevClosed, amount: prevBalance };
   }, [cycle, cycles, members, transactions]);
 
   const renderPaidItemMaintenance = (st: SettlementItem) => {

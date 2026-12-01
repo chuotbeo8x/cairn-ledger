@@ -268,6 +268,24 @@ service cloud.firestore {
         data.created_at is string && data.created_at.size() <= 64;
     }
 
+    function isValidCycleSummary(summary) {
+      return summary is map &&
+        summary.keys().hasAll([
+          'total_contributions', 'total_expenses', 'pool_balance',
+          'approved_tx_count', 'pending_tx_count', 'computed_at'
+        ]) &&
+        summary.keys().hasOnly([
+          'total_contributions', 'total_expenses', 'pool_balance',
+          'approved_tx_count', 'pending_tx_count', 'computed_at'
+        ]) &&
+        summary.total_contributions is int && summary.total_contributions >= 0 &&
+        summary.total_expenses is int && summary.total_expenses >= 0 &&
+        summary.pool_balance is int &&
+        summary.approved_tx_count is int && summary.approved_tx_count >= 0 &&
+        summary.pending_tx_count is int && summary.pending_tx_count >= 0 &&
+        summary.computed_at is string && summary.computed_at.size() <= 64;
+    }
+
     function isValidCycle(data, workspaceId) {
       return data.keys().hasAll([
           'id', 'workspace_id', 'name', 'code', 'status', 'settlement_mode',
@@ -277,7 +295,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'workspace_id', 'name', 'code', 'status', 'settlement_mode',
           'rollover_mode', 'public_token', 'privacy_masked', 'opening_pool_balance',
-          'source_cycle_id', 'start_date', 'end_date', 'closed_at', 'created_at'
+          'source_cycle_id', 'start_date', 'end_date', 'closed_at', 'closed_summary', 'created_at'
         ]) &&
         isValidId(data.id) &&
         data.workspace_id == workspaceId &&
@@ -293,6 +311,7 @@ service cloud.firestore {
         data.start_date is string && data.start_date.size() <= 32 &&
         data.end_date is string && data.end_date.size() <= 32 &&
         data.closed_at is string && data.closed_at.size() <= 64 &&
+        (!('closed_summary' in data) || isValidCycleSummary(data.closed_summary)) &&
         data.created_at is string && data.created_at.size() <= 64;
     }
 
@@ -869,13 +888,19 @@ service cloud.firestore {
           isWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(cycleId) &&
           isValidCycle(incoming(), workspaceId) &&
-          existing().status != 'CLOSED' &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'status', 'settlement_mode', 'rollover_mode',
-            'privacy_masked', 'opening_pool_balance', 'end_date', 'closed_at'
-          ]) &&
-          isWorkspaceAdmin(workspaceId);
+          isWorkspaceAdmin(workspaceId) && (
+            (existing().status != 'CLOSED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'status', 'settlement_mode', 'rollover_mode',
+                'privacy_masked', 'opening_pool_balance', 'end_date', 'closed_at', 'closed_summary'
+              ])) ||
+            // One-time immutable backfill of closed_summary snapshot for legacy CLOSED cycles
+            (existing().status == 'CLOSED' &&
+              !('closed_summary' in existing()) &&
+              'closed_summary' in incoming() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['closed_summary']))
+          );
         allow delete: if false;
       }
 

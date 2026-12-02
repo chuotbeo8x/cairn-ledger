@@ -339,6 +339,58 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const listening = voiceState !== 'idle';
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [inputFocused, setInputFocused] = useState(false);
+  const [keyboardInset, setKeyboardInset] = useState(0);
+  const [visibleHeight, setVisibleHeight] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.round(window.visualViewport?.height || window.innerHeight) : 0,
+  );
+  const viewportTimersRef = useRef<number[]>([]);
+
+  const syncVisualViewport = () => {
+    if (typeof window === 'undefined') return;
+    const vv = window.visualViewport;
+    if (!vv) {
+      setKeyboardInset(0);
+      setVisibleHeight(window.innerHeight);
+      return;
+    }
+    const rawInset = Math.round(window.innerHeight - (vv.height + vv.offsetTop));
+    setKeyboardInset(rawInset > 40 ? rawInset : 0);
+    setVisibleHeight(Math.round(vv.height));
+  };
+
+  const scheduleViewportSync = () => {
+    syncVisualViewport();
+    if (typeof window === 'undefined') return;
+    viewportTimersRef.current.forEach((id) => window.clearTimeout(id));
+    viewportTimersRef.current = [
+      window.setTimeout(syncVisualViewport, 120),
+      window.setTimeout(syncVisualViewport, 300),
+      window.setTimeout(syncVisualViewport, 520),
+    ];
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    syncVisualViewport();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncVisualViewport);
+    vv?.addEventListener('scroll', syncVisualViewport);
+    window.addEventListener('resize', syncVisualViewport);
+    return () => {
+      vv?.removeEventListener('resize', syncVisualViewport);
+      vv?.removeEventListener('scroll', syncVisualViewport);
+      window.removeEventListener('resize', syncVisualViewport);
+      viewportTimersRef.current.forEach((id) => window.clearTimeout(id));
+      viewportTimersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      scheduleViewportSync();
+    }
+  }, [open]);
 
   useEffect(() => {
     if (hideDockedBar && recognitionRef.current) {
@@ -903,10 +955,17 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
       {/* UNIFIED PERSISTENT INPUT BAR + SLIDE-UP OPTIONS DRAWER (Zero Focus Loss) */}
       <form
         onSubmit={handleQuickSubmit}
-        className={`lg:hidden fixed inset-x-3 z-50 transition-all ${
-          open
-            ? 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]'
-            : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
+        style={
+          keyboardInset > 0
+            ? { bottom: `${keyboardInset + 10}px` }
+            : undefined
+        }
+        className={`lg:hidden fixed inset-x-3 z-50 ${
+          keyboardInset > 0
+            ? ''
+            : open || inputFocused
+              ? 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]'
+              : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
         }`}
       >
         <div
@@ -995,7 +1054,16 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 </div>
 
                 {/* Scrollable Options Body */}
-                <div className="max-h-[55vh] overflow-y-auto px-3.5 py-3 space-y-3">
+                <div
+                  style={
+                    visibleHeight > 0
+                      ? {
+                          maxHeight: `${Math.max(140, Math.min(Math.round(visibleHeight * 0.55), visibleHeight - 136))}px`,
+                        }
+                      : undefined
+                  }
+                  className="max-h-[55dvh] overflow-y-auto px-3.5 py-3 space-y-3"
+                >
                   {isOffline && (
                     <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium flex items-center gap-2">
                       <WifiOff className="w-4 h-4 shrink-0" />
@@ -1570,6 +1638,14 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               type="text"
               spellCheck={false}
               value={smartInput}
+              onFocus={() => {
+                setInputFocused(true);
+                scheduleViewportSync();
+              }}
+              onBlur={() => {
+                setInputFocused(false);
+                scheduleViewportSync();
+              }}
               onChange={(e) => {
                 const val = e.target.value;
                 handleSmartInputChange(val);

@@ -85,22 +85,20 @@ async function generateIcons() {
   fs.mkdirSync(ICONS_DIR, { recursive: true });
   const whiteSvgBuffer = loadHiResWhiteSvgBuffer(1024);
 
-  // 192x192 standard PWA icon (purpose: any) — rounded brand blue badge + white logo
-  await renderRoundedBadgeIcon({
+  // 192x192 standard PWA icon (purpose: any) — seamless full-bleed #0080EE + crisp white logo
+  await renderSolidIcon({
     svgBuffer: whiteSvgBuffer,
     outputPath: path.join(ICONS_DIR, 'fundhub-192.png'),
     size: 192,
-    paddingRatio: 0.17,
-    radiusRatio: 0.22,
+    paddingRatio: 0.16,
   });
 
-  // 512x512 standard PWA icon (purpose: any) — rounded brand blue badge + white logo
-  await renderRoundedBadgeIcon({
+  // 512x512 standard PWA icon (purpose: any) — seamless full-bleed #0080EE + crisp white logo
+  await renderSolidIcon({
     svgBuffer: whiteSvgBuffer,
     outputPath: path.join(ICONS_DIR, 'fundhub-512.png'),
     size: 512,
-    paddingRatio: 0.17,
-    radiusRatio: 0.22,
+    paddingRatio: 0.16,
   });
 
   // 512x512 maskable PWA icon (purpose: maskable) — full-bleed #0080EE canvas + 18% safe-zone padding

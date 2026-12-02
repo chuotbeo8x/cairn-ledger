@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { ChevronDown, Clock, FileCode2, QrCode, SlidersHorizontal, WifiOff, X } from 'lucide-react';
+import { ChevronDown, Clock, FileCode2, SlidersHorizontal, WifiOff, X } from 'lucide-react';
 import {
   Cycle,
   Fund,
@@ -34,7 +34,6 @@ import { useDict } from '../i18n/translations.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
-import { QrScannerModal } from './QrScannerModal.tsx';
 import { TransactionDraft, parseQuickEntry } from './QuickTransactionSheet.tsx';
 import { AppSelect } from './AppSelect.tsx';
 
@@ -251,7 +250,6 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [qrOpen, setQrOpen] = useState(false);
   const [showMoreFields, setShowMoreFields] = useState<boolean>(() =>
     Boolean(
       editingTx?.notes ||
@@ -673,14 +671,6 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setQrOpen(true)}
-              className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
-            >
-              <QrCode className="w-4 h-4 text-emerald-600" />
-              <span>{t.scanQR}</span>
-            </button>
-            <button
-              type="button"
               onClick={onClose}
               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
               aria-label="Close"
@@ -719,30 +709,73 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
             </div>
           )}
 
-          {/* Transaction Type Segmented Control */}
-          <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl">
-            {allowedTxTypes.map((type) => (
-              <button
-                key={type}
-                type="button"
-                onClick={() => {
-                  setTxType(type);
-                  if (isOrg && (type === 'EXPENSE' || type === 'CONTRIBUTION' || type === 'ADVANCE' || type === 'TRANSFER')) {
-                    setPayerMemberId(SYSTEM_POOL_ID);
-                  } else if (isOrg && type === 'SETTLE_ADVANCE' && payerMemberId === SYSTEM_POOL_ID) {
-                    setPayerMemberId(actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID);
-                  }
-                }}
-                className={`flex-1 min-w-[84px] min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  txType === type
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {getTxTypeLabel(type)}
-              </button>
-            ))}
-          </div>
+          {/* Transaction Type Selector (Select on mobile when >2 types, symmetric grid on desktop) */}
+          {(() => {
+            const handleSelectTxType = (type: TxType) => {
+              setTxType(type);
+              if (
+                isOrg &&
+                (type === 'EXPENSE' || type === 'CONTRIBUTION' || type === 'ADVANCE' || type === 'TRANSFER')
+              ) {
+                setPayerMemberId(SYSTEM_POOL_ID);
+              } else if (isOrg && type === 'SETTLE_ADVANCE' && payerMemberId === SYSTEM_POOL_ID) {
+                setPayerMemberId(actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID);
+              }
+            };
+
+            const useMobileSelect = allowedTxTypes.length > 2;
+
+            return (
+              <>
+                {useMobileSelect && (
+                  <div className="sm:hidden flex items-center gap-2.5">
+                    <span className="text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0">
+                      {lang === 'vi' ? 'Loại phiếu' : 'Type'}
+                    </span>
+                    <AppSelect
+                      value={txType}
+                      onChange={(val) => handleSelectTxType(val as TxType)}
+                      ariaLabel={lang === 'vi' ? 'Loại giao dịch' : 'Transaction type'}
+                      className="flex-1 h-10 text-xs font-semibold"
+                      options={allowedTxTypes.map((type) => ({
+                        value: type,
+                        label: getTxTypeLabel(type),
+                      }))}
+                    />
+                  </div>
+                )}
+
+                <div
+                  className={`${useMobileSelect ? 'hidden sm:grid' : 'grid'} gap-1 p-1 bg-slate-100 rounded-xl ${
+                    allowedTxTypes.length <= 1
+                      ? 'grid-cols-1'
+                      : allowedTxTypes.length === 2
+                        ? 'grid-cols-2'
+                        : allowedTxTypes.length === 3
+                          ? 'grid-cols-3'
+                          : allowedTxTypes.length === 4
+                            ? 'grid-cols-4'
+                            : 'grid-cols-3'
+                  }`}
+                >
+                  {allowedTxTypes.map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => handleSelectTxType(type)}
+                      className={`w-full min-w-0 min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-semibold leading-tight text-center flex items-center justify-center transition-all ${
+                        txType === type
+                          ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/80'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                      }`}
+                    >
+                      {getTxTypeLabel(type)}
+                    </button>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
 
           {/* Quick Natural-Language Entry */}
           {!editingTx && !parentTx && (
@@ -1400,19 +1433,6 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           </button>
         </div>
       </motion.form>
-
-      <QrScannerModal
-        open={qrOpen}
-        onClose={() => setQrOpen(false)}
-        lang={lang}
-        onDecoded={(parsed) => {
-          if (parsed.amount > 0) setOriginalAmount(parsed.amount);
-          if (parsed.purpose && !title) setTitle(parsed.purpose);
-          setNotes(
-            `VietQR · ${parsed.bankName} · STK ${parsed.accountNumber}${parsed.purpose ? ' · ' + parsed.purpose : ''}`,
-          );
-        }}
-      />
     </motion.div>
   );
 };

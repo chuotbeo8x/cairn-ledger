@@ -40,6 +40,9 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
 }) => {
   const t = useDict(lang);
   const [busyId, setBusyId] = useState('');
+  const canManageWorkspace =
+    actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  const isReadOnlyPolicy = !canManageWorkspace || workspace.archived;
 
   const metrics = computeCycleMetrics(cycle, members, transactions);
   const einvoiceTxs = transactions.filter(
@@ -75,7 +78,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
   };
 
   const handleToggleApproval = async () => {
-    if (!actorMember) return;
+    if (!actorMember || isReadOnlyPolicy || workspace.mode === 'ORGANIZATION') return;
     setBusyId('settings');
     try {
       await updateWorkspaceSettings(
@@ -295,15 +298,25 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
             </div>
             <button
               type="button"
-              disabled={busyId === 'settings'}
+              disabled={busyId === 'settings' || isReadOnlyPolicy || workspace.mode === 'ORGANIZATION'}
               onClick={handleToggleApproval}
-              className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border ${
-                workspace.approval_required
+              className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-not-allowed ${
+                workspace.mode === 'ORGANIZATION' || workspace.approval_required
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                   : 'bg-slate-50 border-slate-200 text-slate-700'
               }`}
             >
-              {workspace.approval_required ? (lang === 'vi' ? 'Đang bật' : 'Enabled') : lang === 'vi' ? 'Đang tắt' : 'Disabled'}
+              {workspace.mode === 'ORGANIZATION'
+                ? lang === 'vi'
+                  ? 'Bắt buộc (Tổ chức)'
+                  : 'Mandatory (Org)'
+                : workspace.approval_required
+                  ? lang === 'vi'
+                    ? 'Đang bật'
+                    : 'Enabled'
+                  : lang === 'vi'
+                    ? 'Đang tắt'
+                    : 'Disabled'}
             </button>
           </div>
 
@@ -316,15 +329,20 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                 </div>
               ) : (
                 <AppSelect
+                  disabled={isReadOnlyPolicy}
                   value={workspace.default_settlement_mode}
                   onChange={async (val) => {
-                    if (!actorMember) return;
-                    await updateWorkspaceSettings(
-                      workspace.id,
-                      { default_settlement_mode: val as SettlementMode },
-                      { id: actorMember.id, name: actorMember.display_name },
-                    );
-                    onToast(lang === 'vi' ? 'Đã lưu cơ chế quyết toán.' : 'Saved settlement mode.');
+                    if (!actorMember || isReadOnlyPolicy) return;
+                    try {
+                      await updateWorkspaceSettings(
+                        workspace.id,
+                        { default_settlement_mode: val as SettlementMode },
+                        { id: actorMember.id, name: actorMember.display_name },
+                      );
+                      onToast(lang === 'vi' ? 'Đã lưu cơ chế quyết toán.' : 'Saved settlement mode.');
+                    } catch (err) {
+                      onToast((err as Error).message);
+                    }
                   }}
                   className="w-full"
                   options={[
@@ -338,19 +356,24 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
             <div className="space-y-1">
               <label className="text-xs text-slate-600">{lang === 'vi' ? 'Cách chuyển số dư cuối kỳ' : 'Default Rollover'}</label>
               <AppSelect
+                disabled={isReadOnlyPolicy}
                 value={
                   workspace.mode === 'ORGANIZATION' && workspace.default_rollover_mode === 'PARTIAL_ROLLOVER'
                     ? 'POOL_ONLY_ROLLOVER'
                     : workspace.default_rollover_mode
                 }
                 onChange={async (val) => {
-                  if (!actorMember) return;
-                  await updateWorkspaceSettings(
-                    workspace.id,
-                    { default_rollover_mode: val as RolloverMode },
-                    { id: actorMember.id, name: actorMember.display_name },
-                  );
-                  onToast(lang === 'vi' ? 'Đã lưu cách chuyển số dư.' : 'Saved rollover mode.');
+                  if (!actorMember || isReadOnlyPolicy) return;
+                  try {
+                    await updateWorkspaceSettings(
+                      workspace.id,
+                      { default_rollover_mode: val as RolloverMode },
+                      { id: actorMember.id, name: actorMember.display_name },
+                    );
+                    onToast(lang === 'vi' ? 'Đã lưu cách chuyển số dư.' : 'Saved rollover mode.');
+                  } catch (err) {
+                    onToast((err as Error).message);
+                  }
                 }}
                 className="w-full"
                 options={

@@ -297,6 +297,11 @@ export default function App() {
   // Synchronously sync global display mask BEFORE child components render
   setGlobalPrivacyDisplayMask(userPrefs.privacyMode, userPrefs.privacyMaskNames);
 
+  // Sync compact table density preference to root html attribute
+  useEffect(() => {
+    document.documentElement.dataset.compactTables = userPrefs.compactTables ? 'true' : 'false';
+  }, [userPrefs.compactTables]);
+
   // Isolated toast feedback emitter (never re-renders App tree)
   const showToast = emitToast;
 
@@ -1829,6 +1834,7 @@ export default function App() {
               funds={wsData.funds}
               accounts={wsData.accounts}
               transactions={wsData.transactions}
+              contributionRequests={wsData.contributionRequests}
               actorMember={actorMember}
               offlineQueue={offlineQueue}
               lang={lang}
@@ -1850,6 +1856,7 @@ export default function App() {
                 );
               }}
               onOpenPublicRoute={(token) => handleOpenPublicRoute(token)}
+              onOpenOfflineSync={() => navigateTab('offline')}
               onToggleAdvancedMode={handleToggleAdvancedMode}
               onToggleSimulatedOffline={() => setSimulatedOffline((v) => !v)}
               onOpenImportDbModal={() => {

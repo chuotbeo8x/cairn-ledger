@@ -9,7 +9,6 @@ import {
   Maximize2,
   Mic,
   MicOff,
-  QrCode,
   RotateCcw,
   Tag,
   Users,
@@ -33,7 +32,6 @@ import { calculateSplits, formatCurrency, formatDate, generateId, getLocalTodayI
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import { postLedgerTransaction } from '../services/ledgerService.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
-import { QrScannerModal } from './QrScannerModal.tsx';
 
 export interface TransactionDraft {
   txType?: TxType;
@@ -334,7 +332,6 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const [voiceState, setVoiceState] = useState<'idle' | 'starting' | 'listening'>('idle');
   const [voiceInterim, setVoiceInterim] = useState<string>('');
   const [voiceError, setVoiceError] = useState<string>('');
-  const [qrOpen, setQrOpen] = useState(false);
   const recognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
   const manualStopRef = useRef(false);
   const gotVoiceResultRef = useRef(false);
@@ -1603,15 +1600,6 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               }
               className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-slate-950 placeholder:text-slate-600 placeholder:font-medium focus:outline-none"
             />
-            <button
-              type="button"
-              onClick={() => setQrOpen(true)}
-              aria-label={lang === 'vi' ? 'Quét mã VietQR' : 'Scan VietQR'}
-              title={lang === 'vi' ? 'Quét mã VietQR' : 'Scan VietQR'}
-              className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-200/90 text-emerald-700 hover:bg-emerald-100 flex items-center justify-center shrink-0 transition-all"
-            >
-              <QrCode className="w-4 h-4" />
-            </button>
             {numericAmount > 0 && (
               <span
                 className={`px-2.5 py-1 rounded-xl border text-xs font-extrabold font-mono whitespace-nowrap shrink-0 ${
@@ -1647,23 +1635,6 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
           </div>
         </div>
       </form>
-
-      <QrScannerModal
-        open={qrOpen}
-        onClose={() => setQrOpen(false)}
-        lang={lang}
-        onDecoded={(parsed) => {
-          const amtText = parsed.amount > 0 ? `${parsed.amount}` : '';
-          const titleText = parsed.purpose || `${parsed.bankName} ${parsed.accountNumber}`.trim();
-          const combined = [amtText, titleText].filter(Boolean).join(' ');
-          if (combined) {
-            handleSmartInputChange(combined);
-          }
-          if (parsed.amount > 0) setAmountInput(String(parsed.amount));
-          if (titleText) setTitle(titleText);
-          if (!open) onOpenChange(true);
-        }}
-      />
     </>
   );
 };

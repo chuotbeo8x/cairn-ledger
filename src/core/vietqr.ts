@@ -19,6 +19,31 @@ export const VIETNAM_BANKS: BankDirectoryEntry[] = [
   { bin: '970441', shortName: 'VIB', name: 'VIB' },
   { bin: '970437', shortName: 'HDB', name: 'HDBank' },
   { bin: '970443', shortName: 'SHB', name: 'SHB' },
+  { bin: '970405', shortName: 'VBA', name: 'Agribank' },
+  { bin: '970448', shortName: 'OCB', name: 'OCB' },
+  { bin: '970426', shortName: 'MSB', name: 'MSB' },
+  { bin: '970431', shortName: 'EIB', name: 'Eximbank' },
+  { bin: '970440', shortName: 'SEAB', name: 'SeABank' },
+  { bin: '970449', shortName: 'LPB', name: 'LPBank' },
+  { bin: '970428', shortName: 'NAB', name: 'Nam A Bank' },
+  { bin: '970454', shortName: 'BVB', name: 'BVBank' },
+  { bin: '970425', shortName: 'ABB', name: 'ABBANK' },
+  { bin: '970409', shortName: 'BAB', name: 'Bac A Bank' },
+  { bin: '970427', shortName: 'VAB', name: 'VietABank' },
+  { bin: '970433', shortName: 'VIETBANK', name: 'Vietbank' },
+  { bin: '970452', shortName: 'KLB', name: 'KienlongBank' },
+  { bin: '970430', shortName: 'PGB', name: 'PGBank' },
+  { bin: '970414', shortName: 'OCEANBANK', name: 'MBV (OceanBank)' },
+  { bin: '970419', shortName: 'NCB', name: 'NCB' },
+  { bin: '970400', shortName: 'SGICB', name: 'Saigonbank' },
+  { bin: '546034', shortName: 'CAKE', name: 'CAKE by VPBank' },
+  { bin: '546035', shortName: 'UBANK', name: 'Ubank by VPBank' },
+  { bin: '963388', shortName: 'TIMO', name: 'Timo Digital Bank' },
+  { bin: '970424', shortName: 'SHBVN', name: 'Shinhan Bank' },
+  { bin: '970457', shortName: 'WVN', name: 'Woori Bank' },
+  { bin: '458761', shortName: 'HSBC', name: 'HSBC Vietnam' },
+  { bin: '970410', shortName: 'SCVN', name: 'Standard Chartered' },
+  { bin: '970458', shortName: 'UOB', name: 'UOB Vietnam' },
 ];
 
 export function findBankByBin(bin: string): BankDirectoryEntry | undefined {
@@ -115,6 +140,7 @@ export interface ParsedVietQr {
   bankBin: string;
   bankName: string;
   accountNumber: string;
+  accountName: string;
   amount: number;
   purpose: string;
   raw: string;
@@ -144,6 +170,7 @@ export function parseVietQrPayload(raw: string): ParsedVietQr {
     bankBin: '',
     bankName: '',
     accountNumber: '',
+    accountName: '',
     amount: 0,
     purpose: '',
     raw: trimmed,
@@ -162,6 +189,7 @@ export function parseVietQrPayload(raw: string): ParsedVietQr {
   const tag3801 = tag38['01'] ? parseTlvMap(tag38['01']) : {};
   const bankBin = tag3801['00'] || '';
   const accountNumber = tag3801['01'] || '';
+  const accountName = (root['59'] || '').trim();
   const amount = root['54'] ? Math.round(Number(root['54'])) || 0 : 0;
   const tag62 = root['62'] ? parseTlvMap(root['62']) : {};
   const purpose = tag62['08'] || '';
@@ -173,6 +201,7 @@ export function parseVietQrPayload(raw: string): ParsedVietQr {
     bankBin,
     bankName: bank ? bank.name : bankBin,
     accountNumber,
+    accountName,
     amount,
     purpose,
     raw: trimmed,

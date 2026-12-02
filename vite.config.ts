@@ -15,6 +15,7 @@ export default defineConfig(() => {
         includeAssets: [
           'assets/aistudio/logo-fundhub_9886d8fa.svg',
           'icon.svg',
+          'favicon.png',
           'icons/fundhub-apple-180.png',
           'icons/fundhub-192.png',
           'icons/fundhub-512.png',

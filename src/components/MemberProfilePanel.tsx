@@ -42,6 +42,7 @@ import {
 import { buildVietQrPayload, findBankByBin, renderQrDataUrl, VIETNAM_BANKS } from '../core/vietqr.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { AppSelect } from './AppSelect.tsx';
+import { QrScannerModal } from './QrScannerModal.tsx';
 import {
   anonymizeMemberAccount,
   buildAnonymizedMemberLabel,
@@ -125,6 +126,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
     setConfirmAnonymize(false);
     setConfirmDelete(false);
   }, [member.id, member.display_name, member.status]);
+  const [bankQrOpen, setBankQrOpen] = useState(false);
 
   useEffect(() => {
     const cleanAcc = member.payment_account_no.trim();
@@ -927,8 +929,18 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
               )}
 
               <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                <div className="text-xs font-semibold text-slate-800">
-                  {lang === 'vi' ? 'Tài khoản nhận tiền (VietQR)' : 'Payout Account (VietQR)'}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-800">
+                    {lang === 'vi' ? 'Tài khoản nhận tiền (VietQR)' : 'Payout Account (VietQR)'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBankQrOpen(true)}
+                    className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                  >
+                    <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
+                  </button>
                 </div>
                 <AppSelect
                   value={editBankBin}
@@ -1183,6 +1195,25 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
           )}
         </div>
       </div>
+
+      <QrScannerModal
+        open={bankQrOpen}
+        onClose={() => setBankQrOpen(false)}
+        lang={lang}
+        onDecoded={(parsed) => {
+          const matchedBank = findBankByBin(parsed.bankBin);
+          if (matchedBank) setEditBankBin(matchedBank.bin);
+          if (parsed.accountNumber) setEditAccountNo(parsed.accountNumber);
+          if (parsed.accountName && !editAccountName.trim()) {
+            setEditAccountName(parsed.accountName.toUpperCase());
+          }
+          onToast(
+            lang === 'vi'
+              ? `Đã điền ${matchedBank ? matchedBank.name : `BIN ${parsed.bankBin}`} · STK ${parsed.accountNumber}. Kiểm tra và bấm Lưu hồ sơ.`
+              : `Filled ${matchedBank ? matchedBank.name : `BIN ${parsed.bankBin}`} · ${parsed.accountNumber}. Review and save.`,
+          );
+        }}
+      />
     </div>
   );
 };

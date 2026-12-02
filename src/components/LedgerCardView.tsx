@@ -40,6 +40,8 @@ export interface LedgerCardViewProps {
   onEditPendingTx?: (tx: LedgerTransaction) => void;
   onCreateCounterTx: (parentTx: LedgerTransaction, intent?: 'refund' | 'reverse') => void;
   onOpenComposer: () => void;
+  hasActiveFilters?: boolean;
+  onResetFilters?: () => void;
 }
 
 export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
@@ -61,6 +63,8 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
   onEditPendingTx,
   onCreateCounterTx,
   onOpenComposer,
+  hasActiveFilters,
+  onResetFilters,
 }) => {
   const t = useDict(lang);
 
@@ -90,14 +94,30 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
   if (transactions.length === 0) {
     return (
       <div className="bg-white border border-slate-200/95 shadow-xs rounded-2xl py-12 px-6 text-center space-y-3">
-        <p className="text-sm text-slate-600">{t.common.emptyLedger}</p>
-        <button
-          type="button"
-          onClick={onOpenComposer}
-          className="min-h-[42px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold shadow-xs transition-colors"
-        >
-          {t.common.logFirstEntry}
-        </button>
+        <p className="text-sm text-slate-600">
+          {hasActiveFilters
+            ? lang === 'vi'
+              ? 'Không tìm thấy giao dịch nào khớp với từ khóa hoặc bộ lọc hiện tại.'
+              : 'No transactions match your current search or filters.'
+            : t.common.emptyLedger}
+        </p>
+        {hasActiveFilters && onResetFilters ? (
+          <button
+            type="button"
+            onClick={onResetFilters}
+            className="min-h-[42px] px-4 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 text-xs font-semibold transition-colors"
+          >
+            {lang === 'vi' ? 'Xóa bộ lọc' : 'Reset Filters'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenComposer}
+            className="min-h-[42px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold shadow-xs transition-colors"
+          >
+            {t.common.logFirstEntry}
+          </button>
+        )}
       </div>
     );
   }

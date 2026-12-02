@@ -132,6 +132,20 @@
   padding-top: env(safe-area-inset-top);
 }
 
+/* User Preference: Compact table density (desktop & tablet; mobile portrait keeps comfortable touch targets) */
+@media (min-width: 768px) {
+  html[data-compact-tables="true"] table th {
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+  }
+
+  html[data-compact-tables="true"] table td {
+    padding-top: 0.4rem;
+    padding-bottom: 0.4rem;
+    font-size: 0.8125rem;
+  }
+}
+
 /* Mobile Typography Readability Scale (<= 767px)
  * Lifts micro-sized text (10px/11px/12px/14px) across all views & modals without bloating spacing or desktop density.
  * Enforces >= 16px (1rem) on all form controls to prevent iOS Safari auto-zoom while preserving larger amount inputs (text-lg+).

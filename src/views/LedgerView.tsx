@@ -12,6 +12,7 @@ import {
   Pencil,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Table2,
   X,
 } from 'lucide-react';
@@ -33,6 +34,54 @@ import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { LedgerCardView } from '../components/LedgerCardView.tsx';
 import { ActionIconButton } from '../components/ActionIconButton.tsx';
+
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Parses numeric amount queries including formatted numbers ("500.000", "500,000")
+ * and Vietnamese/English shorthand ("500k", "1.5m", "2tr").
+ */
+function parseAmountQuery(raw: string): number | null {
+  const cleaned = normalizeSearchText(raw)
+    .replace(/[₫$€£¥]/g, '')
+    .replace(/vnd|usd/g, '')
+    .replace(/\s+/g, '');
+  if (!cleaned) return null;
+
+  const shorthand = cleaned.match(/^(\d+(?:[.,]\d+)?)(k|nghin|ngan|m|tr|trieu|b|ty)$/);
+  if (shorthand) {
+    const base = Number(shorthand[1].replace(',', '.'));
+    if (!Number.isFinite(base)) return null;
+    const unit = shorthand[2];
+    if (unit === 'k' || unit === 'nghin' || unit === 'ngan') return Math.round(base * 1_000);
+    if (unit === 'm' || unit === 'tr' || unit === 'trieu') return Math.round(base * 1_000_000);
+    if (unit === 'b' || unit === 'ty') return Math.round(base * 1_000_000_000);
+  }
+
+  // Pure number with optional thousand separators (e.g. 500.000, 1,250,000, 500000)
+  if (/^\d{1,3}(?:[.,]\d{3})+$/.test(cleaned) || /^\d+$/.test(cleaned)) {
+    const digitsOnly = cleaned.replace(/[.,]/g, '');
+    const num = Number(digitsOnly);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  const decimalNum = Number(cleaned.replace(',', '.'));
+  return Number.isFinite(decimalNum) ? decimalNum : null;
+}
+
+function parseFilterBound(raw: string): number | null {
+  if (!raw.trim()) return null;
+  const parsed = parseAmountQuery(raw);
+  return parsed !== null && parsed >= 0 ? parsed : null;
+}
 
 interface LedgerViewProps {
   workspace: Workspace;
@@ -68,6 +117,11 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | TxType>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | TxStatus>('ALL');
+  const [memberFilter, setMemberFilter] = useState<string>('ALL');
+  const [fundFilter, setFundFilter] = useState<string>('ALL');
+  const [minAmountInput, setMinAmountInput] = useState('');
+  const [maxAmountInput, setMaxAmountInput] = useState('');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'card' | 'table'>(() =>
@@ -78,7 +132,12 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [cycle?.id, typeFilter, statusFilter, search]);
+  }, [cycle?.id, typeFilter, statusFilter, memberFilter, fundFilter, minAmountInput, maxAmountInput, search]);
+
+  useEffect(() => {
+    setMemberFilter('ALL');
+    setFundFilter('ALL');
+  }, [workspace.id]);
 
   const txById = useMemo(
     () => new Map(transactions.map((item) => [item.id, item])),
@@ -161,23 +220,129 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     return mode;
   };
 
+  const rawMemberName = (id: string) =>
+    id === SYSTEM_POOL_ID
+      ? t.common.pool
+      : members.find((m) => m.id === id)?.display_name ?? id;
+
+  const minAmountBound = parseFilterBound(minAmountInput);
+  const maxAmountBound = parseFilterBound(maxAmountInput);
+  const hasAmountFilter = minAmountBound !== null || maxAmountBound !== null;
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    typeFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    memberFilter !== 'ALL' ||
+    fundFilter !== 'ALL' ||
+    hasAmountFilter;
+
+  const handleResetFilters = () => {
+    setSearch('');
+    setTypeFilter('ALL');
+    setStatusFilter('ALL');
+    setMemberFilter('ALL');
+    setFundFilter('ALL');
+    setMinAmountInput('');
+    setMaxAmountInput('');
+  };
+
+  const cycleTotalCount = useMemo(
+    () => transactions.filter((tx) => !cycle || tx.cycle_id === cycle.id).length,
+    [transactions, cycle],
+  );
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const rawQuery = search.trim();
+    const qNorm = normalizeSearchText(rawQuery);
+    const qDigits = rawQuery.replace(/[^0-9]/g, '');
+    const qParsedAmount = rawQuery ? parseAmountQuery(rawQuery) : null;
+
     return transactions.filter((tx) => {
       if (cycle && tx.cycle_id !== cycle.id) return false;
       if (typeFilter !== 'ALL' && tx.tx_type !== typeFilter) return false;
       if (statusFilter !== 'ALL' && tx.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        tx.title.toLowerCase().includes(q) ||
-        tx.notes.toLowerCase().includes(q) ||
-        tx.e_invoice_number.toLowerCase().includes(q) ||
-        tx.e_invoice_tax_code.toLowerCase().includes(q) ||
-        memberName(tx.payer_member_id).toLowerCase().includes(q) ||
-        `#${tx.server_seq}`.includes(q)
-      );
+      if (fundFilter !== 'ALL' && tx.fund_id !== fundFilter) return false;
+      if (memberFilter !== 'ALL') {
+        const matchesPayer = tx.payer_member_id === memberFilter;
+        const matchesSplit = tx.splits.some((s) => s.member_id === memberFilter);
+        if (!matchesPayer && !matchesSplit) return false;
+      }
+      if (minAmountBound !== null && tx.base_amount < minAmountBound) return false;
+      if (maxAmountBound !== null && tx.base_amount > maxAmountBound) return false;
+
+      if (!rawQuery) return true;
+
+      // Match description, notes, fund, account, invoice, sequence #
+      const textHit =
+        normalizeSearchText(tx.title).includes(qNorm) ||
+        normalizeSearchText(tx.notes).includes(qNorm) ||
+        normalizeSearchText(tx.e_invoice_number).includes(qNorm) ||
+        normalizeSearchText(tx.e_invoice_tax_code).includes(qNorm) ||
+        normalizeSearchText(fundName(tx.fund_id)).includes(qNorm) ||
+        normalizeSearchText(accountName(tx.payment_account_id)).includes(qNorm) ||
+        `#${tx.server_seq}`.includes(qNorm) ||
+        String(tx.server_seq) === qNorm;
+      if (textHit) return true;
+
+      // Match member names (payer + split participants, both raw & masked)
+      const memberHit =
+        normalizeSearchText(memberName(tx.payer_member_id)).includes(qNorm) ||
+        normalizeSearchText(rawMemberName(tx.payer_member_id)).includes(qNorm) ||
+        tx.splits.some(
+          (s) =>
+            normalizeSearchText(memberName(s.member_id)).includes(qNorm) ||
+            normalizeSearchText(rawMemberName(s.member_id)).includes(qNorm),
+        );
+      if (memberHit) return true;
+
+      // Match amount (exact parsed shorthand like "500k" / "1.5m" or digit substring like "500000" / "500.000")
+      if (qParsedAmount !== null) {
+        if (
+          Math.round(tx.base_amount) === Math.round(qParsedAmount) ||
+          Math.round(tx.original_amount) === Math.round(qParsedAmount)
+        ) {
+          return true;
+        }
+      }
+      if (qDigits.length >= 2) {
+        if (
+          String(Math.round(tx.base_amount)).includes(qDigits) ||
+          String(Math.round(tx.original_amount)).includes(qDigits)
+        ) {
+          return true;
+        }
+      }
+
+      return false;
     });
-  }, [transactions, cycle, typeFilter, statusFilter, search, members]);
+  }, [
+    transactions,
+    cycle,
+    typeFilter,
+    statusFilter,
+    memberFilter,
+    fundFilter,
+    minAmountBound,
+    maxAmountBound,
+    search,
+    members,
+    funds,
+    accounts,
+  ]);
+
+  const filteredTotals = useMemo(() => {
+    let inflow = 0;
+    let outflow = 0;
+    for (const tx of filtered) {
+      if (tx.status === 'REJECTED') continue;
+      if (isInflowTx(tx)) {
+        inflow += tx.base_amount;
+      } else if (tx.tx_type !== 'TRANSFER') {
+        outflow += tx.base_amount;
+      }
+    }
+    return { inflow, outflow };
+  }, [filtered, txById]);
 
   const visibleTransactions = useMemo(
     () => filtered.slice(0, visibleCount),
@@ -189,6 +354,28 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     workspace.mode === 'ORGANIZATION'
       ? ['ALL', 'CONTRIBUTION', 'EXPENSE', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER']
       : ['ALL', 'CONTRIBUTION', 'EXPENSE', 'REFUND', 'TRANSFER'];
+
+  const searchPlaceholder =
+    workspace.mode === 'PERSONAL'
+      ? lang === 'vi'
+        ? 'Tìm theo mô tả, số tiền (vd: 500k, 1.5tr), ví hoặc #STT...'
+        : 'Search description, amount (e.g. 500k), wallet, or #seq...'
+      : lang === 'vi'
+        ? 'Tìm theo mô tả, số tiền (vd: 500k), tên thành viên hoặc #STT...'
+        : 'Search description, amount (e.g. 500k), member name, or #seq...';
+
+  const amountPresets =
+    workspace.base_currency === 'VND'
+      ? [
+          { label: '< 200k', min: '', max: '200000' },
+          { label: '200k – 1tr', min: '200000', max: '1000000' },
+          { label: '≥ 1tr', min: '1000000', max: '' },
+        ]
+      : [
+          { label: '< 50', min: '', max: '50' },
+          { label: '50 – 500', min: '50', max: '500' },
+          { label: '≥ 500', min: '500', max: '' },
+        ];
 
   return (
     <div className="space-y-4">
@@ -242,61 +429,226 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           </div>
         </div>
 
-        <div className="flex flex-col lg:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        {/* Primary Search & Dropdown Filter Row */}
+        <div className="flex flex-col lg:flex-row gap-2.5">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={t.common.searchPlaceholder}
-              className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-300 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand/30"
+              placeholder={searchPlaceholder}
+              aria-label={lang === 'vi' ? 'Tìm kiếm giao dịch' : 'Search transactions'}
+              className="w-full h-11 pl-10 pr-9 rounded-xl border border-slate-300 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand transition-colors"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label={lang === 'vi' ? 'Xóa từ khóa tìm kiếm' : 'Clear search'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {txTypeOptions.map((opt) => {
-              const optLabel =
-                opt === 'ALL'
-                  ? t.common.all
-                  : opt === 'CONTRIBUTION' && workspace.mode === 'PERSONAL'
-                    ? lang === 'vi'
-                      ? 'Thu nhập'
-                      : 'Income'
-                    : opt === 'CONTRIBUTION' && workspace.mode === 'ORGANIZATION'
-                      ? lang === 'vi'
-                        ? 'Thu ngân sách'
-                        : 'Budget Inflow'
-                      : t.txTypes[opt];
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setTypeFilter(opt)}
-                  className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
-                    typeFilter === opt
-                      ? 'bg-brand text-white hover:bg-brand-hover'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {optLabel}
-                </button>
-              );
-            })}
-          </div>
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+            {workspace.mode !== 'PERSONAL' && members.length > 0 && (
+              <AppSelect
+                value={memberFilter}
+                onChange={(val) => setMemberFilter(val)}
+                className="h-11 min-w-[156px] font-semibold text-slate-700 flex-1 sm:flex-initial"
+                options={[
+                  { value: 'ALL', label: lang === 'vi' ? 'Mọi thành viên' : 'All Members' },
+                  { value: SYSTEM_POOL_ID, label: t.common.pool },
+                  ...members.map((m) => ({
+                    value: m.id,
+                    label: maskDisplayName(m.display_name),
+                  })),
+                ]}
+              />
+            )}
 
-          <AppSelect
-            value={statusFilter}
-            onChange={(val) => setStatusFilter(val as 'ALL' | TxStatus)}
-            className="h-11 font-semibold text-slate-700"
-            options={[
-              { value: 'ALL', label: lang === 'vi' ? 'Mọi trạng thái' : 'All Status' },
-              { value: 'APPROVED', label: t.common.approved },
-              { value: 'PENDING', label: t.common.pendingApproval },
-              { value: 'REJECTED', label: t.common.rejected },
-            ]}
-          />
+            <AppSelect
+              value={statusFilter}
+              onChange={(val) => setStatusFilter(val as 'ALL' | TxStatus)}
+              className="h-11 min-w-[144px] font-semibold text-slate-700 flex-1 sm:flex-initial"
+              options={[
+                { value: 'ALL', label: lang === 'vi' ? 'Mọi trạng thái' : 'All Status' },
+                { value: 'APPROVED', label: t.common.approved },
+                { value: 'PENDING', label: t.common.pendingApproval },
+                { value: 'REJECTED', label: t.common.rejected },
+              ]}
+            />
+
+            <button
+              type="button"
+              onClick={() => setShowAdvancedFilters((v) => !v)}
+              aria-expanded={showAdvancedFilters}
+              className={`h-11 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                showAdvancedFilters || hasAmountFilter || fundFilter !== 'ALL'
+                  ? 'border-brand/40 bg-brand/8 text-brand'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>{lang === 'vi' ? 'Lọc số tiền' : 'Amount'}</span>
+              {(hasAmountFilter || fundFilter !== 'ALL') && (
+                <span className="font-mono text-[11px] font-bold">
+                  ({(hasAmountFilter ? 1 : 0) + (fundFilter !== 'ALL' ? 1 : 0)})
+                </span>
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Transaction Type Segmented Chips */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {txTypeOptions.map((opt) => {
+            const optLabel =
+              opt === 'ALL'
+                ? t.common.all
+                : opt === 'CONTRIBUTION' && workspace.mode === 'PERSONAL'
+                  ? lang === 'vi'
+                    ? 'Thu nhập'
+                    : 'Income'
+                  : opt === 'CONTRIBUTION' && workspace.mode === 'ORGANIZATION'
+                    ? lang === 'vi'
+                      ? 'Thu ngân sách'
+                      : 'Budget Inflow'
+                    : t.txTypes[opt];
+            return (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => setTypeFilter(opt)}
+                className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  typeFilter === opt
+                    ? 'bg-brand text-white hover:bg-brand-hover'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {optLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Amount Range & Fund Filter Sub-Row */}
+        {showAdvancedFilters && (
+          <div className="pt-3 border-t border-slate-100 flex flex-col md:flex-row md:items-end justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 flex-1">
+              <div className="grid grid-cols-2 gap-2 flex-1 max-w-md">
+                <label className="space-y-1 block">
+                  <span className="text-[11px] font-semibold text-slate-600 block">
+                    {lang === 'vi' ? `Số tiền từ (${workspace.base_currency})` : `Min Amount (${workspace.base_currency})`}
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={minAmountInput}
+                    onChange={(e) => setMinAmountInput(e.target.value)}
+                    placeholder={workspace.base_currency === 'VND' ? 'vd: 100k' : 'e.g. 50'}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+                  />
+                </label>
+                <label className="space-y-1 block">
+                  <span className="text-[11px] font-semibold text-slate-600 block">
+                    {lang === 'vi' ? `Đến (${workspace.base_currency})` : `Max Amount (${workspace.base_currency})`}
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={maxAmountInput}
+                    onChange={(e) => setMaxAmountInput(e.target.value)}
+                    placeholder={workspace.base_currency === 'VND' ? 'vd: 2tr' : 'e.g. 500'}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+                  />
+                </label>
+              </div>
+
+              {funds.length > 1 && (
+                <div className="space-y-1 min-w-[170px]">
+                  <span className="text-[11px] font-semibold text-slate-600 block">
+                    {lang === 'vi' ? 'Quỹ mục đích' : 'Purpose Fund'}
+                  </span>
+                  <AppSelect
+                    value={fundFilter}
+                    onChange={(val) => setFundFilter(val)}
+                    className="h-10 font-semibold text-slate-700"
+                    options={[
+                      { value: 'ALL', label: lang === 'vi' ? 'Mọi quỹ mục đích' : 'All Funds' },
+                      ...funds.map((f) => ({ value: f.id, label: f.name })),
+                    ]}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {amountPresets.map((preset) => {
+                const isActive =
+                  minAmountInput === preset.min && maxAmountInput === preset.max;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      if (isActive) {
+                        setMinAmountInput('');
+                        setMaxAmountInput('');
+                      } else {
+                        setMinAmountInput(preset.min);
+                        setMaxAmountInput(preset.max);
+                      }
+                    }}
+                    className={`min-h-[34px] px-2.5 rounded-lg text-xs font-mono font-semibold transition-colors whitespace-nowrap ${
+                      isActive
+                        ? 'bg-brand text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Active Filter Summary & Quick Reset */}
+        {hasActiveFilters && (
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-600">
+              <span>
+                {lang === 'vi'
+                  ? `Đang hiển thị ${filtered.length} / ${cycleTotalCount} giao dịch`
+                  : `Showing ${filtered.length} of ${cycleTotalCount} entries`}
+              </span>
+              {filtered.length > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                    +{formatCurrency(filteredTotals.inflow, workspace.base_currency)}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-300">/</span>
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    -{formatCurrency(filteredTotals.outflow, workspace.base_currency)}
+                  </span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="text-xs font-semibold text-brand hover:text-brand-hover inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{lang === 'vi' ? 'Xóa bộ lọc' : 'Reset filters'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Data Table View or Touch-Friendly Card View */}
@@ -560,14 +912,30 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={6} className="py-12 text-center space-y-3">
-                  <p className="text-sm text-slate-600">{t.common.emptyLedger}</p>
-                  <button
-                    type="button"
-                    onClick={onOpenComposer}
-                    className="min-h-[44px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold"
-                  >
-                    {t.common.logFirstEntry}
-                  </button>
+                  <p className="text-sm text-slate-600">
+                    {hasActiveFilters
+                      ? lang === 'vi'
+                        ? 'Không tìm thấy giao dịch nào khớp với từ khóa hoặc bộ lọc hiện tại.'
+                        : 'No transactions match your current search or filters.'
+                      : t.common.emptyLedger}
+                  </p>
+                  {hasActiveFilters ? (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="min-h-[42px] px-4 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 text-xs font-semibold transition-colors"
+                    >
+                      {lang === 'vi' ? 'Xóa bộ lọc' : 'Reset Filters'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onOpenComposer}
+                      className="min-h-[44px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold"
+                    >
+                      {t.common.logFirstEntry}
+                    </button>
+                  )}
                 </td>
               </tr>
             )}
@@ -595,6 +963,8 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           onEditPendingTx={onEditPendingTx}
           onCreateCounterTx={onCreateCounterTx}
           onOpenComposer={onOpenComposer}
+          hasActiveFilters={hasActiveFilters}
+          onResetFilters={handleResetFilters}
         />
       )}
 

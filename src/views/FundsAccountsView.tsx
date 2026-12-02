@@ -19,7 +19,7 @@ import {
   formatCurrency,
   maskBankAccount,
 } from '../core/ledgerMath.ts';
-import { VIETNAM_BANKS } from '../core/vietqr.ts';
+import { findBankByBin, VIETNAM_BANKS } from '../core/vietqr.ts';
 import {
   addFund,
   addPaymentAccount,
@@ -34,6 +34,7 @@ import {
 } from '../services/ledgerService.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
+import { QrScannerModal } from '../components/QrScannerModal.tsx';
 
 interface FundsAccountsViewProps {
   workspace: Workspace;
@@ -138,6 +139,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   const [permRole, setPermRole] = useState<FundRole>('TREASURER');
 
   const [qrPreviewAcc, setQrPreviewAcc] = useState<PaymentAccount | null>(null);
+  const [bankQrTarget, setBankQrTarget] = useState<'add' | 'edit' | null>(null);
   const [busy, setBusy] = useState(false);
 
   const isFundUsed = (fundId: string) =>
@@ -632,31 +634,46 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                       />
                     </div>
                     {a.account_type === 'BANK' && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <AppSelect
-                          value={editAccBankBin}
-                          onChange={setEditAccBankBin}
-                          searchable
-                          className="h-9 rounded-lg"
-                          options={VIETNAM_BANKS.map((b) => ({
-                            value: b.bin,
-                            label: `${b.shortName} (${b.bin})`,
-                          }))}
-                        />
-                        <input
-                          type="text"
-                          value={editAccNo}
-                          onChange={(e) => setEditAccNo(e.target.value)}
-                          placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account No'}
-                          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
-                        />
-                        <input
-                          type="text"
-                          value={editAccHolder}
-                          onChange={(e) => setEditAccHolder(e.target.value)}
-                          placeholder={lang === 'vi' ? 'Chủ tài khoản' : 'Holder'}
-                          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs uppercase"
-                        />
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-slate-500">
+                            {lang === 'vi' ? 'Thông tin ngân hàng (VietQR)' : 'Bank details (VietQR)'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setBankQrTarget('edit')}
+                            className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                          >
+                            <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <AppSelect
+                            value={editAccBankBin}
+                            onChange={setEditAccBankBin}
+                            searchable
+                            className="h-9 rounded-lg"
+                            options={VIETNAM_BANKS.map((b) => ({
+                              value: b.bin,
+                              label: `${b.shortName} (${b.bin})`,
+                            }))}
+                          />
+                          <input
+                            type="text"
+                            value={editAccNo}
+                            onChange={(e) => setEditAccNo(e.target.value)}
+                            placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account No'}
+                            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
+                          />
+                          <input
+                            type="text"
+                            value={editAccHolder}
+                            onChange={(e) => setEditAccHolder(e.target.value)}
+                            placeholder={lang === 'vi' ? 'Chủ tài khoản' : 'Holder'}
+                            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs uppercase"
+                          />
+                        </div>
                       </div>
                     )}
                     <div className="flex items-center justify-end gap-1.5">
@@ -828,30 +845,45 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
             </div>
 
             {accType === 'BANK' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <AppSelect
-                  value={bankBin}
-                  onChange={setBankBin}
-                  searchable
-                  options={VIETNAM_BANKS.map((b) => ({
-                    value: b.bin,
-                    label: `${b.shortName} (${b.bin})`,
-                  }))}
-                />
-                <input
-                  type="text"
-                  value={accNo}
-                  onChange={(e) => setAccNo(e.target.value)}
-                  placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account Number'}
-                  className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
-                />
-                <input
-                  type="text"
-                  value={accHolder}
-                  onChange={(e) => setAccHolder(e.target.value)}
-                  placeholder={lang === 'vi' ? 'Chủ tài khoản' : 'Holder Name'}
-                  className="h-10 rounded-xl border border-slate-200 px-3 text-xs uppercase"
-                />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    {lang === 'vi' ? 'Ngân hàng & Số tài khoản (tạo mã VietQR)' : 'Bank & Account Number (for VietQR)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setBankQrTarget('add')}
+                    className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                  >
+                    <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <AppSelect
+                    value={bankBin}
+                    onChange={setBankBin}
+                    searchable
+                    options={VIETNAM_BANKS.map((b) => ({
+                      value: b.bin,
+                      label: `${b.shortName} (${b.bin})`,
+                    }))}
+                  />
+                  <input
+                    type="text"
+                    value={accNo}
+                    onChange={(e) => setAccNo(e.target.value)}
+                    placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account Number'}
+                    className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={accHolder}
+                    onChange={(e) => setAccHolder(e.target.value)}
+                    placeholder={lang === 'vi' ? 'Chủ tài khoản' : 'Holder Name'}
+                    className="h-10 rounded-xl border border-slate-200 px-3 text-xs uppercase"
+                  />
+                </div>
               </div>
             )}
 
@@ -951,6 +983,29 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
           )}
         </section>
       )}
+      <QrScannerModal
+        open={bankQrTarget !== null}
+        onClose={() => setBankQrTarget(null)}
+        lang={lang}
+        onDecoded={(parsed) => {
+          const matchedBank = findBankByBin(parsed.bankBin);
+          if (bankQrTarget === 'edit') {
+            if (matchedBank) setEditAccBankBin(matchedBank.bin);
+            if (parsed.accountNumber) setEditAccNo(parsed.accountNumber);
+            if (parsed.accountName && !editAccHolder.trim()) setEditAccHolder(parsed.accountName.toUpperCase());
+          } else {
+            if (matchedBank) setBankBin(matchedBank.bin);
+            if (parsed.accountNumber) setAccNo(parsed.accountNumber);
+            if (parsed.accountName && !accHolder.trim()) setAccHolder(parsed.accountName.toUpperCase());
+            if (!accName.trim() && matchedBank) setAccName(`TK ${matchedBank.name}`);
+          }
+          onToast(
+            lang === 'vi'
+              ? `Đã điền ${matchedBank ? matchedBank.name : `BIN ${parsed.bankBin}`} · STK ${parsed.accountNumber}. Kiểm tra và bấm Lưu.`
+              : `Filled ${matchedBank ? matchedBank.name : `BIN ${parsed.bankBin}`} · ${parsed.accountNumber}. Review and save.`,
+          );
+        }}
+      />
     </div>
   );
 };

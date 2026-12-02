@@ -1,6 +1,7 @@
 import {
   BillingMode,
   Cycle,
+  CycleFundDelta,
   Fund,
   LedgerTransaction,
   PaymentAccount,
@@ -323,9 +324,11 @@ export interface CycleLedgerMetrics {
   total_contributions: number;
   total_expenses: number;
   total_advances_outstanding: number;
+  unallocated_inflow: number;
+  unallocated_outflow: number;
   member_positions: MemberNetPosition[];
   sum_net_positions: number;
-  invariant_diff: number; // Must be 0: SUM(Net_i) + PoolBalance - OpeningPoolOffset == 0
+  invariant_diff: number; // Must be 0: (SUM(Net_i) - CarryOverNet) + (UnallocatedIn - UnallocatedOut) === PoolBalance - OpeningPool
   unsettled_advance_txs: LedgerTransaction[];
   pending_txs: LedgerTransaction[];
 }
@@ -333,9 +336,12 @@ export interface CycleLedgerMetrics {
 /**
  * Compute Canonical Net Positions and Pool Balance for a Cycle.
  * Net_i = (ContributionsPaid_i + P2PExpensesPaid_i) - (ExpenseShares_i + UnsettledAdvances_i)
- * Invariant: SUM(Net_i) + (PoolBalance - OpeningPoolBalance_unallocated) = 0
- * Note: When opening_pool_balance is brought in as CARRY_OVER_IN or pool reserve,
- * the operational invariant SUM(Net_i) + PoolFlowDelta == 0 holds strictly to the exact dong.
+ * Universal Invariant:
+ *   (SUM(Net_i) - CarryOverInMemberNet) + (UnallocatedOrgInflow - UnallocatedOrgOutflow) === PoolBalance - OpeningPool
+ * - In GROUP & PERSONAL modes, all inflows/expenses are member-linked so Unallocated === 0.
+ * - In ORGANIZATION mode, direct budget top-ups (payer = SYSTEM_POOL) and unallocated org expenses
+ *   (splits = []) flow through Unallocated without creating fake member debt, while employee
+ *   out-of-pocket expenses (+Net) and unsettled advances (-Net) remain exact per employee.
  */
 export function computeCycleMetrics(
   cycle: Cycle | undefined,
@@ -372,6 +378,8 @@ export function computeCycleMetrics(
   let totalContributions = 0;
   let totalExpenses = 0;
   let carryOverInMemberNet = 0;
+  let unallocatedInflow = 0;
+  let unallocatedOutflow = 0;
 
   // Track advance settlements linked by parent_transaction_id
   const settledByAdvanceId = new Map<string, number>();
@@ -396,6 +404,8 @@ export function computeCycleMetrics(
       const p = posMap.get(payerId);
       if (p) {
         p.contributions_paid += tx.base_amount;
+      } else {
+        unallocatedInflow += tx.base_amount;
       }
     } else if (tx.tx_type === 'EXPENSE') {
       totalExpenses += tx.base_amount;
@@ -407,13 +417,16 @@ export function computeCycleMetrics(
           p.p2p_expenses_paid += tx.base_amount;
         }
       }
+      let allocatedSplits = 0;
       for (const sp of tx.splits) {
         const sid = resolveMemberId(sp.member_id, members);
         const rec = posMap.get(sid);
         if (rec) {
           rec.expense_shares += sp.amount;
+          allocatedSplits += sp.amount;
         }
       }
+      unallocatedOutflow += tx.base_amount - allocatedSplits;
     } else if (tx.tx_type === 'ADVANCE') {
       // Cash flows from SYSTEM_POOL to employee advance liability (excluded from P&L expenses)
       poolBalance -= tx.base_amount;
@@ -436,13 +449,16 @@ export function computeCycleMetrics(
         // Reduce employee unsettled advance liability by cleared receipted amount
         emp.unsettled_advances -= tx.base_amount;
       }
+      let allocatedSplits = 0;
       for (const sp of tx.splits) {
         const sid = resolveMemberId(sp.member_id, members);
         const rec = posMap.get(sid);
         if (rec) {
           rec.expense_shares += sp.amount;
+          allocatedSplits += sp.amount;
         }
       }
+      unallocatedOutflow += tx.base_amount - allocatedSplits;
     } else if (tx.tx_type === 'REFUND') {
       const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
       if (parentTx?.tx_type === 'CONTRIBUTION') {
@@ -451,6 +467,8 @@ export function computeCycleMetrics(
         const p = posMap.get(payerId);
         if (p) {
           p.contributions_paid -= tx.base_amount;
+        } else {
+          unallocatedInflow -= tx.base_amount;
         }
       } else {
         totalExpenses -= tx.base_amount;
@@ -462,13 +480,16 @@ export function computeCycleMetrics(
             p.p2p_expenses_paid -= tx.base_amount;
           }
         }
+        let allocatedSplits = 0;
         for (const sp of tx.splits) {
           const sid = resolveMemberId(sp.member_id, members);
           const rec = posMap.get(sid);
           if (rec) {
             rec.expense_shares -= sp.amount;
+            allocatedSplits += sp.amount;
           }
         }
+        unallocatedOutflow -= tx.base_amount - allocatedSplits;
       }
     } else if (tx.tx_type === 'TRANSFER') {
       if (tx.transfer_tag === 'CARRY_OVER_OUT') {
@@ -517,16 +538,9 @@ export function computeCycleMetrics(
     memberPositions.push(pos);
   }
 
-  // Canonical Invariant: SUM(Net_i) + (PoolBalance - unallocatedOpeningPool) === 0
-  // Note: When all inflows/outflows are member-linked, SUM(Net_i) === PoolBalance - openingPool
-  //Wait! Check sign carefully:
-  // If Member A contributes +1,000,000 to SYSTEM_POOL:
-  //   PoolBalance = +1,000,000; Net_A = +1,000,000 (Pool holds A's money!)
-  //   If Pool spends 600,000 split A=300k, B=300k:
-  //   PoolBalance = +400,000; Net_A = +700,000; Net_B = -300,000.
-  //   SUM(Net_i) = +400,000 == PoolBalance! (Equivalently, from Pool's liability perspective, PoolBalance_liability = -400,000 so SUM(Net_i) + (-PoolBalance) = 0).
   const poolOperationalDelta = poolBalance - openingPool;
-  const invariantDiff = (sumNet - carryOverInMemberNet) - poolOperationalDelta;
+  const invariantDiff =
+    (sumNet - carryOverInMemberNet) + (unallocatedInflow - unallocatedOutflow) - poolOperationalDelta;
 
   return {
     pool_balance: poolBalance,
@@ -534,6 +548,8 @@ export function computeCycleMetrics(
     total_contributions: totalContributions,
     total_expenses: totalExpenses,
     total_advances_outstanding: totalAdvancesOutstanding,
+    unallocated_inflow: unallocatedInflow,
+    unallocated_outflow: unallocatedOutflow,
     member_positions: memberPositions,
     sum_net_positions: sumNet,
     invariant_diff: invariantDiff,
@@ -803,6 +819,173 @@ export function computeFundAndAccountBalances(
         }
         if (accountBalances.has(tx.to_payment_account_id)) {
           accountBalances.set(tx.to_payment_account_id, (accountBalances.get(tx.to_payment_account_id) ?? 0) + tx.base_amount);
+        }
+      }
+    }
+  }
+
+  return { fundBalances, accountBalances };
+}
+
+/**
+ * Compute pure per-cycle fund and payment-account deltas (excluding opening balances)
+ * for storing in Cycle.closed_summary so cumulative balances can be summed in O(cycles).
+ */
+export function computeCycleFundAndAccountDeltas(
+  cycleTransactions: LedgerTransaction[],
+): {
+  fundDeltas: Record<string, CycleFundDelta>;
+  accountDeltas: Record<string, number>;
+} {
+  const fundMap = new Map<string, CycleFundDelta>();
+  const accountMap = new Map<string, number>();
+
+  const ensureFund = (id: string): CycleFundDelta => {
+    let rec = fundMap.get(id);
+    if (!rec) {
+      rec = { inflow: 0, outflow: 0, balance: 0 };
+      fundMap.set(id, rec);
+    }
+    return rec;
+  };
+  const addAccount = (id: string, delta: number) => {
+    if (!id) return;
+    accountMap.set(id, (accountMap.get(id) ?? 0) + delta);
+  };
+
+  const approvedById = new Map(
+    cycleTransactions.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
+  );
+
+  for (const tx of cycleTransactions) {
+    if (tx.status !== 'APPROVED') continue;
+    const f = tx.fund_id ? ensureFund(tx.fund_id) : null;
+
+    if (tx.tx_type === 'CONTRIBUTION') {
+      if (f) {
+        f.inflow += tx.base_amount;
+        f.balance += tx.base_amount;
+      }
+      addAccount(tx.payment_account_id, tx.base_amount);
+    } else if (tx.tx_type === 'EXPENSE') {
+      if (f) {
+        f.outflow += tx.base_amount;
+        if (tx.payer_member_id === SYSTEM_POOL_ID) {
+          f.balance -= tx.base_amount;
+        }
+      }
+      if (tx.payer_member_id === SYSTEM_POOL_ID) {
+        addAccount(tx.payment_account_id, -tx.base_amount);
+      }
+    } else if (tx.tx_type === 'ADVANCE') {
+      addAccount(tx.payment_account_id, -tx.base_amount);
+    } else if (tx.tx_type === 'SETTLE_ADVANCE') {
+      if (f) {
+        f.outflow += tx.base_amount;
+        f.balance -= tx.base_amount;
+      }
+    } else if (tx.tx_type === 'REFUND') {
+      const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
+      if (parentTx?.tx_type === 'CONTRIBUTION') {
+        if (f) {
+          f.inflow -= tx.base_amount;
+          f.balance -= tx.base_amount;
+        }
+        addAccount(tx.payment_account_id, -tx.base_amount);
+      } else {
+        if (f) {
+          f.inflow += tx.base_amount;
+          if (tx.payer_member_id === SYSTEM_POOL_ID) {
+            f.balance += tx.base_amount;
+          }
+        }
+        if (tx.payer_member_id === SYSTEM_POOL_ID) {
+          addAccount(tx.payment_account_id, tx.base_amount);
+        }
+      }
+    } else if (tx.tx_type === 'TRANSFER') {
+      if (tx.transfer_tag === 'CARRY_OVER_OUT' && tx.title.startsWith('Chi quyết toán')) {
+        if (f) {
+          f.balance -= tx.base_amount;
+        }
+        addAccount(tx.payment_account_id, -tx.base_amount);
+      }
+      if (tx.fund_id && tx.to_fund_id && tx.fund_id !== tx.to_fund_id) {
+        const fromF = ensureFund(tx.fund_id);
+        const toF = ensureFund(tx.to_fund_id);
+        fromF.outflow += tx.base_amount;
+        fromF.balance -= tx.base_amount;
+        toF.inflow += tx.base_amount;
+        toF.balance += tx.base_amount;
+      }
+      if (tx.payment_account_id && tx.to_payment_account_id && tx.payment_account_id !== tx.to_payment_account_id) {
+        addAccount(tx.payment_account_id, -tx.base_amount);
+        addAccount(tx.to_payment_account_id, tx.base_amount);
+      }
+    }
+  }
+
+  const fundDeltas: Record<string, CycleFundDelta> = {};
+  for (const [id, rec] of Array.from(fundMap.entries()).slice(0, 100)) {
+    fundDeltas[id] = {
+      inflow: Math.round(rec.inflow),
+      outflow: Math.round(rec.outflow),
+      balance: Math.round(rec.balance),
+    };
+  }
+  const accountDeltas: Record<string, number> = {};
+  for (const [id, val] of Array.from(accountMap.entries()).slice(0, 100)) {
+    accountDeltas[id] = Math.round(val);
+  }
+
+  return { fundDeltas, accountDeltas };
+}
+
+/**
+ * Compute cumulative balances for Funds and Physical Payment Accounts using
+ * precomputed closed_summary deltas for closed cycles + live transactions for
+ * open/unsummarized cycles (avoiding full historical transaction reads).
+ */
+export function computeFundAndAccountBalancesWithSummaries(
+  funds: Fund[],
+  accounts: PaymentAccount[],
+  cycles: Cycle[],
+  transactions: LedgerTransaction[],
+): {
+  fundBalances: Map<string, { inflow: number; outflow: number; balance: number }>;
+  accountBalances: Map<string, number>;
+} {
+  const summarizedCycleIds = new Set<string>();
+  for (const c of cycles) {
+    if (c.status === 'CLOSED' && c.closed_summary?.fund_deltas && c.closed_summary?.account_deltas) {
+      summarizedCycleIds.add(c.id);
+    }
+  }
+
+  const unsummarizedTxs =
+    summarizedCycleIds.size > 0
+      ? transactions.filter((tx) => !summarizedCycleIds.has(tx.cycle_id))
+      : transactions;
+
+  const { fundBalances, accountBalances } = computeFundAndAccountBalances(funds, accounts, unsummarizedTxs);
+
+  for (const c of cycles) {
+    if (!summarizedCycleIds.has(c.id)) continue;
+    const summary = c.closed_summary!;
+    if (summary.fund_deltas) {
+      for (const [fundId, delta] of Object.entries(summary.fund_deltas)) {
+        const rec = fundBalances.get(fundId);
+        if (rec) {
+          rec.inflow += delta.inflow;
+          rec.outflow += delta.outflow;
+          rec.balance += delta.balance;
+        }
+      }
+    }
+    if (summary.account_deltas) {
+      for (const [accId, delta] of Object.entries(summary.account_deltas)) {
+        if (accountBalances.has(accId)) {
+          accountBalances.set(accId, (accountBalances.get(accId) ?? 0) + delta);
         }
       }
     }

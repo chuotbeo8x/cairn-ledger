@@ -151,7 +151,7 @@
         "closed_at": { "type": "string", "maxLength": 64 },
         "closed_summary": {
           "type": "object",
-          "description": "Immutable financial totals snapshot recorded when a cycle is closed for O(1) history pagination"
+          "description": "Immutable financial totals and per-fund/per-account delta snapshot recorded when a cycle is closed for O(1) history pagination and cumulative balances"
         },
         "created_at": { "type": "string", "maxLength": 64 }
       },

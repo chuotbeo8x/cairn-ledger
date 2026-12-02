@@ -88,16 +88,34 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
   const sourceTx = editingTx || parentTx || null;
 
+  const isPersonal = workspace.mode === 'PERSONAL';
+  const isOrg = workspace.mode === 'ORGANIZATION';
+  const hasMultipleBuckets = funds.length > 1 || accounts.length > 1;
+
+  const getTxTypeLabel = (type: TxType): string => {
+    if (isPersonal) {
+      if (type === 'CONTRIBUTION') return lang === 'vi' ? 'Thu nhập / Nạp tiền' : 'Income / Top-up';
+      if (type === 'TRANSFER') return lang === 'vi' ? 'Chuyển ví / quỹ' : 'Transfer';
+    }
+    if (isOrg) {
+      if (type === 'CONTRIBUTION') return lang === 'vi' ? 'Thu ngân sách' : 'Budget Inflow';
+      if (type === 'EXPENSE') return lang === 'vi' ? 'Chi từ quỹ' : 'Expense';
+    }
+    return t.txTypes[type];
+  };
+
   // Allowed transaction types by Workspace Mode (Progressive Disclosure)
   const allowedTxTypes: TxType[] = useMemo(() => {
     if (editingTx) return [editingTx.tx_type];
     if (parentTx?.tx_type === 'ADVANCE') return ['SETTLE_ADVANCE'];
     if (parentTx?.tx_type === 'EXPENSE' || parentTx?.tx_type === 'CONTRIBUTION') return ['REFUND'];
     if (parentTx?.tx_type === 'TRANSFER') return ['TRANSFER'];
-    if (workspace.mode === 'PERSONAL') return ['EXPENSE', 'CONTRIBUTION', 'TRANSFER', 'REFUND'];
+    if (isPersonal) {
+      return hasMultipleBuckets ? ['EXPENSE', 'CONTRIBUTION', 'TRANSFER'] : ['EXPENSE', 'CONTRIBUTION'];
+    }
     if (workspace.mode === 'GROUP') return ['EXPENSE', 'CONTRIBUTION', 'REFUND', 'TRANSFER'];
     return ['EXPENSE', 'CONTRIBUTION', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER'];
-  }, [workspace.mode, parentTx, editingTx]);
+  }, [workspace.mode, isPersonal, hasMultipleBuckets, parentTx, editingTx]);
 
   const [txType, setTxType] = useState<TxType>(
     editingTx
@@ -182,11 +200,15 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         : accounts[1]?.id || accounts[0]?.id || '',
   );
   const [splitMode, setSplitMode] = useState<SplitMode>(
-    workspace.mode === 'PERSONAL'
+    isPersonal
       ? 'EQUAL'
-      : sourceTx?.split_mode && sourceTx.split_mode !== 'NONE'
-        ? sourceTx.split_mode
-        : userPrefs.defaultSplitMode || 'EQUAL',
+      : isOrg
+        ? sourceTx?.split_mode && sourceTx.split_mode !== 'NONE' && (sourceTx.splits?.length ?? 0) > 0
+          ? sourceTx.split_mode
+          : 'NONE'
+        : sourceTx?.split_mode && sourceTx.split_mode !== 'NONE'
+          ? sourceTx.split_mode
+          : userPrefs.defaultSplitMode || 'EQUAL',
   );
   const [selectedBeneficiaries, setSelectedBeneficiaries] = useState<string[]>(
     sourceTx?.splits?.length
@@ -250,9 +272,25 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     parentTx?.tx_type === 'CONTRIBUTION' ||
     (editingTx?.tx_type === 'REFUND' && editingTx.splits.length === 0 && Boolean(editingTx.parent_transaction_id));
 
+  const isLegacyOrgSplitReversal =
+    isOrg &&
+    txType === 'REFUND' &&
+    !isContributionReversal &&
+    Boolean(sourceTx?.splits && sourceTx.splits.length > 0);
+
   const needsSplits =
     !isContributionReversal &&
-    (txType === 'EXPENSE' || txType === 'SETTLE_ADVANCE' || txType === 'REFUND' || txType === 'ADVANCE');
+    (isPersonal
+      ? txType === 'EXPENSE' || txType === 'REFUND'
+      : isOrg
+        ? txType === 'ADVANCE' || isLegacyOrgSplitReversal
+        : txType === 'EXPENSE' || txType === 'SETTLE_ADVANCE' || txType === 'REFUND' || txType === 'ADVANCE');
+
+  const showSplitConfigurator =
+    !isPersonal &&
+    needsSplits &&
+    activeMembers.length > 0 &&
+    (!isOrg || txType === 'ADVANCE');
 
   const willRequireApproval = useMemo(
     () =>
@@ -268,6 +306,16 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const splitPreview = useMemo(() => {
     if (!needsSplits) {
       return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: null };
+    }
+    if (isPersonal) {
+      const ownerId = actorMember?.id || activeMembers[0]?.id;
+      if (!ownerId) return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: null };
+      return {
+        splits: [{ member_id: ownerId, weight: 1, amount: baseAmount }],
+        remainderAssignedTo: null,
+        remainderAmount: 0,
+        error: null,
+      };
     }
     if (txType === 'ADVANCE') {
       const targetEmp = selectedBeneficiaries[0] || actorMember?.id || activeMembers[0]?.id;
@@ -293,11 +341,11 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       });
     return calculateSplits({
       baseAmount,
-      mode: splitMode,
+      mode: splitMode === 'NONE' ? 'EQUAL' : splitMode,
       payerMemberId,
       beneficiaries: bens,
     });
-  }, [needsSplits, txType, selectedBeneficiaries, actorMember, activeMembers, baseAmount, exactMap, pctMap, weightMap, splitMode, payerMemberId]);
+  }, [needsSplits, isPersonal, txType, selectedBeneficiaries, actorMember, activeMembers, baseAmount, exactMap, pctMap, weightMap, splitMode, payerMemberId]);
 
   const handleCurrencyChange = (curr: string) => {
     setOriginalCurrency(curr);
@@ -407,6 +455,35 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       await PlatformBridge.triggerHaptic();
     }
 
+    const resolveEffectivePayer = (): string => {
+      if (isPersonal) {
+        if (txType === 'CONTRIBUTION') return actorMember.id;
+        if (txType === 'REFUND' && parentTx?.payer_member_id) return parentTx.payer_member_id;
+        return SYSTEM_POOL_ID;
+      }
+      if (isOrg) {
+        if (txType === 'ADVANCE') return SYSTEM_POOL_ID;
+        if (txType === 'SETTLE_ADVANCE' && payerMemberId === SYSTEM_POOL_ID) {
+          return parentTx?.splits[0]?.member_id || actorMember.id;
+        }
+        // In ORGANIZATION, CONTRIBUTION may have payer = SYSTEM_POOL_ID (organization budget / revenue)
+        return payerMemberId || SYSTEM_POOL_ID;
+      }
+      return txType === 'CONTRIBUTION' && payerMemberId === SYSTEM_POOL_ID ? actorMember.id : payerMemberId;
+    };
+
+    const effectivePayer = resolveEffectivePayer();
+    const effectiveSplitMode: SplitMode = needsSplits
+      ? isPersonal
+        ? 'EQUAL'
+        : txType === 'ADVANCE'
+          ? 'EXACT_AMOUNT'
+          : splitMode === 'NONE'
+            ? 'EQUAL'
+            : splitMode
+      : 'NONE';
+    const effectiveSplits = needsSplits ? splitPreview.splits : [];
+
     try {
       if (editingTx) {
         if (isOffline) {
@@ -417,8 +494,6 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           );
           return;
         }
-        const effectivePayer =
-          txType === 'CONTRIBUTION' && payerMemberId === SYSTEM_POOL_ID ? actorMember.id : payerMemberId;
         await updatePendingTransaction({
           workspace,
           tx: editingTx,
@@ -434,8 +509,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           originalCurrency,
           exchangeRate,
           baseAmount,
-          splitMode: needsSplits ? splitMode : 'NONE',
-          splits: needsSplits ? splitPreview.splits : [],
+          splitMode: effectiveSplitMode,
+          splits: effectiveSplits,
           eInvoiceTaxCode: taxCode.trim(),
           eInvoiceNumber: invoiceNo.trim(),
           receiptFilename: receiptFile,
@@ -460,15 +535,15 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           tx_type: txType,
           title: title.trim(),
           notes: notes.trim(),
-          payer_member_id: txType === 'CONTRIBUTION' && payerMemberId === SYSTEM_POOL_ID ? actorMember.id : payerMemberId,
+          payer_member_id: effectivePayer,
           fund_id: fundId,
           payment_account_id: accountId,
           original_amount: Math.round(originalAmount),
           original_currency: originalCurrency,
           exchange_rate: exchangeRate,
           base_amount: baseAmount,
-          split_mode: needsSplits ? splitMode : 'NONE',
-          splits: needsSplits ? splitPreview.splits : [],
+          split_mode: effectiveSplitMode,
+          splits: effectiveSplits,
           e_invoice_tax_code: taxCode.trim(),
           e_invoice_number: invoiceNo.trim(),
           receipt_filename: receiptFile,
@@ -486,9 +561,6 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         return;
       }
 
-      const effectivePayer =
-        txType === 'CONTRIBUTION' && payerMemberId === SYSTEM_POOL_ID ? actorMember.id : payerMemberId;
-
       const created = await postLedgerTransaction({
         workspace,
         cycle,
@@ -505,8 +577,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         originalCurrency,
         exchangeRate,
         baseAmount,
-        splitMode: needsSplits ? splitMode : 'NONE',
-        splits: needsSplits ? splitPreview.splits : [],
+        splitMode: effectiveSplitMode,
+        splits: effectiveSplits,
         parentTransactionId: parentTx?.id || '',
         transferTag: txType === 'TRANSFER' ? 'INTERNAL' : '',
         eInvoiceTaxCode: taxCode.trim(),
@@ -518,11 +590,11 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       onSuccess(
         created.status === 'PENDING'
           ? lang === 'vi'
-            ? `Đã gửi ${t.txTypes[txType]} (đang chờ duyệt) · ${formatCurrency(baseAmount, workspace.base_currency)}`
-            : `Submitted ${t.txTypes[txType]} for approval · ${formatCurrency(baseAmount, workspace.base_currency)}`
+            ? `Đã gửi ${getTxTypeLabel(txType)} (đang chờ duyệt) · ${formatCurrency(baseAmount, workspace.base_currency)}`
+            : `Submitted ${getTxTypeLabel(txType)} for approval · ${formatCurrency(baseAmount, workspace.base_currency)}`
           : lang === 'vi'
-            ? `Đã lưu ${t.txTypes[txType]} · ${formatCurrency(baseAmount, workspace.base_currency)}`
-            : `Saved ${t.txTypes[txType]} · ${formatCurrency(baseAmount, workspace.base_currency)}`,
+            ? `Đã lưu ${getTxTypeLabel(txType)} · ${formatCurrency(baseAmount, workspace.base_currency)}`
+            : `Saved ${getTxTypeLabel(txType)} · ${formatCurrency(baseAmount, workspace.base_currency)}`,
       );
       onClose();
     } catch (err) {
@@ -653,14 +725,21 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
               <button
                 key={type}
                 type="button"
-                onClick={() => setTxType(type)}
+                onClick={() => {
+                  setTxType(type);
+                  if (isOrg && (type === 'EXPENSE' || type === 'CONTRIBUTION' || type === 'ADVANCE' || type === 'TRANSFER')) {
+                    setPayerMemberId(SYSTEM_POOL_ID);
+                  } else if (isOrg && type === 'SETTLE_ADVANCE' && payerMemberId === SYSTEM_POOL_ID) {
+                    setPayerMemberId(actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID);
+                  }
+                }}
                 className={`flex-1 min-w-[84px] min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   txType === type
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {t.txTypes[type]}
+                {getTxTypeLabel(type)}
               </button>
             ))}
           </div>
@@ -689,9 +768,17 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                   }
                 }}
                 placeholder={
-                  lang === 'vi'
-                    ? 'Gõ nhanh: 50k trà đá · 1tr5 ăn nhậu · +200k đóng quỹ...'
-                    : 'Quick entry: 50k coffee · +200k topup...'
+                  isPersonal
+                    ? lang === 'vi'
+                      ? 'Gõ nhanh: 50k cà phê · 1tr5 mua sắm · +15tr lương...'
+                      : 'Quick entry: 50k coffee · +2000 salary...'
+                    : isOrg
+                      ? lang === 'vi'
+                        ? 'Gõ nhanh: 500k văn phòng phẩm · +50tr nạp ngân sách...'
+                        : 'Quick entry: 500k supplies · +50m budget top-up...'
+                      : lang === 'vi'
+                        ? 'Gõ nhanh: 50k trà đá · 1tr5 ăn nhậu · +200k đóng quỹ...'
+                        : 'Quick entry: 50k coffee · +200k topup...'
                 }
                 className="w-full h-11 rounded-xl border-2 border-brand/35 bg-sky-50/40 px-3.5 pr-28 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand focus:bg-white transition-all"
               />
@@ -744,7 +831,19 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                 maxLength={200}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder={lang === 'vi' ? 'Ví dụ: Ăn tối hải sản, Đóng quỹ...' : 'e.g. Dinner, Monthly quota...'}
+                placeholder={
+                  isPersonal
+                    ? lang === 'vi'
+                      ? 'Ví dụ: Cà phê sáng, Tiền nhà, Lương tháng...'
+                      : 'e.g. Coffee, Rent, Salary...'
+                    : isOrg
+                      ? lang === 'vi'
+                        ? 'Ví dụ: Thuê văn phòng, Tiếp khách, Nạp ngân sách...'
+                        : 'e.g. Office rent, Client dinner, Budget top-up...'
+                      : lang === 'vi'
+                        ? 'Ví dụ: Ăn tối hải sản, Đóng quỹ...'
+                        : 'e.g. Dinner, Monthly quota...'
+                }
                 className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
               />
             </div>
@@ -777,19 +876,67 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
             </div>
           )}
 
-          {/* Core Row 2: Payer */}
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-600">{t.common.payer}</label>
-            <AppSelect
-              value={payerMemberId}
-              onChange={setPayerMemberId}
-              className="w-full h-11 text-sm"
-              options={[
-                ...(txType !== 'CONTRIBUTION' ? [{ value: SYSTEM_POOL_ID, label: t.common.pool }] : []),
-                ...activeMembers.map((m) => ({ value: m.id, label: m.display_name })),
-              ]}
-            />
-          </div>
+          {/* Core Row 2: Payer (Hidden in PERSONAL mode and for Org ADVANCE) */}
+          {!isPersonal && !(isOrg && txType === 'ADVANCE') && (
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-600">
+                {txType === 'CONTRIBUTION'
+                  ? isOrg
+                    ? lang === 'vi'
+                      ? 'Nguồn tiền / Người nộp'
+                      : 'Funding Source / Contributor'
+                    : lang === 'vi'
+                      ? 'Thành viên đóng quỹ'
+                      : 'Contributor'
+                  : txType === 'SETTLE_ADVANCE'
+                    ? lang === 'vi'
+                      ? 'Nhân viên hoàn ứng'
+                      : 'Employee Settling Advance'
+                    : isOrg
+                      ? lang === 'vi'
+                        ? 'Nguồn chi (Quỹ chung hoặc Nhân viên chi hộ)'
+                        : 'Payment Source (Org Pool or Staff Reimbursement)'
+                      : t.common.payer}
+              </label>
+              <AppSelect
+                value={payerMemberId}
+                onChange={setPayerMemberId}
+                className="w-full h-11 text-sm"
+                options={[
+                  ...(txType !== 'CONTRIBUTION' && txType !== 'SETTLE_ADVANCE'
+                    ? [
+                        {
+                          value: SYSTEM_POOL_ID,
+                          label: isOrg
+                            ? lang === 'vi'
+                              ? 'Quỹ chung tổ chức (chi trực tiếp)'
+                              : 'Organization Pool (Direct)'
+                            : t.common.pool,
+                        },
+                      ]
+                    : []),
+                  ...(isOrg && txType === 'CONTRIBUTION'
+                    ? [
+                        {
+                          value: SYSTEM_POOL_ID,
+                          label:
+                            lang === 'vi'
+                              ? 'Ngân sách / Doanh thu tổ chức'
+                              : 'Organization Budget / Revenue',
+                        },
+                      ]
+                    : []),
+                  ...activeMembers.map((m) => ({
+                    value: m.id,
+                    label:
+                      isOrg && txType === 'EXPENSE'
+                        ? `${m.display_name} (${lang === 'vi' ? 'Chi hộ — cần hoàn lại' : 'Out-of-pocket — reimburse'})`
+                        : m.display_name,
+                  })),
+                ]}
+              />
+            </div>
+          )}
 
           {txType === 'TRANSFER' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
@@ -818,8 +965,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
             </div>
           )}
 
-          {/* Splits Configurator */}
-          {needsSplits && activeMembers.length > 0 && (
+          {/* Splits Configurator (GROUP expenses & ORGANIZATION advances only) */}
+          {showSplitConfigurator && (
             <div className="border border-slate-200 rounded-xl p-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-semibold text-slate-900">

@@ -135,7 +135,10 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
   const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
   const canOpenQuickJoin = Boolean(
-    actorMember && !workspace.archived && (isAdmin || Boolean(workspace.join_token)),
+    workspace.mode !== 'PERSONAL' &&
+      actorMember &&
+      !workspace.archived &&
+      (isAdmin || Boolean(workspace.join_token)),
   );
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
   const activeRealMembers = members.filter((m) => m.status === 'ACTIVE' && m.member_kind === 'REAL');
@@ -1562,7 +1565,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         </form>
       </section>
 
-      {showQuickJoinModal && actorMember && (
+      {showQuickJoinModal && canOpenQuickJoin && actorMember && (
         <QuickJoinQrModal
           workspace={workspace}
           activeMemberCount={activeMembers.length}

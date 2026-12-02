@@ -151,12 +151,20 @@ export interface PaymentAccount {
   created_at: string;
 }
 
+export interface CycleFundDelta {
+  inflow: number;
+  outflow: number;
+  balance: number;
+}
+
 export interface CycleSummarySnapshot {
   total_contributions: number;
   total_expenses: number;
   pool_balance: number;
   approved_tx_count: number;
   pending_tx_count: number;
+  fund_deltas?: Record<string, CycleFundDelta>;
+  account_deltas?: Record<string, number>;
   computed_at: string;
 }
 

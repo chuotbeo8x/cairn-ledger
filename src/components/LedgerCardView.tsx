@@ -3,15 +3,12 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
   FileCheck2,
   Pencil,
   RotateCcw,
-  User,
-  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -41,7 +38,7 @@ export interface LedgerCardViewProps {
   onToggleExpand: (id: string) => void;
   onReviewPending: (tx: LedgerTransaction, decision: 'APPROVED' | 'REJECTED') => void;
   onEditPendingTx?: (tx: LedgerTransaction) => void;
-  onCreateCounterTx: (parentTx: LedgerTransaction) => void;
+  onCreateCounterTx: (parentTx: LedgerTransaction, intent?: 'refund' | 'reverse') => void;
   onOpenComposer: () => void;
 }
 
@@ -66,12 +63,14 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
   onOpenComposer,
 }) => {
   const t = useDict(lang);
+
   const transferTagLabel = (tag: string) => {
     if (tag === 'INTERNAL') return lang === 'vi' ? 'Chuyển nội bộ' : 'Internal transfer';
-    if (tag === 'CARRY_OVER_IN') return lang === 'vi' ? 'Nhận số dư từ kỳ trước' : 'Carried in from previous cycle';
+    if (tag === 'CARRY_OVER_IN') return lang === 'vi' ? 'Nhận số dư kỳ trước' : 'Carried in from previous cycle';
     if (tag === 'CARRY_OVER_OUT') return lang === 'vi' ? 'Chuyển số dư sang kỳ mới' : 'Carried over to next cycle';
     return tag;
   };
+
   const splitModeLabel = (mode: string) => {
     if (mode === 'EQUAL') return lang === 'vi' ? 'Chia đều' : 'Equal';
     if (mode === 'WEIGHTED') return lang === 'vi' ? 'Theo số suất' : 'By shares';
@@ -80,17 +79,22 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
     return mode;
   };
 
+  const txTypeLabel = (txType: LedgerTransaction['tx_type']) => {
+    if (txType === 'CONTRIBUTION') {
+      if (workspace.mode === 'PERSONAL') return lang === 'vi' ? 'Thu nhập' : 'Income';
+      if (workspace.mode === 'ORGANIZATION') return lang === 'vi' ? 'Thu ngân sách' : 'Budget Inflow';
+    }
+    return t.txTypes[txType];
+  };
+
   if (transactions.length === 0) {
     return (
-      <div
-        data-table="true"
-        className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-3"
-      >
-        <p className="text-base text-slate-600">{t.common.emptyLedger}</p>
+      <div className="bg-white border border-slate-200/95 shadow-xs rounded-2xl py-12 px-6 text-center space-y-3">
+        <p className="text-sm text-slate-600">{t.common.emptyLedger}</p>
         <button
           type="button"
           onClick={onOpenComposer}
-          className="min-h-[44px] px-5 rounded-xl bg-brand text-white hover:bg-brand-hover text-base font-semibold"
+          className="min-h-[42px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold shadow-xs transition-colors"
         >
           {t.common.logFirstEntry}
         </button>
@@ -99,7 +103,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
   }
 
   return (
-    <div data-table="true" className="grid grid-cols-1 md:grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
       {transactions.map((tx) => {
         const isExpanded = expandedId === tx.id;
         const isInflow = isInflowTx(tx);
@@ -116,38 +120,48 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
               ? t.common.pendingApproval
               : t.common.rejected;
 
-        const statusBadgeTone =
+        const statusTextClass =
           tx.status === 'APPROVED'
-            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+            ? 'text-emerald-700'
             : tx.status === 'PENDING'
-              ? 'bg-amber-50 border-amber-300 text-amber-900'
-              : 'bg-rose-50 border-rose-300 text-rose-800';
+              ? 'text-amber-700'
+              : 'text-rose-700';
+
+        const iconToneClass =
+          tx.tx_type === 'REFUND'
+            ? 'bg-amber-50 border-amber-200/90 text-amber-700'
+            : tx.tx_type === 'TRANSFER'
+              ? 'bg-sky-50 border-sky-200/90 text-brand'
+              : isInflow
+                ? 'bg-emerald-50 border-emerald-200/90 text-emerald-700'
+                : 'bg-slate-100/90 border-slate-200/90 text-slate-700';
+
+        const showPendingActions = tx.status === 'PENDING' && cycle?.status === 'OPEN' && !!actorMember;
+        const showReverseActions = canReverseTx(tx);
+        const showSettleAdvance = tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE';
+        const hasActions = showPendingActions || showReverseActions || showSettleAdvance;
 
         return (
           <article
             key={tx.id}
-            className="app-surface rounded-2xl p-4 space-y-3 min-w-0"
+            className={`bg-white rounded-2xl border shadow-xs transition-all duration-150 min-w-0 ${
+              isExpanded
+                ? 'border-brand/40 ring-1 ring-brand/15'
+                : 'border-slate-200/95 hover:border-slate-300'
+            }`}
           >
-            {/* Clickable Card Summary Header (all display text >= 16px) */}
+            {/* Primary Card Summary (Click to Expand) */}
             <button
               type="button"
               onClick={() => onToggleExpand(tx.id)}
               aria-expanded={isExpanded}
-              className="w-full text-left space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 rounded-xl"
+              className="group w-full text-left p-4 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
             >
-              {/* Top Row: Icon + Title + Expand chevron */}
+              {/* Top Row: Semantic Icon + Title/Meta | Right-Aligned Amount */}
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <div
-                    className={`mt-0.5 w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                      tx.tx_type === 'REFUND'
-                        ? 'bg-amber-50 border-amber-300/80 text-amber-800'
-                        : tx.tx_type === 'TRANSFER'
-                          ? 'bg-sky-50 border-sky-300/80 text-brand'
-                          : isInflow
-                            ? 'bg-emerald-50 border-emerald-300/80 text-emerald-800'
-                            : 'bg-slate-100 border-slate-300/80 text-slate-800'
-                    }`}
+                    className={`mt-0.5 w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconToneClass}`}
                   >
                     {tx.tx_type === 'REFUND' ? (
                       <RotateCcw className="w-4 h-4" />
@@ -159,126 +173,180 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                       <ArrowUpRight className="w-4 h-4" />
                     )}
                   </div>
-                  <div className="min-w-0">
-                    <h4 className="text-base font-bold text-slate-950 leading-snug break-words">
+
+                  <div className="min-w-0 space-y-0.5">
+                    <h4 className="text-sm font-semibold text-slate-950 group-hover:text-brand transition-colors leading-snug break-words">
                       {tx.title}
                     </h4>
-                    <div className="text-base text-slate-600 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="font-mono font-medium">#{tx.server_seq}</span>
-                      <span aria-hidden="true" className="text-slate-400">·</span>
-                      <span>{t.txTypes[tx.tx_type]}</span>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+                      <span className="font-mono font-medium text-slate-600">#{tx.server_seq}</span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="text-slate-600 font-medium">{txTypeLabel(tx.tx_type)}</span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="font-mono tabular-nums whitespace-nowrap">
+                        {formatDate(tx.occurred_at)}
+                      </span>
+                      {hasReversal && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className="text-amber-700 font-semibold whitespace-nowrap">
+                            {lang === 'vi' ? 'Đã hoàn tác' : 'Reversed'}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
-                <span className="mt-1 text-slate-500 shrink-0">
-                  {isExpanded ? (
-                    <ChevronUp className="w-5 h-5" />
-                  ) : (
-                    <ChevronDown className="w-5 h-5" />
+
+                <div className="text-right shrink-0">
+                  <div
+                    className={`font-mono text-sm sm:text-[15px] font-bold tabular-nums whitespace-nowrap leading-snug ${
+                      isInflow ? 'text-emerald-700' : 'text-slate-950'
+                    }`}
+                  >
+                    {isInflow ? '+' : '-'}
+                    {formatCurrency(tx.base_amount, workspace.base_currency)}
+                  </div>
+                  {tx.original_currency !== workspace.base_currency && (
+                    <div className="text-[11px] font-mono text-slate-500 tabular-nums whitespace-nowrap mt-0.5">
+                      {formatCurrency(tx.original_amount, tx.original_currency)}
+                    </div>
                   )}
-                </span>
+                </div>
               </div>
 
-              {/* Summary Metrics Strip: Amount, Member, Status (minimum 16px) */}
-              <div className="rounded-xl bg-slate-100/80 border border-slate-200/90 p-3 space-y-2.5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span className="text-base text-slate-600 font-semibold">
-                    {lang === 'vi' ? 'Số tiền' : 'Amount'}
-                  </span>
-                  <div className="text-right">
-                    <div
-                      className={`font-mono text-lg font-bold tabular-nums leading-tight ${
-                        isInflow ? 'text-emerald-700' : 'text-slate-950'
-                      }`}
-                    >
-                      {isInflow ? '+' : '-'}
-                      {formatCurrency(tx.base_amount, workspace.base_currency)}
-                    </div>
-                    {tx.original_currency !== workspace.base_currency && (
-                      <div className="text-base font-mono text-slate-600 tabular-nums">
-                        {formatCurrency(tx.original_amount, tx.original_currency)} @ {tx.exchange_rate}
-                      </div>
-                    )}
-                  </div>
+              {/* Quiet Footer Strip: Source/Payer + Unboxed Status + Chevron */}
+              <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
+                <div className="min-w-0 truncate text-slate-600">
+                  {workspace.mode === 'PERSONAL' ? (
+                    <>
+                      <span className="font-medium text-slate-800">{fundName(tx.fund_id)}</span>
+                      <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                      <span className="text-slate-500">{accountName(tx.payment_account_id)}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-medium text-slate-800">{memberName(tx.payer_member_id)}</span>
+                      <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                      <span className="text-slate-500">{fundName(tx.fund_id)}</span>
+                    </>
+                  )}
                 </div>
 
-                <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 min-w-0 text-base text-slate-900 font-semibold">
-                    <User className="w-4 h-4 text-slate-600 shrink-0" />
-                    <span className="truncate">{memberName(tx.payer_member_id)}</span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-lg border text-base font-semibold ${statusBadgeTone}`}
-                    >
-                      {statusLabel}
-                    </span>
-                    {hasReversal && (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-base font-medium">
-                        {lang === 'vi' ? 'Đã hoàn tác' : 'Reversed'}
-                      </span>
-                    )}
-                  </div>
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <span className={`font-semibold whitespace-nowrap ${statusTextClass}`}>
+                    {statusLabel}
+                  </span>
+                  {isExpanded ? (
+                    <ChevronUp className="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-colors" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-colors" />
+                  )}
                 </div>
               </div>
             </button>
 
-            {/* Expanded Detail Panel */}
+            {/* Expanded Detail Section */}
             {isExpanded && (
-              <div className="pt-3 border-t border-slate-200/80 space-y-3 text-base">
-                <div className="space-y-1.5 text-slate-700">
-                  <div className="flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-slate-600 shrink-0" />
-                    <span className="font-mono tabular-nums font-medium">{formatDate(tx.occurred_at)}</span>
-                    {tx.transfer_tag && (
-                      <span className="text-slate-600">· {transferTagLabel(tx.transfer_tag)}</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Wallet className="w-4 h-4 text-slate-600 shrink-0" />
-                    <span>
+              <div className="border-t border-slate-100 bg-slate-50/65 rounded-b-2xl px-4 py-3.5 space-y-3 text-xs">
+                {/* Compact Key-Value Details */}
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                  <div>
+                    <dt className="text-[11px] text-slate-500">
+                      {lang === 'vi' ? 'Quỹ & Tài khoản' : 'Fund & Account'}
+                    </dt>
+                    <dd className="font-medium text-slate-800 mt-0.5 break-words">
                       {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
-                    </span>
+                    </dd>
                   </div>
-                  {tx.e_invoice_number && (
-                    <div className="font-mono text-slate-600">
-                      {lang === 'vi' ? 'Hóa đơn' : 'Invoice'} {tx.e_invoice_tax_code}/{tx.e_invoice_number}
+
+                  {workspace.mode !== 'PERSONAL' && (
+                    <div>
+                      <dt className="text-[11px] text-slate-500">
+                        {lang === 'vi' ? 'Người chi / Nguồn tiền' : 'Payer / Source'}
+                      </dt>
+                      <dd className="font-medium text-slate-800 mt-0.5 break-words">
+                        {memberName(tx.payer_member_id)}
+                      </dd>
                     </div>
                   )}
-                </div>
+
+                  {tx.transfer_tag && (
+                    <div>
+                      <dt className="text-[11px] text-slate-500">
+                        {lang === 'vi' ? 'Phân loại chuyển khoản' : 'Transfer Type'}
+                      </dt>
+                      <dd className="font-medium text-slate-800 mt-0.5">
+                        {transferTagLabel(tx.transfer_tag)}
+                      </dd>
+                    </div>
+                  )}
+
+                  {tx.original_currency !== workspace.base_currency && (
+                    <div>
+                      <dt className="text-[11px] text-slate-500">
+                        {lang === 'vi' ? 'Nguyên tệ & Tỷ giá' : 'Original Amount & Rate'}
+                      </dt>
+                      <dd className="font-mono font-medium text-slate-800 tabular-nums mt-0.5">
+                        {formatCurrency(tx.original_amount, tx.original_currency)} @ {tx.exchange_rate}
+                      </dd>
+                    </div>
+                  )}
+
+                  {tx.e_invoice_number && (
+                    <div>
+                      <dt className="text-[11px] text-slate-500">
+                        {lang === 'vi' ? 'Hóa đơn điện tử' : 'E-Invoice'}
+                      </dt>
+                      <dd className="font-mono font-medium text-slate-800 mt-0.5">
+                        {tx.e_invoice_tax_code}/{tx.e_invoice_number}
+                      </dd>
+                    </div>
+                  )}
+
+                  {tx.parent_transaction_id && (
+                    <div className="sm:col-span-2">
+                      <dt className="text-[11px] text-slate-500">
+                        {lang === 'vi' ? 'Liên kết giao dịch gốc' : 'Linked Original Entry'}
+                      </dt>
+                      <dd className="font-mono text-slate-600 mt-0.5 break-all">
+                        {tx.parent_transaction_id}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
 
                 {tx.notes && (
-                  <p className="text-base text-slate-700 bg-slate-50 rounded-xl px-3 py-2">
-                    {tx.notes}
-                  </p>
-                )}
-
-                {tx.parent_transaction_id && (
-                  <p className="text-base text-slate-500 break-all">
-                    {lang === 'vi' ? 'Liên kết giao dịch gốc' : 'Linked original entry'}:{' '}
-                    <span className="font-mono">{tx.parent_transaction_id}</span>
-                  </p>
+                  <div className="pt-2 border-t border-slate-200/70">
+                    <span className="text-[11px] text-slate-500 block">
+                      {lang === 'vi' ? 'Ghi chú' : 'Notes'}
+                    </span>
+                    <p className="text-slate-700 leading-relaxed mt-0.5 break-words">{tx.notes}</p>
+                  </div>
                 )}
 
                 {isSelfMakerOrg && (
-                  <p className="text-base text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  <p className="text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded-xl px-3 py-2 leading-relaxed">
                     {lang === 'vi'
                       ? 'Phiếu do bạn tạo — nên để người quản lý khác xác nhận giúp minh bạch hơn.'
                       : 'You created this entry — consider having another approver sign off.'}
                   </p>
                 )}
 
-                {tx.splits.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-base font-semibold text-slate-800">
-                      {lang === 'vi' ? 'Chi tiết chia tiền' : 'Split Breakdown'} ({splitModeLabel(tx.split_mode)})
+                {workspace.mode !== 'PERSONAL' && tx.splits.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200/70 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-600">
+                      {tx.tx_type === 'ADVANCE'
+                        ? lang === 'vi'
+                          ? 'Nhân viên nhận tạm ứng'
+                          : 'Advance Recipient'
+                        : `${lang === 'vi' ? 'Chi tiết chia tiền' : 'Split Breakdown'} (${splitModeLabel(tx.split_mode)})`}
                     </div>
-                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden">
+                    <div className="divide-y divide-slate-200/70 border-y border-slate-200/70">
                       {tx.splits.map((s) => (
                         <div
                           key={s.member_id}
-                          className="flex items-center justify-between gap-2 px-3 py-2 text-base"
+                          className="flex items-center justify-between gap-2 py-1.5"
                         >
                           <span className="text-slate-700 truncate">{memberName(s.member_id)}</span>
                           <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
@@ -290,66 +358,85 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                   </div>
                 )}
 
-                {tx.status === 'PENDING' && cycle?.status === 'OPEN' && actorMember && (
-                  <div className="space-y-2 pt-1">
-                    {onEditPendingTx && (
-                      <button
-                        type="button"
-                        disabled={reviewingId === tx.id}
-                        onClick={() => onEditPendingTx(tx)}
-                        className="w-full min-h-[44px] px-4 rounded-xl border border-slate-200 text-slate-800 text-base font-semibold hover:bg-slate-50 disabled:opacity-50 inline-flex items-center justify-center gap-2"
-                      >
-                        <Pencil className="w-4 h-4" />
-                        <span>{lang === 'vi' ? 'Chỉnh sửa phiếu chờ duyệt' : 'Edit Pending Entry'}</span>
-                      </button>
+                {hasActions && (
+                  <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-2">
+                    {showPendingActions && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={reviewingId === tx.id}
+                          onClick={() => onReviewPending(tx, 'APPROVED')}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>{lang === 'vi' ? 'Duyệt' : 'Approve'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewingId === tx.id}
+                          onClick={() => onReviewPending(tx, 'REJECTED')}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-white border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>{lang === 'vi' ? 'Từ chối' : 'Reject'}</span>
+                        </button>
+                        {onEditPendingTx && (
+                          <button
+                            type="button"
+                            disabled={reviewingId === tx.id}
+                            onClick={() => onEditPendingTx(tx)}
+                            className="min-h-[38px] px-3.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>{lang === 'vi' ? 'Sửa phiếu' : 'Edit'}</span>
+                          </button>
+                        )}
+                      </>
                     )}
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        disabled={reviewingId === tx.id}
-                        onClick={() => onReviewPending(tx, 'APPROVED')}
-                        className="min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white text-base font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-                      >
-                        <Check className="w-4 h-4" />
-                        <span>{lang === 'vi' ? 'Duyệt' : 'Approve'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={reviewingId === tx.id}
-                        onClick={() => onReviewPending(tx, 'REJECTED')}
-                        className="min-h-[44px] px-3 rounded-xl border border-red-200 text-red-700 text-base font-semibold hover:bg-red-50 disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-                      >
-                        <X className="w-4 h-4" />
-                        <span>{lang === 'vi' ? 'Từ chối' : 'Reject'}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
 
-                {(canReverseTx(tx) ||
-                  (tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE')) && (
-                  <button
-                    type="button"
-                    onClick={() => onCreateCounterTx(tx)}
-                    className="w-full min-h-[44px] px-4 rounded-xl border border-slate-200 text-base font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center justify-center gap-2"
-                  >
-                    {tx.tx_type === 'ADVANCE' ? (
-                      <FileCheck2 className="w-4 h-4 text-emerald-700" />
-                    ) : (
-                      <RotateCcw className="w-4 h-4 text-slate-600" />
+                    {showReverseActions && tx.tx_type === 'EXPENSE' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onCreateCounterTx(tx, 'refund')}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-100/80 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <ArrowDownLeft className="w-3.5 h-3.5" />
+                          <span>{lang === 'vi' ? 'Ghi hoàn tiền' : 'Record Refund'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCreateCounterTx(tx, 'reverse')}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>{lang === 'vi' ? 'Hoàn tác' : 'Reverse'}</span>
+                        </button>
+                      </>
                     )}
-                    <span>
-                      {tx.tx_type === 'ADVANCE'
-                        ? t.common.settleAdvance
-                        : tx.tx_type === 'EXPENSE'
-                          ? lang === 'vi'
-                            ? 'Hoàn tác / Hoàn tiền'
-                            : 'Reverse / Refund'
-                          : lang === 'vi'
-                            ? 'Hoàn tác giao dịch'
-                            : 'Reverse Transaction'}
-                    </span>
-                  </button>
+
+                    {showReverseActions && tx.tx_type !== 'EXPENSE' && (
+                      <button
+                        type="button"
+                        onClick={() => onCreateCounterTx(tx, 'reverse')}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{lang === 'vi' ? 'Hoàn tác giao dịch' : 'Reverse Entry'}</span>
+                      </button>
+                    )}
+
+                    {showSettleAdvance && (
+                      <button
+                        type="button"
+                        onClick={() => onCreateCounterTx(tx)}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-100/80 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <FileCheck2 className="w-3.5 h-3.5" />
+                        <span>{t.common.settleAdvance}</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}

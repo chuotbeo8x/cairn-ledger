@@ -175,7 +175,7 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
                 <Loader2 className="w-6 h-6 animate-spin text-brand" />
                 <span>{lang === 'vi' ? 'Đang kiểm tra mã mời...' : 'Verifying join token...'}</span>
               </div>
-            ) : !invite || !invite.is_active ? (
+            ) : !invite || !invite.is_active || invite.workspace_mode === 'PERSONAL' ? (
               <div className="space-y-4 text-center py-4">
                 <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
                   <AlertCircle className="w-6 h-6" />
@@ -186,14 +186,22 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
                       ? lang === 'vi'
                         ? 'Mã mời không tồn tại'
                         : 'Invite link not found'
-                      : lang === 'vi'
-                        ? 'Mã QR mời tham gia đã bị khóa hoặc đổi mới'
-                        : 'This invite QR is paused or revoked'}
+                      : invite.workspace_mode === 'PERSONAL'
+                        ? lang === 'vi'
+                          ? 'Quỹ cá nhân không hỗ trợ mời thành viên'
+                          : 'Personal funds do not support QR invites'
+                        : lang === 'vi'
+                          ? 'Mã QR mời tham gia đã bị khóa hoặc đổi mới'
+                          : 'This invite QR is paused or revoked'}
                   </h2>
                   <p className="text-xs text-slate-500 leading-relaxed">
-                    {lang === 'vi'
-                      ? 'Hãy nhờ Chủ quỹ hoặc Quản trị viên mở lại mã QR mới nhất để quét lại.'
-                      : 'Please ask the fund Owner or Admin to share their latest Quick Join QR code.'}
+                    {invite?.workspace_mode === 'PERSONAL'
+                      ? lang === 'vi'
+                        ? 'Đây là sổ quỹ cá nhân dùng riêng nên không thể tham gia qua mã QR.'
+                        : 'This is a private personal fund and cannot be joined via QR code.'
+                      : lang === 'vi'
+                        ? 'Hãy nhờ Chủ quỹ hoặc Quản trị viên mở lại mã QR mới nhất để quét lại.'
+                        : 'Please ask the fund Owner or Admin to share their latest Quick Join QR code.'}
                   </p>
                 </div>
                 <button

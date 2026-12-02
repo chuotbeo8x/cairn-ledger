@@ -60,6 +60,7 @@ import {
 } from '../types/ledger.ts';
 import {
   calculateSplits,
+  computeCycleFundAndAccountDeltas,
   computeCycleMetrics,
   computeNextRunDate,
   computeSettlementPlan,
@@ -446,8 +447,6 @@ export function subscribeWorkspaceData(
   let permissionDeniedHandled = false;
   let pendingPatch: Partial<WorkspaceHydratedData> = {};
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
-  let secondaryAttached = false;
-  let secondaryFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   const disposeAll = () => {
     if (disposed) return;
@@ -455,10 +454,6 @@ export function subscribeWorkspaceData(
     if (flushTimer) {
       clearTimeout(flushTimer);
       flushTimer = null;
-    }
-    if (secondaryFallbackTimer) {
-      clearTimeout(secondaryFallbackTimer);
-      secondaryFallbackTimer = null;
     }
     const toClose = unsubs.splice(0, unsubs.length);
     for (const u of toClose) {
@@ -470,12 +465,13 @@ export function subscribeWorkspaceData(
     }
   };
 
+  // Only the 4 lightweight structural collections required across all workspace modes & views.
+  // Transactions are cycle-scoped; group/audit/recurring/offline collections are lazy-loaded by tab & mode.
   const CORE_KEYS: ReadonlyArray<keyof WorkspaceHydratedData> = [
     'cycles',
     'members',
     'funds',
     'accounts',
-    'contributionRequests',
   ];
   const coreSeen = new Set<keyof WorkspaceHydratedData>();
   let coreReadyFired = false;
@@ -502,7 +498,6 @@ export function subscribeWorkspaceData(
     subName: string,
     key: keyof WorkspaceHydratedData,
     sortFn?: (a: T, b: T) => number,
-    isCore = false,
   ) => {
     if (disposed) return;
     const path = `workspaces/${workspaceId}/${subName}`;
@@ -515,13 +510,12 @@ export function subscribeWorkspaceData(
         if (sortFn) items.sort(sortFn);
         pendingPatch[key] = items as never;
 
-        if (isCore && !coreReadyFired) {
+        if (!coreReadyFired) {
           coreSeen.add(key);
           if (coreSeen.size >= CORE_KEYS.length) {
             coreReadyFired = true;
             flushBatch();
             options?.onCoreReady?.();
-            attachSecondary();
             return;
           }
         }
@@ -559,39 +553,109 @@ export function subscribeWorkspaceData(
     }
   };
 
-  const attachSecondary = () => {
-    if (disposed || secondaryAttached) return;
-    secondaryAttached = true;
-    if (secondaryFallbackTimer) {
-      clearTimeout(secondaryFallbackTimer);
-      secondaryFallbackTimer = null;
-    }
-    sub<SubGroup>('sub_groups', 'subGroups', (a, b) => a.name.localeCompare(b.name));
-    sub<FundPermission>('fund_permissions', 'fundPermissions', (a, b) => a.created_at.localeCompare(b.created_at));
-    sub<UnmatchedIncoming>('unmatched_incoming', 'unmatchedIncoming', (a, b) => b.created_at.localeCompare(a.created_at));
-    sub<SettlementItem>('settlement_items', 'settlementItems', (a, b) => b.created_at.localeCompare(a.created_at));
-    sub<OverdueDebt>('overdue_debts', 'overdueDebts', (a, b) => b.created_at.localeCompare(a.created_at));
-    sub<SyncQuarantine>('sync_quarantine', 'syncQuarantine', (a, b) => b.created_at.localeCompare(a.created_at));
-  };
-
-  // Tier 1: Critical-path collections required for immediate Overview / Ledger first paint
-  sub<Cycle>('cycles', 'cycles', (a, b) => b.created_at.localeCompare(a.created_at), true);
-  sub<WorkspaceMember>('members', 'members', (a, b) => a.created_at.localeCompare(b.created_at), true);
-  sub<Fund>('funds', 'funds', (a, b) => a.created_at.localeCompare(b.created_at), true);
-  sub<PaymentAccount>('payment_accounts', 'accounts', (a, b) => a.created_at.localeCompare(b.created_at), true);
-  // Transactions are subscribed per active cycle via subscribeCycleTransactions to avoid loading all historical cycles
-  sub<ContributionRequest>('contribution_requests', 'contributionRequests', (a, b) => b.created_at.localeCompare(a.created_at), true);
-
-  // Tier 2: Secondary collections attach right after Tier-1 settles (or after 180ms fallback)
-  if (!disposed) {
-    if (options?.eagerSecondary) {
-      attachSecondary();
-    } else {
-      secondaryFallbackTimer = setTimeout(attachSecondary, 180);
-    }
-  }
+  sub<Cycle>('cycles', 'cycles', (a, b) => b.created_at.localeCompare(a.created_at));
+  sub<WorkspaceMember>('members', 'members', (a, b) => a.created_at.localeCompare(b.created_at));
+  sub<Fund>('funds', 'funds', (a, b) => a.created_at.localeCompare(b.created_at));
+  sub<PaymentAccount>('payment_accounts', 'accounts', (a, b) => a.created_at.localeCompare(b.created_at));
 
   return disposeAll;
+}
+
+export type OptionalWorkspaceCollectionKey =
+  | 'contributionRequests'
+  | 'subGroups'
+  | 'fundPermissions'
+  | 'unmatchedIncoming'
+  | 'settlementItems'
+  | 'overdueDebts'
+  | 'syncQuarantine'
+  | 'recurringRules'
+  | 'auditData';
+
+/**
+ * Subscribe to a single optional workspace collection on demand (key-diffed by App.tsx
+ * so switching tabs never tears down collections still needed by the destination tab,
+ * and PERSONAL workspaces never subscribe to group-only collections).
+ */
+export function subscribeOptionalWorkspaceCollection(
+  workspaceId: string,
+  key: OptionalWorkspaceCollectionKey,
+  onUpdate: (partial: Partial<WorkspaceHydratedData>) => void,
+  onError: (err: Error) => void,
+  onPermissionDenied?: () => void,
+): () => void {
+  if (key === 'recurringRules') {
+    return subscribeWorkspaceRecurringRules(workspaceId, onUpdate, onError, onPermissionDenied);
+  }
+  if (key === 'auditData') {
+    return subscribeWorkspaceAuditData(workspaceId, onUpdate, onError, onPermissionDenied);
+  }
+
+  const configMap: Record<
+    Exclude<OptionalWorkspaceCollectionKey, 'recurringRules' | 'auditData'>,
+    { subName: string; sortFn: (a: any, b: any) => number }
+  > = {
+    contributionRequests: {
+      subName: 'contribution_requests',
+      sortFn: (a: ContributionRequest, b: ContributionRequest) => b.created_at.localeCompare(a.created_at),
+    },
+    subGroups: {
+      subName: 'sub_groups',
+      sortFn: (a: SubGroup, b: SubGroup) => a.name.localeCompare(b.name),
+    },
+    fundPermissions: {
+      subName: 'fund_permissions',
+      sortFn: (a: FundPermission, b: FundPermission) => a.created_at.localeCompare(b.created_at),
+    },
+    unmatchedIncoming: {
+      subName: 'unmatched_incoming',
+      sortFn: (a: UnmatchedIncoming, b: UnmatchedIncoming) => b.created_at.localeCompare(a.created_at),
+    },
+    settlementItems: {
+      subName: 'settlement_items',
+      sortFn: (a: SettlementItem, b: SettlementItem) => b.created_at.localeCompare(a.created_at),
+    },
+    overdueDebts: {
+      subName: 'overdue_debts',
+      sortFn: (a: OverdueDebt, b: OverdueDebt) => b.created_at.localeCompare(a.created_at),
+    },
+    syncQuarantine: {
+      subName: 'sync_quarantine',
+      sortFn: (a: SyncQuarantine, b: SyncQuarantine) => b.created_at.localeCompare(a.created_at),
+    },
+  };
+
+  const cfg = configMap[key];
+  let disposed = false;
+  const path = `workspaces/${workspaceId}/${cfg.subName}`;
+  const q = query(collection(db, 'workspaces', workspaceId, cfg.subName), where('workspace_id', '==', workspaceId));
+  const unsub = onSnapshot(
+    q,
+    (snap) => {
+      if (disposed) return;
+      const items = snap.docs.map((d) => d.data());
+      items.sort(cfg.sortFn);
+      onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
+    },
+    (error) => {
+      if (disposed || !auth.currentUser) return;
+      if (isFirestorePermissionDenied(error) && onPermissionDenied) {
+        disposed = true;
+        unsub();
+        onPermissionDenied();
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    },
+  );
+  return () => {
+    disposed = true;
+    unsub();
+  };
 }
 
 const cycleTxMemoryCache = new Map<string, LedgerTransaction[]>();
@@ -825,12 +889,15 @@ export function buildCycleSummarySnapshot(
 ): CycleSummarySnapshot {
   const cycleTxs = transactions.filter((tx) => tx.cycle_id === cycle.id);
   const metrics = computeCycleMetrics(cycle, members, cycleTxs);
+  const { fundDeltas, accountDeltas } = computeCycleFundAndAccountDeltas(cycleTxs);
   return {
     total_contributions: Math.max(0, Math.round(metrics.total_contributions)),
     total_expenses: Math.max(0, Math.round(metrics.total_expenses)),
     pool_balance: Math.round(metrics.pool_balance),
     approved_tx_count: cycleTxs.filter((tx) => tx.status === 'APPROVED').length,
     pending_tx_count: cycleTxs.filter((tx) => tx.status === 'PENDING').length,
+    fund_deltas: fundDeltas,
+    account_deltas: accountDeltas,
     computed_at: nowIso(),
   };
 }
@@ -1019,8 +1086,8 @@ export async function createWorkspace(params: {
     mode: params.mode,
     base_currency: params.baseCurrency || 'VND',
     approval_required: params.mode === 'ORGANIZATION',
-    default_settlement_mode: params.mode === 'ORGANIZATION' ? 'POOL_ONLY' : 'HYBRID',
-    default_rollover_mode: params.mode === 'ORGANIZATION' ? 'POOL_ONLY_ROLLOVER' : 'FULL_ROLLOVER',
+    default_settlement_mode: params.mode === 'GROUP' ? 'HYBRID' : 'POOL_ONLY',
+    default_rollover_mode: params.mode === 'GROUP' ? 'FULL_ROLLOVER' : 'POOL_ONLY_ROLLOVER',
     owner_uid: uid,
     member_uids: [uid],
     member_roles: { [uid]: 'OWNER' },
@@ -2406,6 +2473,49 @@ export async function executeRecurringRule(params: {
   const nextRun = computeNextRunDate(today, params.rule.cadence, params.rule.day_of_period);
 
   if (params.rule.rule_kind === 'CONTRIBUTION_CALL') {
+    // PERSONAL recurring income or ORGANIZATION direct budget inflow -> post CONTRIBUTION directly
+    if (
+      params.workspace.mode === 'PERSONAL' ||
+      (params.workspace.mode === 'ORGANIZATION' && params.rule.split_mode === 'NONE')
+    ) {
+      const inflowPayerId =
+        params.workspace.mode === 'ORGANIZATION'
+          ? SYSTEM_POOL_ID
+          : params.actor.id || activeMembers[0]?.id || SYSTEM_POOL_ID;
+
+      await postLedgerTransaction({
+        workspace: params.workspace,
+        cycle: params.cycle,
+        actorMember: params.actor,
+        txType: 'CONTRIBUTION',
+        title: `${params.rule.title} (Định kỳ ${today})`,
+        notes: `Tự động ghi từ lịch định kỳ "${params.rule.title}"`,
+        payerMemberId: inflowPayerId,
+        fundId: params.rule.fund_id,
+        paymentAccountId: params.rule.payment_account_id,
+        originalAmount: params.rule.amount,
+        originalCurrency: params.rule.currency || params.workspace.base_currency,
+        exchangeRate: 1,
+        baseAmount: params.rule.amount,
+        splitMode: 'NONE',
+        splits: [],
+        occurredAt: today,
+      });
+
+      await updateDoc(doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id), {
+        last_run_at: today,
+        next_run_at: nextRun,
+      });
+
+      return {
+        createdCount: 1,
+        summary:
+          params.workspace.mode === 'PERSONAL'
+            ? `Đã ghi nhận khoản thu nhập định kỳ "${params.rule.title}".`
+            : `Đã ghi nhận khoản nạp ngân sách định kỳ "${params.rule.title}".`,
+      };
+    }
+
     const batch = writeBatch(db);
     let idx = 1;
     for (const m of activeMembers) {
@@ -2455,16 +2565,32 @@ export async function executeRecurringRule(params: {
   }
 
   // FIXED_EXPENSE
-  const beneficiaries = activeMembers.map((m) => ({
-    member_id: m.id,
-    weight: params.rule.split_mode === 'WEIGHTED' ? m.default_weight : 1,
-  }));
-  const splitRes = calculateSplits({
-    baseAmount: params.rule.amount,
-    mode: params.rule.split_mode === 'NONE' ? 'EQUAL' : params.rule.split_mode,
-    payerMemberId: params.rule.payer_member_id,
-    beneficiaries,
-  });
+  let effectiveSplitMode: SplitMode = 'NONE';
+  let effectiveSplits: TransactionSplit[] = [];
+
+  if (params.workspace.mode === 'ORGANIZATION') {
+    // Organization fixed expenses are paid from shared pool without member splitting
+    effectiveSplitMode = 'NONE';
+    effectiveSplits = [];
+  } else if (params.workspace.mode === 'PERSONAL') {
+    // Personal fixed expenses assign silently to owner to keep pool/net invariant at 0
+    const ownerId = params.actor.id || activeMembers[0]?.id;
+    effectiveSplitMode = ownerId ? 'EQUAL' : 'NONE';
+    effectiveSplits = ownerId ? [{ member_id: ownerId, weight: 1, amount: params.rule.amount }] : [];
+  } else {
+    const beneficiaries = activeMembers.map((m) => ({
+      member_id: m.id,
+      weight: params.rule.split_mode === 'WEIGHTED' ? m.default_weight : 1,
+    }));
+    effectiveSplitMode = params.rule.split_mode === 'NONE' ? 'EQUAL' : params.rule.split_mode;
+    const splitRes = calculateSplits({
+      baseAmount: params.rule.amount,
+      mode: effectiveSplitMode,
+      payerMemberId: params.rule.payer_member_id,
+      beneficiaries,
+    });
+    effectiveSplits = splitRes.splits;
+  }
 
   await postLedgerTransaction({
     workspace: params.workspace,
@@ -2480,8 +2606,8 @@ export async function executeRecurringRule(params: {
     originalCurrency: params.rule.currency || params.workspace.base_currency,
     exchangeRate: 1,
     baseAmount: params.rule.amount,
-    splitMode: params.rule.split_mode === 'NONE' ? 'EQUAL' : params.rule.split_mode,
-    splits: splitRes.splits,
+    splitMode: effectiveSplitMode,
+    splits: effectiveSplits,
     occurredAt: today,
   });
 
@@ -3698,6 +3824,9 @@ export async function ensureWorkspaceJoinInvite(params: {
   actor: WorkspaceMember;
   defaultRole?: 'MEMBER' | 'VIEWER';
 }): Promise<WorkspaceInvite> {
+  if (params.workspace.mode === 'PERSONAL') {
+    throw new Error('Quỹ cá nhân không hỗ trợ mã QR mời tham gia.');
+  }
   const now = nowIso();
   const safeMemberCount = Math.max(1, Math.min(500, Math.round(params.activeMemberCount || 1)));
   const safeInviter = (params.actor.display_name || 'Quản trị quỹ').trim().slice(0, 120) || 'Quản trị quỹ';
@@ -3785,6 +3914,9 @@ export async function rotateWorkspaceJoinToken(params: {
   activeMemberCount: number;
   actor: WorkspaceMember;
 }): Promise<WorkspaceInvite> {
+  if (params.workspace.mode === 'PERSONAL') {
+    throw new Error('Quỹ cá nhân không hỗ trợ mã QR mời tham gia.');
+  }
   const now = nowIso();
   const nextToken = generateToken(20);
   const safeMemberCount = Math.max(1, Math.min(500, Math.round(params.activeMemberCount || 1)));
@@ -3860,8 +3992,12 @@ export async function joinWorkspaceViaToken(params: {
   }
 
   const invite = await fetchWorkspaceInvite(cleanToken);
-  if (!invite || !invite.is_active) {
-    throw new Error('Liên kết mời tham gia đã hết hạn hoặc bị tạm khóa bởi quản trị quỹ.');
+  if (!invite || !invite.is_active || invite.workspace_mode === 'PERSONAL') {
+    throw new Error(
+      invite?.workspace_mode === 'PERSONAL'
+        ? 'Quỹ cá nhân không hỗ trợ tham gia qua mã QR.'
+        : 'Liên kết mời tham gia đã hết hạn hoặc bị tạm khóa bởi quản trị quỹ.',
+    );
   }
 
   const cleanName = params.displayName.trim().slice(0, 120);

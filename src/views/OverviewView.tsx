@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertTriangle,
@@ -36,9 +36,7 @@ import {
   computeFundAndAccountBalances,
   formatCurrency,
   formatDate,
-  formatShortDate,
   getLocalTodayIso,
-  isGlobalPrivacyDisplayMaskEnabled,
   maskDisplayName,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
@@ -48,6 +46,7 @@ import {
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
+import { CashflowDayPoint, CashflowPulseChart } from '../components/CashflowPulseChart.tsx';
 
 interface OverviewViewProps {
   workspace: Workspace;
@@ -66,6 +65,7 @@ interface OverviewViewProps {
   onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onSelectCycle: (cycleId: string) => void;
   onToast: (msg: string) => void;
+  privacyVersion?: string;
 }
 
 const AVATAR_TONES = [
@@ -93,16 +93,7 @@ function getInitials(name: string): string {
   return (parts[0]?.slice(0, 2) || 'TV').toUpperCase();
 }
 
-function formatAxisAmount(amount: number): string {
-  if (isGlobalPrivacyDisplayMaskEnabled()) return '•••';
-  const abs = Math.abs(amount);
-  if (abs >= 1_000_000_000) return `${(abs / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
-  if (abs >= 1_000_000) return `${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (abs >= 1_000) return `${Math.round(abs / 1_000)}k`;
-  return String(Math.round(abs));
-}
-
-export const OverviewView: React.FC<OverviewViewProps> = ({
+export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   workspace,
   cycle,
   members,
@@ -128,13 +119,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [newCycleCode, setNewCycleCode] = useState('');
   const [creatingCycle, setCreatingCycle] = useState(false);
   const [activeBarDay, setActiveBarDay] = useState<string | null>(null);
-  const chartScrollRef = useRef<HTMLDivElement | null>(null);
-  const barRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const todayIso = getLocalTodayIso();
 
   const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
   const canOpenQuickJoin = Boolean(
-    actorMember && !workspace.archived && (isAdmin || Boolean(workspace.join_token)),
+    workspace.mode !== 'PERSONAL' &&
+      actorMember &&
+      !workspace.archived &&
+      (isAdmin || Boolean(workspace.join_token)),
   );
   const activeMemberCount = useMemo(
     () => members.filter((m) => m.status === 'ACTIVE').length,
@@ -194,13 +186,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       entry.txCount += 1;
       byDay.set(day, entry);
     }
-    const list = Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
-    const maxVal = Math.max(
-      1,
-      ...list.map((d) => Math.max(d.inflow, d.outflow)),
-    );
-    return { list, maxVal };
-  }, [cycleTxs, cycle]);
+    let runningBalance = metrics.opening_pool_balance;
+    const list: CashflowDayPoint[] = Array.from(byDay.values())
+      .sort((a, b) => a.day.localeCompare(b.day))
+      .map((entry) => {
+        runningBalance += entry.inflow - entry.outflow;
+        return { ...entry, balanceAfter: runningBalance };
+      });
+    return { list };
+  }, [cycleTxs, cycle, metrics.opening_pool_balance]);
 
   const defaultTargetDay = useMemo(() => {
     const { list } = cashflowSeries;
@@ -211,60 +205,52 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     return list[0].day;
   }, [cashflowSeries, todayIso]);
 
-  const scrollToDay = useCallback((day: string, behavior: ScrollBehavior = 'smooth') => {
-    const container = chartScrollRef.current;
-    const targetEl = barRefs.current.get(day);
-    if (!container || !targetEl) return;
-    const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
-    const desiredLeft = targetEl.offsetLeft - (container.clientWidth - targetEl.offsetWidth) / 2;
-    const clampedLeft = Math.max(0, Math.min(maxScrollLeft, desiredLeft));
-    container.scrollTo({ left: clampedLeft, behavior });
-  }, []);
-
   useEffect(() => {
-    if (!defaultTargetDay) return;
     setActiveBarDay(defaultTargetDay);
-    const rafId = window.requestAnimationFrame(() => {
-      scrollToDay(defaultTargetDay, 'auto');
-    });
-    const timerId = window.setTimeout(() => {
-      scrollToDay(defaultTargetDay, 'auto');
-    }, 90);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timerId);
-    };
-  }, [workspace.id, cycle?.id, defaultTargetDay, cashflowSeries.list.length, scrollToDay]);
+  }, [workspace.id, cycle?.id, defaultTargetDay]);
 
-  useEffect(() => {
-    const container = chartScrollRef.current;
-    if (!container || !defaultTargetDay || typeof ResizeObserver === 'undefined') return;
-    let lastWidth = container.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (container.clientWidth !== lastWidth) {
-        lastWidth = container.clientWidth;
-        scrollToDay(defaultTargetDay, 'auto');
-      }
-    });
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [defaultTargetDay, scrollToDay]);
+  const isPersonal = workspace.mode === 'PERSONAL';
+  const isOrg = workspace.mode === 'ORGANIZATION';
+
+  const txTypeLabel = (txType: LedgerTransaction['tx_type']): string => {
+    if (isPersonal && txType === 'CONTRIBUTION') {
+      return lang === 'vi' ? 'Thu nhập' : 'Income';
+    }
+    if (isOrg && txType === 'CONTRIBUTION') {
+      return lang === 'vi' ? 'Thu ngân sách' : 'Budget Inflow';
+    }
+    return t.txTypes[txType];
+  };
 
   // Top funds utilization snapshot (cumulative fund balance across all cycles + current cycle cap usage)
-  const fundHealth = useMemo(() => {
-    const { fundBalances: allFundBalances } = computeFundAndAccountBalances(funds, accounts, transactions);
+  const { fundHealth, personalFundRows, personalAccountRows } = useMemo(() => {
+    const { fundBalances: allFundBalances, accountBalances: allAccountBalances } =
+      computeFundAndAccountBalances(funds, accounts, transactions);
     const { fundBalances: cycleFundBalances } = computeFundAndAccountBalances(funds, accounts, cycleTxs);
-    return funds
-      .filter((f) => f.is_active)
-      .slice(0, 3)
-      .map((f) => {
-        const stat = allFundBalances.get(f.id) || { inflow: 0, outflow: 0, balance: 0 };
-        const cycleOutflow = cycleFundBalances.get(f.id)?.outflow || 0;
-        const pct =
-          f.budget_cap > 0 ? Math.min(100, Math.round((cycleOutflow / f.budget_cap) * 100)) : 0;
-        return { fund: f, stat, pct };
-      });
+    const activeFunds = funds.filter((f) => f.is_active);
+    const health = activeFunds.slice(0, 3).map((f) => {
+      const stat = allFundBalances.get(f.id) || { inflow: 0, outflow: 0, balance: 0 };
+      const cycleOutflow = cycleFundBalances.get(f.id)?.outflow || 0;
+      const pct = f.budget_cap > 0 ? Math.min(100, Math.round((cycleOutflow / f.budget_cap) * 100)) : 0;
+      return { fund: f, stat, pct };
+    });
+    const fundRows = activeFunds.map((f) => {
+      const cum = allFundBalances.get(f.id) || { inflow: 0, outflow: 0, balance: 0 };
+      const cyc = cycleFundBalances.get(f.id) || { inflow: 0, outflow: 0, balance: 0 };
+      return { fund: f, cumulativeBalance: cum.balance, cycleInflow: cyc.inflow, cycleOutflow: cyc.outflow };
+    });
+    const accRows = accounts.map((a) => ({
+      account: a,
+      balance: allAccountBalances.get(a.id) ?? a.opening_balance,
+    }));
+    return { fundHealth: health, personalFundRows: fundRows, personalAccountRows: accRows };
   }, [funds, accounts, transactions, cycleTxs]);
+
+  const personalNetCashflow = metrics.total_contributions - metrics.total_expenses;
+  const personalSavingsRate =
+    metrics.total_contributions > 0
+      ? Math.round((personalNetCashflow / metrics.total_contributions) * 100)
+      : null;
 
   const maxAbsNet = useMemo(
     () => Math.max(1, ...metrics.member_positions.map((p) => Math.abs(p.net_position))),
@@ -336,14 +322,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }
   };
 
-  const inspectedDay =
-    cashflowSeries.list.find((d) => d.day === activeBarDay) ||
-    cashflowSeries.list.find((d) => d.day === defaultTargetDay) ||
-    cashflowSeries.list[cashflowSeries.list.length - 1] ||
-    null;
-
-  const hasTodayInChart = cashflowSeries.list.some((d) => d.day === todayIso);
-
   return (
     <div className="space-y-5">
       {/* HERO 2-COLUMN SPLIT: Obsidian Balance Anchor + Cashflow Pulse & Fund Health */}
@@ -387,21 +365,34 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </div>
               </div>
 
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/14 border border-white/25 text-xs font-semibold shrink-0">
-                {invariantOk ? (
-                  <>
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-                    <span className="text-white">
-                      {lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
-                    <span className="text-amber-100 font-mono">
-                      {lang === 'vi' ? 'Lệch' : 'Diff'} {formatCurrency(metrics.invariant_diff, workspace.base_currency)}
-                    </span>
-                  </>
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/14 border border-white/25 text-xs font-semibold shrink-0">
+                  {invariantOk ? (
+                    <>
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+                      <span className="text-white">
+                        {lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+                      <span className="text-amber-100 font-mono">
+                        {lang === 'vi' ? 'Lệch' : 'Diff'} {formatCurrency(metrics.invariant_diff, workspace.base_currency)}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {canOpenQuickJoin && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickJoinModal(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/18 hover:bg-white/28 border border-white/30 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <QrCode className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    <span>{lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}</span>
+                  </button>
                 )}
               </div>
             </div>
@@ -493,22 +484,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </>
             )}
 
-            {canOpenQuickJoin && (
-              <button
-                type="button"
-                onClick={() => setShowQuickJoinModal(true)}
-                className="min-h-[40px] px-3 rounded-xl bg-white/16 hover:bg-white/26 border border-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <QrCode className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                <span>{lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => setShowNewCycle((v) => !v)}
               className={`min-h-[40px] px-3 rounded-xl bg-white/14 hover:bg-white/24 border border-white/22 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto transition-colors ${
-                (!cycle || workspace.mode === 'PERSONAL') && !canOpenQuickJoin
+                !cycle || workspace.mode === 'PERSONAL'
                   ? 'col-span-2 sm:col-span-1'
                   : ''
               }`}
@@ -527,177 +507,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           data-chart="true"
           className="analytical-chart lg:col-span-5 min-w-0 app-surface rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4 overflow-hidden"
         >
-          {/* Interactive Daily Cashflow Bars */}
-          <div className="space-y-2.5 min-w-0">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 min-w-0">
-                <h3 className="text-sm font-bold text-slate-900 truncate">
-                  {lang === 'vi' ? 'Nhịp dòng tiền trong kỳ' : 'Cycle Cashflow Pulse'}
-                </h3>
-                {cashflowSeries.list.length > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-[10.5px] font-mono font-semibold text-slate-600 shrink-0">
-                    {cashflowSeries.list.length} {lang === 'vi' ? 'ngày' : 'd'}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 text-[11px] font-medium text-slate-600 shrink-0">
-                {hasTodayInChart && inspectedDay?.day !== todayIso && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveBarDay(todayIso);
-                      scrollToDay(todayIso, 'smooth');
-                    }}
-                    className="px-2 py-0.5 rounded-lg bg-brand/12 text-brand hover:bg-brand/20 font-bold transition-colors"
-                  >
-                    {lang === 'vi' ? 'Hôm nay' : 'Today'}
-                  </button>
-                )}
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-xs bg-emerald-500" />
-                  {lang === 'vi' ? 'Thu' : 'In'}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-xs bg-brand" />
-                  {lang === 'vi' ? 'Chi' : 'Out'}
-                </span>
-              </div>
-            </div>
-
-            {inspectedDay ? (
-              <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className={
-                      inspectedDay.day === todayIso
-                        ? 'text-brand font-bold'
-                        : 'text-slate-800 font-semibold'
-                    }
-                  >
-                    {inspectedDay.day === todayIso
-                      ? `${lang === 'vi' ? 'Hôm nay' : 'Today'} (${formatShortDate(inspectedDay.day)})`
-                      : formatDate(inspectedDay.day)}
-                  </span>
-                  <span className="text-slate-400">·</span>
-                  <span className="text-slate-500">
-                    {inspectedDay.txCount} {lang === 'vi' ? 'GD' : 'tx'}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="text-emerald-700 font-bold">
-                    +{formatCurrency(inspectedDay.inflow, workspace.base_currency)}
-                  </span>
-                  <span className="text-slate-700 font-bold">
-                    -{formatCurrency(inspectedDay.outflow, workspace.base_currency)}
-                  </span>
-                  <span
-                    className={`font-bold ${
-                      inspectedDay.inflow - inspectedDay.outflow >= 0
-                        ? 'text-emerald-700'
-                        : 'text-rose-600'
-                    }`}
-                  >
-                    ({formatCurrency(inspectedDay.inflow - inspectedDay.outflow, workspace.base_currency, true)})
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="text-xs text-slate-500">
-                {lang === 'vi' ? 'Chưa có biến động tiền quỹ trong kỳ' : 'No pool cashflow entries yet'}
-              </div>
-            )}
-
-            {cashflowSeries.list.length > 0 ? (
-              <div className="relative rounded-2xl bg-slate-50/60 border border-slate-200/70 pt-3 pb-1.5 px-2">
-                {/* Reference horizontal gridlines & compact axis scale */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-2.5 top-3 h-[84px] flex flex-col justify-between text-[9.5px] font-mono text-slate-400 select-none"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="border-t border-dashed border-slate-200/90 flex-1" />
-                    <span className="bg-slate-50/90 px-1 rounded leading-none">
-                      {formatAxisAmount(cashflowSeries.maxVal)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="border-t border-dashed border-slate-200/80 flex-1" />
-                    <span className="bg-slate-50/90 px-1 rounded leading-none">
-                      {formatAxisAmount(Math.round(cashflowSeries.maxVal / 2))}
-                    </span>
-                  </div>
-                  <div className="border-b border-slate-200" />
-                </div>
-
-                <div
-                  ref={chartScrollRef}
-                  className={`relative w-full max-w-full flex overflow-x-auto snap-x snap-mandatory items-end gap-1.5 ${
-                    cashflowSeries.list.length <= 5 ? 'justify-around' : 'pr-8'
-                  }`}
-                >
-                  {cashflowSeries.list.map((d) => {
-                    const inH = d.inflow > 0 ? Math.max(4, Math.round((d.inflow / cashflowSeries.maxVal) * 84)) : 2;
-                    const outH = d.outflow > 0 ? Math.max(4, Math.round((d.outflow / cashflowSeries.maxVal) * 84)) : 2;
-                    const isSelected = inspectedDay?.day === d.day;
-                    const isToday = d.day === todayIso;
-                    return (
-                      <button
-                        key={d.day}
-                        ref={(el) => {
-                          if (el) {
-                            barRefs.current.set(d.day, el);
-                          } else {
-                            barRefs.current.delete(d.day);
-                          }
-                        }}
-                        type="button"
-                        onMouseEnter={() => setActiveBarDay(d.day)}
-                        onFocus={() => setActiveBarDay(d.day)}
-                        onClick={() => {
-                          setActiveBarDay(d.day);
-                          scrollToDay(d.day, 'smooth');
-                        }}
-                        className={`min-w-[46px] max-w-[76px] flex-1 shrink-0 snap-center flex flex-col items-center gap-1.5 rounded-xl pb-1 px-1 transition-colors ${
-                          isSelected
-                            ? 'bg-sky-50/90 ring-1 ring-brand/30'
-                            : isToday
-                              ? 'bg-brand/5 hover:bg-sky-50/70'
-                              : 'hover:bg-white/80'
-                        }`}
-                      >
-                        <div className="w-full h-[84px] flex items-end justify-center gap-1">
-                          <div
-                            style={{ height: `${inH}px` }}
-                            className={`w-2.5 sm:w-3 rounded-t-md transition-[height] duration-300 ease-out ${
-                              d.inflow > 0 ? 'bg-emerald-500' : 'bg-slate-200'
-                            }`}
-                          />
-                          <div
-                            style={{ height: `${outH}px` }}
-                            className={`w-2.5 sm:w-3 rounded-t-md transition-[height] duration-300 ease-out ${
-                              d.outflow > 0 ? 'bg-brand' : 'bg-slate-200'
-                            }`}
-                          />
-                        </div>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10.5px] leading-none font-mono tabular-nums whitespace-nowrap ${
-                            isSelected || isToday ? 'text-brand font-bold' : 'text-slate-600 font-medium'
-                          }`}
-                        >
-                          {isToday && <span className="w-1.5 h-1.5 rounded-full bg-brand shrink-0" />}
-                          {formatShortDate(d.day)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div className="h-24 rounded-2xl bg-slate-100/80 border border-dashed border-slate-300 flex items-center justify-center text-xs text-slate-600 px-3 text-center">
-                {lang === 'vi' ? 'Ghi nhận giao dịch để xem biểu đồ dòng tiền' : 'Log transactions to visualize cashflow'}
-              </div>
-            )}
-          </div>
+          {/* Interactive Daily Cashflow Spline & Running Balance Chart */}
+          <CashflowPulseChart
+            points={cashflowSeries.list}
+            openingBalance={metrics.opening_pool_balance}
+            currency={workspace.base_currency}
+            lang={lang}
+            todayIso={todayIso}
+            activeDay={activeBarDay}
+            onSelectDay={setActiveBarDay}
+          />
 
           {/* Top Funds Utilization Snapshot */}
           <div className="pt-3.5 border-t border-slate-200/80 space-y-2.5 min-w-0">
@@ -819,13 +638,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
           <div className="min-w-0">
             <div className="text-xs font-semibold text-slate-600">
-              {lang === 'vi' ? 'Tổng Thu / Đóng quỹ' : 'Total Contributions'}
+              {isPersonal
+                ? lang === 'vi'
+                  ? 'Tổng Thu nhập'
+                  : 'Total Income'
+                : isOrg
+                  ? lang === 'vi'
+                    ? 'Tổng Thu ngân sách'
+                    : 'Total Budget Inflow'
+                  : lang === 'vi'
+                    ? 'Tổng Thu / Đóng quỹ'
+                    : 'Total Contributions'}
             </div>
             <div className="text-xl font-bold font-mono tabular-nums tracking-tight text-slate-950 truncate">
               {formatCurrency(metrics.total_contributions, workspace.base_currency)}
             </div>
             <div className="text-[11px] text-slate-600">
-              {lang === 'vi' ? 'Khoản thu đã xác nhận' : 'Confirmed inflows'}
+              {isPersonal
+                ? lang === 'vi'
+                  ? 'Thu nhập & nạp tiền kỳ này'
+                  : 'Income & top-ups this cycle'
+                : lang === 'vi'
+                  ? 'Khoản thu đã xác nhận'
+                  : 'Confirmed inflows'}
             </div>
           </div>
         </motion.div>
@@ -847,7 +682,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {formatCurrency(metrics.total_expenses, workspace.base_currency)}
             </div>
             <div className="text-[11px] text-slate-600 truncate">
-              {metrics.total_advances_outstanding > 0
+              {isOrg && metrics.total_advances_outstanding > 0
                 ? `${lang === 'vi' ? 'Tạm ứng chưa hoàn' : 'Open advances'}: ${formatCurrency(metrics.total_advances_outstanding, workspace.base_currency)}`
                 : lang === 'vi'
                   ? 'Chi tiêu thực tế trong kỳ'
@@ -856,78 +691,248 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </motion.div>
 
-        <motion.button
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
-          whileHover={{ y: -2 }}
-          whileTap={{ scale: 0.985 }}
-          type="button"
-          onClick={() =>
-            onNavigate(
-              metrics.pending_txs.length > 0 || metrics.unsettled_advance_txs.length > 0
-                ? workspace.mode === 'ORGANIZATION' || workspace.approval_required
-                  ? 'governance'
-                  : 'ledger'
-                : workspace.mode !== 'PERSONAL'
-                  ? 'settlement'
-                  : 'ledger',
-            )
-          }
-          className="app-surface rounded-2xl p-4 flex items-center justify-between gap-3 text-left hover:border-slate-400 group transition-colors"
-        >
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div
-              className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
-                metrics.pending_txs.length > 0
-                  ? 'bg-amber-50 border-amber-300 text-amber-800'
-                  : 'bg-sky-50 border-sky-200 text-brand'
-              }`}
-            >
-              {metrics.pending_txs.length > 0 ? (
-                <Clock className="w-5 h-5" />
-              ) : (
-                <CheckCircle2 className="w-5 h-5" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-600">
-                {lang === 'vi' ? 'Cần duyệt & Tạm ứng' : 'Approvals & Advances'}
+        {isPersonal ? (
+          <motion.button
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.985 }}
+            type="button"
+            onClick={() => onNavigate('ledger')}
+            className="app-surface rounded-2xl p-4 flex items-center justify-between gap-3 text-left hover:border-slate-400 group transition-colors"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
+                  personalNetCashflow >= 0
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                <Wallet className="w-5 h-5" />
               </div>
-              <div className="text-lg font-bold text-slate-950 truncate">
-                {metrics.pending_txs.length > 0
-                  ? lang === 'vi'
-                    ? `${metrics.pending_txs.length} phiếu chờ duyệt`
-                    : `${metrics.pending_txs.length} pending`
-                  : lang === 'vi'
-                    ? 'Sổ sách sẵn sàng'
-                    : 'All caught up'}
-              </div>
-              <div className="text-[11px] text-slate-600 truncate">
-                {lang === 'vi'
-                  ? `${metrics.unsettled_advance_txs.length} tạm ứng · ${cycleTxs.length} giao dịch`
-                  : `${metrics.unsettled_advance_txs.length} advances · ${cycleTxs.length} entries`}
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-600">
+                  {lang === 'vi' ? 'Cân đối thu – chi kỳ này' : 'Net Cycle Cashflow'}
+                </div>
+                <div
+                  className={`text-xl font-bold font-mono tabular-nums tracking-tight truncate ${
+                    personalNetCashflow >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {formatCurrency(personalNetCashflow, workspace.base_currency, true)}
+                </div>
+                <div className="text-[11px] text-slate-600 truncate">
+                  {personalSavingsRate !== null
+                    ? lang === 'vi'
+                      ? `Tỷ lệ dư ${personalSavingsRate}% · ${cycleTxs.length} giao dịch`
+                      : `Savings rate ${personalSavingsRate}% · ${cycleTxs.length} entries`
+                    : lang === 'vi'
+                      ? `${cycleTxs.length} giao dịch trong kỳ`
+                      : `${cycleTxs.length} entries this cycle`}
+                </div>
               </div>
             </div>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-slate-950 group-hover:translate-x-0.5 transition-transform shrink-0" />
-        </motion.button>
+            <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-slate-950 group-hover:translate-x-0.5 transition-transform shrink-0" />
+          </motion.button>
+        ) : (
+          <motion.button
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.985 }}
+            type="button"
+            onClick={() =>
+              onNavigate(
+                metrics.pending_txs.length > 0 || (isOrg && metrics.unsettled_advance_txs.length > 0)
+                  ? isOrg || workspace.approval_required
+                    ? 'governance'
+                    : 'ledger'
+                  : 'settlement',
+              )
+            }
+            className="app-surface rounded-2xl p-4 flex items-center justify-between gap-3 text-left hover:border-slate-400 group transition-colors"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
+                  metrics.pending_txs.length > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-800'
+                    : 'bg-sky-50 border-sky-200 text-brand'
+                }`}
+              >
+                {metrics.pending_txs.length > 0 ? (
+                  <Clock className="w-5 h-5" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-600">
+                  {isOrg
+                    ? lang === 'vi'
+                      ? 'Cần duyệt & Tạm ứng'
+                      : 'Approvals & Advances'
+                    : workspace.approval_required
+                      ? lang === 'vi'
+                        ? 'Duyệt chi & Sổ sách'
+                        : 'Approvals & Ledger'
+                      : lang === 'vi'
+                        ? 'Tiến độ kỳ quỹ'
+                        : 'Cycle Status'}
+                </div>
+                <div className="text-lg font-bold text-slate-950 truncate">
+                  {metrics.pending_txs.length > 0
+                    ? lang === 'vi'
+                      ? `${metrics.pending_txs.length} phiếu chờ duyệt`
+                      : `${metrics.pending_txs.length} pending`
+                    : lang === 'vi'
+                      ? 'Sổ sách sẵn sàng'
+                      : 'All caught up'}
+                </div>
+                <div className="text-[11px] text-slate-600 truncate">
+                  {isOrg
+                    ? lang === 'vi'
+                      ? `${metrics.unsettled_advance_txs.length} tạm ứng · ${cycleTxs.length} giao dịch`
+                      : `${metrics.unsettled_advance_txs.length} advances · ${cycleTxs.length} entries`
+                    : debtorsCount > 0
+                      ? lang === 'vi'
+                        ? `${debtorsCount} thành viên cần đóng · ${cycleTxs.length} giao dịch`
+                        : `${debtorsCount} member(s) owe · ${cycleTxs.length} entries`
+                      : lang === 'vi'
+                        ? `${cycleTxs.length} giao dịch trong kỳ`
+                        : `${cycleTxs.length} entries this cycle`}
+                </div>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-slate-950 group-hover:translate-x-0.5 transition-transform shrink-0" />
+          </motion.button>
+        )}
       </section>
 
-      {/* Main 2-column grid: Member Net Positions + Recent Ledger */}
+      {/* Main 2-column grid: Personal Funds/Wallets OR Member Net Positions + Recent Ledger */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        {/* Member Net Positions Table */}
+        {isPersonal ? (
+          <section className="xl:col-span-7 min-w-0 app-surface rounded-3xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-950">
+                  {lang === 'vi' ? 'Phân bổ Quỹ mục đích & Ví tiền' : 'Funds & Wallets Overview'}
+                </h3>
+                <p className="text-xs text-slate-600">
+                  {lang === 'vi'
+                    ? 'Theo dõi thu chi từng quỹ mục đích và số dư hiện có trên các ví của bạn'
+                    : 'Track inflows, outflows, and current balances across your funds and wallets'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('funds')}
+                className="text-xs font-bold text-brand hover:text-brand-hover inline-flex items-center gap-1 shrink-0"
+              >
+                <span>{lang === 'vi' ? 'Quản lý ví' : 'Manage'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-5 flex-1">
+              <div className="space-y-2.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  {lang === 'vi' ? 'Quỹ mục đích' : 'Funds'}
+                </div>
+                <div className="divide-y divide-slate-200/80 border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
+                  {personalFundRows.map(({ fund, cumulativeBalance, cycleInflow, cycleOutflow }) => (
+                    <div
+                      key={fund.id}
+                      onClick={() => onNavigate('funds')}
+                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-950 truncate">{fund.name}</div>
+                        <div className="text-[11px] text-slate-600 font-mono tabular-nums mt-0.5">
+                          <span className="text-emerald-700">
+                            +{formatCurrency(cycleInflow, workspace.base_currency)}
+                          </span>
+                          {' · '}
+                          <span className="text-slate-700">
+                            -{formatCurrency(cycleOutflow, workspace.base_currency)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-mono tabular-nums font-bold text-sm text-slate-950">
+                          {formatCurrency(cumulativeBalance, workspace.base_currency)}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500">
+                          {lang === 'vi' ? 'Số dư hiện tại' : 'Balance'}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {personalFundRows.length === 0 && (
+                    <div className="p-5 text-center text-xs text-slate-500">
+                      {lang === 'vi' ? 'Chưa có quỹ mục đích nào.' : 'No funds yet.'}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {personalAccountRows.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    {lang === 'vi' ? 'Ví & Tài khoản thanh toán' : 'Wallets & Accounts'}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {personalAccountRows.map(({ account, balance }) => (
+                      <button
+                        key={account.id}
+                        type="button"
+                        onClick={() => onNavigate('funds')}
+                        className="p-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/60 hover:bg-slate-50 text-left transition-colors flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 truncate">{account.name}</div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {account.bank_name || (account.account_type === 'CASH' ? (lang === 'vi' ? 'Tiền mặt' : 'Cash') : account.account_type)}
+                          </div>
+                        </div>
+                        <div className="font-mono tabular-nums font-bold text-sm text-slate-950 shrink-0">
+                          {formatCurrency(balance, account.currency || workspace.base_currency)}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        ) : (
+        /* Member Net Positions Table (GROUP & ORGANIZATION) */
         <section data-table="true" className="xl:col-span-7 min-w-0 app-surface rounded-3xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-950">
-                {lang === 'vi' ? 'Công nợ & Chênh lệch thành viên' : 'Member Balances'}
+                {isOrg
+                  ? lang === 'vi'
+                    ? 'Công nợ nhân sự (Chi hộ & Tạm ứng)'
+                    : 'Staff Reimbursements & Advances'
+                  : lang === 'vi'
+                    ? 'Công nợ & Chênh lệch thành viên'
+                    : 'Member Balances'}
               </h3>
               <p className="text-xs text-slate-600">
-                {lang === 'vi' ? 'Số dương (+) được hoàn lại · Số âm (−) cần đóng thêm' : 'Positive (+) owed back · Negative (−) owes fund'}
+                {isOrg
+                  ? lang === 'vi'
+                    ? 'Số dương (+) công ty hoàn lại · Số âm (−) tạm ứng chưa hoàn'
+                    : 'Positive (+) company owes staff · Negative (−) unsettled advances'
+                  : lang === 'vi'
+                    ? 'Số dương (+) được hoàn lại · Số âm (−) cần đóng thêm'
+                    : 'Positive (+) owed back · Negative (−) owes fund'}
               </p>
             </div>
-            {cycle && workspace.mode !== 'PERSONAL' && (
+            {cycle && (
               <button
                 type="button"
                 onClick={() => handlePublishPublic(true)}
@@ -970,23 +975,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               const isPositive = pos.net_position > 0;
               const isNegative = pos.net_position < 0;
               const statusLabel = isPositive
-                ? lang === 'vi'
-                  ? 'Được hoàn'
-                  : 'Owed back'
-                : isNegative
+                ? isOrg
                   ? lang === 'vi'
-                    ? 'Cần đóng thêm'
-                    : 'Owes'
+                    ? 'Cần hoàn lại'
+                    : 'Reimburse'
+                  : lang === 'vi'
+                    ? 'Được hoàn'
+                    : 'Owed back'
+                : isNegative
+                  ? isOrg
+                    ? lang === 'vi'
+                      ? 'Chưa hoàn ứng'
+                      : 'Advance due'
+                    : lang === 'vi'
+                      ? 'Cần đóng thêm'
+                      : 'Owes'
                   : lang === 'vi'
                     ? 'Đã cân bằng'
                     : 'Settled';
               return (
                 <li
                   key={pos.member_id}
-                  onClick={() => workspace.mode !== 'PERSONAL' && onNavigate('members')}
-                  className={`px-4 py-3.5 active:bg-slate-50 transition-colors ${
-                    workspace.mode !== 'PERSONAL' ? 'cursor-pointer' : ''
-                  }`}
+                  onClick={() => onNavigate('members')}
+                  className="px-4 py-3.5 active:bg-slate-50 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
                     {avatarUrl ? (
@@ -1007,7 +1018,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       <div className="font-bold text-slate-950 truncate">{displayName}</div>
                       <div className="text-xs text-slate-600 truncate">
                         {t.memberKinds[pos.member_kind]}
-                        {pos.default_weight !== 1 && ` · ×${pos.default_weight}`}
+                        {!isOrg && pos.default_weight !== 1 && ` · ×${pos.default_weight}`}
                         {pos.sponsored_by_member_id &&
                           ` · ${lang === 'vi' ? 'Bảo lãnh' : 'Sponsored'}: ${memberName(pos.sponsored_by_member_id)}`}
                       </div>
@@ -1034,7 +1045,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <div className="flex-1 min-w-0 grid grid-cols-2 gap-2 text-xs">
                       <div className="rounded-lg bg-slate-100/80 border border-slate-200/75 px-2.5 py-1.5 min-w-0">
                         <div className="text-[11px] font-medium text-slate-600">
-                          {lang === 'vi' ? 'Đã đóng / Ứng' : 'Paid'}
+                          {isOrg
+                            ? lang === 'vi'
+                              ? 'Chi hộ / Nộp'
+                              : 'Paid / Claim'
+                            : lang === 'vi'
+                              ? 'Đã đóng / Ứng'
+                              : 'Paid'}
                         </div>
                         <div className="font-mono tabular-nums font-bold text-slate-900 truncate">
                           {formatCurrency(paid, workspace.base_currency)}
@@ -1042,7 +1059,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       </div>
                       <div className="rounded-lg bg-slate-100/80 border border-slate-200/75 px-2.5 py-1.5 min-w-0">
                         <div className="text-[11px] font-medium text-slate-600">
-                          {lang === 'vi' ? 'Phần chi' : 'Share'}
+                          {isOrg
+                            ? lang === 'vi'
+                              ? 'Tạm ứng'
+                              : 'Advances'
+                            : lang === 'vi'
+                              ? 'Phần chi'
+                              : 'Share'}
                         </div>
                         <div className="font-mono tabular-nums font-bold text-slate-900 truncate">
                           {formatCurrency(share, workspace.base_currency)}
@@ -1072,10 +1095,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-100/70 text-[11px] font-bold text-slate-600">
-                  <th className="py-3 px-4 snap-start">{lang === 'vi' ? 'Thành viên' : 'Member'}</th>
-                  <th className="py-3 px-3 text-right snap-start">{lang === 'vi' ? 'Đã đóng / Ứng' : 'Paid'}</th>
-                  <th className="py-3 px-3 text-right snap-start">{lang === 'vi' ? 'Phần chi' : 'Share'}</th>
-                  <th className="py-3 px-4 text-right snap-start">{lang === 'vi' ? 'Chênh lệch' : 'Balance'}</th>
+                  <th className="py-3 px-4 snap-start">
+                    {isOrg ? (lang === 'vi' ? 'Nhân sự' : 'Staff') : lang === 'vi' ? 'Thành viên' : 'Member'}
+                  </th>
+                  <th className="py-3 px-3 text-right snap-start">
+                    {isOrg ? (lang === 'vi' ? 'Chi hộ / Nộp' : 'Paid / Claim') : lang === 'vi' ? 'Đã đóng / Ứng' : 'Paid'}
+                  </th>
+                  <th className="py-3 px-3 text-right snap-start">
+                    {isOrg ? (lang === 'vi' ? 'Tạm ứng' : 'Advances') : lang === 'vi' ? 'Phần chi' : 'Share'}
+                  </th>
+                  <th className="py-3 px-4 text-right snap-start">
+                    {isOrg ? (lang === 'vi' ? 'Công nợ' : 'Balance') : lang === 'vi' ? 'Chênh lệch' : 'Balance'}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-sm">
@@ -1163,6 +1194,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </table>
           </div>
         </section>
+        )}
 
         {/* Recent Immutable Ledger Entries */}
         <section className="xl:col-span-5 app-surface rounded-3xl overflow-hidden flex flex-col">
@@ -1232,9 +1264,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs sm:text-[11px] text-slate-600 leading-relaxed">
                       <span className="font-mono font-medium text-slate-700">#{tx.server_seq}</span>
                       <span className="text-slate-400" aria-hidden="true">·</span>
-                      <span className="font-medium text-slate-700">{t.txTypes[tx.tx_type]}</span>
-                      <span className="text-slate-400" aria-hidden="true">·</span>
-                      <span className="break-words">{memberName(tx.payer_member_id)}</span>
+                      <span className="font-medium text-slate-700">{txTypeLabel(tx.tx_type)}</span>
+                      {!isPersonal && (
+                        <>
+                          <span className="text-slate-400" aria-hidden="true">·</span>
+                          <span className="break-words">{memberName(tx.payer_member_id)}</span>
+                        </>
+                      )}
                       {fundLabel && (
                         <>
                           <span className="text-slate-400" aria-hidden="true">·</span>
@@ -1294,7 +1330,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </section>
       </div>
 
-      {showQuickJoinModal && actorMember && (
+      {showQuickJoinModal && canOpenQuickJoin && actorMember && (
         <QuickJoinQrModal
           workspace={workspace}
           activeMemberCount={activeMemberCount}
@@ -1310,4 +1346,4 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       )}
     </div>
   );
-};
+});

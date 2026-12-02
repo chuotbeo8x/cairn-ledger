@@ -47,13 +47,17 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   onToast,
 }) => {
   const t = useDict(lang);
+  const isPersonal = workspace.mode === 'PERSONAL';
+  const isOrg = workspace.mode === 'ORGANIZATION';
+  const isGroup = workspace.mode === 'GROUP';
+
   const [showCreate, setShowCreate] = useState(false);
-  const [ruleKind, setRuleKind] = useState<RecurringRuleKind>('CONTRIBUTION_CALL');
+  const [ruleKind, setRuleKind] = useState<RecurringRuleKind>(isGroup ? 'CONTRIBUTION_CALL' : 'FIXED_EXPENSE');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState<number>(500000);
   const [fundId, setFundId] = useState(funds[0]?.id || '');
   const [accountId, setAccountId] = useState(accounts[0]?.id || '');
-  const [splitMode, setSplitMode] = useState<'EQUAL' | 'WEIGHTED' | 'NONE'>('WEIGHTED');
+  const [splitMode, setSplitMode] = useState<'EQUAL' | 'WEIGHTED' | 'NONE'>(isGroup ? 'WEIGHTED' : 'NONE');
   const [cadence, setCadence] = useState<RecurringCadence>('MONTHLY');
   const [dayOfPeriod, setDayOfPeriod] = useState<number>(5);
   const [nextRunAt, setNextRunAt] = useState(() => getLocalTodayIso());
@@ -75,7 +79,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
     title: string;
     amount: number;
     cadence: RecurringCadence;
-    splitMode: 'EQUAL' | 'WEIGHTED';
+    splitMode: 'EQUAL' | 'WEIGHTED' | 'NONE';
   }) => {
     setRuleKind(preset.kind);
     setTitle(preset.title);
@@ -129,8 +133,8 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
         currency: workspace.base_currency,
         fundId: fundId || funds[0]?.id || '',
         paymentAccountId: accountId || accounts[0]?.id || '',
-        payerMemberId: SYSTEM_POOL_ID,
-        splitMode,
+        payerMemberId: isPersonal && ruleKind === 'CONTRIBUTION_CALL' ? actorMember.id : SYSTEM_POOL_ID,
+        splitMode: isGroup ? splitMode : 'NONE',
         cadence,
         dayOfPeriod,
         nextRunAt,
@@ -203,9 +207,17 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
               </span>
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              {lang === 'vi'
-                ? 'Tạo mẫu thu quỹ hoặc chi cố định lặp lại theo tuần, tháng hoặc chu kỳ.'
-                : 'Reusable templates for repeating contributions or fixed expenses.'}
+              {isPersonal
+                ? lang === 'vi'
+                  ? 'Tạo mẫu thu nhập hoặc chi tiêu cố định lặp lại theo tuần, tháng.'
+                  : 'Reusable templates for repeating personal income or fixed expenses.'
+                : isOrg
+                  ? lang === 'vi'
+                    ? 'Tạo mẫu chi vận hành cố định hoặc nạp ngân sách định kỳ từ quỹ chung.'
+                    : 'Reusable templates for repeating operating expenses or budget inflows.'
+                  : lang === 'vi'
+                    ? 'Tạo mẫu thu quỹ hoặc chi cố định lặp lại theo tuần, tháng hoặc chu kỳ.'
+                    : 'Reusable templates for repeating contributions or fixed expenses.'}
             </p>
           </div>
 
@@ -247,10 +259,22 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                   value={ruleKind}
                   onChange={(val) => setRuleKind(val as RecurringRuleKind)}
                   className="w-full h-9 text-xs"
-                  options={[
-                    { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu quỹ định kỳ' : 'Contribution Call' },
-                    { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi cố định' : 'Fixed Expense' },
-                  ]}
+                  options={
+                    isPersonal
+                      ? [
+                          { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi tiêu định kỳ' : 'Recurring Expense' },
+                          { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu nhập định kỳ' : 'Recurring Income' },
+                        ]
+                      : isOrg
+                        ? [
+                            { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi vận hành cố định' : 'Operating Expense' },
+                            { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu ngân sách định kỳ' : 'Budget Inflow' },
+                          ]
+                        : [
+                            { value: 'CONTRIBUTION_CALL', label: lang === 'vi' ? 'Thu quỹ định kỳ' : 'Contribution Call' },
+                            { value: 'FIXED_EXPENSE', label: lang === 'vi' ? 'Chi cố định' : 'Fixed Expense' },
+                          ]
+                  }
                 />
               </div>
               <input
@@ -258,7 +282,19 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder={lang === 'vi' ? 'VD: Thu quỹ tháng, Tiền sân...' : 'e.g. Monthly dues, Court rent...'}
+                placeholder={
+                  isPersonal
+                    ? lang === 'vi'
+                      ? 'VD: Lương tháng, Tiền nhà, Internet...'
+                      : 'e.g. Monthly salary, Rent, Internet...'
+                    : isOrg
+                      ? lang === 'vi'
+                        ? 'VD: Thuê văn phòng, Điện nước, Nạp ngân sách...'
+                        : 'e.g. Office rent, Utilities, Budget top-up...'
+                      : lang === 'vi'
+                        ? 'VD: Thu quỹ tháng, Tiền sân...'
+                        : 'e.g. Monthly dues, Court rent...'
+                }
                 className="sm:col-span-6 h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs"
               />
               <input
@@ -273,7 +309,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-              <div className="sm:col-span-3">
+              <div className={isGroup ? 'sm:col-span-3' : 'sm:col-span-4'}>
                 <AppSelect
                   value={cadence}
                   onChange={(val) => setCadence(val as RecurringCadence)}
@@ -286,17 +322,19 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                   ]}
                 />
               </div>
-              <div className="sm:col-span-3">
-                <AppSelect
-                  value={splitMode}
-                  onChange={(val) => setSplitMode(val as 'EQUAL' | 'WEIGHTED' | 'NONE')}
-                  className="w-full h-9 text-xs"
-                  options={[
-                    { value: 'WEIGHTED', label: lang === 'vi' ? 'Theo số suất' : 'By shares' },
-                    { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều' : 'Equal' },
-                  ]}
-                />
-              </div>
+              {isGroup && (
+                <div className="sm:col-span-3">
+                  <AppSelect
+                    value={splitMode}
+                    onChange={(val) => setSplitMode(val as 'EQUAL' | 'WEIGHTED' | 'NONE')}
+                    className="w-full h-9 text-xs"
+                    options={[
+                      { value: 'WEIGHTED', label: lang === 'vi' ? 'Theo số suất' : 'By shares' },
+                      { value: 'EQUAL', label: lang === 'vi' ? 'Chia đều' : 'Equal' },
+                    ]}
+                  />
+                </div>
+              )}
               <input
                 type="date"
                 value={nextRunAt}
@@ -305,12 +343,12 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                   setDayOfPeriod(Number(e.target.value.slice(8, 10)) || 5);
                 }}
                 title={lang === 'vi' ? 'Ngày chạy tiếp theo' : 'Next run date'}
-                className="sm:col-span-3 h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
+                className={`${isGroup ? 'sm:col-span-3' : 'sm:col-span-4'} h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono`}
               />
               <button
                 type="submit"
                 disabled={busyId === 'create'}
-                className="sm:col-span-3 h-9 px-3 rounded-lg bg-brand text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-brand-hover disabled:opacity-50"
+                className={`${isGroup ? 'sm:col-span-3' : 'sm:col-span-4'} h-9 px-3 rounded-lg bg-brand text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-brand-hover disabled:opacity-50`}
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{lang === 'vi' ? 'Lưu lịch' : 'Save Rule'}</span>
@@ -427,9 +465,17 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                         }`}
                       >
                         {r.rule_kind === 'CONTRIBUTION_CALL'
-                          ? lang === 'vi'
-                            ? 'Thu'
-                            : 'Call'
+                          ? isPersonal
+                            ? lang === 'vi'
+                              ? 'Thu nhập'
+                              : 'Income'
+                            : isOrg
+                              ? lang === 'vi'
+                                ? 'Ngân sách'
+                                : 'Budget'
+                              : lang === 'vi'
+                                ? 'Thu'
+                                : 'Call'
                           : lang === 'vi'
                             ? 'Chi'
                             : 'Expense'}
@@ -447,11 +493,11 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                     </div>
                     <div className="text-[11px] text-slate-500 font-mono truncate mt-0.5">
                       {t.cadences[r.cadence]}
-                      {r.split_mode === 'WEIGHTED'
+                      {isGroup && r.split_mode === 'WEIGHTED'
                         ? lang === 'vi'
                           ? ' · Theo suất'
                           : ' · Shares'
-                        : r.split_mode === 'EQUAL'
+                        : isGroup && r.split_mode === 'EQUAL'
                           ? lang === 'vi'
                             ? ' · Chia đều'
                             : ' · Equal'
@@ -521,36 +567,106 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                   : 'No recurring rules yet. Start from a quick preset:'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    applyPreset({
-                      kind: 'CONTRIBUTION_CALL',
-                      title: lang === 'vi' ? 'Đóng quỹ hàng tháng' : 'Monthly Contribution',
-                      amount: 500000,
-                      cadence: 'MONTHLY',
-                      splitMode: 'WEIGHTED',
-                    })
-                  }
-                  className="h-8 px-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
-                >
-                  + {lang === 'vi' ? 'Đóng quỹ tháng (500k)' : 'Monthly Call (500k)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    applyPreset({
-                      kind: 'FIXED_EXPENSE',
-                      title: lang === 'vi' ? 'Chi phí cố định hàng tháng' : 'Monthly Fixed Expense',
-                      amount: 200000,
-                      cadence: 'MONTHLY',
-                      splitMode: 'EQUAL',
-                    })
-                  }
-                  className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-xs font-semibold hover:bg-slate-100"
-                >
-                  + {lang === 'vi' ? 'Chi cố định tháng (200k)' : 'Monthly Expense (200k)'}
-                </button>
+                {isPersonal ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyPreset({
+                          kind: 'CONTRIBUTION_CALL',
+                          title: lang === 'vi' ? 'Lương hàng tháng' : 'Monthly Salary',
+                          amount: 15000000,
+                          cadence: 'MONTHLY',
+                          splitMode: 'NONE',
+                        })
+                      }
+                      className="h-8 px-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
+                    >
+                      + {lang === 'vi' ? 'Thu nhập tháng' : 'Monthly Income'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyPreset({
+                          kind: 'FIXED_EXPENSE',
+                          title: lang === 'vi' ? 'Tiền nhà / Chi cố định tháng' : 'Monthly Rent / Bills',
+                          amount: 3000000,
+                          cadence: 'MONTHLY',
+                          splitMode: 'NONE',
+                        })
+                      }
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-xs font-semibold hover:bg-slate-100"
+                    >
+                      + {lang === 'vi' ? 'Chi cố định tháng' : 'Monthly Expense'}
+                    </button>
+                  </>
+                ) : isOrg ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyPreset({
+                          kind: 'FIXED_EXPENSE',
+                          title: lang === 'vi' ? 'Chi phí vận hành cố định' : 'Monthly Operating Expense',
+                          amount: 5000000,
+                          cadence: 'MONTHLY',
+                          splitMode: 'NONE',
+                        })
+                      }
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-xs font-semibold hover:bg-slate-100"
+                    >
+                      + {lang === 'vi' ? 'Chi vận hành cố định' : 'Fixed Operating Expense'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyPreset({
+                          kind: 'CONTRIBUTION_CALL',
+                          title: lang === 'vi' ? 'Nạp ngân sách định kỳ' : 'Recurring Budget Inflow',
+                          amount: 20000000,
+                          cadence: 'MONTHLY',
+                          splitMode: 'NONE',
+                        })
+                      }
+                      className="h-8 px-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
+                    >
+                      + {lang === 'vi' ? 'Nạp ngân sách tháng' : 'Monthly Budget Inflow'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyPreset({
+                          kind: 'CONTRIBUTION_CALL',
+                          title: lang === 'vi' ? 'Đóng quỹ hàng tháng' : 'Monthly Contribution',
+                          amount: 500000,
+                          cadence: 'MONTHLY',
+                          splitMode: 'WEIGHTED',
+                        })
+                      }
+                      className="h-8 px-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
+                    >
+                      + {lang === 'vi' ? 'Đóng quỹ tháng (500k)' : 'Monthly Call (500k)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyPreset({
+                          kind: 'FIXED_EXPENSE',
+                          title: lang === 'vi' ? 'Chi phí cố định hàng tháng' : 'Monthly Fixed Expense',
+                          amount: 200000,
+                          cadence: 'MONTHLY',
+                          splitMode: 'EQUAL',
+                        })
+                      }
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-xs font-semibold hover:bg-slate-100"
+                    >
+                      + {lang === 'vi' ? 'Chi cố định tháng (200k)' : 'Monthly Expense (200k)'}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )}

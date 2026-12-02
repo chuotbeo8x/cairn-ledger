@@ -147,11 +147,22 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   onToast,
 }) => {
   const t = useDict(lang);
+  const isOrg = workspace.mode === 'ORGANIZATION';
   const [billingMode, setBillingMode] = useState<BillingMode>('SEPARATE');
   const [algorithm, setAlgorithm] = useState<SettlementAlgorithm>(
-    cycle?.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT',
+    isOrg
+      ? 'POOL_SETTLEMENT'
+      : cycle?.settlement_mode === 'P2P_ONLY'
+        ? 'P2P_MIN_TRANSFERS'
+        : 'POOL_SETTLEMENT',
   );
-  const [rolloverMode, setRolloverMode] = useState<RolloverMode>(workspace.default_rollover_mode);
+  const [rolloverMode, setRolloverMode] = useState<RolloverMode>(
+    isOrg && workspace.default_rollover_mode === 'PARTIAL_ROLLOVER'
+      ? 'POOL_ONLY_ROLLOVER'
+      : workspace.default_rollover_mode,
+  );
+  const effectiveAlgorithm: SettlementAlgorithm = isOrg ? 'POOL_SETTLEMENT' : algorithm;
+  const effectiveBillingMode: BillingMode = isOrg ? 'SEPARATE' : billingMode;
   const [nextCycleName, setNextCycleName] = useState(
     cycle ? `${cycle.name} — Kỳ kế tiếp` : 'Kỳ mới',
   );
@@ -171,10 +182,10 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       computeSettlementPlan({
         positions: metrics.member_positions,
         poolBalance: metrics.pool_balance,
-        algorithm,
-        billingMode,
+        algorithm: effectiveAlgorithm,
+        billingMode: effectiveBillingMode,
       }),
-    [metrics, algorithm, billingMode],
+    [metrics, effectiveAlgorithm, effectiveBillingMode],
   );
 
   const cycleSettlements = useMemo(
@@ -329,8 +340,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         workspace,
         cycle,
         targetStatus: target,
-        billingMode,
-        algorithm,
+        billingMode: effectiveBillingMode,
+        algorithm: effectiveAlgorithm,
         members,
         transactions,
         actor: actorMember,
@@ -536,28 +547,40 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900">
-            {lang === 'vi' ? 'Lệnh thanh toán' : 'Settlement Transfers'}
+            {isOrg
+              ? lang === 'vi'
+                ? 'Lệnh hoàn trả chi hộ & thu hồi tạm ứng'
+                : 'Reimbursements & Advance Recoveries'
+              : lang === 'vi'
+                ? 'Lệnh thanh toán'
+                : 'Settlement Transfers'}
           </h3>
-          <div className="flex flex-wrap gap-2">
-            <AppSelect
-              value={algorithm}
-              onChange={(val) => setAlgorithm(val as SettlementAlgorithm)}
-              className="font-semibold h-9"
-              options={[
-                { value: 'POOL_SETTLEMENT', label: lang === 'vi' ? 'Qua Quỹ chung' : 'Via Shared Pool' },
-                { value: 'P2P_MIN_TRANSFERS', label: lang === 'vi' ? 'Chuyển trực tiếp (ít lệnh nhất)' : 'Minimal Direct Transfers' },
-              ]}
-            />
-            <AppSelect
-              value={billingMode}
-              onChange={(val) => setBillingMode(val as BillingMode)}
-              className="font-semibold h-9"
-              options={[
-                { value: 'SEPARATE', label: lang === 'vi' ? 'Tính riêng từng khách' : 'Separate Billing' },
-                { value: 'ROLLUP', label: lang === 'vi' ? 'Gộp vào người bảo lãnh' : 'Roll-up to Sponsor' },
-              ]}
-            />
-          </div>
+          {isOrg ? (
+            <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl">
+              {lang === 'vi' ? 'Quyết toán tập trung qua Quỹ chung' : 'Via Organization Pool Only'}
+            </span>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <AppSelect
+                value={algorithm}
+                onChange={(val) => setAlgorithm(val as SettlementAlgorithm)}
+                className="font-semibold h-9"
+                options={[
+                  { value: 'POOL_SETTLEMENT', label: lang === 'vi' ? 'Qua Quỹ chung' : 'Via Shared Pool' },
+                  { value: 'P2P_MIN_TRANSFERS', label: lang === 'vi' ? 'Chuyển trực tiếp (ít lệnh nhất)' : 'Minimal Direct Transfers' },
+                ]}
+              />
+              <AppSelect
+                value={billingMode}
+                onChange={(val) => setBillingMode(val as BillingMode)}
+                className="font-semibold h-9"
+                options={[
+                  { value: 'SEPARATE', label: lang === 'vi' ? 'Tính riêng từng khách' : 'Separate Billing' },
+                  { value: 'ROLLUP', label: lang === 'vi' ? 'Gộp vào người bảo lãnh' : 'Roll-up to Sponsor' },
+                ]}
+              />
+            </div>
+          )}
         </div>
 
 
@@ -803,20 +826,31 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 value={rolloverMode}
                 onChange={(val) => setRolloverMode(val as RolloverMode)}
                 className="w-full"
-                options={[
-                  { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ thành viên' : 'Pool & Member Balances' },
-                  { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only' },
-                  { value: 'PARTIAL_ROLLOVER', label: lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Settle Guests, Keep Core' },
-                ]}
+                options={
+                  isOrg
+                    ? [
+                        { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only' },
+                        { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ nhân sự' : 'Pool & Staff Balances' },
+                      ]
+                    : [
+                        { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ thành viên' : 'Pool & Member Balances' },
+                        { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only' },
+                        { value: 'PARTIAL_ROLLOVER', label: lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Settle Guests, Keep Core' },
+                      ]
+                }
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-slate-600">
-              {lang === 'vi'
-                ? 'Đánh dấu thành viên rời nhóm (nếu còn dư nợ sẽ lưu vào Danh sách công nợ quá hạn):'
-                : 'Select leaving members (unpaid balances move to Overdue Balances):'}
+              {isOrg
+                ? lang === 'vi'
+                  ? 'Đánh dấu nhân sự rời tổ chức (nếu còn tạm ứng chưa hoàn sẽ lưu vào Danh sách công nợ quá hạn):'
+                  : 'Select departing staff (unsettled advances move to Overdue Balances):'
+                : lang === 'vi'
+                  ? 'Đánh dấu thành viên rời nhóm (nếu còn dư nợ sẽ lưu vào Danh sách công nợ quá hạn):'
+                  : 'Select leaving members (unpaid balances move to Overdue Balances):'}
             </div>
             <div className="flex flex-wrap gap-2">
               {metrics.member_positions.map((pos) => {

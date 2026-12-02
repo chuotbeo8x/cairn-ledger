@@ -42,12 +42,12 @@ import {
   claimWorkspaceByEmail,
   clearCycleTransactionsCache,
   createWorkspace,
+  OptionalWorkspaceCollectionKey,
   subscribeAllWorkspaceTransactions,
   subscribeCycleTransactions,
+  subscribeOptionalWorkspaceCollection,
   subscribeUserWorkspaces,
-  subscribeWorkspaceAuditData,
   subscribeWorkspaceData,
-  subscribeWorkspaceRecurringRules,
   syncUserProfileToWorkspaces,
   updateUserLang,
   updateWorkspaceSettings,
@@ -83,6 +83,7 @@ import { WorkspaceDirectoryView } from './views/WorkspaceDirectoryView.tsx';
 import { ViewChunkSkeleton, WorkspaceOverviewSkeleton } from './components/LoadingSkeletons.tsx';
 import { CreateWorkspaceModal } from './components/CreateWorkspaceModal.tsx';
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
+import { emitToast, ToastHost } from './components/ToastHost.tsx';
 import { LandingPageView } from './views/LandingPageView.tsx';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
 import type { LegalPageType } from './views/LegalPageView.tsx';
@@ -242,7 +243,8 @@ export default function App() {
   const wsListUnsubRef = useRef<(() => void) | null>(null);
   const wsDataUnsubRef = useRef<(() => void) | null>(null);
   const wsTxUnsubRef = useRef<(() => void) | null>(null);
-  const wsLazyUnsubRef = useRef<(() => void) | null>(null);
+  const wsOptionalUnsubsRef = useRef<Map<OptionalWorkspaceCollectionKey, () => void>>(new Map());
+  const wsOptionalWsIdRef = useRef<string>('');
   const signingOutRef = useRef(false);
   const wsMemoryCacheRef = useRef<Map<string, WorkspaceHydratedData>>(new Map());
   const [activeCycleId, setActiveCycleId] = useState<string>('');
@@ -295,13 +297,8 @@ export default function App() {
   // Synchronously sync global display mask BEFORE child components render
   setGlobalPrivacyDisplayMask(userPrefs.privacyMode, userPrefs.privacyMaskNames);
 
-  // Feedback toast & Firestore error
-  const [toast, setToast] = useState('');
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((prev) => (prev === msg ? '' : prev)), 3600);
-  }, []);
+  // Isolated toast feedback emitter (never re-renders App tree)
+  const showToast = emitToast;
 
   const handleTogglePrivacyMode = useCallback(() => {
     const current = loadUserPreferences();
@@ -564,9 +561,22 @@ export default function App() {
     saveLastWorkspaceId(user.uid, activeWorkspaceId);
   }, [user, activeWorkspaceId, userPrefs.rememberLastWorkspace]);
 
+  const disposeAllOptionalListeners = useCallback(() => {
+    for (const unsub of wsOptionalUnsubsRef.current.values()) {
+      try {
+        unsub();
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+    wsOptionalUnsubsRef.current.clear();
+    wsOptionalWsIdRef.current = '';
+  }, []);
+
   const handleWorkspacePermissionDenied = useCallback(
     (deniedWorkspaceId: string) => {
       if (signingOutRef.current) return;
+      disposeAllOptionalListeners();
       confirmedWorkspaceIdsRef.current.delete(deniedWorkspaceId);
       wsMemoryCacheRef.current.delete(deniedWorkspaceId);
       clearCycleTransactionsCache(deniedWorkspaceId);
@@ -583,7 +593,7 @@ export default function App() {
           : 'You no longer have access to this workspace.',
       );
     },
-    [user, lang, showToast],
+    [user, lang, showToast, disposeAllOptionalListeners],
   );
 
   // Subscribe active workspace collections with 2-tier progressive hydration, memory cache & debounced IDB writes
@@ -666,21 +676,103 @@ export default function App() {
     handleWorkspacePermissionDenied,
   ]);
 
-  // Lazy-subscribe secondary collections only when their tab is active
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId),
+    [workspaces, activeWorkspaceId],
+  );
+  const activeWorkspaceMode = activeWorkspace?.mode;
+
+  // Compute ONLY the optional collections required by the active tab, open modals, and workspace mode.
+  // PERSONAL workspaces skip all group-only collections (contribution_requests, sub_groups,
+  // fund_permissions, unmatched_incoming, settlement_items, overdue_debts).
+  const requiredOptionalKeys = useMemo<OptionalWorkspaceCollectionKey[]>(() => {
+    if (!activeWorkspaceId) return [];
+    const keys = new Set<OptionalWorkspaceCollectionKey>();
+    const isPersonal = activeWorkspaceMode === 'PERSONAL';
+
+    if (!isPersonal) {
+      if (
+        activeTab === 'overview' ||
+        activeTab === 'collections' ||
+        activeTab === 'members' ||
+        shareSheetState.open
+      ) {
+        keys.add('contributionRequests');
+      }
+      if (activeTab === 'collections' || activeTab === 'settlement') {
+        keys.add('unmatchedIncoming');
+      }
+      if (activeTab === 'settlement' || activeTab === 'members' || shareSheetState.open) {
+        keys.add('settlementItems');
+      }
+      if (activeTab === 'settlement') {
+        keys.add('overdueDebts');
+      }
+      if (activeTab === 'members' || activeTab === 'funds' || composerOpen) {
+        keys.add('subGroups');
+      }
+      if (activeTab === 'funds') {
+        keys.add('fundPermissions');
+      }
+    }
+
+    if (activeTab === 'recurring') {
+      keys.add('recurringRules');
+    }
+    if (activeTab === 'audit') {
+      keys.add('auditData');
+    }
+    if (activeTab === 'offline' || advancedMode) {
+      keys.add('syncQuarantine');
+    }
+
+    return Array.from(keys).sort();
+  }, [
+    activeWorkspaceId,
+    activeWorkspaceMode,
+    activeTab,
+    shareSheetState.open,
+    composerOpen,
+    advancedMode,
+  ]);
+
+  const requiredOptionalKeySig = requiredOptionalKeys.join(',');
+
+  // Key-diffed optional collection listener manager:
+  // keeps shared collections alive across tab switches and tears down unused ones immediately.
   useEffect(() => {
-    if (!user || !activeWorkspaceId || signingOutRef.current) return;
-    if (activeTab !== 'recurring' && activeTab !== 'audit') return;
-    if (
-      !confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) &&
-      pendingJoinWorkspaceIdRef.current !== activeWorkspaceId
-    ) {
+    const isVerified =
+      Boolean(user && activeWorkspaceId && !signingOutRef.current) &&
+      (confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
+        pendingJoinWorkspaceIdRef.current === activeWorkspaceId);
+
+    if (!isVerified) {
+      disposeAllOptionalListeners();
       return;
     }
-    let cancelled = false;
-    const cacheKey = `ws_${activeWorkspaceId}`;
 
+    if (wsOptionalWsIdRef.current && wsOptionalWsIdRef.current !== activeWorkspaceId) {
+      disposeAllOptionalListeners();
+    }
+    wsOptionalWsIdRef.current = activeWorkspaceId;
+
+    const needed = new Set<OptionalWorkspaceCollectionKey>(requiredOptionalKeys);
+    const activeMap = wsOptionalUnsubsRef.current;
+
+    for (const [k, unsub] of Array.from(activeMap.entries())) {
+      if (!needed.has(k)) {
+        try {
+          unsub();
+        } catch {
+          // Ignore teardown errors
+        }
+        activeMap.delete(k);
+      }
+    }
+
+    const cacheKey = `ws_${activeWorkspaceId}`;
     const handlePartial = (partial: Partial<WorkspaceHydratedData>) => {
-      if (cancelled) return;
+      if (wsOptionalWsIdRef.current !== activeWorkspaceId) return;
       setWsData((prev) => {
         const next = { ...prev, ...partial };
         putMemoryCache(activeWorkspaceId, next);
@@ -690,39 +782,35 @@ export default function App() {
     };
 
     const onPermDenied = () => {
-      if (!cancelled) handleWorkspacePermissionDenied(activeWorkspaceId);
+      if (wsOptionalWsIdRef.current === activeWorkspaceId) {
+        handleWorkspacePermissionDenied(activeWorkspaceId);
+      }
     };
 
-    const unsub =
-      activeTab === 'recurring'
-        ? subscribeWorkspaceRecurringRules(
-            activeWorkspaceId,
-            handlePartial,
-            (err) => showToast(err.message),
-            onPermDenied,
-          )
-        : subscribeWorkspaceAuditData(
-            activeWorkspaceId,
-            handlePartial,
-            (err) => showToast(err.message),
-            onPermDenied,
-          );
-    wsLazyUnsubRef.current = unsub;
-
-    return () => {
-      cancelled = true;
-      if (wsLazyUnsubRef.current === unsub) wsLazyUnsubRef.current = null;
-      unsub();
-    };
+    for (const key of requiredOptionalKeys) {
+      if (activeMap.has(key)) continue;
+      const unsub = subscribeOptionalWorkspaceCollection(
+        activeWorkspaceId,
+        key,
+        handlePartial,
+        (err) => showToast(err.message),
+        onPermDenied,
+      );
+      activeMap.set(key, unsub);
+    }
   }, [
     user,
     activeWorkspaceId,
-    activeTab,
+    requiredOptionalKeySig,
     workspacesConfirmedTick,
     putMemoryCache,
     showToast,
     handleWorkspacePermissionDenied,
+    disposeAllOptionalListeners,
   ]);
+
+  // Clean up all optional listeners on App unmount
+  useEffect(() => disposeAllOptionalListeners, [disposeAllOptionalListeners]);
 
   // Keep activeCycleId synchronized with active workspace cycles
   useEffect(() => {
@@ -741,8 +829,26 @@ export default function App() {
     [activeCycleId, wsData.cycles],
   );
 
+  // Determine whether Funds & Accounts can compute exact cumulative balances purely from
+  // closed_summary deltas + active cycle's live transactions (O(active_cycle) instead of O(all_history)).
+  const canRollupFundsFromSummaries = useMemo(() => {
+    if (wsData.cycles.length === 0) return false;
+    const nonClosed = wsData.cycles.filter((c) => c.status !== 'CLOSED');
+    if (nonClosed.length > 1) return false;
+    if (nonClosed.length === 1 && nonClosed[0].id !== resolvedTxCycleId) return false;
+    return wsData.cycles.every(
+      (c) =>
+        c.status !== 'CLOSED' ||
+        Boolean(c.closed_summary?.fund_deltas && c.closed_summary?.account_deltas),
+    );
+  }, [wsData.cycles, resolvedTxCycleId]);
+
+  const needsAllHistoryTx =
+    activeTab === 'collections' || (activeTab === 'funds' && !canRollupFundsFromSummaries);
+
   // Cycle-scoped real-time transactions subscription (O(cycle_size) Firestore reads).
-  // Lazily expands to all workspace transactions ONLY when Funds or Collections tab needs cumulative balances.
+  // Depends ONLY on the boolean `needsAllHistoryTx` (not `activeTab`) so switching tabs
+  // within the same cycle NEVER tears down or re-subscribes Firestore listeners.
   useEffect(() => {
     if (!user || !activeWorkspaceId || signingOutRef.current) return;
     if (
@@ -752,8 +858,7 @@ export default function App() {
       return;
     }
 
-    const needsAllHistory = activeTab === 'funds' || activeTab === 'collections';
-    if (!needsAllHistory && !resolvedTxCycleId) return;
+    if (!needsAllHistoryTx && !resolvedTxCycleId) return;
 
     let cancelled = false;
     const cacheKey = `ws_${activeWorkspaceId}`;
@@ -772,7 +877,7 @@ export default function App() {
       if (!cancelled) handleWorkspacePermissionDenied(activeWorkspaceId);
     };
 
-    const unsub = needsAllHistory
+    const unsub = needsAllHistoryTx
       ? subscribeAllWorkspaceTransactions(
           activeWorkspaceId,
           handleTransactions,
@@ -797,7 +902,7 @@ export default function App() {
     user,
     activeWorkspaceId,
     resolvedTxCycleId,
-    activeTab,
+    needsAllHistoryTx,
     workspacesConfirmedTick,
     putMemoryCache,
     showToast,
@@ -826,11 +931,6 @@ export default function App() {
       setShareSheetState({ open: true, scenario: 'summary' });
     }
   }, [pendingDirAction, activeWorkspaceId, wsDataLoading, wsData.cycles.length]);
-
-  const activeWorkspace = useMemo(
-    () => workspaces.find((w) => w.id === activeWorkspaceId),
-    [workspaces, activeWorkspaceId],
-  );
   const switcherWorkspaces = useMemo(
     () => workspaces.filter((w) => !w.archived || w.id === activeWorkspaceId),
     [workspaces, activeWorkspaceId],
@@ -987,15 +1087,18 @@ export default function App() {
     });
   };
 
-  const handleOpenPublicRoute = (publicToken: string, claimToken?: string, memberId?: string) => {
-    const url = claimToken
-      ? `/p/${publicToken}#m=${encodeURIComponent(claimToken)}`
-      : memberId
-        ? `/p/${publicToken}#u=${encodeURIComponent(memberId)}`
-        : `/p/${publicToken}`;
-    window.history.pushState({}, '', url);
-    setPublicRoute({ publicToken, claimToken, memberId });
-  };
+  const handleOpenPublicRoute = useCallback(
+    (publicToken: string, claimToken?: string, memberId?: string) => {
+      const url = claimToken
+        ? `/p/${publicToken}#m=${encodeURIComponent(claimToken)}`
+        : memberId
+          ? `/p/${publicToken}#u=${encodeURIComponent(memberId)}`
+          : `/p/${publicToken}`;
+      window.history.pushState({}, '', url);
+      setPublicRoute({ publicToken, claimToken, memberId });
+    },
+    [],
+  );
 
   const openShareSheet = useCallback(
     (opts?: { scenario?: ShareScenario; memberId?: string }) => {
@@ -1009,20 +1112,54 @@ export default function App() {
     [],
   );
 
-  const handleExitPublicRoute = () => {
+  const handleExitPublicRoute = useCallback(() => {
     window.history.pushState({}, '', '/');
     setPublicRoute(null);
-  };
+  }, []);
 
-  const handleOpenJoinRoute = (joinToken: string) => {
+  const handleOpenJoinRoute = useCallback((joinToken: string) => {
     window.history.pushState({}, '', `/join/${encodeURIComponent(joinToken)}`);
     setJoinTokenRoute(joinToken);
-  };
+  }, []);
 
-  const handleExitJoinRoute = () => {
+  const handleExitJoinRoute = useCallback(() => {
     window.history.pushState({}, '', '/');
     setJoinTokenRoute(null);
-  };
+  }, []);
+
+  const handleOpenNewComposer = useCallback(() => {
+    setComposerParentTx(null);
+    setComposerCounterIntent(undefined);
+    setComposerEditingTx(null);
+    setComposerOpen(true);
+  }, []);
+
+  const handleCreateCounterTx = useCallback(
+    (parentTx: LedgerTransaction, intent?: 'reverse' | 'refund') => {
+      if (parentTx.tx_type === 'ADVANCE') {
+        setComposerEditingTx(null);
+        setComposerParentTx(parentTx);
+        setComposerCounterIntent(intent);
+        setComposerOpen(true);
+      } else {
+        void loadReverseTransactionModal();
+        setReverseModalState({
+          parentTx,
+          intent: intent || 'reverse',
+        });
+      }
+    },
+    [],
+  );
+
+  const handleEditPendingTx = useCallback((pendingTx: LedgerTransaction) => {
+    setComposerParentTx(null);
+    setComposerCounterIntent(undefined);
+    setComposerEditingTx(pendingTx);
+    setComposerOpen(true);
+  }, []);
+
+  const privacyVersion = `${userPrefs.privacyMode ? '1' : '0'}:${userPrefs.privacyMaskNames ? '1' : '0'}`;
 
   const handleSignOut = useCallback(async () => {
     signingOutRef.current = true;
@@ -1033,8 +1170,7 @@ export default function App() {
       wsDataUnsubRef.current = null;
       wsTxUnsubRef.current?.();
       wsTxUnsubRef.current = null;
-      wsLazyUnsubRef.current?.();
-      wsLazyUnsubRef.current = null;
+      disposeAllOptionalListeners();
       clearCycleTransactionsCache();
       wsListUnsubRef.current?.();
       wsListUnsubRef.current = null;
@@ -1049,7 +1185,7 @@ export default function App() {
     } finally {
       signingOutRef.current = false;
     }
-  }, []);
+  }, [disposeAllOptionalListeners]);
 
   const handleJoinedWorkspace = (workspaceId: string) => {
     window.history.pushState({}, '', '/');
@@ -1257,11 +1393,7 @@ export default function App() {
             </button>
           </div>
         </div>
-        {toast && (
-          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs px-4 py-2.5 rounded-xl shadow-lg">
-            {toast}
-          </div>
-        )}
+        <ToastHost />
       </div>
     );
   }
@@ -1269,23 +1401,26 @@ export default function App() {
   // 3. Redesigned FundHub Landing & Sign-In Experience
   if (!user) {
     return (
-      <LandingPageView
-        lang={lang}
-        signingIn={signingIn}
-        toast={toast}
-        onSignIn={async () => {
-          setSigningIn(true);
-          try {
-            await signInWithGoogle();
-          } catch (err) {
-            showToast((err as Error).message);
-          } finally {
-            setSigningIn(false);
-          }
-        }}
-        onToggleLang={handleToggleLang}
-        onNavigateLegal={navigateLegal}
-      />
+      <>
+        <LandingPageView
+          lang={lang}
+          signingIn={signingIn}
+          toast=""
+          onSignIn={async () => {
+            setSigningIn(true);
+            try {
+              await signInWithGoogle();
+            } catch (err) {
+              showToast((err as Error).message);
+            } finally {
+              setSigningIn(false);
+            }
+          }}
+          onToggleLang={handleToggleLang}
+          onNavigateLegal={navigateLegal}
+        />
+        <ToastHost />
+      </>
     );
   }
 
@@ -1851,11 +1986,8 @@ export default function App() {
                   contributionRequests={wsData.contributionRequests}
                   actorMember={actorMember}
                   lang={lang}
-                  onOpenComposer={() => {
-                    setComposerParentTx(null);
-                    setComposerEditingTx(null);
-                    setComposerOpen(true);
-                  }}
+                  privacyVersion={privacyVersion}
+                  onOpenComposer={handleOpenNewComposer}
                   onNavigate={navigateTab}
                   onOpenPublicRoute={handleOpenPublicRoute}
                   onOpenJoinRoute={handleOpenJoinRoute}
@@ -1876,32 +2008,10 @@ export default function App() {
                   transactions={wsData.transactions}
                   actorMember={actorMember}
                   lang={lang}
-                  onCreateCounterTx={(parentTx, intent) => {
-                    if (parentTx.tx_type === 'ADVANCE') {
-                      setComposerEditingTx(null);
-                      setComposerParentTx(parentTx);
-                      setComposerCounterIntent(intent);
-                      setComposerOpen(true);
-                    } else {
-                      void loadReverseTransactionModal();
-                      setReverseModalState({
-                        parentTx,
-                        intent: intent || 'reverse',
-                      });
-                    }
-                  }}
-                  onEditPendingTx={(pendingTx) => {
-                    setComposerParentTx(null);
-                    setComposerCounterIntent(undefined);
-                    setComposerEditingTx(pendingTx);
-                    setComposerOpen(true);
-                  }}
-                  onOpenComposer={() => {
-                    setComposerParentTx(null);
-                    setComposerCounterIntent(undefined);
-                    setComposerEditingTx(null);
-                    setComposerOpen(true);
-                  }}
+                  privacyVersion={privacyVersion}
+                  onCreateCounterTx={handleCreateCounterTx}
+                  onEditPendingTx={handleEditPendingTx}
+                  onOpenComposer={handleOpenNewComposer}
                   onToast={showToast}
                 />
               )}
@@ -1910,12 +2020,14 @@ export default function App() {
                 <FundsAccountsView
                   workspace={activeWorkspace}
                   cycle={activeCycle}
+                  cycles={wsData.cycles}
                   funds={wsData.funds}
                   fundPermissions={wsData.fundPermissions}
                   accounts={wsData.accounts}
                   subGroups={wsData.subGroups}
                   members={wsData.members}
                   transactions={wsData.transactions}
+                  hasAllHistoryTxs={needsAllHistoryTx}
                   actorMember={actorMember}
                   lang={lang}
                   advancedMode={advancedMode}
@@ -2259,21 +2371,8 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* TOAST */}
-      <AnimatePresence>
-      {toast && (
-        <motion.div
-          key={toast}
-          initial={{ opacity: 0, y: 14, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 10, scale: 0.96 }}
-          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-          className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 max-w-sm bg-slate-900/95 backdrop-blur-md text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-xl border border-slate-700/80"
-        >
-          {toast}
-        </motion.div>
-      )}
-      </AnimatePresence>
+      {/* ISOLATED TOAST HOST */}
+      <ToastHost />
     </div>
     </MotionConfig>
   );

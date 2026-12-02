@@ -310,29 +310,39 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="text-xs text-slate-600">{lang === 'vi' ? 'Cơ chế quyết toán mặc định' : 'Default Settlement'}</label>
-              <AppSelect
-                value={workspace.default_settlement_mode}
-                onChange={async (val) => {
-                  if (!actorMember) return;
-                  await updateWorkspaceSettings(
-                    workspace.id,
-                    { default_settlement_mode: val as SettlementMode },
-                    { id: actorMember.id, name: actorMember.display_name },
-                  );
-                  onToast(lang === 'vi' ? 'Đã lưu cơ chế quyết toán.' : 'Saved settlement mode.');
-                }}
-                className="w-full"
-                options={[
-                  { value: 'POOL_ONLY', label: lang === 'vi' ? 'Tập trung qua Quỹ chung' : 'Shared Pool Only' },
-                  { value: 'P2P_ONLY', label: lang === 'vi' ? 'Chuyển trực tiếp giữa thành viên' : 'Direct Member Transfers' },
-                  { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ chung & Chi hộ' : 'Pool & Direct Combined' },
-                ]}
-              />
+              {workspace.mode === 'ORGANIZATION' ? (
+                <div className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 flex items-center">
+                  {lang === 'vi' ? 'Tập trung qua Quỹ chung (khóa theo Tổ chức)' : 'Shared Pool Only (Organization Policy)'}
+                </div>
+              ) : (
+                <AppSelect
+                  value={workspace.default_settlement_mode}
+                  onChange={async (val) => {
+                    if (!actorMember) return;
+                    await updateWorkspaceSettings(
+                      workspace.id,
+                      { default_settlement_mode: val as SettlementMode },
+                      { id: actorMember.id, name: actorMember.display_name },
+                    );
+                    onToast(lang === 'vi' ? 'Đã lưu cơ chế quyết toán.' : 'Saved settlement mode.');
+                  }}
+                  className="w-full"
+                  options={[
+                    { value: 'POOL_ONLY', label: lang === 'vi' ? 'Tập trung qua Quỹ chung' : 'Shared Pool Only' },
+                    { value: 'P2P_ONLY', label: lang === 'vi' ? 'Chuyển trực tiếp giữa thành viên' : 'Direct Member Transfers' },
+                    { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ chung & Chi hộ' : 'Pool & Direct Combined' },
+                  ]}
+                />
+              )}
             </div>
             <div className="space-y-1">
               <label className="text-xs text-slate-600">{lang === 'vi' ? 'Cách chuyển số dư cuối kỳ' : 'Default Rollover'}</label>
               <AppSelect
-                value={workspace.default_rollover_mode}
+                value={
+                  workspace.mode === 'ORGANIZATION' && workspace.default_rollover_mode === 'PARTIAL_ROLLOVER'
+                    ? 'POOL_ONLY_ROLLOVER'
+                    : workspace.default_rollover_mode
+                }
                 onChange={async (val) => {
                   if (!actorMember) return;
                   await updateWorkspaceSettings(
@@ -343,11 +353,18 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                   onToast(lang === 'vi' ? 'Đã lưu cách chuyển số dư.' : 'Saved rollover mode.');
                 }}
                 className="w-full"
-                options={[
-                  { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ' : 'Pool & Balances' },
-                  { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Pool Only' },
-                  { value: 'PARTIAL_ROLLOVER', label: lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Keep Core Members' },
-                ]}
+                options={
+                  workspace.mode === 'ORGANIZATION'
+                    ? [
+                        { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Pool Only' },
+                        { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ nhân sự' : 'Pool & Staff Balances' },
+                      ]
+                    : [
+                        { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ' : 'Pool & Balances' },
+                        { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Pool Only' },
+                        { value: 'PARTIAL_ROLLOVER', label: lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Keep Core Members' },
+                      ]
+                }
               />
             </div>
           </div>

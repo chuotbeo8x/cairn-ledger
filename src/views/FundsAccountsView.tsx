@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Banknote, Check, Landmark, Pencil, Plus, QrCode, Shield, Smartphone, Trash2, Wallet, X } from 'lucide-react';
 import {
   AccountType,
   Cycle,
+  CycleSummarySnapshot,
   Fund,
   FundPermission,
   FundRole,
@@ -13,11 +14,17 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { computeFundAndAccountBalances, formatCurrency, maskBankAccount } from '../core/ledgerMath.ts';
+import {
+  computeFundAndAccountBalancesWithSummaries,
+  formatCurrency,
+  maskBankAccount,
+} from '../core/ledgerMath.ts';
 import { VIETNAM_BANKS } from '../core/vietqr.ts';
 import {
   addFund,
   addPaymentAccount,
+  backfillCycleClosedSummary,
+  buildCycleSummarySnapshot,
   deleteFund,
   deleteFundPermission,
   deletePaymentAccount,
@@ -31,12 +38,14 @@ import { AppSelect } from '../components/AppSelect.tsx';
 interface FundsAccountsViewProps {
   workspace: Workspace;
   cycle: Cycle | undefined;
+  cycles?: Cycle[];
   funds: Fund[];
   fundPermissions: FundPermission[];
   accounts: PaymentAccount[];
   subGroups: SubGroup[];
   members: WorkspaceMember[];
   transactions: LedgerTransaction[];
+  hasAllHistoryTxs?: boolean;
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
   advancedMode?: boolean;
@@ -46,18 +55,50 @@ interface FundsAccountsViewProps {
 export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   workspace,
   cycle,
+  cycles = [],
   funds,
   fundPermissions,
   accounts,
   subGroups,
   members,
   transactions,
+  hasAllHistoryTxs = false,
   actorMember,
   lang,
   advancedMode,
   onToast,
 }) => {
-  const { fundBalances, accountBalances } = computeFundAndAccountBalances(funds, accounts, transactions);
+  const { fundBalances, accountBalances } = useMemo(
+    () => computeFundAndAccountBalancesWithSummaries(funds, accounts, cycles, transactions),
+    [funds, accounts, cycles, transactions],
+  );
+
+  // One-time silent Admin backfill of fund_deltas & account_deltas onto legacy CLOSED cycles
+  // whenever all-history transactions are loaded, making subsequent visits O(active_cycle).
+  const backfilledDeltaIdsRef = useRef<Set<string>>(new Set());
+  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  useEffect(() => {
+    if (!hasAllHistoryTxs || !isAdmin || workspace.archived || transactions.length === 0) return;
+    const candidates = cycles.filter(
+      (c) =>
+        c.status === 'CLOSED' &&
+        (!c.closed_summary?.fund_deltas || !c.closed_summary?.account_deltas) &&
+        !backfilledDeltaIdsRef.current.has(`${workspace.id}:${c.id}`),
+    );
+    if (candidates.length === 0) return;
+    for (const c of candidates) {
+      backfilledDeltaIdsRef.current.add(`${workspace.id}:${c.id}`);
+      const fresh = buildCycleSummarySnapshot(c, members, transactions);
+      const merged: CycleSummarySnapshot = c.closed_summary
+        ? {
+            ...c.closed_summary,
+            fund_deltas: fresh.fund_deltas,
+            account_deltas: fresh.account_deltas,
+          }
+        : fresh;
+      void backfillCycleClosedSummary(workspace.id, c.id, merged);
+    }
+  }, [hasAllHistoryTxs, isAdmin, workspace.id, workspace.archived, cycles, members, transactions]);
 
   // Add Fund form
   const [fundName, setFundName] = useState('');
@@ -100,10 +141,12 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   const [busy, setBusy] = useState(false);
 
   const isFundUsed = (fundId: string) =>
-    transactions.some((tx) => tx.fund_id === fundId || tx.to_fund_id === fundId);
+    transactions.some((tx) => tx.fund_id === fundId || tx.to_fund_id === fundId) ||
+    cycles.some((c) => c.status === 'CLOSED' && c.closed_summary?.fund_deltas?.[fundId] !== undefined);
 
   const isAccountUsed = (accountId: string) =>
-    transactions.some((tx) => tx.payment_account_id === accountId || tx.to_payment_account_id === accountId);
+    transactions.some((tx) => tx.payment_account_id === accountId || tx.to_payment_account_id === accountId) ||
+    cycles.some((c) => c.status === 'CLOSED' && c.closed_summary?.account_deltas?.[accountId] !== undefined);
 
   const handleAddFund = async (e: React.FormEvent) => {
     e.preventDefault();

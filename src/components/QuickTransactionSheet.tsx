@@ -297,21 +297,35 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
 
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
 
+  const isPersonal = workspace.mode === 'PERSONAL';
+  const isOrg = workspace.mode === 'ORGANIZATION';
+  const isGroup = workspace.mode === 'GROUP';
+
   const [txType, setTxType] = useState<'EXPENSE' | 'CONTRIBUTION'>('EXPENSE');
   const [smartInput, setSmartInput] = useState<string>('');
   const [amountInput, setAmountInput] = useState<string>('');
   const [title, setTitle] = useState<string>('');
-  const [payerId, setPayerId] = useState<string>(
-    workspace.mode === 'PERSONAL' ? (actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID) : SYSTEM_POOL_ID,
-  );
+  const [payerId, setPayerId] = useState<string>(SYSTEM_POOL_ID);
   const [contribMemberId, setContribMemberId] = useState<string>(
-    actorMember?.id || activeMembers[0]?.id || '',
+    isOrg ? SYSTEM_POOL_ID : actorMember?.id || activeMembers[0]?.id || '',
   );
   const [selectedSplitIds, setSelectedSplitIds] = useState<string[]>(() =>
     activeMembers.map((m) => m.id),
   );
   const [showPayerPicker, setShowPayerPicker] = useState(false);
   const [showSplitPicker, setShowSplitPicker] = useState(false);
+
+  useEffect(() => {
+    setPayerId(SYSTEM_POOL_ID);
+    setContribMemberId(
+      workspace.mode === 'ORGANIZATION'
+        ? SYSTEM_POOL_ID
+        : actorMember?.id || activeMembers[0]?.id || '',
+    );
+    setSelectedSplitIds(activeMembers.map((m) => m.id));
+    setShowPayerPicker(false);
+    setShowSplitPicker(false);
+  }, [workspace.id, workspace.mode, actorMember?.id]);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalTodayIso());
@@ -585,16 +599,27 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   }, [recentTransactions]);
 
   const payerLabel = useMemo(() => {
-    if (payerId === SYSTEM_POOL_ID) return lang === 'vi' ? 'Quỹ chung' : 'Shared Pool';
+    if (payerId === SYSTEM_POOL_ID) {
+      return isOrg
+        ? lang === 'vi'
+          ? 'Quỹ chung tổ chức'
+          : 'Org Pool'
+        : lang === 'vi'
+          ? 'Quỹ chung'
+          : 'Shared Pool';
+    }
     const m = activeMembers.find((x) => x.id === payerId);
     if (!m) return lang === 'vi' ? 'Quỹ chung' : 'Shared Pool';
     return m.id === actorMember?.id ? `${m.display_name} (Tôi)` : m.display_name;
-  }, [payerId, activeMembers, actorMember, lang]);
+  }, [payerId, activeMembers, actorMember, lang, isOrg]);
 
   const contribLabel = useMemo(() => {
+    if (isOrg && contribMemberId === SYSTEM_POOL_ID) {
+      return lang === 'vi' ? 'Ngân sách / Doanh thu tổ chức' : 'Organization Budget / Revenue';
+    }
     const m = activeMembers.find((x) => x.id === contribMemberId);
     return m?.display_name || (lang === 'vi' ? 'Chọn thành viên' : 'Select member');
-  }, [contribMemberId, activeMembers, lang]);
+  }, [contribMemberId, activeMembers, lang, isOrg]);
 
   const handleSmartInputChange = (val: string, fromVoice = false) => {
     setSmartInput(val);
@@ -656,9 +681,16 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     return new Intl.NumberFormat('vi-VN').format(numericAmount);
   }, [numericAmount]);
 
-  const effectivePayerId = txType === 'CONTRIBUTION'
-    ? (contribMemberId || actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID)
-    : payerId;
+  const effectivePayerId =
+    txType === 'CONTRIBUTION'
+      ? isPersonal
+        ? actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID
+        : isOrg
+          ? contribMemberId || SYSTEM_POOL_ID
+          : contribMemberId || actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID
+      : isPersonal
+        ? SYSTEM_POOL_ID
+        : payerId;
 
   const perPersonShare = useMemo(() => {
     if (txType !== 'EXPENSE' || numericAmount <= 0 || selectedSplitIds.length === 0) return 0;
@@ -705,9 +737,17 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     const finalTitle =
       title.trim() ||
       (txType === 'CONTRIBUTION'
-        ? lang === 'vi'
-          ? 'Đóng quỹ'
-          : 'Contribution'
+        ? isPersonal
+          ? lang === 'vi'
+            ? 'Thu nhập / Nạp tiền'
+            : 'Income'
+          : isOrg
+            ? lang === 'vi'
+              ? 'Thu ngân sách'
+              : 'Budget Inflow'
+            : lang === 'vi'
+              ? 'Đóng quỹ'
+              : 'Contribution'
         : lang === 'vi'
           ? 'Chi tiêu nhanh'
           : 'Quick expense');
@@ -715,16 +755,24 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     const defaultFundId = funds[0]?.id || '';
     const defaultAccountId = accounts[0]?.id || '';
 
+    const ownerId = actorMember?.id || activeMembers[0]?.id;
     const splitResult =
       txType === 'EXPENSE'
-        ? calculateSplits({
-            baseAmount: numericAmount,
-            mode: 'EQUAL',
-            payerMemberId: effectivePayerId,
-            beneficiaries: activeMembers
-              .filter((m) => selectedSplitIds.includes(m.id))
-              .map((m) => ({ member_id: m.id, weight: m.default_weight || 1 })),
-          })
+        ? isOrg
+          ? { splits: [], error: null }
+          : isPersonal
+            ? {
+                splits: ownerId ? [{ member_id: ownerId, weight: 1, amount: numericAmount }] : [],
+                error: null,
+              }
+            : calculateSplits({
+                baseAmount: numericAmount,
+                mode: 'EQUAL',
+                payerMemberId: effectivePayerId,
+                beneficiaries: activeMembers
+                  .filter((m) => selectedSplitIds.includes(m.id))
+                  .map((m) => ({ member_id: m.id, weight: m.default_weight || 1 })),
+              })
         : { splits: [], error: null };
 
     if (splitResult.error) {
@@ -732,6 +780,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
       return;
     }
     const splits = splitResult.splits;
+    const effectiveSplitMode =
+      txType === 'EXPENSE' && !isOrg && splits.length > 0 ? 'EQUAL' : 'NONE';
 
     const finalNotes = txType === 'EXPENSE' && category ? `[${category}]` : '';
     const todayIsoDate = getLocalTodayIso();
@@ -758,7 +808,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
           original_currency: workspace.base_currency,
           exchange_rate: 1,
           base_amount: numericAmount,
-          split_mode: txType === 'EXPENSE' ? 'EQUAL' : 'NONE',
+          split_mode: effectiveSplitMode,
           splits,
           e_invoice_tax_code: '',
           e_invoice_number: '',
@@ -793,16 +843,24 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
         originalCurrency: workspace.base_currency,
         exchangeRate: 1,
         baseAmount: numericAmount,
-        splitMode: txType === 'EXPENSE' ? 'EQUAL' : 'NONE',
+        splitMode: effectiveSplitMode,
         splits,
         occurredAt: occurredAtIso,
       });
 
       onSuccess(
         txType === 'CONTRIBUTION'
-          ? lang === 'vi'
-            ? `Đã ghi thu quỹ ${formatCurrency(numericAmount, workspace.base_currency)}`
-            : `Recorded contribution ${formatCurrency(numericAmount, workspace.base_currency)}`
+          ? isPersonal
+            ? lang === 'vi'
+              ? `Đã ghi thu nhập ${formatCurrency(numericAmount, workspace.base_currency)}`
+              : `Recorded income ${formatCurrency(numericAmount, workspace.base_currency)}`
+            : isOrg
+              ? lang === 'vi'
+                ? `Đã ghi thu ngân sách ${formatCurrency(numericAmount, workspace.base_currency)}`
+                : `Recorded budget inflow ${formatCurrency(numericAmount, workspace.base_currency)}`
+              : lang === 'vi'
+                ? `Đã ghi thu quỹ ${formatCurrency(numericAmount, workspace.base_currency)}`
+                : `Recorded contribution ${formatCurrency(numericAmount, workspace.base_currency)}`
           : lang === 'vi'
             ? `Đã ghi chi ${formatCurrency(numericAmount, workspace.base_currency)}`
             : `Recorded expense ${formatCurrency(numericAmount, workspace.base_currency)}`,
@@ -884,7 +942,15 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       }`}
                     >
                       <ArrowUpRight className="w-3.5 h-3.5" />
-                      <span>{lang === 'vi' ? 'Chi tiêu' : 'Expense'}</span>
+                      <span>
+                        {isOrg
+                          ? lang === 'vi'
+                            ? 'Chi từ quỹ'
+                            : 'Expense'
+                          : lang === 'vi'
+                            ? 'Chi tiêu'
+                            : 'Expense'}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -896,7 +962,19 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       }`}
                     >
                       <ArrowDownLeft className="w-3.5 h-3.5" />
-                      <span>{lang === 'vi' ? 'Thu quỹ' : 'Contribute'}</span>
+                      <span>
+                        {isPersonal
+                          ? lang === 'vi'
+                            ? 'Thu nhập'
+                            : 'Income'
+                          : isOrg
+                            ? lang === 'vi'
+                              ? 'Thu ngân sách'
+                              : 'Budget Inflow'
+                            : lang === 'vi'
+                              ? 'Thu quỹ'
+                              : 'Contribute'}
+                      </span>
                     </button>
                   </div>
 
@@ -971,7 +1049,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               {/* Collapsible Mockup-Style Controls: Chia cho (full width) + Quỹ trả / Hôm nay / Danh mục pills */}
               {txType === 'EXPENSE' ? (
                 <div className="space-y-2.5 pt-1">
-                  {workspace.mode !== 'PERSONAL' && (
+                  {isGroup && (
                     <>
                       {/* Full-width Chia cho bar */}
                       <button
@@ -1250,6 +1328,69 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     )}
                   </AnimatePresence>
                 </div>
+              ) : isPersonal ? (
+                <div className="space-y-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowDatePicker((v) => !v)}
+                      className={`px-3 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                        showDatePicker
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                      <span>{dateLabel}</span>
+                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${showDatePicker ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
+                  <AnimatePresence>
+                    {showDatePicker && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.16 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(getLocalTodayIso());
+                              setShowDatePicker(false);
+                            }}
+                            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            {lang === 'vi' ? 'Hôm nay' : 'Today'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(getLocalTodayIso(-1));
+                              setShowDatePicker(false);
+                            }}
+                            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            {lang === 'vi' ? 'Hôm qua' : 'Yesterday'}
+                          </button>
+                          <input
+                            type="date"
+                            value={selectedDate}
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                setSelectedDate(e.target.value);
+                                setShowDatePicker(false);
+                              }
+                            }}
+                            className="h-8 px-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono text-slate-700"
+                          />
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               ) : (
                 <div className="space-y-2 pt-1">
                   <button
@@ -1263,7 +1404,13 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                   >
                     <div className="min-w-0">
                       <div className="text-[10px] font-medium text-slate-500">
-                        {lang === 'vi' ? 'Thành viên nộp quỹ' : 'Contributor'}
+                        {isOrg
+                          ? lang === 'vi'
+                            ? 'Nguồn tiền / Người nộp'
+                            : 'Source / Contributor'
+                          : lang === 'vi'
+                            ? 'Thành viên nộp quỹ'
+                            : 'Contributor'}
                       </div>
                       <div className="text-xs font-bold text-slate-900 truncate mt-0.5">
                         {contribLabel}
@@ -1286,6 +1433,22 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                         className="overflow-hidden"
                       >
                         <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap gap-1.5">
+                          {isOrg && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setContribMemberId(SYSTEM_POOL_ID);
+                                setShowPayerPicker(false);
+                              }}
+                              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+                                contribMemberId === SYSTEM_POOL_ID
+                                  ? 'border-emerald-500 bg-white text-emerald-700 shadow-xs'
+                                  : 'border-slate-200 bg-white text-slate-600'
+                              }`}
+                            >
+                              {lang === 'vi' ? 'Ngân sách / Doanh thu tổ chức' : 'Org Budget / Revenue'}
+                            </button>
+                          )}
                           {activeMembers.map((m) => (
                             <button
                               key={m.id}
@@ -1423,9 +1586,17 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     ? 'Đang nghe... hãy nói VD: "50 nghìn trà đá"'
                     : 'Listening...'
                   : txType === 'CONTRIBUTION'
-                    ? lang === 'vi'
-                      ? 'VD: 500k đóng quỹ tháng...'
-                      : 'e.g. 500k monthly fund...'
+                    ? isPersonal
+                      ? lang === 'vi'
+                        ? 'VD: 15tr lương tháng, 2tr thưởng...'
+                        : 'e.g. 2000 salary, 200 bonus...'
+                      : isOrg
+                        ? lang === 'vi'
+                          ? 'VD: 50tr nạp ngân sách quý...'
+                          : 'e.g. 50m budget top-up...'
+                        : lang === 'vi'
+                          ? 'VD: 500k đóng quỹ tháng...'
+                          : 'e.g. 500k monthly fund...'
                     : lang === 'vi'
                       ? 'Gõ nhanh: 50k trà đá, 1tr2...'
                       : 'Quick type: 50k coffee...'

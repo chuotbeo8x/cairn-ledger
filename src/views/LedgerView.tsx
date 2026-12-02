@@ -47,9 +47,10 @@ interface LedgerViewProps {
   onEditPendingTx?: (tx: LedgerTransaction) => void;
   onOpenComposer: () => void;
   onToast?: (msg: string) => void;
+  privacyVersion?: string;
 }
 
-export const LedgerView: React.FC<LedgerViewProps> = ({
+export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   workspace,
   cycle,
   members,
@@ -254,20 +255,34 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {txTypeOptions.map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => setTypeFilter(opt)}
-                className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
-                  typeFilter === opt
-                    ? 'bg-brand text-white hover:bg-brand-hover'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                {opt === 'ALL' ? t.common.all : t.txTypes[opt]}
-              </button>
-            ))}
+            {txTypeOptions.map((opt) => {
+              const optLabel =
+                opt === 'ALL'
+                  ? t.common.all
+                  : opt === 'CONTRIBUTION' && workspace.mode === 'PERSONAL'
+                    ? lang === 'vi'
+                      ? 'Thu nhập'
+                      : 'Income'
+                    : opt === 'CONTRIBUTION' && workspace.mode === 'ORGANIZATION'
+                      ? lang === 'vi'
+                        ? 'Thu ngân sách'
+                        : 'Budget Inflow'
+                      : t.txTypes[opt];
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setTypeFilter(opt)}
+                  className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
+                    typeFilter === opt
+                      ? 'bg-brand text-white hover:bg-brand-hover'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {optLabel}
+                </button>
+              );
+            })}
           </div>
 
           <AppSelect
@@ -356,7 +371,16 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             )}
                           </div>
                           <div className="text-xs text-slate-600 mt-0.5">
-                            {t.txTypes[tx.tx_type]} · {formatDate(tx.occurred_at)}
+                            {tx.tx_type === 'CONTRIBUTION' && workspace.mode === 'PERSONAL'
+                              ? lang === 'vi'
+                                ? 'Thu nhập'
+                                : 'Income'
+                              : tx.tx_type === 'CONTRIBUTION' && workspace.mode === 'ORGANIZATION'
+                                ? lang === 'vi'
+                                  ? 'Thu ngân sách'
+                                  : 'Budget Inflow'
+                                : t.txTypes[tx.tx_type]}{' '}
+                            · {formatDate(tx.occurred_at)}
                             {tx.transfer_tag && ` · ${transferTagLabel(tx.transfer_tag)}`}
                             {tx.e_invoice_number && ` · ${lang === 'vi' ? 'Hóa đơn' : 'Invoice'} ${tx.e_invoice_tax_code}/${tx.e_invoice_number}`}
                             {hasReversal && (
@@ -503,10 +527,14 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                             <span className="font-mono">{tx.parent_transaction_id}</span>
                           </p>
                         )}
-                        {tx.splits.length > 0 && (
+                        {workspace.mode !== 'PERSONAL' && tx.splits.length > 0 && (
                           <div className="space-y-1">
                             <div className="font-semibold text-slate-700">
-                              {lang === 'vi' ? 'Chi tiết chia tiền' : 'Split Breakdown'} ({splitModeLabel(tx.split_mode)})
+                              {tx.tx_type === 'ADVANCE'
+                                ? lang === 'vi'
+                                  ? 'Nhân viên nhận tạm ứng'
+                                  : 'Advance Recipient'
+                                : `${lang === 'vi' ? 'Chi tiết chia tiền' : 'Split Breakdown'} (${splitModeLabel(tx.split_mode)})`}
                             </div>
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                               {tx.splits.map((s) => (
@@ -588,4 +616,4 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       )}
     </div>
   );
-};
+});

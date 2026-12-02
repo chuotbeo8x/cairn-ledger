@@ -276,13 +276,15 @@ service cloud.firestore {
         ]) &&
         summary.keys().hasOnly([
           'total_contributions', 'total_expenses', 'pool_balance',
-          'approved_tx_count', 'pending_tx_count', 'computed_at'
+          'approved_tx_count', 'pending_tx_count', 'fund_deltas', 'account_deltas', 'computed_at'
         ]) &&
         summary.total_contributions is int && summary.total_contributions >= 0 &&
         summary.total_expenses is int && summary.total_expenses >= 0 &&
         summary.pool_balance is int &&
         summary.approved_tx_count is int && summary.approved_tx_count >= 0 &&
         summary.pending_tx_count is int && summary.pending_tx_count >= 0 &&
+        (!('fund_deltas' in summary) || (summary.fund_deltas is map && summary.fund_deltas.size() <= 100)) &&
+        (!('account_deltas' in summary) || (summary.account_deltas is map && summary.account_deltas.size() <= 100)) &&
         summary.computed_at is string && summary.computed_at.size() <= 64;
     }
 
@@ -895,11 +897,20 @@ service cloud.firestore {
                 'name', 'status', 'settlement_mode', 'rollover_mode',
                 'privacy_masked', 'opening_pool_balance', 'end_date', 'closed_at', 'closed_summary'
               ])) ||
-            // One-time immutable backfill of closed_summary snapshot for legacy CLOSED cycles
+            // One-time immutable backfill of closed_summary (or adding fund_deltas/account_deltas while preserving totals)
             (existing().status == 'CLOSED' &&
-              !('closed_summary' in existing()) &&
               'closed_summary' in incoming() &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['closed_summary']))
+              incoming().diff(existing()).affectedKeys().hasOnly(['closed_summary']) && (
+                !('closed_summary' in existing()) ||
+                ((!('fund_deltas' in existing().closed_summary) || !('account_deltas' in existing().closed_summary)) &&
+                  'fund_deltas' in incoming().closed_summary &&
+                  'account_deltas' in incoming().closed_summary &&
+                  incoming().closed_summary.total_contributions == existing().closed_summary.total_contributions &&
+                  incoming().closed_summary.total_expenses == existing().closed_summary.total_expenses &&
+                  incoming().closed_summary.pool_balance == existing().closed_summary.pool_balance &&
+                  incoming().closed_summary.approved_tx_count == existing().closed_summary.approved_tx_count &&
+                  incoming().closed_summary.pending_tx_count == existing().closed_summary.pending_tx_count)
+              ))
           );
         allow delete: if false;
       }

@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   FileCheck2,
   Pencil,
@@ -19,10 +20,13 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
+import { LedgerDateGroup } from '../core/ledgerDateGroups.ts';
 import { useDict } from '../i18n/translations.ts';
 
 export interface LedgerCardViewProps {
-  transactions: LedgerTransaction[];
+  dateGroups: LedgerDateGroup[];
+  collapsedDates: Set<string>;
+  onToggleDateGroup: (dateKey: string) => void;
   workspace: Workspace;
   cycle: Cycle | undefined;
   actorMember?: WorkspaceMember;
@@ -45,7 +49,9 @@ export interface LedgerCardViewProps {
 }
 
 export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
-  transactions,
+  dateGroups,
+  collapsedDates,
+  onToggleDateGroup,
   workspace,
   cycle,
   actorMember,
@@ -91,7 +97,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
     return t.txTypes[txType];
   };
 
-  if (transactions.length === 0) {
+  if (dateGroups.length === 0) {
     return (
       <div className="bg-white border border-slate-200/95 shadow-xs rounded-2xl py-12 px-6 text-center space-y-3">
         <p className="text-sm text-slate-600">
@@ -123,162 +129,255 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
-      {transactions.map((tx) => {
-        const isExpanded = expandedId === tx.id;
-        const isInflow = isInflowTx(tx);
-        const hasReversal = reversedParentIds.has(tx.id);
-        const isSelfMakerOrg =
-          workspace.mode === 'ORGANIZATION' &&
-          tx.status === 'PENDING' &&
-          actorMember?.id === tx.created_by_member_id;
-
-        const statusLabel =
-          tx.status === 'APPROVED'
-            ? t.common.approved
-            : tx.status === 'PENDING'
-              ? t.common.pendingApproval
-              : t.common.rejected;
-
-        const statusTextClass =
-          tx.status === 'APPROVED'
-            ? 'text-emerald-700'
-            : tx.status === 'PENDING'
-              ? 'text-amber-700'
-              : 'text-rose-700';
-
-        const iconToneClass =
-          tx.tx_type === 'REFUND'
-            ? 'bg-amber-50 border-amber-200/90 text-amber-700'
-            : tx.tx_type === 'TRANSFER'
-              ? 'bg-sky-50 border-sky-200/90 text-brand'
-              : isInflow
-                ? 'bg-emerald-50 border-emerald-200/90 text-emerald-700'
-                : 'bg-slate-100/90 border-slate-200/90 text-slate-700';
-
-        const showPendingActions = tx.status === 'PENDING' && cycle?.status === 'OPEN' && !!actorMember;
-        const showReverseActions = canReverseTx(tx);
-        const showSettleAdvance = tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE';
-        const hasActions = showPendingActions || showReverseActions || showSettleAdvance;
+    <div className="space-y-3.5">
+      {dateGroups.map((group) => {
+        const isCollapsed = collapsedDates.has(group.dateKey);
+        const sectionId = `ledger-date-group-${group.dateKey}`;
+        const anchorId = `ledger-date-section-${group.dateKey}`;
 
         return (
-          <article
-            key={tx.id}
-            className={`bg-white rounded-2xl border shadow-xs transition-all duration-150 min-w-0 ${
-              isExpanded
-                ? 'border-brand/40 ring-1 ring-brand/15'
-                : 'border-slate-200/95 hover:border-slate-300'
-            }`}
+          <section
+            key={group.dateKey}
+            id={anchorId}
+            className="scroll-mt-16 bg-white border border-slate-200/95 rounded-2xl shadow-xs"
           >
-            {/* Primary Card Summary (Click to Expand) */}
+            {/* Sticky Collapsible Date Section Header */}
             <button
               type="button"
-              onClick={() => onToggleExpand(tx.id)}
-              aria-expanded={isExpanded}
-              className="group w-full text-left p-4 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+              onClick={() => onToggleDateGroup(group.dateKey)}
+              aria-expanded={!isCollapsed}
+              aria-controls={sectionId}
+              className={`sticky top-14 z-10 w-full min-h-[48px] px-3.5 py-2.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/40 ${
+                isCollapsed
+                  ? 'rounded-2xl bg-white hover:bg-slate-50/90'
+                  : 'rounded-t-2xl bg-slate-50/95 backdrop-blur-xs border-b border-slate-200/85 hover:bg-slate-100/90'
+              }`}
             >
-              {/* Top Row: Semantic Icon + Title/Meta | Right-Aligned Amount */}
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div
-                    className={`mt-0.5 w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconToneClass}`}
-                  >
-                    {tx.tx_type === 'REFUND' ? (
-                      <RotateCcw className="w-4 h-4" />
-                    ) : tx.tx_type === 'TRANSFER' ? (
-                      <ArrowLeftRight className="w-4 h-4" />
-                    ) : isInflow ? (
-                      <ArrowDownLeft className="w-4 h-4" />
-                    ) : (
-                      <ArrowUpRight className="w-4 h-4" />
-                    )}
-                  </div>
-
-                  <div className="min-w-0 space-y-0.5">
-                    <h4 className="text-sm font-semibold text-slate-950 group-hover:text-brand transition-colors leading-snug break-words">
-                      {tx.title}
-                    </h4>
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
-                      <span className="font-mono font-medium text-slate-600">#{tx.server_seq}</span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span className="text-slate-600 font-medium">{txTypeLabel(tx.tx_type)}</span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span className="font-mono tabular-nums whitespace-nowrap">
-                        {formatDate(tx.occurred_at)}
-                      </span>
-                      {hasReversal && (
-                        <>
-                          <span aria-hidden="true" className="text-slate-300">·</span>
-                          <span className="text-amber-700 font-semibold whitespace-nowrap">
-                            {lang === 'vi' ? 'Đã hoàn tác' : 'Reversed'}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0">
-                  <div
-                    className={`font-mono text-sm sm:text-[15px] font-bold tabular-nums whitespace-nowrap leading-snug ${
-                      isInflow ? 'text-emerald-700' : 'text-slate-950'
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                  <ChevronRight
+                    className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-150 ${
+                      isCollapsed ? '' : 'rotate-90'
+                    }`}
+                  />
+                  <span
+                    className={`text-[13px] font-bold tracking-tight ${
+                      group.isToday ? 'text-brand' : 'text-slate-900'
                     }`}
                   >
-                    {isInflow ? '+' : '-'}
-                    {formatCurrency(tx.base_amount, workspace.base_currency)}
-                  </div>
-                  {tx.original_currency !== workspace.base_currency && (
-                    <div className="text-[11px] font-mono text-slate-500 tabular-nums whitespace-nowrap mt-0.5">
-                      {formatCurrency(tx.original_amount, tx.original_currency)}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Quiet Footer Strip: Source/Payer + Unboxed Status + Chevron */}
-              <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
-                <div className="min-w-0 truncate text-slate-600">
-                  {workspace.mode === 'PERSONAL' ? (
-                    <>
-                      <span className="font-medium text-slate-800">{fundName(tx.fund_id)}</span>
-                      <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
-                      <span className="text-slate-500">{accountName(tx.payment_account_id)}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-medium text-slate-800">{memberName(tx.payer_member_id)}</span>
-                      <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
-                      <span className="text-slate-500">{fundName(tx.fund_id)}</span>
-                    </>
-                  )}
-                </div>
-
-                <div className="inline-flex items-center gap-1.5 shrink-0">
-                  <span className={`font-semibold whitespace-nowrap ${statusTextClass}`}>
-                    {statusLabel}
+                    {group.primaryLabel}
                   </span>
-                  {isExpanded ? (
-                    <ChevronUp className="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-colors" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-colors" />
+                  {group.secondaryLabel && (
+                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                      {group.secondaryLabel}
+                    </span>
+                  )}
+                  <span className="text-xs text-slate-500 font-medium whitespace-nowrap">
+                    · {group.transactions.length}{' '}
+                    {lang === 'vi' ? 'GD' : group.transactions.length === 1 ? 'entry' : 'entries'}
+                  </span>
+                  {group.pendingCount > 0 && (
+                    <span className="text-[11px] font-semibold text-amber-700 whitespace-nowrap">
+                      · {group.pendingCount} {lang === 'vi' ? 'chờ duyệt' : 'pending'}
+                    </span>
                   )}
                 </div>
+
+                {(group.inflow > 0 || group.outflow > 0) && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-5.5 sm:pl-0 text-xs font-mono font-semibold tabular-nums">
+                    {group.inflow > 0 && (
+                      <span className="text-emerald-700 whitespace-nowrap">
+                        +{formatCurrency(group.inflow, workspace.base_currency)}
+                      </span>
+                    )}
+                    {group.inflow > 0 && group.outflow > 0 && (
+                      <span aria-hidden="true" className="text-slate-300">/</span>
+                    )}
+                    {group.outflow > 0 && (
+                      <span className="text-slate-800 whitespace-nowrap">
+                        -{formatCurrency(group.outflow, workspace.base_currency)}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </button>
 
-            {/* Expanded Detail Section */}
-            {isExpanded && (
-              <div className="border-t border-slate-100 bg-slate-50/65 rounded-b-2xl px-4 py-3.5 space-y-3 text-xs">
-                {/* Compact Key-Value Details */}
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
-                  <div>
-                    <dt className="text-[11px] text-slate-500">
-                      {lang === 'vi' ? 'Quỹ & Tài khoản' : 'Fund & Account'}
-                    </dt>
-                    <dd className="font-medium text-slate-800 mt-0.5 break-words">
-                      {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
-                    </dd>
-                  </div>
+            {/* Transactions in Date Section */}
+            {!isCollapsed && (
+              <div
+                id={sectionId}
+                className="divide-y divide-slate-100 md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-3 md:bg-slate-50/45 rounded-b-2xl items-start"
+              >
+                {group.transactions.map((tx, idx) => {
+                  const isLast = idx === group.transactions.length - 1;
+                  const isExpanded = expandedId === tx.id;
+                  const isInflow = isInflowTx(tx);
+                  const hasReversal = reversedParentIds.has(tx.id);
+                  const isSelfMakerOrg =
+                    workspace.mode === 'ORGANIZATION' &&
+                    tx.status === 'PENDING' &&
+                    actorMember?.id === tx.created_by_member_id;
+
+                  const statusLabel =
+                    tx.status === 'APPROVED'
+                      ? t.common.approved
+                      : tx.status === 'PENDING'
+                        ? t.common.pendingApproval
+                        : t.common.rejected;
+
+                  const statusTextClass =
+                    tx.status === 'APPROVED'
+                      ? 'text-emerald-700'
+                      : tx.status === 'PENDING'
+                        ? 'text-amber-700'
+                        : 'text-rose-700';
+
+                  const iconToneClass =
+                    tx.tx_type === 'REFUND'
+                      ? 'bg-amber-50 border-amber-200/90 text-amber-700'
+                      : tx.tx_type === 'TRANSFER'
+                        ? 'bg-sky-50 border-sky-200/90 text-brand'
+                        : isInflow
+                          ? 'bg-emerald-50 border-emerald-200/90 text-emerald-700'
+                          : 'bg-slate-100/90 border-slate-200/90 text-slate-700';
+
+                  const showPendingActions = tx.status === 'PENDING' && cycle?.status === 'OPEN' && !!actorMember;
+                  const showReverseActions = canReverseTx(tx);
+                  const showSettleAdvance = tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE';
+                  const hasActions = showPendingActions || showReverseActions || showSettleAdvance;
+
+                  return (
+                    <article
+                      key={tx.id}
+                      className={`bg-white transition-colors duration-150 min-w-0 md:rounded-xl md:border md:shadow-2xs ${
+                        isLast ? 'rounded-b-2xl md:rounded-xl' : ''
+                      } ${
+                        isExpanded
+                          ? 'bg-brand/[0.02] md:bg-white md:border-brand/40 md:ring-1 md:ring-brand/15'
+                          : 'md:border-slate-200/90 md:hover:border-slate-300'
+                      }`}
+                    >
+                      {/* Primary Card Summary (Click to Expand) */}
+                      <button
+                        type="button"
+                        onClick={() => onToggleExpand(tx.id)}
+                        aria-expanded={isExpanded}
+                        className={`group w-full text-left px-3.5 py-3 sm:p-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/40 ${
+                          isLast && !isExpanded ? 'rounded-b-2xl md:rounded-xl' : 'md:rounded-xl'
+                        }`}
+                      >
+                        {/* Top Row: Semantic Icon + Title/Meta | Right-Aligned Amount */}
+                        <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+                          <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
+                            <div
+                              className={`mt-0.5 w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconToneClass}`}
+                            >
+                              {tx.tx_type === 'REFUND' ? (
+                                <RotateCcw className="w-4 h-4" />
+                              ) : tx.tx_type === 'TRANSFER' ? (
+                                <ArrowLeftRight className="w-4 h-4" />
+                              ) : isInflow ? (
+                                <ArrowDownLeft className="w-4 h-4" />
+                              ) : (
+                                <ArrowUpRight className="w-4 h-4" />
+                              )}
+                            </div>
+
+                            <div className="min-w-0 space-y-0.5">
+                              <h4 className="text-sm font-semibold text-slate-950 group-hover:text-brand transition-colors leading-snug break-words">
+                                {tx.title}
+                              </h4>
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+                                <span className="font-mono font-medium text-slate-600">#{tx.server_seq}</span>
+                                <span aria-hidden="true" className="text-slate-300">·</span>
+                                <span className="text-slate-600 font-medium">{txTypeLabel(tx.tx_type)}</span>
+                                {hasReversal && (
+                                  <>
+                                    <span aria-hidden="true" className="text-slate-300">·</span>
+                                    <span className="text-amber-700 font-semibold whitespace-nowrap">
+                                      {lang === 'vi' ? 'Đã hoàn tác' : 'Reversed'}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <div
+                              className={`font-mono text-sm sm:text-[15px] font-bold tabular-nums whitespace-nowrap leading-snug ${
+                                isInflow ? 'text-emerald-700' : 'text-slate-950'
+                              }`}
+                            >
+                              {isInflow ? '+' : '-'}
+                              {formatCurrency(tx.base_amount, workspace.base_currency)}
+                            </div>
+                            {tx.original_currency !== workspace.base_currency && (
+                              <div className="text-[11px] font-mono text-slate-500 tabular-nums whitespace-nowrap mt-0.5">
+                                {formatCurrency(tx.original_amount, tx.original_currency)}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Quiet Footer Strip: Source/Payer + Unboxed Status + Chevron */}
+                        <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2.5 text-xs">
+                          <div className="min-w-0 break-words text-slate-600 leading-snug">
+                            {workspace.mode === 'PERSONAL' ? (
+                              <>
+                                <span className="font-medium text-slate-800">{fundName(tx.fund_id)}</span>
+                                <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                                <span className="text-slate-500">{accountName(tx.payment_account_id)}</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="font-medium text-slate-800">{memberName(tx.payer_member_id)}</span>
+                                <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
+                                <span className="text-slate-500">{fundName(tx.fund_id)}</span>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="inline-flex items-center gap-1.5 shrink-0">
+                            <span className={`font-semibold whitespace-nowrap ${statusTextClass}`}>
+                              {statusLabel}
+                            </span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-colors" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-colors" />
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      {/* Expanded Detail Section */}
+                      {isExpanded && (
+                        <div
+                          className={`border-t border-slate-100 bg-slate-50/65 px-3.5 sm:px-4 py-3.5 space-y-3 text-xs md:rounded-b-xl ${
+                            isLast ? 'rounded-b-2xl' : ''
+                          }`}
+                        >
+                          {/* Compact Key-Value Details */}
+                          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                            <div>
+                              <dt className="text-[11px] text-slate-500">
+                                {lang === 'vi' ? 'Ngày giao dịch' : 'Date'}
+                              </dt>
+                              <dd className="font-mono font-medium text-slate-800 mt-0.5 tabular-nums">
+                                {formatDate(tx.occurred_at)}
+                              </dd>
+                            </div>
+
+                            <div>
+                              <dt className="text-[11px] text-slate-500">
+                                {lang === 'vi' ? 'Quỹ & Tài khoản' : 'Fund & Account'}
+                              </dt>
+                              <dd className="font-medium text-slate-800 mt-0.5 break-words">
+                                {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
+                              </dd>
+                            </div>
 
                   {workspace.mode !== 'PERSONAL' && (
                     <div>
@@ -460,9 +559,14 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                 )}
               </div>
             )}
-          </article>
-        );
-      })}
-    </div>
-  );
-};
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    );
+  };

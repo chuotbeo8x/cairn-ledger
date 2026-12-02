@@ -5,7 +5,10 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  ChevronsDownUp,
+  ChevronsUpDown,
   FileCheck2,
   LayoutGrid,
   Lock,
@@ -29,6 +32,10 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import { formatCurrency, formatDate, maskDisplayName } from '../core/ledgerMath.ts';
+import {
+  groupTransactionsByDate,
+  sortTransactionsByDateDesc,
+} from '../core/ledgerDateGroups.ts';
 import { reviewPendingTransaction } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
@@ -129,6 +136,8 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   );
   const PAGE_SIZE = 25;
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [collapsedDates, setCollapsedDates] = useState<Set<string>>(() => new Set());
+  const [collapseInitKey, setCollapseInitKey] = useState<string>('');
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
@@ -344,11 +353,77 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     return { inflow, outflow };
   }, [filtered, txById]);
 
-  const visibleTransactions = useMemo(
-    () => filtered.slice(0, visibleCount),
-    [filtered, visibleCount],
+  const sortedFiltered = useMemo(
+    () => sortTransactionsByDateDesc(filtered),
+    [filtered],
   );
-  const remainingCount = Math.max(0, filtered.length - visibleTransactions.length);
+
+  const visibleTransactions = useMemo(
+    () => sortedFiltered.slice(0, visibleCount),
+    [sortedFiltered, visibleCount],
+  );
+  const remainingCount = Math.max(0, sortedFiltered.length - visibleTransactions.length);
+
+  const dateGroups = useMemo(
+    () => groupTransactionsByDate(visibleTransactions, isInflowTx, lang),
+    [visibleTransactions, txById, lang],
+  );
+
+  // Auto-expand all when searching/filtering; on mobile initial load of a workspace/cycle
+  // with > 3 days, keep the 2 most recent days open and collapse older days for fast scanning.
+  useEffect(() => {
+    if (hasActiveFilters) {
+      setCollapsedDates(new Set());
+      return;
+    }
+    const scopeKey = `${workspace.id}:${cycle?.id ?? 'ALL'}`;
+    if (dateGroups.length === 0) return;
+    if (collapseInitKey === scopeKey) return;
+
+    setCollapseInitKey(scopeKey);
+    const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 768;
+    if (isSmallScreen && dateGroups.length > 3) {
+      setCollapsedDates(new Set(dateGroups.slice(2).map((g) => g.dateKey)));
+    } else {
+      setCollapsedDates(new Set());
+    }
+  }, [workspace.id, cycle?.id, hasActiveFilters, dateGroups, collapseInitKey]);
+
+  const toggleDateGroup = (dateKey: string) => {
+    setCollapsedDates((prev) => {
+      const next = new Set(prev);
+      if (next.has(dateKey)) {
+        next.delete(dateKey);
+      } else {
+        next.add(dateKey);
+      }
+      return next;
+    });
+  };
+
+  const handleJumpToDate = (dateKey: string) => {
+    setCollapsedDates((prev) => {
+      if (!prev.has(dateKey)) return prev;
+      const next = new Set(prev);
+      next.delete(dateKey);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`ledger-date-section-${dateKey}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const allDateGroupsCollapsed =
+    dateGroups.length > 0 && dateGroups.every((group) => collapsedDates.has(group.dateKey));
+
+  const handleToggleAllDateGroups = () => {
+    if (allDateGroupsCollapsed) {
+      setCollapsedDates(new Set());
+    } else {
+      setCollapsedDates(new Set(dateGroups.map((group) => group.dateKey)));
+    }
+  };
 
   const txTypeOptions: Array<'ALL' | TxType> =
     workspace.mode === 'ORGANIZATION'
@@ -651,6 +726,68 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
         )}
       </div>
 
+      {/* Date Grouping Summary, Quick Day Navigation & Collapse/Expand All Control */}
+      {dateGroups.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+            <span className="text-slate-600 font-medium">
+              {lang === 'vi'
+                ? `Nhóm theo ngày · ${dateGroups.length} ngày (${visibleTransactions.length} giao dịch)`
+                : `Grouped by date · ${dateGroups.length} ${dateGroups.length === 1 ? 'day' : 'days'} (${visibleTransactions.length} ${visibleTransactions.length === 1 ? 'entry' : 'entries'})`}
+            </span>
+            {dateGroups.length > 1 && (
+              <button
+                type="button"
+                onClick={handleToggleAllDateGroups}
+                className="min-h-[34px] px-2.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-200/70 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                {allDateGroupsCollapsed ? (
+                  <>
+                    <ChevronsUpDown className="w-3.5 h-3.5 text-slate-500" />
+                    <span>{lang === 'vi' ? 'Mở rộng tất cả' : 'Expand all'}</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronsDownUp className="w-3.5 h-3.5 text-slate-500" />
+                    <span>{lang === 'vi' ? 'Thu gọn tất cả' : 'Collapse all'}</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          {dateGroups.length > 1 && (
+            <div
+              aria-label={lang === 'vi' ? 'Chuyển nhanh theo ngày' : 'Jump to date'}
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 px-0.5"
+            >
+              {dateGroups.map((group) => {
+                const isCollapsed = collapsedDates.has(group.dateKey);
+                return (
+                  <button
+                    key={group.dateKey}
+                    type="button"
+                    onClick={() => handleJumpToDate(group.dateKey)}
+                    className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                      group.isToday
+                        ? 'bg-brand/8 border-brand/30 text-brand hover:bg-brand/15'
+                        : isCollapsed
+                          ? 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          : 'bg-slate-100/90 border-slate-200/90 text-slate-800 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    <span>{group.shortChipLabel}</span>
+                    <span className="font-mono text-[11px] opacity-75">
+                      ({group.transactions.length})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Data Table View or Touch-Friendly Card View */}
       {viewMode === 'table' ? (
         <div
@@ -672,20 +809,88 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/80 text-sm">
-              {visibleTransactions.map((tx) => {
-                const isExpanded = expandedId === tx.id;
-                const isInflow = isInflowTx(tx);
-                const hasReversal = reversedParentIds.has(tx.id);
-                const isSelfMakerOrg =
-                  workspace.mode === 'ORGANIZATION' &&
-                  tx.status === 'PENDING' &&
-                  actorMember?.id === tx.created_by_member_id;
+              {dateGroups.map((group) => {
+                const isGroupCollapsed = collapsedDates.has(group.dateKey);
                 return (
-                  <React.Fragment key={tx.id}>
-                    <tr className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3 px-4 font-mono text-xs font-medium text-slate-600 align-top snap-start">
-                        #{tx.server_seq}
+                  <React.Fragment key={group.dateKey}>
+                    <tr
+                      id={`ledger-date-section-${group.dateKey}`}
+                      className="scroll-mt-16 bg-slate-50/95 hover:bg-slate-100/85 transition-colors"
+                    >
+                      <td colSpan={6} className="p-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleDateGroup(group.dateKey)}
+                          aria-expanded={!isGroupCollapsed}
+                          className="w-full px-4 py-2.5 flex items-center justify-between gap-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/40"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ChevronRight
+                              className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-150 ${
+                                isGroupCollapsed ? '' : 'rotate-90'
+                              }`}
+                            />
+                            <span
+                              className={`text-xs font-bold ${
+                                group.isToday ? 'text-brand' : 'text-slate-900'
+                              }`}
+                            >
+                              {group.primaryLabel}
+                            </span>
+                            {group.secondaryLabel && (
+                              <span className="text-xs font-mono text-slate-500 tabular-nums">
+                                {group.secondaryLabel}
+                              </span>
+                            )}
+                            <span className="text-xs text-slate-500 font-medium">
+                              · {group.transactions.length}{' '}
+                              {lang === 'vi'
+                                ? 'giao dịch'
+                                : group.transactions.length === 1
+                                  ? 'entry'
+                                  : 'entries'}
+                            </span>
+                            {group.pendingCount > 0 && (
+                              <span className="text-[11px] font-semibold text-amber-700">
+                                · {group.pendingCount} {lang === 'vi' ? 'chờ duyệt' : 'pending'}
+                              </span>
+                            )}
+                          </div>
+                          {(group.inflow > 0 || group.outflow > 0) && (
+                            <div className="flex items-center gap-2 text-xs font-mono font-semibold tabular-nums shrink-0">
+                              {group.inflow > 0 && (
+                                <span className="text-emerald-700">
+                                  +{formatCurrency(group.inflow, workspace.base_currency)}
+                                </span>
+                              )}
+                              {group.inflow > 0 && group.outflow > 0 && (
+                                <span aria-hidden="true" className="text-slate-300">/</span>
+                              )}
+                              {group.outflow > 0 && (
+                                <span className="text-slate-800">
+                                  -{formatCurrency(group.outflow, workspace.base_currency)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </button>
                       </td>
+                    </tr>
+                    {!isGroupCollapsed &&
+                      group.transactions.map((tx) => {
+                        const isExpanded = expandedId === tx.id;
+                        const isInflow = isInflowTx(tx);
+                        const hasReversal = reversedParentIds.has(tx.id);
+                        const isSelfMakerOrg =
+                          workspace.mode === 'ORGANIZATION' &&
+                          tx.status === 'PENDING' &&
+                          actorMember?.id === tx.created_by_member_id;
+                        return (
+                          <React.Fragment key={tx.id}>
+                            <tr className="hover:bg-slate-50 transition-colors">
+                              <td className="py-3 px-4 font-mono text-xs font-medium text-slate-600 align-top snap-start">
+                                #{tx.server_seq}
+                              </td>
                       <td className="py-3 px-3 align-top snap-start">
                       <button
                         type="button"
@@ -906,9 +1111,12 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                       </td>
                     </tr>
                   )}
-                </React.Fragment>
-              );
-            })}
+                          </React.Fragment>
+                        );
+                      })}
+                  </React.Fragment>
+                );
+              })}
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={6} className="py-12 text-center space-y-3">
@@ -945,7 +1153,9 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
       </div>
       ) : (
         <LedgerCardView
-          transactions={visibleTransactions}
+          dateGroups={dateGroups}
+          collapsedDates={collapsedDates}
+          onToggleDateGroup={toggleDateGroup}
           workspace={workspace}
           cycle={cycle}
           actorMember={actorMember}

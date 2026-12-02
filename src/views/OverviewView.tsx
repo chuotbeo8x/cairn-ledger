@@ -326,29 +326,50 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     <div className="space-y-5">
       {/* HERO 2-COLUMN SPLIT: Obsidian Balance Anchor + Cashflow Pulse & Fund Health */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Left: Obsidian Focal Balance Card */}
+        {/* Left: Contextual Mode Focal Balance Card */}
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-          className="lg:col-span-7 min-w-0 hero-obsidian text-white rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative overflow-hidden"
+          className={`lg:col-span-7 min-w-0 text-white rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 relative overflow-hidden ${
+            isPersonal
+              ? 'hero-mode-personal'
+              : isOrg
+                ? 'hero-mode-org'
+                : 'hero-mode-group'
+          }`}
         >
           <div className="space-y-4">
             {/* Header row: Prominent Fund Name + Metadata on left, Balance Check badge on right */}
             <div className="flex items-start justify-between gap-3 flex-wrap">
-              <div className="space-y-1 min-w-0">
-                <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white truncate">
+              <div className="space-y-1.5 min-w-0">
+                <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white break-words leading-tight">
                   {workspace.name}
                 </h2>
                 <div className="flex items-center gap-2 flex-wrap text-xs text-slate-200">
-                  <span className="font-semibold text-white">{t.modes[workspace.mode]}</span>
-                  <span aria-hidden="true" className="text-slate-400">·</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-bold ${
+                      isPersonal
+                        ? 'bg-violet-300/20 border-violet-200/35 text-violet-100'
+                        : isOrg
+                          ? 'bg-amber-400/20 border-amber-300/40 text-amber-200'
+                          : 'bg-sky-300/20 border-sky-200/35 text-sky-100'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isPersonal ? 'bg-violet-300' : isOrg ? 'bg-amber-300' : 'bg-sky-200'
+                      }`}
+                    />
+                    {t.modes[workspace.mode]}
+                  </span>
+                  <span aria-hidden="true" className="text-white/40">·</span>
                   <span className="font-mono text-slate-100">{workspace.base_currency}</span>
                   {cycle && (
                     <>
-                      <span aria-hidden="true" className="text-slate-400">·</span>
+                      <span aria-hidden="true" className="text-white/40">·</span>
                       <span className="font-mono text-slate-100">{cycle.code}</span>
-                      <span aria-hidden="true" className="text-slate-400">·</span>
+                      <span aria-hidden="true" className="text-white/40">·</span>
                       <span
                         className={
                           cycle.status === 'OPEN'
@@ -452,7 +473,11 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => onOpenShareSheet?.({ scenario: 'summary' })}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-white hover:bg-sky-50 text-xs font-bold text-brand inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors"
+                  className={`min-h-[40px] px-3.5 rounded-xl bg-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
+                    isOrg
+                      ? 'text-slate-900 hover:bg-amber-50'
+                      : 'text-brand hover:bg-sky-50'
+                  }`}
                 >
                   <Share2 className="w-3.5 h-3.5 shrink-0" />
                   <span>{lang === 'vi' ? 'Chia sẻ & Thu quỹ' : 'Share & Collect'}</span>
@@ -1198,34 +1223,45 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
 
         {/* Recent Immutable Ledger Entries */}
         <section className="xl:col-span-5 app-surface rounded-3xl overflow-hidden flex flex-col">
-          <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between">
+          <div className="px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200/80 flex items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-950">
               {lang === 'vi' ? 'Giao dịch gần nhất' : 'Recent Transactions'}
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('ledger')}
-              className="text-xs font-bold text-brand hover:text-brand-hover inline-flex items-center gap-1"
+              className="text-xs font-bold text-brand hover:text-brand-hover inline-flex items-center gap-1 shrink-0"
             >
               <span>{lang === 'vi' ? 'Xem sổ thu chi' : 'View all'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="divide-y divide-slate-200/80 flex-1">
+          <div className="divide-y divide-slate-200/75 flex-1">
             {recentTxs.map((tx) => {
               const isIn = tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'REFUND';
               const isTransfer = tx.tx_type === 'TRANSFER';
               const isRefund = tx.tx_type === 'REFUND';
-              const fundLabel = funds.find((f) => f.id === tx.fund_id)?.name;
+              const isSpecialType =
+                tx.tx_type === 'ADVANCE' ||
+                tx.tx_type === 'SETTLE_ADVANCE' ||
+                tx.tx_type === 'REFUND' ||
+                tx.tx_type === 'TRANSFER';
+              const fundLabel = funds.length > 1 ? funds.find((f) => f.id === tx.fund_id)?.name : undefined;
+              const fullDate = formatDate(tx.occurred_at);
+              const currentYearSuffix = `/${new Date().getFullYear()}`;
+              const compactDate = fullDate.endsWith(currentYearSuffix)
+                ? fullDate.slice(0, -currentYearSuffix.length)
+                : fullDate;
+
               return (
                 <div
                   key={tx.id}
                   onClick={() => onNavigate('ledger')}
-                  className="px-4 sm:px-5 py-3.5 flex items-start gap-3 hover:bg-slate-50/90 transition-colors cursor-pointer"
+                  className="px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-start gap-2.5 sm:gap-3 hover:bg-slate-50/90 active:bg-slate-50 transition-colors cursor-pointer"
                 >
                   <div
-                    className={`w-9 h-9 mt-0.5 rounded-xl border flex items-center justify-center shrink-0 ${
+                    className={`w-7 h-7 sm:w-8 sm:h-8 mt-0.5 rounded-lg sm:rounded-xl border flex items-center justify-center shrink-0 ${
                       isRefund
                         ? 'bg-amber-50 border-amber-300/80 text-amber-800'
                         : isTransfer
@@ -1236,62 +1272,69 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                     }`}
                   >
                     {isRefund ? (
-                      <RotateCcw className="w-4 h-4" />
+                      <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     ) : isTransfer ? (
-                      <ArrowLeftRight className="w-4 h-4" />
+                      <ArrowLeftRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     ) : isIn ? (
-                      <ArrowDownLeft className="w-4 h-4" />
+                      <ArrowDownLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     ) : (
-                      <ArrowUpRight className="w-4 h-4" />
+                      <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     )}
                   </div>
 
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1 sm:gap-3">
-                      <div className="text-sm font-semibold text-slate-950 break-words leading-snug">
+                  <div className="flex-1 min-w-0">
+                    {/* Row 1: Uncut Title + Right-Aligned Amount on the same line */}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="text-[13px] sm:text-sm font-semibold text-slate-950 break-words leading-snug min-w-0">
                         {tx.title}
                       </div>
-                      <div
-                        className={`font-mono text-sm font-bold tabular-nums whitespace-nowrap shrink-0 ${
-                          isIn ? 'text-emerald-700' : 'text-slate-900'
-                        }`}
-                      >
-                        {isIn ? '+' : '-'}
-                        {formatCurrency(tx.base_amount, workspace.base_currency)}
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`font-mono text-[13px] sm:text-sm font-bold tabular-nums whitespace-nowrap leading-snug ${
+                            isIn ? 'text-emerald-700' : 'text-slate-900'
+                          }`}
+                        >
+                          {isIn ? '+' : '-'}
+                          {formatCurrency(tx.base_amount, workspace.base_currency)}
+                        </div>
+                        {tx.original_currency !== workspace.base_currency && (
+                          <div className="font-mono text-[10px] tabular-nums text-slate-400 whitespace-nowrap leading-tight">
+                            {formatCurrency(tx.original_amount, tx.original_currency)}
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs sm:text-[11px] text-slate-600 leading-relaxed">
-                      <span className="font-mono font-medium text-slate-700">#{tx.server_seq}</span>
-                      <span className="text-slate-400" aria-hidden="true">·</span>
-                      <span className="font-medium text-slate-700">{txTypeLabel(tx.tx_type)}</span>
+                    {/* Row 2: Compact, high-signal metadata — zero truncation */}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 leading-snug">
                       {!isPersonal && (
+                        <span className="font-medium text-slate-700 break-words">
+                          {memberName(tx.payer_member_id)}
+                        </span>
+                      )}
+                      {isSpecialType && (
                         <>
-                          <span className="text-slate-400" aria-hidden="true">·</span>
-                          <span className="break-words">{memberName(tx.payer_member_id)}</span>
+                          {!isPersonal && <span className="text-slate-300" aria-hidden="true">·</span>}
+                          <span className="font-semibold text-slate-700">{txTypeLabel(tx.tx_type)}</span>
                         </>
                       )}
                       {fundLabel && (
                         <>
-                          <span className="text-slate-400" aria-hidden="true">·</span>
+                          {(!isPersonal || isSpecialType) && (
+                            <span className="text-slate-300" aria-hidden="true">·</span>
+                          )}
                           <span className="break-words text-slate-500">{fundLabel}</span>
                         </>
                       )}
-                      <span className="text-slate-400" aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums whitespace-nowrap">
-                        {formatDate(tx.occurred_at)}
-                      </span>
-                      {tx.original_currency !== workspace.base_currency && (
-                        <>
-                          <span className="text-slate-400" aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                            {formatCurrency(tx.original_amount, tx.original_currency)}
-                          </span>
-                        </>
+                      {(!isPersonal || isSpecialType || Boolean(fundLabel)) && (
+                        <span className="text-slate-300" aria-hidden="true">·</span>
                       )}
+                      <span className="font-mono tabular-nums whitespace-nowrap text-slate-500">
+                        {compactDate}
+                      </span>
                       {tx.status !== 'APPROVED' && (
                         <>
-                          <span className="text-slate-400" aria-hidden="true">·</span>
+                          <span className="text-slate-300" aria-hidden="true">·</span>
                           <span
                             className={
                               tx.status === 'PENDING'

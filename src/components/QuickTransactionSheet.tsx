@@ -972,7 +972,11 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
           className={`bg-white rounded-2xl border-2 overflow-hidden flex flex-col transition-shadow ${
             txType === 'CONTRIBUTION'
               ? 'border-emerald-600/85 shadow-[0_14px_34px_-6px_rgba(5,150,105,0.28)] ring-4 ring-emerald-600/10'
-              : 'border-brand/85 shadow-[0_14px_34px_-6px_rgba(0,98,204,0.28)] ring-4 ring-brand/10'
+              : isPersonal
+                ? 'border-violet-600/85 shadow-[0_14px_34px_-6px_rgba(109,40,217,0.24)] ring-4 ring-violet-600/10'
+                : isOrg
+                  ? 'border-slate-800/85 shadow-[0_14px_34px_-6px_rgba(15,23,42,0.26)] ring-4 ring-amber-500/12'
+                  : 'border-brand/85 shadow-[0_14px_34px_-6px_rgba(0,98,204,0.28)] ring-4 ring-brand/10'
           }`}
         >
           {/* SLIDE-UP OPTIONS DRAWER (appears smoothly above the persistent input when typing) */}
@@ -985,8 +989,43 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
                 className="overflow-hidden border-b border-slate-200"
               >
+                {/* Compact Fund Context Indicator so user never records to the wrong fund */}
+                <div
+                  className={`px-3.5 py-1.5 border-b flex items-center justify-between gap-2 text-[11px] font-semibold ${
+                    isPersonal
+                      ? 'bg-violet-50/75 border-violet-100 text-violet-800'
+                      : isOrg
+                        ? 'bg-amber-50/75 border-amber-200/70 text-amber-900'
+                        : 'bg-sky-50/75 border-sky-100 text-[#0066CC]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isPersonal ? 'bg-violet-500' : isOrg ? 'bg-amber-500' : 'bg-[#0080EE]'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {isPersonal
+                        ? lang === 'vi'
+                          ? 'Cá nhân'
+                          : 'Personal'
+                        : isOrg
+                          ? lang === 'vi'
+                            ? 'Tổ chức'
+                            : 'Organization'
+                          : lang === 'vi'
+                            ? 'Nhóm'
+                            : 'Group'}
+                      {' · '}
+                      {workspace.name}
+                    </span>
+                  </span>
+                  {cycle && <span className="font-mono text-[10px] opacity-80 shrink-0">{cycle.code}</span>}
+                </div>
+
                 {/* Top Controls: Chi tiêu / Thu quỹ + Chi tiết + Close */}
-                <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div className="px-3.5 pt-2.5 pb-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
                   <div className="flex bg-slate-100 p-1 rounded-xl gap-1 border border-slate-200/80">
                     <button
                       type="button"
@@ -1608,7 +1647,11 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
             className={`px-3 py-2.5 flex items-center gap-2 ${
               txType === 'CONTRIBUTION'
                 ? 'bg-gradient-to-r from-emerald-50/75 via-white to-white'
-                : 'bg-gradient-to-r from-sky-50/75 via-white to-white'
+                : isPersonal
+                  ? 'bg-gradient-to-r from-violet-50/70 via-white to-white'
+                  : isOrg
+                    ? 'bg-gradient-to-r from-amber-50/65 via-white to-white'
+                    : 'bg-gradient-to-r from-sky-50/75 via-white to-white'
             }`}
           >
             <button

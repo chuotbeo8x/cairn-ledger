@@ -27,7 +27,7 @@ export default defineConfig(() => {
           short_name: 'FundHub',
           description: 'FundHub — Your Funds, One Place. Nền tảng quản lý quỹ và sổ cái minh bạch cho Cá nhân, Nhóm và Tổ chức.',
           theme_color: '#0080EE',
-          background_color: '#FFFFFF',
+          background_color: '#0080EE',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',

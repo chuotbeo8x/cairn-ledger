@@ -42,9 +42,27 @@ function ModeIcon({ mode, className = 'w-4 h-4' }: { mode: WorkspaceMode; classN
 }
 
 function modeBadgeStyle(mode: WorkspaceMode): string {
-  if (mode === 'PERSONAL') return 'bg-violet-500/10 text-violet-600 border-violet-200/80';
-  if (mode === 'ORGANIZATION') return 'bg-amber-500/10 text-amber-700 border-amber-200/80';
-  return 'bg-sky-500/10 text-sky-600 border-sky-200/80';
+  if (mode === 'PERSONAL') return 'bg-violet-500/12 text-violet-700 border-violet-200/90';
+  if (mode === 'ORGANIZATION') return 'bg-amber-500/14 text-amber-800 border-amber-300/80';
+  return 'bg-sky-500/12 text-[#0066CC] border-sky-200/90';
+}
+
+function modeTriggerSurface(mode: WorkspaceMode): string {
+  if (mode === 'PERSONAL') return 'bg-violet-50/70 hover:bg-violet-100/70 border-violet-200/85';
+  if (mode === 'ORGANIZATION') return 'bg-amber-50/70 hover:bg-amber-100/70 border-amber-300/75';
+  return 'bg-sky-50/65 hover:bg-sky-100/65 border-sky-200/85';
+}
+
+function modeTextTone(mode: WorkspaceMode): string {
+  if (mode === 'PERSONAL') return 'text-violet-700';
+  if (mode === 'ORGANIZATION') return 'text-amber-800';
+  return 'text-[#0066CC]';
+}
+
+function modeShortLabel(mode: WorkspaceMode, lang: Lang): string {
+  if (mode === 'PERSONAL') return lang === 'vi' ? 'Cá nhân' : 'Personal';
+  if (mode === 'ORGANIZATION') return lang === 'vi' ? 'Tổ chức' : 'Org';
+  return lang === 'vi' ? 'Nhóm' : 'Group';
 }
 
 function cycleStatusBadge(status: Cycle['status'], label: string) {
@@ -403,7 +421,11 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
           onClick={() => {
             setMobileSheetOpen(true);
           }}
-          className="lg:hidden flex items-center gap-2 min-w-0 max-w-[185px] sm:max-w-[240px] pl-2 pr-2.5 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 active:scale-[0.98] border border-slate-200/80 transition-all text-left"
+          className={`lg:hidden flex items-center gap-2 min-w-0 max-w-[205px] sm:max-w-[250px] pl-2 pr-2.5 py-1.5 rounded-xl active:scale-[0.98] border transition-all text-left ${
+            activeWorkspace
+              ? modeTriggerSurface(activeWorkspace.mode)
+              : 'bg-slate-100/80 hover:bg-slate-200/70 border-slate-200/80'
+          }`}
         >
           {activeWorkspace ? (
             <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${modeBadgeStyle(activeWorkspace.mode)}`}>
@@ -418,12 +440,22 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
             <div className="text-xs font-bold text-slate-900 truncate leading-tight">
               {activeWorkspace?.name || 'FundHub'}
             </div>
-            {activeCycle && (
-              <div className="text-[10px] font-mono text-slate-500 truncate leading-tight flex items-center gap-1">
-                <span className={`w-1.5 h-1.5 rounded-full ${activeCycle.status === 'OPEN' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                <span>{activeCycle.code}</span>
-              </div>
-            )}
+            <div className="text-[10px] truncate leading-tight flex items-center gap-1 mt-0.5">
+              {activeWorkspace && (
+                <span className={`font-semibold ${modeTextTone(activeWorkspace.mode)}`}>
+                  {modeShortLabel(activeWorkspace.mode, lang)}
+                </span>
+              )}
+              {activeCycle && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <span className="font-mono text-slate-500 inline-flex items-center gap-1">
+                    <span className={`w-1.5 h-1.5 rounded-full ${activeCycle.status === 'OPEN' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                    <span>{activeCycle.code}</span>
+                  </span>
+                </>
+              )}
+            </div>
           </div>
           <ChevronsUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
         </button>
@@ -449,7 +481,9 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
             className={`flex-1 min-w-0 p-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-all ${
               wsOpen
                 ? 'border-brand/50 bg-sky-50/50 ring-2 ring-brand/15'
-                : 'border-slate-200/90 bg-slate-50/80 hover:bg-slate-100/80'
+                : activeWorkspace
+                  ? modeTriggerSurface(activeWorkspace.mode)
+                  : 'border-slate-200/90 bg-slate-50/80 hover:bg-slate-100/80'
             }`}
           >
             <div className="flex items-center gap-2 min-w-0">
@@ -466,12 +500,18 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                 <div className="text-xs font-bold text-slate-900 truncate leading-tight">
                   {activeWorkspace?.name || (lang === 'vi' ? 'Chưa có quỹ' : 'No workspace')}
                 </div>
-                <div className="text-[10px] text-slate-500 truncate leading-tight mt-0.5">
-                  {activeWorkspace
-                    ? `${t.modes[activeWorkspace.mode]} · ${activeWorkspace.base_currency}`
-                    : lang === 'vi'
-                      ? 'Chọn quỹ'
-                      : 'Select fund'}
+                <div className="text-[10px] truncate leading-tight mt-0.5 flex items-center gap-1">
+                  {activeWorkspace ? (
+                    <>
+                      <span className={`font-semibold ${modeTextTone(activeWorkspace.mode)}`}>
+                        {t.modes[activeWorkspace.mode]}
+                      </span>
+                      <span className="text-slate-300" aria-hidden="true">·</span>
+                      <span className="text-slate-500 font-mono">{activeWorkspace.base_currency}</span>
+                    </>
+                  ) : (
+                    <span className="text-slate-500">{lang === 'vi' ? 'Chọn quỹ' : 'Select fund'}</span>
+                  )}
                 </div>
               </div>
             </div>

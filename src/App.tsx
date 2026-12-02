@@ -1627,8 +1627,18 @@ export default function App() {
           queuedCount={offlineQueue.length}
         />
 
-        {/* Desktop & Mobile Top Header (Frosted glass native app header) */}
-        <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-4 lg:px-6 flex items-center">
+        {/* Desktop & Mobile Top Header (Frosted glass native app header with subtle mode identity accent) */}
+        <header
+          className={`sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-4 lg:px-6 flex items-center ${
+            activeWorkspace?.mode === 'PERSONAL'
+              ? 'border-t-2 border-t-violet-500'
+              : activeWorkspace?.mode === 'ORGANIZATION'
+                ? 'border-t-2 border-t-amber-500'
+                : activeWorkspace
+                  ? 'border-t-2 border-t-[#0080EE]'
+                  : ''
+          }`}
+        >
           <div className={`w-full flex items-center justify-between gap-3 ${!activeWorkspace ? 'max-w-6xl mx-auto' : ''}`}>
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -1651,7 +1661,27 @@ export default function App() {
               <div className={`${activeWorkspace ? 'hidden lg:flex' : 'flex'} items-center gap-1.5 text-xs text-slate-500 min-w-0`}>
                 {activeWorkspace ? (
                   <>
-                    <span className="truncate">{activeWorkspace.name}</span>
+                    <span
+                      className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${
+                        activeWorkspace.mode === 'PERSONAL'
+                          ? 'bg-violet-50 border-violet-200/90 text-violet-700'
+                          : activeWorkspace.mode === 'ORGANIZATION'
+                            ? 'bg-amber-50 border-amber-300/80 text-amber-800'
+                            : 'bg-sky-50 border-sky-200/90 text-[#0066CC]'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          activeWorkspace.mode === 'PERSONAL'
+                            ? 'bg-violet-500'
+                            : activeWorkspace.mode === 'ORGANIZATION'
+                              ? 'bg-amber-500'
+                              : 'bg-[#0080EE]'
+                        }`}
+                      />
+                      {t.modes[activeWorkspace.mode]}
+                    </span>
+                    <span className="truncate font-medium text-slate-700">{activeWorkspace.name}</span>
                     {activeWorkspace.archived && (
                       <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-800">
                         {lang === 'vi' ? 'Lưu trữ' : 'Archived'}

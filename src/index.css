@@ -95,7 +95,8 @@
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 22px -14px rgba(15, 23, 42, 0.14);
 }
 
-.hero-obsidian {
+.hero-obsidian,
+.hero-mode-group {
   background-color: #006FD6;
   background-image:
     radial-gradient(circle at 92% 8%, rgba(52, 211, 153, 0.2), transparent 40%),
@@ -103,6 +104,26 @@
     linear-gradient(135deg, #0058B8 0%, #0070DA 52%, #0080EE 100%);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 14px 34px -12px rgba(0, 88, 184, 0.42);
+}
+
+.hero-mode-personal {
+  background-color: #5B21B6;
+  background-image:
+    radial-gradient(circle at 90% 10%, rgba(167, 139, 250, 0.28), transparent 42%),
+    radial-gradient(circle at 8% 94%, rgba(46, 16, 101, 0.42), transparent 50%),
+    linear-gradient(135deg, #4C1D95 0%, #5B21B6 50%, #7C3AED 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 34px -12px rgba(91, 33, 182, 0.4);
+}
+
+.hero-mode-org {
+  background-color: #0F172A;
+  background-image:
+    radial-gradient(circle at 92% 10%, rgba(245, 158, 11, 0.24), transparent 42%),
+    radial-gradient(circle at 8% 95%, rgba(2, 6, 23, 0.55), transparent 52%),
+    linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #273449 100%);
+  border: 1px solid rgba(251, 191, 36, 0.22);
+  box-shadow: 0 14px 34px -12px rgba(15, 23, 42, 0.48);
 }
 
 /* Sleek native-like scrollbars */

@@ -8,7 +8,6 @@ import {
   Check,
   EyeOff,
   FileSpreadsheet,
-  Globe,
   Mic,
   QrCode,
   Share2,
@@ -19,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Lang, WorkspaceMode } from '../types/ledger.ts';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
+import { LangFlag } from '../components/LangFlag.tsx';
 
 interface LandingPageViewProps {
   lang: Lang;
@@ -266,11 +266,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 type="button"
                 onClick={onToggleLang}
                 aria-label={lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
-                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
+                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
-                <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span className="sm:hidden font-mono">{lang === 'vi' ? 'EN' : 'VI'}</span>
-                <span className="hidden sm:inline">{lang === 'vi' ? 'English' : 'Tiếng Việt'}</span>
+                <LangFlag lang={lang} className="w-[22px] h-[15px]" />
+                <span className="hidden sm:inline">{lang === 'vi' ? 'Tiếng Việt' : 'English'}</span>
               </button>
               <motion.button
                 type="button"
@@ -393,7 +393,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                             <motion.span
                               layoutId="landing-preview-tab"
                               transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                              className="absolute inset-0 rounded-lg bg-brand"
+                              className={`absolute inset-0 rounded-lg ${
+                                sc.mode === 'PERSONAL'
+                                  ? 'bg-violet-600'
+                                  : sc.mode === 'ORGANIZATION'
+                                    ? 'bg-gradient-to-r from-[#6B431B] to-[#CE7F20]'
+                                    : 'bg-brand'
+                              }`}
                             />
                           )}
                           <span className="relative z-10">
@@ -416,25 +422,55 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                       className="space-y-4"
                     >
-                      {/* Mini Obsidian Balance Card */}
-                      <div className="hero-obsidian text-white rounded-2xl p-4 sm:p-5 space-y-3">
+                      {/* Mini Contextual Mode Hero Card */}
+                      <div
+                        className={`text-white rounded-2xl p-4 sm:p-5 space-y-3 ${
+                          activeScenario.mode === 'PERSONAL'
+                            ? 'hero-mode-personal'
+                            : activeScenario.mode === 'ORGANIZATION'
+                              ? 'hero-mode-org'
+                              : 'hero-mode-group'
+                        }`}
+                      >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="text-xs text-slate-300 truncate">
+                            <div
+                              className={`text-xs truncate ${
+                                activeScenario.mode === 'ORGANIZATION'
+                                  ? 'text-[#EEDFC7]'
+                                  : activeScenario.mode === 'PERSONAL'
+                                    ? 'text-violet-100/90'
+                                    : 'text-sky-100/90'
+                              }`}
+                            >
                               {lang === 'vi' ? activeScenario.cycleVi : activeScenario.cycleEn}
                             </div>
                             <div className="text-base sm:text-lg font-extrabold tracking-tight truncate mt-0.5">
                               {lang === 'vi' ? activeScenario.fundNameVi : activeScenario.fundNameEn}
                             </div>
                           </div>
-                          <span className="text-[11px] font-semibold text-emerald-300 shrink-0">
+                          <span
+                            className={`text-[11px] font-semibold shrink-0 ${
+                              activeScenario.mode === 'ORGANIZATION'
+                                ? 'px-2 py-0.5 rounded-full bg-[#607938]/90 border border-[#EEDFC7]/30 text-[#EEDFC7]'
+                                : 'text-emerald-300'
+                            }`}
+                          >
                             {lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}
                           </span>
                         </div>
 
                         <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
                           <div>
-                            <div className="text-[11px] text-slate-300">
+                            <div
+                              className={`text-[11px] ${
+                                activeScenario.mode === 'ORGANIZATION'
+                                  ? 'text-[#EEDFC7]'
+                                  : activeScenario.mode === 'PERSONAL'
+                                    ? 'text-violet-100/90'
+                                    : 'text-sky-100/90'
+                              }`}
+                            >
                               {lang === 'vi' ? 'Số dư hiện tại' : 'Current balance'}
                             </div>
                             <div className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums tracking-tight mt-0.5">
@@ -442,11 +478,19 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                             </div>
                           </div>
                           <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
-                            <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
+                            <span
+                              className={`inline-flex items-center gap-1 font-semibold ${
+                                activeScenario.mode === 'ORGANIZATION' ? 'text-[#CFE69A]' : 'text-emerald-300'
+                              }`}
+                            >
                               <ArrowDownLeft className="w-3.5 h-3.5" />
                               {activeScenario.inflow}
                             </span>
-                            <span className="inline-flex items-center gap-1 text-slate-200 font-semibold">
+                            <span
+                              className={`inline-flex items-center gap-1 font-semibold ${
+                                activeScenario.mode === 'ORGANIZATION' ? 'text-[#EEDFC7]' : 'text-white/90'
+                              }`}
+                            >
                               <ArrowUpRight className="w-3.5 h-3.5" />
                               {activeScenario.outflow}
                             </span>
@@ -475,14 +519,22 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                                     animate={{ scaleY: 1 }}
                                     transition={{ duration: 0.28, delay: i * 0.04, ease: [0.22, 1, 0.36, 1] }}
                                     style={{ height: `${b.inH}px`, transformOrigin: 'bottom' }}
-                                    className="w-2 rounded-t bg-emerald-600"
+                                    className={`w-2 rounded-t ${
+                                      activeScenario.mode === 'ORGANIZATION' ? 'bg-[#607938]' : 'bg-emerald-600'
+                                    }`}
                                   />
                                   <motion.div
                                     initial={{ scaleY: 0 }}
                                     animate={{ scaleY: 1 }}
                                     transition={{ duration: 0.3, delay: i * 0.04 + 0.03, ease: [0.22, 1, 0.36, 1] }}
                                     style={{ height: `${b.outH}px`, transformOrigin: 'bottom' }}
-                                    className="w-2 rounded-t bg-brand"
+                                    className={`w-2 rounded-t ${
+                                      activeScenario.mode === 'PERSONAL'
+                                        ? 'bg-violet-600'
+                                        : activeScenario.mode === 'ORGANIZATION'
+                                          ? 'bg-[#CE7F20]'
+                                          : 'bg-brand'
+                                    }`}
                                   />
                                 </div>
                                 <span className="text-[10px] font-mono tabular-nums text-slate-500">
@@ -510,7 +562,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                               </div>
                               <div
                                 className={`text-xs font-mono font-bold tabular-nums shrink-0 ${
-                                  row.positive ? 'text-emerald-700' : 'text-slate-900'
+                                  row.positive
+                                    ? activeScenario.mode === 'ORGANIZATION'
+                                      ? 'text-[#607938]'
+                                      : 'text-emerald-700'
+                                    : 'text-slate-900'
                                 }`}
                               >
                                 {row.amount}
@@ -528,7 +584,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                         <button
                           type="button"
                           onClick={onSignIn}
-                          className="font-bold text-brand hover:text-brand-hover whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                          className={`font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors ${
+                            activeScenario.mode === 'PERSONAL'
+                              ? 'text-violet-600 hover:text-violet-700'
+                              : activeScenario.mode === 'ORGANIZATION'
+                                ? 'text-[#9A5B1A] hover:text-[#533416]'
+                                : 'text-brand hover:text-brand-hover'
+                          }`}
                         >
                           <span>{lang === 'vi' ? 'Tạo quỹ này' : 'Use this setup'}</span>
                           <ArrowRight className="w-3.5 h-3.5" />
@@ -984,10 +1046,12 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               <button
                 type="button"
                 onClick={onToggleLang}
+                aria-label={lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+                title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
                 className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-slate-950 transition-colors"
               >
-                <Globe className="w-3.5 h-3.5" />
-                <span>{lang === 'vi' ? 'Tiếng Việt / EN' : 'English / VI'}</span>
+                <LangFlag lang={lang} className="w-4 h-3" />
+                <span>{lang === 'vi' ? 'Tiếng Việt' : 'English'}</span>
               </button>
             </div>
           </div>

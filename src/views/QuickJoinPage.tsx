@@ -16,6 +16,7 @@ import { Lang, UserProfile, Workspace, WorkspaceInvite } from '../types/ledger.t
 import { fetchWorkspaceInvite, joinWorkspaceViaToken } from '../services/ledgerService.ts';
 import { signInWithGoogle } from '../lib/firebase.ts';
 import { useDict } from '../i18n/translations.ts';
+import { LangFlag } from '../components/LangFlag.tsx';
 
 interface QuickJoinPageProps {
   joinToken: string;
@@ -143,9 +144,11 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
         <button
           type="button"
           onClick={onToggleLang}
-          className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
+          aria-label={lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+          title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
+          className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 inline-flex items-center justify-center transition-colors"
         >
-          {lang === 'vi' ? 'VI' : 'EN'}
+          <LangFlag lang={lang} className="w-[22px] h-[15px]" />
         </button>
       </header>
 

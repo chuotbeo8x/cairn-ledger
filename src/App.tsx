@@ -83,6 +83,7 @@ import { WorkspaceDirectoryView } from './views/WorkspaceDirectoryView.tsx';
 import { ViewChunkSkeleton, WorkspaceOverviewSkeleton } from './components/LoadingSkeletons.tsx';
 import { CreateWorkspaceModal } from './components/CreateWorkspaceModal.tsx';
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
+import { LangFlag } from './components/LangFlag.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
 import { LandingPageView } from './views/LandingPageView.tsx';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
@@ -1392,9 +1393,12 @@ export default function App() {
             <button
               type="button"
               onClick={handleToggleLang}
-              className="hover:text-slate-900 font-semibold"
+              aria-label={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
+              title={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
+              className="inline-flex items-center gap-1.5 hover:text-slate-900 font-semibold"
             >
-              {lang === 'vi' ? 'VI / EN' : 'EN / VI'}
+              <LangFlag lang={lang} className="w-4 h-3" />
+              <span>{lang === 'vi' ? 'Tiếng Việt' : 'English'}</span>
             </button>
           </div>
         </div>
@@ -1488,9 +1492,11 @@ export default function App() {
           <button
             type="button"
             onClick={handleToggleLang}
-            className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-mono font-semibold text-slate-700 hover:bg-slate-50"
+            aria-label={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
+            title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
+            className="h-8 px-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 inline-flex items-center justify-center shrink-0 transition-colors"
           >
-            {lang.toUpperCase()}
+            <LangFlag lang={lang} className="w-[22px] h-[15px]" />
           </button>
         </div>
 
@@ -1662,7 +1668,8 @@ export default function App() {
                 {activeWorkspace ? (
                   <>
                     <span
-                      className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${
+                      title={t.modes[activeWorkspace.mode]}
+                      className={`min-w-0 max-w-[240px] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-bold ${
                         activeWorkspace.mode === 'PERSONAL'
                           ? 'bg-violet-50 border-violet-200/90 text-violet-700'
                           : activeWorkspace.mode === 'ORGANIZATION'
@@ -1671,7 +1678,7 @@ export default function App() {
                       }`}
                     >
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
+                        className={`shrink-0 w-1.5 h-1.5 rounded-full ${
                           activeWorkspace.mode === 'PERSONAL'
                             ? 'bg-violet-500'
                             : activeWorkspace.mode === 'ORGANIZATION'
@@ -1679,16 +1686,15 @@ export default function App() {
                               : 'bg-[#0080EE]'
                         }`}
                       />
-                      {t.modes[activeWorkspace.mode]}
+                      <span className="truncate">{activeWorkspace.name}</span>
                     </span>
-                    <span className="truncate font-medium text-slate-700">{activeWorkspace.name}</span>
                     {activeWorkspace.archived && (
                       <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-800">
                         {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
                       </span>
                     )}
-                    <span className="text-slate-400">/</span>
-                    <span className="font-bold text-slate-900">{currentTabTitle}</span>
+                    <span className="shrink-0 text-slate-400">/</span>
+                    <span className="shrink-0 font-bold text-slate-900">{currentTabTitle}</span>
                   </>
                 ) : (
                   <>
@@ -1778,17 +1784,19 @@ export default function App() {
               whileTap={{ scale: 0.92 }}
               onClick={handleToggleLang}
               aria-label={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
-              className={`${activeWorkspace ? 'lg:hidden' : ''} h-9 px-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center shrink-0`}
+              title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
+              className={`${activeWorkspace ? 'lg:hidden' : ''} h-9 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center shrink-0 transition-colors`}
             >
               <AnimatePresence mode="wait" initial={false}>
                 <motion.span
                   key={lang}
-                  initial={{ y: -5, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 5, opacity: 0 }}
+                  initial={{ scale: 0.8, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.8, opacity: 0 }}
                   transition={{ duration: 0.12 }}
+                  className="inline-flex items-center justify-center"
                 >
-                  {lang.toUpperCase()}
+                  <LangFlag lang={lang} className="w-[22px] h-[15px]" />
                 </motion.span>
               </AnimatePresence>
             </motion.button>

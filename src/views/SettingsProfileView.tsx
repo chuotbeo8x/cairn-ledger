@@ -78,6 +78,7 @@ import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { QrScannerModal } from '../components/QrScannerModal.tsx';
+import { LangFlag } from '../components/LangFlag.tsx';
 
 export type SettingsSubTab =
   | 'personal_profile'
@@ -956,20 +957,22 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangeLang('vi')}
-                    className={`h-7 px-2.5 rounded-md text-xs font-semibold ${
+                    className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
                       lang === 'vi' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                     }`}
                   >
-                    Tiếng Việt
+                    <LangFlag lang="vi" className="w-4 h-3" />
+                    <span>Tiếng Việt</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onChangeLang('en')}
-                    className={`h-7 px-2.5 rounded-md text-xs font-semibold ${
+                    className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
                       lang === 'en' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                     }`}
                   >
-                    English
+                    <LangFlag lang="en" className="w-4 h-3" />
+                    <span>English</span>
                   </button>
                 </div>
               </div>

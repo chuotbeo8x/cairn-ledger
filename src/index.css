@@ -60,16 +60,22 @@
     opacity: 1;
   }
 
-  h1, h2, h3, h4, .font-display {
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
     font-family: var(--font-display);
     text-wrap: balance;
   }
 
-  .font-mono, .tabular-nums {
+  .font-mono,
+  .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
 
-  button, [role="button"] {
+  button,
+  [role="button"] {
     transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
       background-color 150ms ease,
       border-color 150ms ease,
@@ -84,7 +90,8 @@
     outline-offset: 2px;
   }
 
-  button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active {
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active {
     transform: scale(0.98);
   }
 }
@@ -102,7 +109,7 @@
     radial-gradient(circle at 92% 8%, rgba(52, 211, 153, 0.2), transparent 40%),
     radial-gradient(circle at 8% 95%, rgba(0, 56, 138, 0.32), transparent 48%),
     linear-gradient(135deg, #0058B8 0%, #0070DA 52%, #0080EE 100%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 0px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 14px 34px -12px rgba(0, 88, 184, 0.42);
 }
 
@@ -112,18 +119,18 @@
     radial-gradient(circle at 90% 10%, rgba(167, 139, 250, 0.28), transparent 42%),
     radial-gradient(circle at 8% 94%, rgba(46, 16, 101, 0.42), transparent 50%),
     linear-gradient(135deg, #4C1D95 0%, #5B21B6 50%, #7C3AED 100%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 0px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 14px 34px -12px rgba(91, 33, 182, 0.4);
 }
 
 .hero-mode-org {
-  background-color: #0F172A;
+  background-color: #533416;
   background-image:
-    radial-gradient(circle at 92% 10%, rgba(245, 158, 11, 0.24), transparent 42%),
-    radial-gradient(circle at 8% 95%, rgba(2, 6, 23, 0.55), transparent 52%),
-    linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #273449 100%);
-  border: 1px solid rgba(251, 191, 36, 0.22);
-  box-shadow: 0 14px 34px -12px rgba(15, 23, 42, 0.48);
+    radial-gradient(circle at 92% 10%, rgba(238, 223, 199, 0.22), transparent 42%),
+    radial-gradient(circle at 8% 95%, rgba(83, 52, 22, 0.62), transparent 52%),
+    linear-gradient(135deg, #533416 0%, #8E561B 48%, #CE7F20 100%);
+  border: 0px solid rgba(238, 223, 199, 0.24);
+  box-shadow: 0 14px 34px -12px rgba(83, 52, 22, 0.45);
 }
 
 /* Sleek native-like scrollbars */
@@ -172,6 +179,7 @@
  * Enforces >= 16px (1rem) on all form controls to prevent iOS Safari auto-zoom while preserving larger amount inputs (text-lg+).
  */
 @media (max-width: 767px) {
+
   :root,
   :host {
     --text-xs: 0.875rem;
@@ -208,6 +216,7 @@
  * Prevents iOS Safari auto-zooming on table/chart inputs and guarantees legible 16px display metrics & labels.
  */
 @media (max-width: 767px) and (orientation: portrait) {
+
   table,
   table th,
   table td,
@@ -262,7 +271,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -274,6 +286,7 @@
   .no-print {
     display: none !important;
   }
+
   body {
     background: #FFFFFF !important;
   }

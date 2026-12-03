@@ -9,7 +9,6 @@ import {
   Database,
   Eye,
   EyeOff,
-  Globe,
   Landmark,
   LayoutDashboard,
   LayoutGrid,
@@ -30,6 +29,7 @@ import {
 import { ActiveNavTab, Cycle, Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
 import { maskEmailAddress } from '../core/ledgerMath.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { LangFlag } from './LangFlag.tsx';
 import type { SettingsSubTab } from '../views/SettingsProfileView.tsx';
 
 export interface NavItemDescriptor {
@@ -855,8 +855,8 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                       onClick={onToggleLang}
                       className="min-h-[48px] px-3 rounded-2xl border border-slate-200/90 bg-white text-slate-800 text-left flex items-center gap-2.5 transition-colors active:bg-slate-50"
                     >
-                      <span className="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
-                        <Globe className="w-4 h-4" />
+                      <span className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+                        <LangFlag lang={lang} className="w-5 h-3.5" />
                       </span>
                       <div className="min-w-0">
                         <div className="text-xs font-bold leading-tight truncate">

@@ -346,37 +346,41 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white break-words leading-tight">
                   {workspace.name}
                 </h2>
-                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-200">
+                <div className={`flex items-center gap-2 flex-wrap text-xs ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-200'}`}>
                   <span
                     className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-bold ${
                       isPersonal
                         ? 'bg-violet-300/20 border-violet-200/35 text-violet-100'
                         : isOrg
-                          ? 'bg-amber-400/20 border-amber-300/40 text-amber-200'
+                          ? 'bg-[#EEDFC7]/16 border-[#EEDFC7]/35 text-[#EEDFC7]'
                           : 'bg-sky-300/20 border-sky-200/35 text-sky-100'
                     }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        isPersonal ? 'bg-violet-300' : isOrg ? 'bg-amber-300' : 'bg-sky-200'
+                        isPersonal ? 'bg-violet-300' : isOrg ? 'bg-[#CE7F20] ring-1 ring-[#EEDFC7]/60' : 'bg-sky-200'
                       }`}
                     />
                     {t.modes[workspace.mode]}
                   </span>
                   <span aria-hidden="true" className="text-white/40">·</span>
-                  <span className="font-mono text-slate-100">{workspace.base_currency}</span>
+                  <span className={`font-mono ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-100'}`}>{workspace.base_currency}</span>
                   {cycle && (
                     <>
                       <span aria-hidden="true" className="text-white/40">·</span>
-                      <span className="font-mono text-slate-100">{cycle.code}</span>
+                      <span className={`font-mono ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-100'}`}>{cycle.code}</span>
                       <span aria-hidden="true" className="text-white/40">·</span>
                       <span
                         className={
                           cycle.status === 'OPEN'
-                            ? 'text-emerald-300 font-semibold'
+                            ? isOrg
+                              ? 'text-[#EEDFC7] font-semibold'
+                              : 'text-emerald-300 font-semibold'
                             : cycle.status === 'SETTLING'
                               ? 'text-amber-300 font-semibold'
-                              : 'text-slate-200 font-semibold'
+                              : isOrg
+                                ? 'text-[#EEDFC7] font-semibold'
+                                : 'text-slate-200 font-semibold'
                         }
                       >
                         {t.cycleStatuses[cycle.status]}
@@ -387,10 +391,16 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap shrink-0">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/14 border border-white/25 text-xs font-semibold shrink-0">
+                <div
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold shrink-0 ${
+                    isOrg && invariantOk
+                      ? 'bg-[#607938]/90 border-[#EEDFC7]/35'
+                      : 'bg-white/14 border-white/25'
+                  }`}
+                >
                   {invariantOk ? (
                     <>
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+                      <ShieldCheck className={`w-3.5 h-3.5 ${isOrg ? 'text-[#EEDFC7]' : 'text-emerald-300'}`} />
                       <span className="text-white">
                         {lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}
                       </span>
@@ -409,9 +419,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => setShowQuickJoinModal(true)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/18 hover:bg-white/28 border border-white/30 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors ${
+                      isOrg
+                        ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
+                        : 'bg-white/18 hover:bg-white/28 border-white/30'
+                    }`}
                   >
-                    <QrCode className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    <QrCode className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-emerald-300'}`} />
                     <span>{lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}</span>
                   </button>
                 )}
@@ -420,7 +434,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
 
             {/* Active Cycle Title & Hero Balance */}
             <div className="space-y-1">
-              <div className="text-xs font-medium text-slate-200">
+              <div className={`text-xs font-medium ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-200'}`}>
                 {cycle ? cycle.name : workspace.name} — {lang === 'vi' ? 'Tiền quỹ hiện có' : 'Current Fund Balance'}
               </div>
               <div
@@ -430,11 +444,11 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               >
                 {formatCurrency(metrics.pool_balance, workspace.base_currency)}
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200 font-mono tabular-nums pt-0.5">
+              <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums pt-0.5 ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-200'}`}>
                 <span>
                   {lang === 'vi' ? 'Đầu kỳ' : 'Opening'}: {formatCurrency(metrics.opening_pool_balance, workspace.base_currency)}
                 </span>
-                <span aria-hidden="true" className="text-slate-400">·</span>
+                <span aria-hidden="true" className={isOrg ? 'text-[#EEDFC7]/60' : 'text-slate-400'}>·</span>
                 <span>
                   {lang === 'vi' ? 'Biến động trong kỳ' : 'Cycle net change'}:{' '}
                   {formatCurrency(metrics.pool_balance - metrics.opening_pool_balance, workspace.base_currency, true)}
@@ -444,30 +458,30 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
 
             {/* Inflow vs Outflow Proportion Meter */}
             <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-200">
+              <div className={`flex items-center justify-between text-[11px] ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-200'}`}>
                 <span>
                   {lang === 'vi' ? 'Tỷ trọng Thu / Chi kỳ này' : 'Cycle Inflow / Outflow Ratio'}
                 </span>
                 <span className="font-mono tabular-nums">
-                  <span className="text-emerald-300 font-bold">{inflowSharePct}%</span>
-                  <span className="text-slate-400 mx-1">/</span>
+                  <span className={`font-bold ${isOrg ? 'text-[#CFE69A]' : 'text-emerald-300'}`}>{inflowSharePct}%</span>
+                  <span className={`mx-1 ${isOrg ? 'text-[#EEDFC7]/60' : 'text-slate-400'}`}>/</span>
                   <span className="text-white font-semibold">{100 - inflowSharePct}%</span>
                 </span>
               </div>
-              <div className="h-2.5 w-full rounded-full bg-slate-950/35 overflow-hidden flex">
+              <div className={`h-2.5 w-full rounded-full overflow-hidden flex ${isOrg ? 'bg-[#3A220D]/80 border border-[#EEDFC7]/25' : 'bg-slate-950/35'}`}>
                 <motion.div
                   initial={{ width: 0 }}
                   animate={{ width: `${inflowSharePct}%` }}
                   transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                  className="h-full bg-emerald-400 rounded-l-full"
+                  className={`h-full rounded-l-full ${isOrg ? 'bg-gradient-to-r from-[#7EA345] to-[#A7CC64]' : 'bg-emerald-400'}`}
                 />
-                <div className="h-full flex-1 bg-sky-300/35" />
+                <div className={`h-full flex-1 ${isOrg ? 'bg-[#3A220D]/40' : 'bg-sky-300/35'}`} />
               </div>
             </div>
           </div>
 
           {/* Action Row inside Hero */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 pt-3 border-t border-white/20">
+          <div className={`grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 pt-3 border-t ${isOrg ? 'border-[#EEDFC7]/20' : 'border-white/20'}`}>
             {cycle && workspace.mode !== 'PERSONAL' && (
               <>
                 <button
@@ -475,7 +489,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                   onClick={() => onOpenShareSheet?.({ scenario: 'summary' })}
                   className={`min-h-[40px] px-3.5 rounded-xl bg-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
                     isOrg
-                      ? 'text-slate-900 hover:bg-amber-50'
+                      ? 'text-[#533416] hover:bg-[#EEDFC7]'
                       : 'text-brand hover:bg-sky-50'
                   }`}
                 >
@@ -486,9 +500,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => onOpenShareSheet?.({ scenario: 'reminder' })}
-                    className="min-h-[40px] px-3 rounded-xl bg-white/16 hover:bg-white/26 border border-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                      isOrg
+                        ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
+                        : 'bg-white/16 hover:bg-white/26 border-white/25'
+                    }`}
                   >
-                    <BellRing className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <BellRing className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-amber-300'}`} />
                     <span>
                       {lang === 'vi' ? `Nhắc đóng (${debtorsCount})` : `Remind (${debtorsCount})`}
                     </span>
@@ -501,9 +519,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                     onOpenPublicRoute(cycle.public_token);
                   }}
                   disabled={syncingPublic}
-                  className="min-h-[40px] px-3 rounded-xl bg-white/14 hover:bg-white/24 border border-white/22 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                    isOrg
+                      ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
+                      : 'bg-white/14 hover:bg-white/24 border-white/22'
+                  }`}
                 >
-                  <ExternalLink className="w-3.5 h-3.5 text-sky-200 shrink-0" />
+                  <ExternalLink className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-sky-200'}`} />
                   <span className="truncate">{t.common.publicLink}</span>
                 </button>
               </>
@@ -512,7 +534,11 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
             <button
               type="button"
               onClick={() => setShowNewCycle((v) => !v)}
-              className={`min-h-[40px] px-3 rounded-xl bg-white/14 hover:bg-white/24 border border-white/22 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto transition-colors ${
+              className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto transition-colors ${
+                isOrg
+                  ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
+                  : 'bg-white/14 hover:bg-white/24 border-white/22'
+              } ${
                 !cycle || workspace.mode === 'PERSONAL'
                   ? 'col-span-2 sm:col-span-1'
                   : ''

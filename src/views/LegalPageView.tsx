@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowLeft, Globe, ShieldCheck, FileText } from 'lucide-react';
+import { ArrowLeft, ShieldCheck, FileText } from 'lucide-react';
 import { Lang } from '../types/ledger.ts';
+import { LangFlag } from '../components/LangFlag.tsx';
 
 export type LegalPageType = 'privacy' | 'terms';
 
@@ -43,10 +44,12 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
             <button
               type="button"
               onClick={onToggleLang}
-              className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+              aria-label={lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+              title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
+              className="min-h-[36px] px-2.5 sm:px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-2"
             >
-              <Globe className="w-3.5 h-3.5" />
-              <span>{lang === 'vi' ? 'VI / EN' : 'EN / VI'}</span>
+              <LangFlag lang={lang} className="w-5 h-3.5" />
+              <span className="hidden sm:inline">{lang === 'vi' ? 'Tiếng Việt' : 'English'}</span>
             </button>
             <button
               type="button"

@@ -635,8 +635,8 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
           </form>
         )}
 
-        {/* Member Cards (mobile) / Compact Rows (sm+) */}
-        <div className="p-3 sm:p-0 space-y-2.5 sm:space-y-0 sm:divide-y sm:divide-slate-100 bg-slate-50/40 sm:bg-white">
+        {/* Member Cards: 1-column mobile / 2-column grid on desktop */}
+        <div className="p-3 sm:p-4 grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-slate-50/40">
           {filteredMembers.slice(0, visibleMemberCount).map((m) => {
             const sponsor = members.find((x) => x.id === m.sponsored_by_member_id);
             const sg = subGroups.find((s) => s.id === m.sub_group_id);
@@ -651,7 +651,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               return (
                 <div
                   key={m.id}
-                  className="rounded-2xl sm:rounded-none border border-brand/30 sm:border-0 bg-white sm:bg-slate-50/70 p-4 sm:px-5 sm:py-4 space-y-3"
+                  className="md:col-span-2 rounded-2xl border border-brand/30 bg-white p-4 sm:px-5 sm:py-4 space-y-3 shadow-2xs"
                 >
                   <div className="text-xs font-semibold text-slate-800">
                     {lang === 'vi' ? 'Chỉnh sửa thông tin thành viên' : 'Edit Member'}
@@ -772,11 +772,11 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             return (
               <article
                 key={m.id}
-                className={`rounded-2xl sm:rounded-none border border-slate-200/90 sm:border-0 bg-white p-3 sm:px-5 sm:py-3.5 flex ${
+                className={`rounded-2xl border border-slate-200/90 bg-white p-3 sm:px-4 sm:py-3 shadow-2xs flex ${
                   isConfirmingDelete
-                    ? 'flex-col sm:flex-row sm:items-center'
+                    ? 'flex-col sm:flex-row sm:items-center md:col-span-2'
                     : 'flex-row items-center'
-                } lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 hover:bg-slate-50/70 transition-colors min-w-0`}
+                } justify-between gap-2.5 sm:gap-3 hover:border-slate-300/90 hover:bg-slate-50/50 transition-colors min-w-0`}
               >
                 {/* Identity Header: whole left block tappable on mobile to open profile */}
                 <button
@@ -803,7 +803,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   )}
                   <div className="min-w-0 space-y-0.5 sm:space-y-1">
                     <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                      <span className="text-sm font-bold sm:font-semibold text-slate-900 group-hover:text-brand transition-colors truncate max-w-full">
+                      <span className="text-sm font-bold sm:font-semibold text-slate-900 group-hover:text-brand transition-colors break-words">
                         {shownName}
                       </span>
                       {m.status !== 'ACTIVE' && (
@@ -818,14 +818,35 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-slate-600">
-                      <span className="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800 font-semibold">
-                        {t.roles[m.base_role]}
-                      </span>
-                      <span className="truncate">{t.memberKinds[m.member_kind]}</span>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-600 leading-snug">
+                      {m.base_role !== 'MEMBER' ? (
+                        <>
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[11px] font-semibold ${
+                              m.base_role === 'OWNER'
+                                ? 'bg-amber-50 border-amber-200/90 text-amber-800'
+                                : m.base_role === 'VIEWER'
+                                  ? 'bg-slate-100 border-slate-200 text-slate-700'
+                                  : 'bg-sky-50 border-sky-200/80 text-brand'
+                            }`}
+                          >
+                            {t.roles[m.base_role]}
+                          </span>
+                          {m.member_kind !== 'REAL' && (
+                            <>
+                              <span aria-hidden="true" className="text-slate-300">·</span>
+                              <span className="text-slate-500">{t.memberKinds[m.member_kind]}</span>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <span className={m.member_kind === 'REAL' ? 'font-medium text-slate-600' : 'text-slate-500'}>
+                          {t.memberKinds[m.member_kind]}
+                        </span>
+                      )}
                       {m.default_weight !== 1 && (
                         <>
-                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
                           <span className="font-mono font-semibold text-slate-700">
                             {m.default_weight} {lang === 'vi' ? 'suất' : 'shares'}
                           </span>
@@ -833,21 +854,21 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       )}
                       {sponsor && (
                         <>
-                          <span aria-hidden="true" className="text-slate-400">·</span>
-                          <span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className="break-words">
                             {lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: {maskDisplayName(sponsor.display_name)}
                           </span>
                         </>
                       )}
                       {sg && (
                         <>
-                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
                           <span className="text-brand font-semibold">{sg.name}</span>
                         </>
                       )}
                       {m.merged_into_member_id && (
                         <>
-                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
                           <span>
                             → {maskDisplayName(members.find((x) => x.id === m.merged_into_member_id)?.display_name || m.merged_into_member_id)}
                           </span>
@@ -968,10 +989,10 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               onClick={() => onOpenShareSheet({ scenario: 'member', memberId: m.id })}
                               aria-label={lang === 'vi' ? 'Gửi riêng' : 'Share'}
                               title={lang === 'vi' ? 'Gửi riêng' : 'Share'}
-                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 rounded-xl sm:rounded-lg border border-brand/25 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 md:w-9 md:h-9 md:px-0 xl:w-auto xl:min-h-[34px] xl:px-3 rounded-xl sm:rounded-lg border border-brand/25 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <Share2 className="w-3.5 h-3.5 shrink-0" />
-                              <span className="hidden sm:inline">{lang === 'vi' ? 'Gửi riêng' : 'Share'}</span>
+                              <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Gửi riêng' : 'Share'}</span>
                             </button>
                           )}
                           {primaryKind === 'copy' && (
@@ -987,10 +1008,10 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               }}
                               aria-label={lang === 'vi' ? 'Chép link' : 'Copy link'}
                               title={lang === 'vi' ? 'Chép link' : 'Copy link'}
-                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 md:w-9 md:h-9 md:px-0 xl:w-auto xl:min-h-[34px] xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <Copy className="w-3.5 h-3.5 shrink-0" />
-                              <span className="hidden sm:inline">{lang === 'vi' ? 'Chép link' : 'Copy link'}</span>
+                              <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Chép link' : 'Copy link'}</span>
                             </button>
                           )}
                           {primaryKind === 'reactivate' && (
@@ -1000,10 +1021,10 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               onClick={() => handleToggleExit(m, 'ACTIVE')}
                               aria-label={lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}
                               title={lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}
-                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-45"
+                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 md:w-9 md:h-9 md:px-0 xl:w-auto xl:min-h-[34px] xl:px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-45"
                             >
                               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                              <span className="hidden sm:inline">{lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}</span>
+                              <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}</span>
                             </button>
                           )}
                           {primaryKind === 'profile' && (
@@ -1012,10 +1033,10 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               onClick={() => setSelectedMemberId(m.id)}
                               aria-label={lang === 'vi' ? 'Hồ sơ' : 'Profile'}
                               title={lang === 'vi' ? 'Hồ sơ' : 'Profile'}
-                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 md:w-9 md:h-9 md:px-0 xl:w-auto xl:min-h-[34px] xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <UserCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span className="hidden sm:inline">{lang === 'vi' ? 'Hồ sơ' : 'Profile'}</span>
+                              <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Hồ sơ' : 'Profile'}</span>
                             </button>
                           )}
 

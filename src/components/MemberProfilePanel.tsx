@@ -446,10 +446,18 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                 <span className={`font-semibold ${statusMeta.color}`}>{statusMeta.label}</span>
                 <span aria-hidden="true">·</span>
                 <span>{t.memberKinds[member.member_kind]}</span>
-                <span aria-hidden="true">·</span>
-                <span>{t.roles[member.base_role]}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono">×{member.default_weight}</span>
+                {member.base_role !== 'MEMBER' && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{t.roles[member.base_role]}</span>
+                  </>
+                )}
+                {member.default_weight !== 1 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono">×{member.default_weight}</span>
+                  </>
+                )}
                 {subGroup && (
                   <>
                     <span aria-hidden="true">·</span>

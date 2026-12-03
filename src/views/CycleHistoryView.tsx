@@ -25,6 +25,7 @@ import {
 import {
   formatCurrency,
   formatDate,
+  generateCycleCodeFromName,
 } from '../core/ledgerMath.ts';
 import {
   backfillCycleClosedSummary,
@@ -34,6 +35,7 @@ import {
   getCachedCycleTransactions,
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { AppSelect } from '../components/AppSelect.tsx';
 
 interface CycleHistoryViewProps {
   workspace: Workspace;
@@ -77,7 +79,6 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
   // Create new cycle modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newCycleName, setNewCycleName] = useState('');
-  const [newCycleCode, setNewCycleCode] = useState('');
   const [newOpeningPool, setNewOpeningPool] = useState<number>(0);
   const [creating, setCreating] = useState(false);
 
@@ -257,12 +258,20 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
 
   const hasActiveFilters = query.trim().length > 0 || statusFilter !== 'ALL' || yearFilter !== 'ALL';
 
+  const autoCycleCode = useMemo(
+    () =>
+      generateCycleCodeFromName(
+        newCycleName,
+        cycles.map((c) => c.code),
+      ),
+    [newCycleName, cycles],
+  );
+
   const suggestDefaultCycle = () => {
     const now = new Date();
     const mm = String(now.getMonth() + 1).padStart(2, '0');
     const yyyy = now.getFullYear();
-    setNewCycleName(lang === 'vi' ? `Tháng ${mm}/${yyyy}` : `${yyyy}-${mm}`);
-    setNewCycleCode(`T${mm}-${String(yyyy).slice(-2)}`);
+    setNewCycleName(lang === 'vi' ? `Chu kỳ Tháng ${mm}/${yyyy}` : `Cycle ${yyyy}-${mm}`);
     setNewOpeningPool(0);
     setShowCreateModal(true);
   };
@@ -275,7 +284,7 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
       const created = await createNewCycle({
         workspace,
         name: newCycleName.trim(),
-        code: newCycleCode.trim() || `K${Date.now().toString().slice(-2)}`,
+        code: autoCycleCode,
         settlementMode: workspace.default_settlement_mode,
         rolloverMode: workspace.default_rollover_mode,
         openingPoolBalance: Math.max(0, Math.round(newOpeningPool || 0)),
@@ -283,7 +292,6 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
       });
       setShowCreateModal(false);
       setNewCycleName('');
-      setNewCycleCode('');
       setNewOpeningPool(0);
       onToast(lang === 'vi' ? `Đã tạo kỳ mới: ${created.name}` : `Created new cycle: ${created.name}`);
       onSelectCycle(created.id, 'overview');
@@ -496,21 +504,19 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
             </div>
 
             {availableYears.length > 0 && (
-              <select
+              <AppSelect
                 value={yearFilter}
-                onChange={(e) => setYearFilter(e.target.value)}
-                aria-label={lang === 'vi' ? 'Lọc theo năm' : 'Filter by year'}
-                className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand/25"
-              >
-                <option value="ALL">
-                  {lang === 'vi' ? 'Tất cả các năm' : 'All years'}
-                </option>
-                {availableYears.map((yr) => (
-                  <option key={yr} value={yr}>
-                    {lang === 'vi' ? `Năm ${yr}` : yr}
-                  </option>
-                ))}
-              </select>
+                onChange={setYearFilter}
+                ariaLabel={lang === 'vi' ? 'Lọc theo năm' : 'Filter by year'}
+                className="h-9 font-semibold shrink-0"
+                options={[
+                  { value: 'ALL', label: lang === 'vi' ? 'Tất cả các năm' : 'All years' },
+                  ...availableYears.map((yr) => ({
+                    value: yr,
+                    label: lang === 'vi' ? `Năm ${yr}` : yr,
+                  })),
+                ]}
+              />
             )}
 
             {hasActiveFilters && (
@@ -931,51 +937,40 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
 
             <form onSubmit={handleCreateCycle} className="p-5 space-y-4">
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
-                  {lang === 'vi' ? 'Tên kỳ quỹ' : 'Cycle Name'}
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {lang === 'vi' ? 'Tên kỳ quỹ' : 'Cycle Name'}
+                  </label>
+                  <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
+                    {lang === 'vi' ? 'Mã tự động' : 'Auto code'}: {autoCycleCode}
+                  </span>
+                </div>
                 <input
                   type="text"
                   required
                   maxLength={120}
                   value={newCycleName}
                   onChange={(e) => setNewCycleName(e.target.value)}
-                  placeholder={lang === 'vi' ? 'VD: Tháng 12/2026 hoặc Chuyến Đà Lạt' : 'e.g., Dec 2026 or Dalat Trip'}
+                  placeholder={lang === 'vi' ? 'VD: Chu kỳ Tháng 12/2026 hoặc Chuyến Đà Lạt' : 'e.g., Dec 2026 or Dalat Trip'}
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    {lang === 'vi' ? 'Mã ngắn' : 'Short Code'}
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={24}
-                    value={newCycleCode}
-                    onChange={(e) => setNewCycleCode(e.target.value.toUpperCase())}
-                    placeholder="T12-26"
-                    className="w-full h-11 px-3.5 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    {lang === 'vi'
-                      ? `Số dư đầu kỳ (${workspace.base_currency})`
-                      : `Opening Pool (${workspace.base_currency})`}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={newOpeningPool || ''}
-                    onChange={(e) => setNewOpeningPool(Number(e.target.value) || 0)}
-                    placeholder="0"
-                    className="w-full h-11 px-3.5 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
-                  />
-                </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  {lang === 'vi'
+                    ? `Số dư đầu kỳ (${workspace.base_currency})`
+                    : `Opening Pool (${workspace.base_currency})`}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={newOpeningPool || ''}
+                  onChange={(e) => setNewOpeningPool(Number(e.target.value) || 0)}
+                  placeholder="0"
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
+                />
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">

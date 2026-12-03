@@ -809,18 +809,18 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           <div className="overflow-x-auto snap-x snap-mandatory">
             <table className="w-full min-w-[840px] text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
-                <th className="py-3 px-4 w-14 whitespace-nowrap snap-start">#</th>
-                <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Nội dung giao dịch' : 'Transaction'}</th>
-                <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Người chi & Nguồn tiền' : 'Payer & Source'}</th>
-                <th className="py-3 px-3 whitespace-nowrap snap-start">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
-                <th className="py-3 px-4 text-right min-w-[156px] whitespace-nowrap snap-start">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
-                <th className="py-3 px-4 text-right w-24 whitespace-nowrap snap-start">
+              <tr className="border-b border-slate-200 bg-slate-100/80 text-[10px] sm:text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
+                <th className="py-2 sm:py-3 px-3 sm:px-4 w-12 sm:w-14 whitespace-nowrap snap-start">#</th>
+                <th className="py-2 sm:py-3 px-3 snap-start">{lang === 'vi' ? 'Nội dung giao dịch' : 'Transaction'}</th>
+                <th className="py-2 sm:py-3 px-3 snap-start">{lang === 'vi' ? 'Người chi & Nguồn tiền' : 'Payer & Source'}</th>
+                <th className="py-2 sm:py-3 px-3 whitespace-nowrap snap-start">{lang === 'vi' ? 'Trạng thái' : 'Status'}</th>
+                <th className="py-2 sm:py-3 px-3 sm:px-4 text-right min-w-[140px] sm:min-w-[156px] whitespace-nowrap snap-start">{lang === 'vi' ? 'Số tiền' : 'Amount'}</th>
+                <th className="py-2 sm:py-3 px-3 sm:px-4 text-right w-20 sm:w-24 whitespace-nowrap snap-start">
                   {lang === 'vi' ? 'Thao tác' : 'Action'}
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200/80 text-sm">
+            <tbody className="divide-y divide-slate-200/80 text-[11px] sm:text-sm">
               {dateGroups.map((group) => {
                 const isGroupCollapsed = collapsedDates.has(group.dateKey);
                 return (
@@ -834,27 +834,27 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                           type="button"
                           onClick={() => toggleDateGroup(group.dateKey)}
                           aria-expanded={!isGroupCollapsed}
-                          className="w-full px-4 py-2.5 flex items-center justify-between gap-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/40"
+                          className="w-full px-2.5 sm:px-4 py-1.5 sm:py-2.5 flex items-center justify-between gap-2.5 sm:gap-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/40"
                         >
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                             <ChevronRight
-                              className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-150 ${
+                              className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500 shrink-0 transition-transform duration-150 ${
                                 isGroupCollapsed ? '' : 'rotate-90'
                               }`}
                             />
                             <span
-                              className={`text-xs font-bold ${
+                              className={`text-[11px] sm:text-xs font-bold ${
                                 group.isToday ? 'text-brand' : 'text-slate-900'
                               }`}
                             >
                               {group.primaryLabel}
                             </span>
                             {group.secondaryLabel && (
-                              <span className="text-xs font-mono text-slate-500 tabular-nums">
+                              <span className="text-[10px] sm:text-xs font-mono text-slate-500 tabular-nums">
                                 {group.secondaryLabel}
                               </span>
                             )}
-                            <span className="text-xs text-slate-500 font-medium">
+                            <span className="text-[10px] sm:text-xs text-slate-500 font-medium">
                               · {group.transactions.length}{' '}
                               {lang === 'vi'
                                 ? 'giao dịch'
@@ -863,13 +863,13 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                                   : 'entries'}
                             </span>
                             {group.pendingCount > 0 && (
-                              <span className="text-[11px] font-semibold text-amber-700">
+                              <span className="text-[10px] sm:text-[11px] font-semibold text-amber-700">
                                 · {group.pendingCount} {lang === 'vi' ? 'chờ duyệt' : 'pending'}
                               </span>
                             )}
                           </div>
                           {(group.inflow > 0 || group.outflow > 0) && (
-                            <div className="flex items-center gap-2 text-xs font-mono font-semibold tabular-nums shrink-0">
+                            <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0">
                               {group.inflow > 0 && (
                                 <span className="text-emerald-700">
                                   +{formatCurrency(group.inflow, workspace.base_currency)}
@@ -900,17 +900,17 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                         return (
                           <React.Fragment key={tx.id}>
                             <tr className="hover:bg-slate-50 transition-colors">
-                              <td className="py-3 px-4 font-mono text-xs font-medium text-slate-600 align-top snap-start">
+                              <td className="py-2 sm:py-3 px-3 sm:px-4 font-mono text-[10px] sm:text-xs font-medium text-slate-600 align-top snap-start">
                                 #{tx.server_seq}
                               </td>
-                      <td className="py-3 px-3 align-top snap-start">
+                      <td className="py-2 sm:py-3 px-3 align-top snap-start">
                       <button
                         type="button"
                         onClick={() => setExpandedId(isExpanded ? null : tx.id)}
-                        className="text-left group flex items-start gap-2.5"
+                        className="text-left group flex items-start gap-2 sm:gap-2.5"
                       >
                         <div
-                          className={`mt-0.5 w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                          className={`mt-0.5 w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl border flex items-center justify-center shrink-0 ${
                             tx.tx_type === 'REFUND'
                               ? 'bg-amber-50 border-amber-200/80 text-amber-700'
                               : tx.tx_type === 'TRANSFER'
@@ -921,17 +921,17 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                           }`}
                         >
                           {tx.tx_type === 'REFUND' ? (
-                            <RotateCcw className="w-3.5 h-3.5" />
+                            <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                           ) : tx.tx_type === 'TRANSFER' ? (
-                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                            <ArrowLeftRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                           ) : isInflow ? (
-                            <ArrowDownLeft className="w-3.5 h-3.5" />
+                            <ArrowDownLeft className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                           ) : (
-                            <ArrowUpRight className="w-3.5 h-3.5" />
+                            <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 group-hover:text-brand inline-flex items-center gap-1.5">
+                          <div className="text-[11px] sm:text-sm leading-snug font-semibold text-slate-900 group-hover:text-brand inline-flex items-center gap-1 sm:gap-1.5">
                             <span>{tx.title}</span>
                             {isExpanded ? (
                               <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
@@ -939,7 +939,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                               <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
                             )}
                           </div>
-                          <div className="text-xs text-slate-600 mt-0.5">
+                          <div className="text-[10px] sm:text-xs text-slate-600 mt-0.5">
                             {tx.tx_type === 'CONTRIBUTION' && workspace.mode === 'PERSONAL'
                               ? lang === 'vi'
                                 ? 'Thu nhập'
@@ -968,13 +968,13 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                         </div>
                       </button>
                     </td>
-                    <td className="py-3 px-3 text-xs text-slate-600 align-top snap-start">
-                      <div className="font-semibold text-slate-900">{memberName(tx.payer_member_id)}</div>
+                    <td className="py-2 sm:py-3 px-3 text-[10px] sm:text-xs text-slate-600 align-top snap-start">
+                      <div className="text-[11px] sm:text-xs font-semibold text-slate-900">{memberName(tx.payer_member_id)}</div>
                       <div className="text-slate-600">
                         {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
                       </div>
                     </td>
-                    <td className="py-3 px-3 text-xs align-top whitespace-nowrap snap-start">
+                    <td className="py-2 sm:py-3 px-3 text-[10px] sm:text-xs align-top whitespace-nowrap snap-start">
                       <span
                         className={`font-semibold ${
                           tx.status === 'APPROVED'
@@ -991,9 +991,9 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                             : t.common.rejected}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right align-top whitespace-nowrap min-w-[156px] snap-start">
+                    <td className="py-2 sm:py-3 px-3 sm:px-4 text-right align-top whitespace-nowrap min-w-[140px] sm:min-w-[156px] snap-start">
                       <div
-                        className={`font-mono font-bold tabular-nums whitespace-nowrap ${
+                        className={`text-[11px] sm:text-sm font-mono font-bold tabular-nums whitespace-nowrap ${
                           isInflow ? 'text-emerald-700' : 'text-slate-900'
                         }`}
                       >
@@ -1001,12 +1001,12 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                         {formatCurrency(tx.base_amount, workspace.base_currency)}
                       </div>
                       {tx.original_currency !== workspace.base_currency && (
-                        <div className="text-[11px] font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                        <div className="text-[10px] sm:text-[11px] font-mono text-slate-600 tabular-nums whitespace-nowrap">
                           {formatCurrency(tx.original_amount, tx.original_currency)} @ {tx.exchange_rate}
                         </div>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right align-top whitespace-nowrap snap-start">
+                    <td className="py-2 sm:py-3 px-3 sm:px-4 text-right align-top whitespace-nowrap snap-start">
                       <div className="inline-flex items-center justify-end gap-1.5">
                         {tx.status === 'PENDING' && cycle?.status === 'OPEN' && actorMember && (
                           <>

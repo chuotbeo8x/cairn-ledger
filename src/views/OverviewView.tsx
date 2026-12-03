@@ -36,6 +36,7 @@ import {
   computeFundAndAccountBalances,
   formatCurrency,
   formatDate,
+  generateCycleCodeFromName,
   getLocalTodayIso,
   maskDisplayName,
   toLocalDateKey,
@@ -116,8 +117,11 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   const [showQuickJoinModal, setShowQuickJoinModal] = useState(false);
   const [showNewCycle, setShowNewCycle] = useState(false);
   const [newCycleName, setNewCycleName] = useState('');
-  const [newCycleCode, setNewCycleCode] = useState('');
   const [creatingCycle, setCreatingCycle] = useState(false);
+  const autoNewCycleCode = useMemo(
+    () => generateCycleCodeFromName(newCycleName, cycle ? [cycle.code] : []),
+    [newCycleName, cycle],
+  );
   const [activeBarDay, setActiveBarDay] = useState<string | null>(null);
   const todayIso = getLocalTodayIso();
 
@@ -311,14 +315,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       const created = await createNewCycle({
         workspace,
         name: newCycleName.trim(),
-        code: newCycleCode.trim() || `K${Date.now().toString().slice(-2)}`,
+        code: autoNewCycleCode,
         settlementMode: workspace.default_settlement_mode,
         rolloverMode: workspace.default_rollover_mode,
         actor: actorMember,
       });
       onSelectCycle(created.id);
       setNewCycleName('');
-      setNewCycleCode('');
       setShowNewCycle(false);
       onToast(lang === 'vi' ? `Đã tạo kỳ mới: ${created.name}` : `Created cycle: ${created.name}`);
     } catch (err) {
@@ -647,28 +650,21 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
             className="app-surface rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
           >
             <div className="flex-1 space-y-1">
-              <label className="text-xs font-medium text-slate-600">
-                {lang === 'vi' ? 'Tên kỳ quỹ mới' : 'New Cycle Name'}
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-slate-600">
+                  {lang === 'vi' ? 'Tên kỳ quỹ mới' : 'New Cycle Name'}
+                </label>
+                <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">
+                  {lang === 'vi' ? 'Mã tự động' : 'Auto code'}: {autoNewCycleCode}
+                </span>
+              </div>
               <input
                 type="text"
                 required
                 value={newCycleName}
                 onChange={(e) => setNewCycleName(e.target.value)}
-                placeholder={lang === 'vi' ? 'Ví dụ: Tháng 12/2026' : 'e.g. Dec 2026'}
+                placeholder={lang === 'vi' ? 'Ví dụ: Chu kỳ Tháng 12/2026' : 'e.g. Cycle Dec 2026'}
                 className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand/25"
-              />
-            </div>
-            <div className="sm:w-36 space-y-1">
-              <label className="text-xs font-medium text-slate-600">
-                {lang === 'vi' ? 'Mã viết tắt' : 'Cycle Code'}
-              </label>
-              <input
-                type="text"
-                value={newCycleCode}
-                onChange={(e) => setNewCycleCode(e.target.value)}
-                placeholder="T12"
-                className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-brand/25"
               />
             </div>
             <button

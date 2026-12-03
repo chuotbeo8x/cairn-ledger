@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
   Lock,
   QrCode,
   RefreshCcw,
@@ -14,6 +15,8 @@ import {
   Share2,
   ShieldAlert,
   Trash2,
+  UserMinus,
+  X,
 } from 'lucide-react';
 import {
   ActiveNavTab,
@@ -38,6 +41,8 @@ import {
   evaluateCyclePreFlightGuards,
   formatCurrency,
   formatDate,
+  generateCycleCodeFromName,
+  suggestNextCycleInfo,
 } from '../core/ledgerMath.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import {
@@ -90,17 +95,17 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
 }) => {
   const rowTone =
     direction === 'TO_POOL'
-      ? 'border-l-[3px] border-l-emerald-500 bg-emerald-50/20 hover:bg-emerald-50/45'
+      ? 'border-l-[3px] border-l-emerald-500 bg-white hover:bg-emerald-50/25'
       : direction === 'FROM_POOL'
-        ? 'border-l-[3px] border-l-amber-500 bg-amber-50/20 hover:bg-amber-50/45'
-        : 'border-l-[3px] border-l-sky-500 bg-sky-50/15 hover:bg-sky-50/40';
+        ? 'border-l-[3px] border-l-amber-500 bg-white hover:bg-amber-50/25'
+        : 'border-l-[3px] border-l-sky-500 bg-white hover:bg-sky-50/25';
 
   const iconTone =
     direction === 'TO_POOL'
-      ? 'bg-emerald-50 border-emerald-200/90 text-emerald-700'
+      ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
       : direction === 'FROM_POOL'
-        ? 'bg-amber-50 border-amber-200/90 text-amber-700'
-        : 'bg-sky-50 border-sky-200/90 text-brand';
+        ? 'bg-amber-50 border-amber-200/80 text-amber-700'
+        : 'bg-sky-50 border-sky-200/80 text-brand';
 
   const arrowTone =
     direction === 'TO_POOL'
@@ -116,7 +121,7 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
         ? 'text-amber-700'
         : 'text-brand';
 
-  const directionTag =
+  const directionLabel =
     direction === 'TO_POOL'
       ? lang === 'vi'
         ? 'Thu về quỹ'
@@ -129,75 +134,87 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
           ? 'Trực tiếp'
           : 'Direct';
 
-  const directionTagTone =
-    direction === 'TO_POOL'
-      ? 'bg-emerald-100/80 text-emerald-800 border-emerald-200/80'
-      : direction === 'FROM_POOL'
-        ? 'bg-amber-100/80 text-amber-800 border-amber-200/80'
-        : 'bg-sky-100/80 text-sky-800 border-sky-200/80';
+  const renderStatusText = (displayClass: string) => {
+    if (preview) return null;
+    if (paid) {
+      return (
+        <span className={`${displayClass} items-center gap-1 text-emerald-700 text-[11px] font-semibold shrink-0`}>
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+          {lang === 'vi' ? 'Đã trả' : 'Paid'}
+        </span>
+      );
+    }
+    if (rolledOver) {
+      return (
+        <span className={`${displayClass} items-center gap-1 text-sky-700 text-[11px] font-semibold shrink-0`}>
+          <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
+          {lang === 'vi' ? 'Kết chuyển' : 'Carried'}
+        </span>
+      );
+    }
+    return (
+      <span className={`${displayClass} items-center gap-1 text-amber-700 text-[11px] font-semibold shrink-0`}>
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+        {lang === 'vi' ? 'Chờ trả' : 'Pending'}
+      </span>
+    );
+  };
 
-  const statusPill = preview ? null : paid ? (
-    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
-      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-      {lang === 'vi' ? 'Đã trả' : 'Paid'}
-    </span>
-  ) : rolledOver ? (
-    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-700 text-[11px] font-semibold">
-      <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-      {lang === 'vi' ? 'Kết chuyển' : 'Carried'}
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-semibold">
-      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-      {lang === 'vi' ? 'Chờ trả' : 'Pending'}
-    </span>
-  );
+  const directionIcon =
+    direction === 'TO_POOL' ? (
+      <ArrowDownLeft className="w-4 h-4" />
+    ) : direction === 'FROM_POOL' ? (
+      <ArrowUpRight className="w-4 h-4" />
+    ) : (
+      <ArrowLeftRight className="w-4 h-4" />
+    );
 
   return (
-    <div className={`px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 transition-colors ${rowTone}`}>
-      <span className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${iconTone}`}>
-        {direction === 'TO_POOL' ? (
-          <ArrowDownLeft className="w-4 h-4" />
-        ) : direction === 'FROM_POOL' ? (
-          <ArrowUpRight className="w-4 h-4" />
-        ) : (
-          <ArrowLeftRight className="w-4 h-4" />
-        )}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900 min-w-0">
-          <span
-            className={
-              direction === 'FROM_POOL'
-                ? 'px-1.5 py-0.5 rounded-md bg-amber-100/75 border border-amber-200/80 text-amber-900 text-xs font-semibold'
-                : 'truncate'
-            }
-          >
-            {from}
+    <div className={`px-3.5 py-3 sm:py-2.5 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 transition-colors ${rowTone}`}>
+      {/* Mobile Header Row: Icon + subtle label + status dot | Amount */}
+      <div className="flex sm:hidden items-center justify-between gap-2 w-full">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${iconTone}`}>
+            {directionIcon}
           </span>
-          <ArrowRight className={`w-3.5 h-3.5 shrink-0 ${arrowTone}`} />
-          <span
-            className={
-              direction === 'TO_POOL'
-                ? 'px-1.5 py-0.5 rounded-md bg-emerald-100/75 border border-emerald-200/80 text-emerald-900 text-xs font-semibold'
-                : 'truncate'
-            }
-          >
-            {to}
-          </span>
-          <span className={`px-1.5 py-0.5 rounded-md border text-[11px] font-semibold shrink-0 ${directionTagTone}`}>
-            {directionTag}
-          </span>
-          {statusPill}
+          <span className={`text-xs font-semibold ${amountTone}`}>{directionLabel}</span>
+          {renderStatusText('inline-flex')}
         </div>
-        {meta && <div className="text-[11px] text-slate-500 truncate mt-0.5">{meta}</div>}
+        <div className={`text-sm font-bold font-mono tabular-nums shrink-0 ${amountTone}`}>
+          {formatCurrency(amount, currency)}
+        </div>
       </div>
-      <div className="flex items-center gap-2 shrink-0 ml-auto">
+
+      {/* Desktop Icon + Main Text Content (Full-width on mobile, zero text cutoff) */}
+      <div className="flex items-center gap-3 min-w-0 flex-1">
+        <span className={`hidden sm:flex w-8 h-8 rounded-xl border items-center justify-center shrink-0 ${iconTone}`}>
+          {directionIcon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900 min-w-0 leading-snug">
+            <span className="break-words">{from}</span>
+            <ArrowRight className={`w-3.5 h-3.5 shrink-0 ${arrowTone}`} />
+            <span className="break-words">{to}</span>
+            {renderStatusText('hidden sm:inline-flex ml-1')}
+          </div>
+          {meta && <div className="text-[11px] text-slate-500 leading-relaxed break-words mt-0.5">{meta}</div>}
+        </div>
+      </div>
+
+      {/* Desktop Amount + Actions */}
+      <div className="hidden sm:flex items-center gap-2 shrink-0 ml-auto">
         <div className={`text-sm font-bold font-mono tabular-nums ${amountTone}`}>
           {formatCurrency(amount, currency)}
         </div>
         {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
       </div>
+
+      {/* Mobile Actions Row */}
+      {actions && (
+        <div className="flex sm:hidden flex-wrap items-center justify-end gap-1.5 w-full pt-1 border-t border-slate-200/50">
+          {actions}
+        </div>
+      )}
     </div>
   );
 };
@@ -256,11 +273,26 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   );
   const effectiveAlgorithm: SettlementAlgorithm = isOrg ? 'POOL_SETTLEMENT' : algorithm;
   const effectiveBillingMode: BillingMode = isOrg ? 'SEPARATE' : billingMode;
-  const [nextCycleName, setNextCycleName] = useState(
-    cycle ? `${cycle.name} — Kỳ kế tiếp` : 'Kỳ mới',
+  const initialNextCycle = useMemo(
+    () => suggestNextCycleInfo(cycle, cycles, lang),
+    [cycle, cycles, lang],
   );
-  const [nextCycleCode, setNextCycleCode] = useState(cycle ? `${cycle.code}N` : 'K2');
+  const [nextCycleName, setNextCycleName] = useState(initialNextCycle.name);
+  useEffect(() => {
+    setNextCycleName(initialNextCycle.name);
+  }, [cycle?.id, initialNextCycle.name]);
+  const autoNextCycleCode = useMemo(() => {
+    const trimmed = nextCycleName.trim();
+    if (!trimmed || trimmed === initialNextCycle.name) {
+      return initialNextCycle.code;
+    }
+    return generateCycleCodeFromName(
+      trimmed,
+      cycles.map((c) => c.code),
+    );
+  }, [nextCycleName, initialNextCycle, cycles]);
   const [exitingIds, setExitingIds] = useState<string[]>([]);
+  const [showExitingPicker, setShowExitingPicker] = useState(false);
   const [qrSettlement, setQrSettlement] = useState<SettlementItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [showAllHistory, setShowAllHistory] = useState(false);
@@ -549,8 +581,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       const next = await executeInterCycleRollover({
         workspace,
         sourceCycle: cycle,
-        nextCycleName: nextCycleName.trim() || `${cycle.name} (${lang === 'vi' ? 'Kỳ mới' : 'Next'})`,
-        nextCycleCode: nextCycleCode.trim() || `${cycle.code}2`,
+        nextCycleName: nextCycleName.trim() || initialNextCycle.name,
+        nextCycleCode: autoNextCycleCode,
         rolloverMode,
         exitingMemberIds: exitingIds,
         members,
@@ -739,7 +771,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               <AppSelect
                 value={algorithm}
                 onChange={(val) => setAlgorithm(val as SettlementAlgorithm)}
-                className="font-semibold h-9"
+                className="max-w-full font-semibold h-9"
                 options={[
                   { value: 'POOL_SETTLEMENT', label: lang === 'vi' ? 'Qua Quỹ chung' : 'Via Shared Pool' },
                   { value: 'P2P_MIN_TRANSFERS', label: lang === 'vi' ? 'Chuyển trực tiếp (ít lệnh nhất)' : 'Minimal Direct Transfers' },
@@ -748,7 +780,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               <AppSelect
                 value={billingMode}
                 onChange={(val) => setBillingMode(val as BillingMode)}
-                className="font-semibold h-9"
+                className="max-w-full font-semibold h-9"
                 options={[
                   { value: 'SEPARATE', label: lang === 'vi' ? 'Tính riêng từng khách' : 'Separate Billing' },
                   { value: 'ROLLUP', label: lang === 'vi' ? 'Gộp vào người bảo lãnh' : 'Roll-up to Sponsor' },
@@ -997,25 +1029,20 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               : 'Closes this cycle and carries forward remaining pool funds and member balances to the next cycle.'}
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">{lang === 'vi' ? 'Tên kỳ mới' : 'Next Cycle Name'}</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">{lang === 'vi' ? 'Tên kỳ mới' : 'Next Cycle Name'}</label>
+                <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">
+                  {autoNextCycleCode}
+                </span>
+              </div>
               <input
                 type="text"
                 required
                 value={nextCycleName}
                 onChange={(e) => setNextCycleName(e.target.value)}
                 className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs text-slate-900"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">{lang === 'vi' ? 'Mã kỳ mới' : 'Next Cycle Code'}</label>
-              <input
-                type="text"
-                required
-                value={nextCycleCode}
-                onChange={(e) => setNextCycleCode(e.target.value)}
-                className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs font-mono uppercase text-slate-900"
               />
             </div>
             <div className="space-y-1">
@@ -1040,40 +1067,123 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="text-xs font-medium text-slate-600">
-              {isOrg
-                ? lang === 'vi'
-                  ? 'Đánh dấu nhân sự rời tổ chức (nếu còn tạm ứng chưa hoàn sẽ lưu vào Danh sách công nợ quá hạn):'
-                  : 'Select departing staff (unsettled advances move to Overdue Balances):'
-                : lang === 'vi'
-                  ? 'Đánh dấu thành viên rời nhóm (nếu còn dư nợ sẽ lưu vào Danh sách công nợ quá hạn):'
-                  : 'Select leaving members (unpaid balances move to Overdue Balances):'}
+          {/* Collapsible secondary option: mark exiting members */}
+          {metrics.member_positions.length > 0 && (
+            <div className="rounded-xl border border-slate-200/90 bg-slate-50/50 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowExitingPicker((v) => !v)}
+                aria-expanded={showExitingPicker}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition-colors"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserMinus className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span className="text-xs font-medium text-slate-700 truncate">
+                    {isOrg
+                      ? lang === 'vi'
+                        ? 'Đánh dấu nhân sự rời tổ chức (tùy chọn)'
+                        : 'Mark departing staff (optional)'
+                      : lang === 'vi'
+                        ? 'Đánh dấu thành viên rời nhóm (tùy chọn)'
+                        : 'Mark leaving members (optional)'}
+                  </span>
+                  {exitingIds.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[11px] font-semibold shrink-0">
+                      {lang === 'vi' ? `Đã chọn ${exitingIds.length}` : `${exitingIds.length} selected`}
+                    </span>
+                  )}
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                    showExitingPicker ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {!showExitingPicker && exitingIds.length > 0 && (
+                <div className="px-3.5 pb-2.5 flex flex-wrap gap-1.5">
+                  {exitingIds.map((id) => {
+                    const pos = metrics.member_positions.find((p) => p.member_id === id);
+                    if (!pos) return null;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setExitingIds((prev) => prev.filter((x) => x !== id))}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-medium hover:bg-rose-100 transition-colors"
+                      >
+                        <span>
+                          {pos.display_name} ({formatCurrency(pos.net_position, workspace.base_currency, true)})
+                        </span>
+                        <X className="w-3 h-3 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {showExitingPicker && (
+                <div className="px-3.5 pb-3 pt-2 border-t border-slate-200/80 space-y-2.5 bg-white">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span>
+                      {isOrg
+                        ? lang === 'vi'
+                          ? 'Nhân sự còn tạm ứng chưa hoàn khi nghỉ sẽ được chuyển vào Danh sách công nợ quá hạn.'
+                          : 'Unsettled advances for departing staff move to Overdue Balances.'
+                        : lang === 'vi'
+                          ? 'Thành viên còn dư nợ khi rời nhóm sẽ được lưu vào Danh sách công nợ quá hạn.'
+                          : 'Unpaid balances for leaving members move to Overdue Balances.'}
+                    </span>
+                    {exitingIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setExitingIds([])}
+                        className="font-semibold text-rose-700 hover:underline shrink-0"
+                      >
+                        {lang === 'vi' ? 'Bỏ chọn tất cả' : 'Clear all'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-52 overflow-y-auto pr-0.5">
+                    {metrics.member_positions.map((pos) => {
+                      const selected = exitingIds.includes(pos.member_id);
+                      return (
+                        <button
+                          key={pos.member_id}
+                          type="button"
+                          onClick={() =>
+                            setExitingIds((prev) =>
+                              prev.includes(pos.member_id)
+                                ? prev.filter((x) => x !== pos.member_id)
+                                : [...prev, pos.member_id],
+                            )
+                          }
+                          className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-2 text-left transition-colors ${
+                            selected
+                              ? 'border-rose-300 bg-rose-50 text-rose-900 font-semibold'
+                              : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100/70'
+                          }`}
+                        >
+                          <span className="truncate">{pos.display_name}</span>
+                          <span
+                            className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                              pos.net_position < 0
+                                ? 'text-rose-700'
+                                : pos.net_position > 0
+                                  ? 'text-emerald-700'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {formatCurrency(pos.net_position, workspace.base_currency, true)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="flex flex-wrap gap-2">
-              {metrics.member_positions.map((pos) => {
-                const selected = exitingIds.includes(pos.member_id);
-                return (
-                  <button
-                    key={pos.member_id}
-                    type="button"
-                    onClick={() =>
-                      setExitingIds((prev) =>
-                        prev.includes(pos.member_id) ? prev.filter((x) => x !== pos.member_id) : [...prev, pos.member_id],
-                      )
-                    }
-                    className={`min-h-[36px] px-3 rounded-lg border text-xs font-medium ${
-                      selected
-                        ? 'border-red-300 bg-red-50 text-red-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {pos.display_name} ({formatCurrency(pos.net_position, workspace.base_currency, true)})
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          )}
 
           <button
             type="submit"

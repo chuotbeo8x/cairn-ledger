@@ -171,8 +171,8 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     tx.status === 'APPROVED' &&
     cycle?.status === 'OPEN' &&
     (tx.tx_type === 'EXPENSE' ||
-      tx.tx_type === 'CONTRIBUTION' ||
-      (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'INTERNAL'));
+      ((tx.tx_type === 'CONTRIBUTION' || (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'INTERNAL')) &&
+        !reversedParentIds.has(tx.id)));
 
   const isInflowTx = (tx: LedgerTransaction) => {
     if (tx.tx_type === 'CONTRIBUTION') return true;

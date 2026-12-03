@@ -172,7 +172,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
           continue;
         }
       } else if (tx.tx_type === 'TRANSFER') {
-        if (tx.transfer_tag === 'CARRY_OVER_OUT' && (cycle || tx.title.startsWith('Chi quyết toán'))) {
+        if (tx.transfer_tag === 'CARRY_OVER_OUT' && tx.parent_transaction_id) {
+          if (cycle || approvedById.get(tx.parent_transaction_id)?.title.startsWith('Chi quyết toán')) {
+            dIn = tx.base_amount;
+          } else {
+            continue;
+          }
+        } else if (tx.transfer_tag === 'CARRY_OVER_OUT' && (cycle || tx.title.startsWith('Chi quyết toán'))) {
           dOut = tx.base_amount;
         } else {
           continue;

@@ -749,7 +749,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
 
       const pStatus = String(p.status || '').toLowerCase();
       const isSettledPayment = pStatus === 'confirmed' || pStatus === 'paid';
-      const isPaidOrCarried = isSettledPayment || pStatus === 'carried_forward';
+      const isCarriedForward = pStatus === 'carried_forward';
       const occurredAt = dateStr ? `${dateStr}T12:00:00.000Z` : parseIso(p.paidAt || p.confirmedAt || p.createdAt, st.createdAt as string);
 
       const sItem: SettlementItem = {
@@ -761,9 +761,9 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
         amount: itemAmt,
         billing_mode: 'SEPARATE',
         algorithm: 'POOL_SETTLEMENT',
-        status: isPaidOrCarried ? 'PAID' : 'PENDING',
+        status: isSettledPayment ? 'PAID' : isCarriedForward ? 'ROLLED_OVER' : 'PENDING',
         reference_code: (String(p.reference || `STL-${stId.slice(0, 6)}-${pKey.slice(0, 4)}`)).slice(0, 48),
-        paid_at: isPaidOrCarried ? parseIso(p.paidAt || p.confirmedAt || p.createdAt, st.createdAt as string) : '',
+        paid_at: isSettledPayment || isCarriedForward ? parseIso(p.paidAt || p.confirmedAt || p.createdAt, st.createdAt as string) : '',
         created_at: parseIso(p.createdAt, fundCreatedAt),
       };
       createdSettlementItems.push(sItem);
@@ -1789,7 +1789,10 @@ export async function importNativeWorkspaceBundle(
       ? tx.splits.slice(0, 50).map((sp) => ({
           member_id: mapMember(sp.member_id) || ownerNewMemberId,
           weight: Number(sp.weight) || 1,
-          amount: Math.max(0, Math.round(Number(sp.amount) || 0)),
+          amount:
+            tx.transfer_tag === 'CARRY_OVER_IN'
+              ? Math.round(Number(sp.amount) || 0)
+              : Math.max(0, Math.round(Number(sp.amount) || 0)),
         }))
       : [];
 

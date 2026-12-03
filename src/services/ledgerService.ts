@@ -3086,6 +3086,42 @@ export function settlementItemHasLedgerEntry(
   );
 }
 
+/**
+ * Returns active APPROVED transactions created via "Sync Ledger" ([STL:<item.id>])
+ * that have not yet been reversed by a linked counter-entry.
+ */
+export function findActiveSettlementSyncTransactions(
+  item: SettlementItem,
+  transactions: LedgerTransaction[],
+): LedgerTransaction[] {
+  const stlMarker = `[STL:${item.id}]`;
+  const reversedIds = new Set<string>();
+  for (const tx of transactions) {
+    if (tx.status !== 'REJECTED' && tx.parent_transaction_id) {
+      reversedIds.add(tx.parent_transaction_id);
+    }
+  }
+  return transactions.filter(
+    (tx) =>
+      tx.status === 'APPROVED' &&
+      tx.notes.includes(stlMarker) &&
+      !reversedIds.has(tx.id),
+  );
+}
+
+export function hasReversedSettlementSync(
+  item: SettlementItem,
+  transactions: LedgerTransaction[],
+): boolean {
+  const stlMarker = `[STL:${item.id}]`;
+  const undoMarker = `[UNDO_STL:${item.id}]`;
+  if (transactions.some((tx) => tx.status !== 'REJECTED' && tx.notes.includes(undoMarker))) {
+    return true;
+  }
+  const hasAnyStl = transactions.some((tx) => tx.status !== 'REJECTED' && tx.notes.includes(stlMarker));
+  return hasAnyStl && findActiveSettlementSyncTransactions(item, transactions).length === 0;
+}
+
 async function postSettlementLedgerEntries(params: {
   workspace: Workspace;
   cycle: Cycle;
@@ -3250,6 +3286,160 @@ export async function syncPaidSettlementToLedger(params: {
   if (settlementItemHasLedgerEntry(params.item, params.transactions)) return false;
   await postSettlementLedgerEntries(params);
   return true;
+}
+
+/**
+ * Reverses mistaken ledger entries created by `syncPaidSettlementToLedger` ([STL:<id>]),
+ * preserving immutable ledger history while restoring exact pool & member balances.
+ */
+export async function undoPaidSettlementSync(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  cycles?: Cycle[];
+  item: SettlementItem;
+  transactions: LedgerTransaction[];
+  actor: WorkspaceMember;
+}): Promise<{ reversedCount: number; pendingApproval: boolean }> {
+  const activeSynced = findActiveSettlementSyncTransactions(params.item, params.transactions);
+  if (activeSynced.length === 0) {
+    return { reversedCount: 0, pendingApproval: false };
+  }
+
+  const canForceApprove = !(
+    params.workspace.mode === 'ORGANIZATION' &&
+    params.workspace.approval_required &&
+    (params.workspace.member_uids?.length ?? 0) > 1
+  );
+  const undoMarker = `[UNDO_STL:${params.item.id}]`;
+  let reversedCount = 0;
+
+  // Group by target cycle so SETTLING cycles with CONTRIBUTION refunds are handled cleanly
+  const byCycle = new Map<string, LedgerTransaction[]>();
+  for (const tx of activeSynced) {
+    const arr = byCycle.get(tx.cycle_id) || [];
+    arr.push(tx);
+    byCycle.set(tx.cycle_id, arr);
+  }
+
+  for (const [targetCycleId, txs] of byCycle.entries()) {
+    const targetCycle =
+      params.cycles?.find((c) => c.id === targetCycleId) ||
+      (params.cycle.id === targetCycleId ? params.cycle : undefined);
+    if (!targetCycle) {
+      throw new Error('Không tìm thấy kỳ quỹ chứa bút toán cần hoàn tác.');
+    }
+    if (targetCycle.status === 'CLOSED') {
+      throw new Error(
+        `Kỳ "${targetCycle.name}" đã đóng sổ nên không thể tự hoàn tác. Vui lòng tạo giao dịch điều chỉnh ở kỳ đang mở.`,
+      );
+    }
+
+    const needsTempOpen =
+      targetCycle.status === 'SETTLING' && txs.some((t) => t.tx_type === 'CONTRIBUTION');
+    const cycleRef = doc(db, 'workspaces', params.workspace.id, 'cycles', targetCycle.id);
+
+    if (needsTempOpen) {
+      await updateDoc(cycleRef, { status: 'OPEN' });
+    }
+
+    try {
+      const effectiveCycle: Cycle = needsTempOpen
+        ? { ...targetCycle, status: 'OPEN' }
+        : targetCycle;
+
+      for (const tx of txs) {
+        if (tx.tx_type === 'CONTRIBUTION') {
+          await postLedgerTransaction({
+            workspace: params.workspace,
+            cycle: effectiveCycle,
+            actorMember: params.actor,
+            txType: 'REFUND',
+            title: `Hoàn tác ghi sổ: ${tx.title}`,
+            notes: `Hoàn tác lệnh quyết toán ghi nhầm ${undoMarker}`,
+            payerMemberId: tx.payer_member_id,
+            fundId: tx.fund_id,
+            paymentAccountId: tx.payment_account_id,
+            originalAmount: tx.original_amount,
+            originalCurrency: tx.original_currency,
+            exchangeRate: tx.exchange_rate || 1,
+            baseAmount: tx.base_amount,
+            splitMode: 'NONE',
+            splits: [],
+            parentTransactionId: tx.id,
+            forceApproved: canForceApprove,
+          });
+          reversedCount += 1;
+        } else if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_OUT') {
+          const toLabel = tx.title.replace(/^Chi quyết toán từ Quỹ\s*➔\s*/i, '').trim();
+          await postLedgerTransaction({
+            workspace: params.workspace,
+            cycle: effectiveCycle,
+            actorMember: params.actor,
+            txType: 'TRANSFER',
+            title: `Hoàn tác chi quyết toán: ${toLabel}`,
+            notes: `Hoàn tác chi quyết toán ghi nhầm ${undoMarker}`,
+            payerMemberId: SYSTEM_POOL_ID,
+            fundId: tx.fund_id,
+            paymentAccountId: tx.payment_account_id,
+            originalAmount: tx.original_amount,
+            originalCurrency: tx.original_currency,
+            exchangeRate: tx.exchange_rate || 1,
+            baseAmount: tx.base_amount,
+            splitMode: 'NONE',
+            splits: [],
+            parentTransactionId: tx.id,
+            transferTag: 'CARRY_OVER_OUT',
+            forceApproved: canForceApprove,
+            allowSettling: true,
+          });
+          reversedCount += 1;
+        } else if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_IN') {
+          await postLedgerTransaction({
+            workspace: params.workspace,
+            cycle: effectiveCycle,
+            actorMember: params.actor,
+            txType: 'TRANSFER',
+            title: `Hoàn tác ghi sổ: ${tx.title}`,
+            notes: `Hoàn tác công nợ quyết toán ghi nhầm ${undoMarker}`,
+            payerMemberId: tx.payer_member_id,
+            fundId: tx.fund_id,
+            paymentAccountId: tx.payment_account_id,
+            originalAmount: tx.original_amount,
+            originalCurrency: tx.original_currency,
+            exchangeRate: tx.exchange_rate || 1,
+            baseAmount: tx.base_amount,
+            splitMode: tx.splits.length > 0 ? 'EXACT_AMOUNT' : 'NONE',
+            splits: tx.splits.map((s) => ({
+              member_id: s.member_id,
+              weight: s.weight,
+              amount: -Math.round(s.amount),
+            })),
+            parentTransactionId: tx.id,
+            transferTag: 'CARRY_OVER_IN',
+            forceApproved: canForceApprove,
+            allowSettling: true,
+          });
+          reversedCount += 1;
+        }
+      }
+    } finally {
+      if (needsTempOpen) {
+        await updateDoc(cycleRef, { status: 'SETTLING' });
+      }
+    }
+  }
+
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'UNDO_SETTLEMENT_SYNC',
+    entityType: 'SETTLEMENT_ITEM',
+    entityId: params.item.id,
+    newSummary: `Reversed ${reversedCount} ledger entry(ies) for ${params.item.from_member_id} -> ${params.item.to_member_id} (${params.item.amount})`,
+  });
+
+  return { reversedCount, pendingApproval: !canForceApprove };
 }
 
 export async function deleteSettlementItem(

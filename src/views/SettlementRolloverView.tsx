@@ -7,6 +7,7 @@ import {
   QrCode,
   RefreshCcw,
   Repeat,
+  RotateCcw,
   Share2,
   ShieldAlert,
   Trash2,
@@ -40,11 +41,14 @@ import {
   confirmSettlementItemPaid,
   deleteSettlementItem,
   executeInterCycleRollover,
+  findActiveSettlementSyncTransactions,
+  hasReversedSettlementSync,
   settlementItemHasLedgerEntry,
   settleOverdueDebt,
   syncCycleOpeningBalance,
   syncPaidSettlementToLedger,
   transitionCycleState,
+  undoPaidSettlementSync,
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
@@ -75,7 +79,7 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
   meta,
   actions,
 }) => (
-  <div className="px-3 py-2.5 flex items-center gap-3 bg-white hover:bg-slate-50/60 transition-colors">
+  <div className="px-3 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-x-2.5 gap-y-2 bg-white hover:bg-slate-50/60 transition-colors">
     <span
       className={`w-2 h-2 rounded-full shrink-0 ${
         preview ? 'bg-slate-300' : paid ? 'bg-emerald-500' : 'bg-amber-500'
@@ -102,10 +106,12 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
       </div>
       {meta && <div className="text-[11px] text-slate-500 truncate font-mono mt-0.5">{meta}</div>}
     </div>
-    <div className="text-sm font-bold font-mono tabular-nums text-slate-900 shrink-0">
-      {formatCurrency(amount, currency)}
+    <div className="flex items-center gap-2 shrink-0 ml-auto">
+      <div className="text-sm font-bold font-mono tabular-nums text-slate-900">
+        {formatCurrency(amount, currency)}
+      </div>
+      {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
     </div>
-    {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
   </div>
 );
 
@@ -254,11 +260,76 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
   const renderPaidItemMaintenance = (st: SettlementItem) => {
     if (st.status !== 'PAID' || !isAdmin || !actorMember) return null;
+    const activeSyncedTxs = findActiveSettlementSyncTransactions(st, transactions);
     const isJournaled = settlementItemHasLedgerEntry(st, transactions);
-    if (isJournaled) return null;
+    const wasUndoSynced = hasReversedSettlementSync(st, transactions);
+    const isPastCycleItem = Boolean(cycle && st.cycle_id !== cycle.id);
+
+    if (activeSyncedTxs.length > 0) {
+      const targetCycle = cycles.find((c) => c.id === activeSyncedTxs[0].cycle_id) || cycle;
+      const targetClosed = !targetCycle || targetCycle.status === 'CLOSED';
+      return (
+        <button
+          type="button"
+          disabled={busy || targetClosed || !cycle}
+          onClick={async () => {
+            if (!cycle) return;
+            setBusy(true);
+            try {
+              const res = await undoPaidSettlementSync({
+                workspace,
+                cycle,
+                cycles,
+                item: st,
+                transactions,
+                actor: actorMember,
+              });
+              if (res.reversedCount === 0) {
+                onToast(
+                  lang === 'vi'
+                    ? 'Không tìm thấy bút toán ghi sổ còn hiệu lực để hoàn tác.'
+                    : 'No active synced ledger entries found to reverse.',
+                );
+              } else if (res.pendingApproval) {
+                onToast(
+                  lang === 'vi'
+                    ? 'Đã tạo bút toán hoàn tác ghi sổ (đang chờ duyệt theo quy trình Tổ chức).'
+                    : 'Created reversal entry pending approval.',
+                );
+              } else {
+                onToast(
+                  lang === 'vi'
+                    ? 'Đã hoàn tác bút toán ghi sổ nhầm và khôi phục số dư. Bạn có thể bấm Xóa nếu đây là lệnh trùng từ dữ liệu cũ.'
+                    : 'Reversed synced ledger entry and restored balances. You can now delete this duplicate item.',
+                );
+              }
+            } catch (err) {
+              onToast((err as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          title={
+            targetClosed
+              ? lang === 'vi'
+                ? 'Kỳ chứa bút toán đã đóng sổ nên không thể hoàn tác trực tiếp'
+                : 'Target cycle is closed'
+              : lang === 'vi'
+                ? 'Tạo bút toán đối trừ để hủy tác động của thao tác Ghi vào sổ vừa bấm nhầm'
+                : 'Reverse synced ledger entries for this settlement'
+          }
+          className="h-7 px-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold whitespace-nowrap inline-flex items-center gap-1 disabled:opacity-45"
+        >
+          <RotateCcw className="w-3 h-3 shrink-0" />
+          <span>{lang === 'vi' ? 'Hoàn tác ghi sổ' : 'Undo Sync'}</span>
+        </button>
+      );
+    }
+
+    if (isJournaled && !wasUndoSynced) return null;
     return (
       <>
-        {cycle && cycle.status !== 'CLOSED' && (
+        {!isJournaled && !wasUndoSynced && !isPastCycleItem && cycle && cycle.status !== 'CLOSED' && (
           <button
             type="button"
             disabled={busy}
@@ -308,14 +379,30 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             setBusy(true);
             try {
               await deleteSettlementItem(workspace.id, st.id);
-              onToast(lang === 'vi' ? 'Đã xóa lệnh quyết toán trùng.' : 'Deleted duplicate settlement.');
+              onToast(
+                wasUndoSynced
+                  ? lang === 'vi'
+                    ? 'Đã xóa lệnh quyết toán sau khi hoàn tác ghi sổ.'
+                    : 'Deleted settlement after reversing sync.'
+                  : lang === 'vi'
+                    ? 'Đã xóa lệnh quyết toán trùng.'
+                    : 'Deleted duplicate settlement.',
+              );
             } catch (err) {
               onToast((err as Error).message);
             } finally {
               setBusy(false);
             }
           }}
-          title={lang === 'vi' ? 'Xóa lệnh trùng (chưa ghi sổ)' : 'Delete duplicate'}
+          title={
+            wasUndoSynced
+              ? lang === 'vi'
+                ? 'Xóa lệnh quyết toán này (đã hoàn tác ghi sổ)'
+                : 'Delete settlement (sync already reversed)'
+              : lang === 'vi'
+                ? 'Xóa lệnh trùng (chưa ghi sổ)'
+                : 'Delete duplicate'
+          }
           className="w-7 h-7 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 inline-flex items-center justify-center"
         >
           <Trash2 className="w-3.5 h-3.5" />

@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import {
+  clearIndexedDbPersistence,
   doc,
   Firestore,
   getDocFromServer,
@@ -9,6 +10,7 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
   persistentSingleTabManager,
+  terminate,
 } from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 
@@ -124,5 +126,34 @@ export async function signInWithGoogle() {
 
 export async function logoutUser() {
   await clearAllOfflineData();
-  return signOut(auth);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (
+          k &&
+          (k === 'cairn_ws_usage_v1' ||
+            k === 'cairn_csv_column_mapping_v1' ||
+            k.startsWith('cairn_last_ws_v1:') ||
+            k.startsWith('cairn_pinned_ws_v1:'))
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // Non-fatal storage cleanup
+  }
+  await signOut(auth);
+  // Purge Firestore SDK persistent IndexedDB cache so shared devices retain zero financial data
+  try {
+    await terminate(db);
+    await clearIndexedDbPersistence(db);
+  } catch {
+    // Non-fatal if another tab holds an active IndexedDB lock
+  }
 }

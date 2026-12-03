@@ -233,9 +233,10 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   const mergedTarget = member.merged_into_member_id
     ? members.find((x) => x.id === member.merged_into_member_id)
     : undefined;
+  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
   const bankInfo = findBankByBin(member.payment_bank_bin);
   const magicUrl =
-    cycle && member.claim_token
+    isAdmin && cycle && member.claim_token
       ? `${window.location.origin}/p/${cycle.public_token}#m=${member.claim_token}`
       : '';
 
@@ -499,7 +500,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                     <span>{lang === 'vi' ? 'Gửi riêng & QR' : 'Share Personal'}</span>
                   </button>
                 ) : (
-                  member.claim_token && (
+                  isAdmin && member.claim_token && (
                     <button
                       type="button"
                       onClick={async () => {
@@ -517,7 +518,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                     </button>
                   )
                 )}
-                {member.claim_token && (
+                {isAdmin && member.claim_token && (
                   <button
                     type="button"
                     onClick={() => onOpenPublicRoute(cycle.public_token, member.claim_token)}

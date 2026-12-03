@@ -180,6 +180,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
         workspaceId: data.workspace_id,
         memberId: claimedMember.member_id,
         claimToken,
+        targetRole: claimedMember.claim_role,
       });
       setClaimedMsg(
         lang === 'vi'

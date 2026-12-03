@@ -1048,9 +1048,24 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
 
   const writeQueue: WriteItem[] = [];
 
-  // Members
+  // Members (store virtual claim_token only in admin-only member_secrets subcollection)
   for (const m of createdMembers) {
-    writeQueue.push({ path: ['workspaces', ws.id, 'members', m.id], data: m as unknown as Record<string, unknown> });
+    const secretToken = m.claim_token;
+    writeQueue.push({
+      path: ['workspaces', ws.id, 'members', m.id],
+      data: { ...m, claim_token: '' } as unknown as Record<string, unknown>,
+    });
+    if (secretToken && secretToken.length >= 12) {
+      writeQueue.push({
+        path: ['workspaces', ws.id, 'member_secrets', m.id],
+        data: {
+          id: m.id,
+          workspace_id: ws.id,
+          claim_token: secretToken,
+          created_at: m.created_at,
+        },
+      });
+    }
   }
 
   // Fund & Account
@@ -1588,6 +1603,7 @@ export async function importNativeWorkspaceBundle(
         finalMemberEmails.add(nextEmail);
       }
 
+      const secretClaimToken = nextUid ? '' : String(m.claim_token || generateToken(16)).slice(0, 128);
       const cleanMem: Record<string, unknown> = {
         id: newMid,
         workspace_id: newWsId,
@@ -1602,7 +1618,7 @@ export async function importNativeWorkspaceBundle(
         default_weight: Math.min(100, Math.max(0.5, Number(m.default_weight) || 1)),
         sponsored_by_member_id: mapMember(m.sponsored_by_member_id),
         sub_group_id: m.sub_group_id ? subGroupIdMap.get(m.sub_group_id) ?? '' : '',
-        claim_token: nextUid ? '' : String(m.claim_token || generateToken(16)).slice(0, 128),
+        claim_token: '',
         status:
           m.status === 'ACTIVE' || m.status === 'MERGED' || m.status === 'ANONYMIZED' || m.status === 'EXITED'
             ? m.status
@@ -1617,6 +1633,17 @@ export async function importNativeWorkspaceBundle(
       if (safeAvatar) cleanMem.avatar_url = safeAvatar;
 
       queuedWrites.push({ path: ['workspaces', newWsId, 'members', newMid], data: cleanMem });
+      if (secretClaimToken && /^[a-zA-Z0-9_-]{12,128}$/.test(secretClaimToken)) {
+        queuedWrites.push({
+          path: ['workspaces', newWsId, 'member_secrets', newMid],
+          data: {
+            id: newMid,
+            workspace_id: newWsId,
+            claim_token: secretClaimToken,
+            created_at: cleanMem.created_at,
+          },
+        });
+      }
     }
   }
 

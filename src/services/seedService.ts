@@ -527,7 +527,17 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
   await setDoc(doc(db, 'workspaces', grpWsId), grpWs);
   const b1 = writeBatch(db);
   b1.set(doc(db, 'workspaces', grpWsId, 'sub_groups', grpSubGroup.id), grpSubGroup);
-  for (const m of grpMembers) b1.set(doc(db, 'workspaces', grpWsId, 'members', m.id), m);
+  for (const m of grpMembers) {
+    b1.set(doc(db, 'workspaces', grpWsId, 'members', m.id), { ...m, claim_token: '' });
+    if (m.claim_token) {
+      b1.set(doc(db, 'workspaces', grpWsId, 'member_secrets', m.id), {
+        id: m.id,
+        workspace_id: grpWsId,
+        claim_token: m.claim_token,
+        created_at: m.created_at,
+      });
+    }
+  }
   b1.set(doc(db, 'workspaces', grpWsId, 'funds', grpFundFood.id), grpFundFood);
   b1.set(doc(db, 'workspaces', grpWsId, 'funds', grpFundHotel.id), grpFundHotel);
   b1.set(doc(db, 'workspaces', grpWsId, 'payment_accounts', grpAccVcb.id), grpAccVcb);
@@ -854,8 +864,16 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
   await setDoc(doc(db, 'workspaces', orgWsId), orgWs);
   const b2 = writeBatch(db);
   b2.set(doc(db, 'workspaces', orgWsId, 'sub_groups', deptMkt.id), deptMkt);
-  b2.set(doc(db, 'workspaces', orgWsId, 'members', oOwner.id), oOwner);
-  b2.set(doc(db, 'workspaces', orgWsId, 'members', oStaff.id), oStaff);
+  b2.set(doc(db, 'workspaces', orgWsId, 'members', oOwner.id), { ...oOwner, claim_token: '' });
+  b2.set(doc(db, 'workspaces', orgWsId, 'members', oStaff.id), { ...oStaff, claim_token: '' });
+  if (oStaff.claim_token) {
+    b2.set(doc(db, 'workspaces', orgWsId, 'member_secrets', oStaff.id), {
+      id: oStaff.id,
+      workspace_id: orgWsId,
+      claim_token: oStaff.claim_token,
+      created_at: oStaff.created_at,
+    });
+  }
   b2.set(doc(db, 'workspaces', orgWsId, 'funds', orgFundOps.id), orgFundOps);
   b2.set(doc(db, 'workspaces', orgWsId, 'funds', orgFundMkt.id), orgFundMkt);
   b2.set(doc(db, 'workspaces', orgWsId, 'fund_permissions', orgPerm.id), orgPerm);

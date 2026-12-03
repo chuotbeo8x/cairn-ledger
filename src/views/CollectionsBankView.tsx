@@ -73,6 +73,8 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<'calls' | 'unmatched' | 'csv' | 'webhook'>('calls');
   const [busy, setBusy] = useState(false);
+  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  const canWrite = Boolean(actorMember && actorMember.base_role !== 'VIEWER');
 
   // Contribution call creation (collapsed by default for cleaner layout)
   const [showIssueForm, setShowIssueForm] = useState(false);
@@ -565,7 +567,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             )}
 
             {/* Legacy Unpaid Cleanup Banner */}
-            {staleUnpaid.length > 0 && (
+            {staleUnpaid.length > 0 && isAdmin && (
               <div className="px-4 py-2.5 bg-amber-50/80 border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-amber-900">
                   {lang === 'vi'
@@ -675,7 +677,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                             <QrCode className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {req.status === 'UNPAID' && isReqCycleOpen && (
+                        {req.status === 'UNPAID' && isReqCycleOpen && canWrite && (
                           <button
                             type="button"
                             disabled={busy}
@@ -705,7 +707,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                             {lang === 'vi' ? 'Đã CK' : 'Sent'}
                           </button>
                         )}
-                        {req.status !== 'PAID' && isReqCycleOpen && (
+                        {req.status !== 'PAID' && isReqCycleOpen && isAdmin && (
                           <button
                             type="button"
                             disabled={busy}
@@ -739,7 +741,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                             <span>{lang === 'vi' ? 'Thu đủ' : 'Paid'}</span>
                           </button>
                         )}
-                        {req.status !== 'PAID' && !isReqCycleOpen && (
+                        {req.status !== 'PAID' && !isReqCycleOpen && isAdmin && (
                           <button
                             type="button"
                             disabled={busy}

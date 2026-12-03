@@ -361,7 +361,8 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       }
 
       if (format === 'json') {
-        const res = buildWorkspaceJsonExport({ workspace, data: fullData });
+        const isAdminActor = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+        const res = buildWorkspaceJsonExport({ workspace, data: fullData, stripSecrets: !isAdminActor });
         PlatformBridge.triggerBlobDownload(res.blob, res.filename);
         onToast(
           lang === 'vi'

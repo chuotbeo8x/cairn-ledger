@@ -830,37 +830,39 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                           >
                             <QrCode className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={async () => {
-                              if (!actorMember) return;
-                              setBusy(true);
-                              try {
-                                await confirmSettlementItemPaid(workspace.id, st, actorMember, {
-                                  workspace,
-                                  cycle,
-                                  members,
-                                  transactions,
-                                  defaultFundId,
-                                  defaultAccountId,
-                                });
-                                if (isQrOpen) setQrSettlement(null);
-                                onToast(
-                                  lang === 'vi'
-                                    ? 'Đã xác nhận thanh toán và cập nhật số dư quỹ.'
-                                    : 'Marked settlement PAID and posted ledger entry.',
-                                );
-                              } catch (err) {
-                                onToast((err as Error).message);
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                            className="h-9 px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
-                          >
-                            {lang === 'vi' ? 'Đã trả' : 'Paid'}
-                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                if (!actorMember) return;
+                                setBusy(true);
+                                try {
+                                  await confirmSettlementItemPaid(workspace.id, st, actorMember, {
+                                    workspace,
+                                    cycle,
+                                    members,
+                                    transactions,
+                                    defaultFundId,
+                                    defaultAccountId,
+                                  });
+                                  if (isQrOpen) setQrSettlement(null);
+                                  onToast(
+                                    lang === 'vi'
+                                      ? 'Đã xác nhận thanh toán và cập nhật số dư quỹ.'
+                                      : 'Marked settlement PAID and posted ledger entry.',
+                                  );
+                                } catch (err) {
+                                  onToast((err as Error).message);
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              className="h-9 px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                            >
+                              {lang === 'vi' ? 'Đã trả' : 'Paid'}
+                            </button>
+                          )}
                         </>
                       ) : (
                         renderPaidItemMaintenance(st)

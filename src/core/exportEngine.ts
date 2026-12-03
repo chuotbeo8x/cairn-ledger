@@ -326,20 +326,28 @@ export interface FullWorkspaceExportData {
 
 /**
  * Build a complete local JSON backup of the workspace and all of its subcollections.
+ * Strips sensitive invite/claim tokens when `stripSecrets` is true (non-admin exports).
  */
 export function buildWorkspaceJsonExport(params: {
   workspace: Workspace;
   data: FullWorkspaceExportData;
+  stripSecrets?: boolean;
 }): { blob: Blob; filename: string; recordCount: number } {
-  const { workspace, data } = params;
+  const { workspace, data, stripSecrets = false } = params;
+  const safeWorkspace: Workspace = stripSecrets
+    ? { ...workspace, join_token: '' }
+    : workspace;
+  const safeMembers: WorkspaceMember[] = stripSecrets
+    ? data.members.map((m) => ({ ...m, claim_token: '' }))
+    : data.members;
   const exportedAt = new Date().toISOString();
   const payload = {
     schema: 'fundhub.workspace.backup.v1',
     exported_at: exportedAt,
-    workspace,
+    workspace: safeWorkspace,
     summary: {
       cycles: data.cycles.length,
-      members: data.members.length,
+      members: safeMembers.length,
       sub_groups: data.subGroups.length,
       funds: data.funds.length,
       payment_accounts: data.accounts.length,
@@ -356,7 +364,7 @@ export function buildWorkspaceJsonExport(params: {
     data: {
       cycles: data.cycles,
       sub_groups: data.subGroups,
-      members: data.members,
+      members: safeMembers,
       funds: data.funds,
       fund_permissions: data.fundPermissions,
       payment_accounts: data.accounts,
@@ -419,14 +427,23 @@ export function buildSystemFullJsonExport(params: {
   let archivedCount = 0;
 
   const workspacesPayload = params.items.map(({ workspace, data }) => {
+    const isAdminForWs =
+      workspace.owner_uid === params.account.uid ||
+      workspace.member_roles?.[params.account.uid] === 'OWNER' ||
+      workspace.member_roles?.[params.account.uid] === 'ADMIN';
+    const safeWorkspace: Workspace = isAdminForWs ? workspace : { ...workspace, join_token: '' };
+    const safeMembers: WorkspaceMember[] = isAdminForWs
+      ? data.members
+      : data.members.map((m) => ({ ...m, claim_token: '' }));
+
     if (workspace.archived) archivedCount++;
     totalCycles += data.cycles.length;
-    totalMembers += data.members.length;
+    totalMembers += safeMembers.length;
     totalTransactions += data.transactions.length;
 
     const wsRecords =
       data.cycles.length +
-      data.members.length +
+      safeMembers.length +
       data.subGroups.length +
       data.funds.length +
       data.fundPermissions.length +
@@ -443,10 +460,10 @@ export function buildSystemFullJsonExport(params: {
     totalRecords += wsRecords;
 
     return {
-      workspace,
+      workspace: safeWorkspace,
       summary: {
         cycles: data.cycles.length,
-        members: data.members.length,
+        members: safeMembers.length,
         funds: data.funds.length,
         payment_accounts: data.accounts.length,
         transactions: data.transactions.length,
@@ -455,7 +472,7 @@ export function buildSystemFullJsonExport(params: {
       data: {
         cycles: data.cycles,
         sub_groups: data.subGroups,
-        members: data.members,
+        members: safeMembers,
         funds: data.funds,
         fund_permissions: data.fundPermissions,
         payment_accounts: data.accounts,

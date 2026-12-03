@@ -44,13 +44,13 @@ service cloud.firestore {
       );
     }
 
-    // Resolve RBAC role from workspace document (OWNER via owner_uid, else member_roles map, least-privilege MEMBER fallback)
+    // Resolve RBAC role from workspace document (OWNER via owner_uid, else member_roles map, least-privilege VIEWER fallback)
     function getWorkspaceRoleDoc(wsData) {
       return wsData.owner_uid == request.auth.uid
         ? 'OWNER'
         : (('member_roles' in wsData && wsData.member_roles is map && request.auth.uid in wsData.member_roles)
             ? wsData.member_roles[request.auth.uid]
-            : 'MEMBER');
+            : 'VIEWER');
     }
 
     function isWorkspaceAdminDoc(wsData) {
@@ -222,6 +222,19 @@ service cloud.firestore {
         data.created_at is string && data.created_at.size() <= 64;
     }
 
+    function isValidMemberSecret(data, workspaceId, memberId) {
+      return data.keys().hasAll(['id', 'workspace_id', 'claim_token', 'created_at']) &&
+        data.keys().hasOnly(['id', 'workspace_id', 'claim_token', 'created_at']) &&
+        isValidId(memberId) &&
+        data.id == memberId &&
+        data.workspace_id == workspaceId &&
+        data.claim_token is string &&
+        data.claim_token.size() >= 12 &&
+        data.claim_token.size() <= 128 &&
+        data.claim_token.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
     function isValidFund(data, workspaceId) {
       return data.keys().hasAll(['id', 'workspace_id', 'name', 'code', 'budget_cap', 'sub_group_id', 'is_active', 'created_at']) &&
         data.keys().hasOnly(['id', 'workspace_id', 'name', 'code', 'budget_cap', 'sub_group_id', 'is_active', 'created_at']) &&
@@ -353,6 +366,12 @@ service cloud.firestore {
         data.base_amount is int && data.base_amount >= 0 &&
         data.split_mode in ['EQUAL', 'EXACT_AMOUNT', 'PERCENTAGE', 'WEIGHTED', 'NONE'] &&
         data.splits is list && data.splits.size() <= 50 &&
+        (data.splits.size() == 0 || (
+          data.splits[0] is map &&
+          data.splits[0].keys().hasOnly(['member_id', 'weight', 'amount']) &&
+          data.splits[0].amount is int &&
+          (data.transfer_tag == 'CARRY_OVER_IN' || data.splits[0].amount >= 0)
+        )) &&
         data.parent_transaction_id is string && data.parent_transaction_id.size() <= 128 &&
         data.transfer_tag in ['', 'INTERNAL', 'CARRY_OVER_OUT', 'CARRY_OVER_IN'] &&
         data.e_invoice_tax_code is string && data.e_invoice_tax_code.size() <= 32 &&
@@ -376,8 +395,11 @@ service cloud.firestore {
         txData.status == 'PENDING' ||
         wsData.mode == 'PERSONAL' ||
         !wsData.approval_required ||
-        !isGovernedTransactionType(txData) ||
-        (isWorkspaceAdminDoc(wsData) && (wsData.mode != 'ORGANIZATION' || wsData.member_uids.size() <= 1))
+        (isWorkspaceAdminDoc(wsData) && (
+          !isGovernedTransactionType(txData) ||
+          wsData.mode != 'ORGANIZATION' ||
+          wsData.member_uids.size() <= 1
+        ))
       );
     }
 
@@ -585,7 +607,7 @@ service cloud.firestore {
 
     function isValidPublicCycle(data, publicToken) {
       return data.keys().hasAll([
-          'public_token', 'workspace_id', 'owner_uid', 'workspace_name', 'workspace_mode',
+          'public_token', 'workspace_id', 'workspace_name', 'workspace_mode',
           'cycle_id', 'cycle_name', 'cycle_code', 'cycle_status', 'base_currency',
           'privacy_masked', 'pool_balance', 'bank_bin', 'bank_name', 'account_number',
           'account_holder', 'members_summary', 'recent_transactions', 'updated_at'
@@ -597,9 +619,10 @@ service cloud.firestore {
           'bank_bin', 'bank_name', 'account_number', 'account_holder',
           'members_summary', 'recent_transactions', 'settlement_transfers', 'updated_at'
         ]) &&
+        publicToken.size() >= 12 && publicToken.size() <= 64 &&
         data.public_token == publicToken &&
         isValidId(data.workspace_id) &&
-        isValidId(data.owner_uid) &&
+        (!('owner_uid' in data) || isValidId(data.owner_uid)) &&
         data.workspace_name is string && data.workspace_name.size() <= 120 &&
         data.workspace_mode in ['PERSONAL', 'GROUP', 'ORGANIZATION'] &&
         data.cycle_id is string && data.cycle_id.size() <= 128 &&
@@ -623,17 +646,18 @@ service cloud.firestore {
 
     function isValidPublicBundleHash(data, sha256Hash) {
       return data.keys().hasAll([
-          'sha256_hash', 'workspace_id', 'owner_uid', 'workspace_name',
+          'sha256_hash', 'workspace_id', 'workspace_name',
           'cycle_name', 'filename', 'tx_count', 'total_volume', 'created_at'
         ]) &&
         data.keys().hasOnly([
           'sha256_hash', 'workspace_id', 'owner_uid', 'workspace_name',
           'cycle_name', 'filename', 'tx_count', 'total_volume', 'created_at'
         ]) &&
+        sha256Hash.size() == 64 &&
         data.sha256_hash == sha256Hash &&
         data.sha256_hash.matches('^[a-fA-F0-9]+$') &&
         isValidId(data.workspace_id) &&
-        isValidId(data.owner_uid) &&
+        (!('owner_uid' in data) || isValidId(data.owner_uid)) &&
         data.workspace_name is string && data.workspace_name.size() <= 120 &&
         data.cycle_name is string && data.cycle_name.size() <= 120 &&
         data.filename is string && data.filename.size() <= 200 &&
@@ -698,18 +722,30 @@ service cloud.firestore {
             incoming().owner_uid == existing().owner_uid &&
             incoming().next_server_seq == existing().next_server_seq + 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['next_server_seq', 'updated_at'])) ||
-          // Action 1c: Verified email member auto-linking their UID, role & migrated ownership
+          // Action 1c: Verified email member auto-linking their own UID, role & migrated ownership (strict self-only diff)
           (isWorkspaceEmailMember(existing()) &&
-            request.auth.uid in incoming().member_uids &&
-            incoming().member_uids.hasAll(existing().member_uids) &&
-            incoming().member_uids.size() <= existing().member_uids.size() + 1 &&
+            (request.auth.uid in existing().member_uids
+              ? incoming().member_uids == existing().member_uids
+              : (request.auth.uid in incoming().member_uids &&
+                  incoming().member_uids.hasAll(existing().member_uids) &&
+                  incoming().member_uids.size() == existing().member_uids.size() + 1)) &&
             isValidId(incoming().last_claimed_member_id) &&
+            get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.status == 'ACTIVE' &&
             get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.email == request.auth.token.email.lower() &&
             'member_roles' in incoming() &&
             incoming().member_roles[request.auth.uid] == get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.base_role &&
-            (incoming().owner_uid == existing().owner_uid ||
+            incoming().member_roles[request.auth.uid] in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER', 'VIEWER'] &&
+            (!('member_roles' in existing())
+              ? incoming().member_roles.keys().hasOnly([request.auth.uid])
+              : incoming().member_roles.diff(existing().member_roles).affectedKeys().hasOnly([request.auth.uid])) &&
+            ((incoming().owner_uid == existing().owner_uid &&
+              (!('migrated_pending_claim' in incoming())
+                ? !('migrated_pending_claim' in existing())
+                : ('migrated_pending_claim' in existing() && incoming().migrated_pending_claim == existing().migrated_pending_claim))) ||
               ('migrated_pending_claim' in existing() &&
                 existing().migrated_pending_claim == true &&
+                'migrated_pending_claim' in incoming() &&
+                incoming().migrated_pending_claim == false &&
                 get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.base_role == 'OWNER' &&
                 incoming().owner_uid == request.auth.uid)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -719,17 +755,31 @@ service cloud.firestore {
           (existing().owner_uid == request.auth.uid &&
             incoming().owner_uid in incoming().member_uids &&
             incoming().diff(existing()).affectedKeys().hasOnly(['owner_uid', 'member_uids', 'member_roles', 'updated_at'])) ||
-          // Action 3: Atomic Self-Claim join verified via pre/post state on claimed virtual member (append-only member_uids)
+          // Action 3: Atomic Self-Claim join verified via pre/post state on claimed virtual member (strict non-member + self-only role sync)
           (incoming().owner_uid == existing().owner_uid &&
+            existing().archived == false &&
+            !(request.auth.uid in existing().member_uids) &&
             isValidId(incoming().last_claimed_member_id) &&
             request.auth.uid in incoming().member_uids &&
             incoming().member_uids.hasAll(existing().member_uids) &&
-            incoming().member_uids.size() <= existing().member_uids.size() + 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['member_uids', 'last_claimed_member_id', 'updated_at']) &&
+            incoming().member_uids.size() == existing().member_uids.size() + 1 &&
+            'member_roles' in incoming() &&
+            incoming().member_roles[request.auth.uid] == (
+              get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.base_role == 'VIEWER'
+                ? 'VIEWER'
+                : 'MEMBER'
+            ) &&
+            (!('member_roles' in existing())
+              ? incoming().member_roles.keys().hasOnly([request.auth.uid])
+              : incoming().member_roles.diff(existing().member_roles).affectedKeys().hasOnly([request.auth.uid])) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['member_uids', 'member_roles', 'last_claimed_member_id', 'updated_at']) &&
+            get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.status == 'ACTIVE' &&
             get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.member_kind != 'REAL' &&
             getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.user_id == request.auth.uid) ||
           // Action 4: Atomic Quick Join via active workspace join_token (QR deep-link)
           (incoming().owner_uid == existing().owner_uid &&
+            existing().mode != 'PERSONAL' &&
+            existing().archived == false &&
             'join_token' in existing() &&
             existing().join_token is string &&
             existing().join_token.size() >= 12 &&
@@ -811,9 +861,10 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'display_name', 'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'avatar_url'
               ])) ||
-            // Action 3: Verified email auto-link for migrated member matched by email
+            // Action 3: Verified email auto-link for active migrated member matched by email
             (isSignedIn() &&
               isWorkspaceMember(workspaceId) &&
+              existing().status == 'ACTIVE' &&
               'email' in existing() &&
               request.auth.token.email != null &&
               existing().email == request.auth.token.email.lower() &&
@@ -822,14 +873,28 @@ service cloud.firestore {
               incoming().member_kind == 'REAL' &&
               incoming().claim_token == '' &&
               incoming().diff(existing()).affectedKeys().hasOnly(['user_id', 'member_kind', 'claim_token'])) ||
-            // Action 4: Single-use Secret Claim Token verification converting VIRTUAL_* -> REAL
+            // Action 4: Single-use Secret Claim Token verification converting active VIRTUAL_* -> REAL
+            // Supports admin-only member_secrets/{memberId} (primary) and legacy members/{memberId}.claim_token
             (isSignedIn() &&
+              existing().status == 'ACTIVE' &&
               existing().member_kind != 'REAL' &&
               existing().user_id == '' &&
-              existing().claim_token.size() >= 12 &&
               (!('claimed_with_token' in existing()) || existing().claimed_with_token == '') &&
+              getWorkspace(workspaceId) != null &&
+              !(request.auth.uid in getWorkspace(workspaceId).data.member_uids) &&
+              request.auth.uid in getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.member_uids &&
               'claimed_with_token' in incoming() &&
-              incoming().claimed_with_token == existing().claim_token &&
+              incoming().claimed_with_token is string &&
+              incoming().claimed_with_token.size() >= 12 &&
+              (
+                (exists(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId)) &&
+                  get(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId)).data.claim_token.size() >= 12 &&
+                  incoming().claimed_with_token == get(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId)).data.claim_token &&
+                  !existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId))) ||
+                (!exists(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId)) &&
+                  existing().claim_token.size() >= 12 &&
+                  incoming().claimed_with_token == existing().claim_token)
+              ) &&
               incoming().claim_token == '' &&
               incoming().user_id == request.auth.uid &&
               incoming().member_kind == 'REAL' &&
@@ -838,6 +903,27 @@ service cloud.firestore {
         allow delete: if isValidId(workspaceId) && isValidId(memberId) &&
           existing().base_role != 'OWNER' &&
           isWorkspaceAdmin(workspaceId);
+      }
+
+      // Admin-Only Virtual Member Claim Secrets (strictly unreadable by MEMBER/APPROVER/VIEWER)
+      match /member_secrets/{memberId} {
+        allow get: if isValidId(workspaceId) && isValidId(memberId) && isWorkspaceAdmin(workspaceId);
+        allow list: if isWorkspaceAdmin(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(memberId) &&
+          isValidMemberSecret(incoming(), workspaceId, memberId) &&
+          isWorkspaceAdmin(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(memberId) &&
+          isValidMemberSecret(incoming(), workspaceId, memberId) &&
+          incoming().created_at == existing().created_at &&
+          isWorkspaceAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(memberId) && (
+          isWorkspaceAdmin(workspaceId) ||
+          (isSignedIn() && (
+            resource == null ||
+            (getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(memberId)).data.user_id == request.auth.uid &&
+              getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(memberId)).data.claimed_with_token == resource.data.claim_token)
+          ))
+        );
       }
 
       match /funds/{fundId} {
@@ -939,6 +1025,7 @@ service cloud.firestore {
         allow update: if isValidId(workspaceId) && isValidId(txId) &&
           isValidTransaction(incoming(), workspaceId) &&
           existing().status == 'PENDING' &&
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(existing().cycle_id)).data.status != 'CLOSED' &&
           incoming().id == existing().id &&
           incoming().workspace_id == existing().workspace_id &&
           incoming().cycle_id == existing().cycle_id &&
@@ -1001,9 +1088,16 @@ service cloud.firestore {
           isWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(reqId) &&
           isValidContributionRequest(incoming(), workspaceId) &&
-          incoming().id == existing().id && incoming().created_at == existing().created_at &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['paid_amount', 'status', 'member_id']) &&
-          canWorkspaceWrite(workspaceId);
+          incoming().id == existing().id && incoming().created_at == existing().created_at && (
+            // Admin / Owner: confirm payment, update paid_amount, close historical requests, or merge member_id
+            (isWorkspaceAdmin(workspaceId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['paid_amount', 'status', 'member_id'])) ||
+            // Regular writer: self-report transfer sent (UNPAID/PARTIAL -> VERIFYING only)
+            (canWorkspaceWrite(workspaceId) &&
+              existing().status in ['UNPAID', 'PARTIAL'] &&
+              incoming().status == 'VERIFYING' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          );
         allow delete: if false;
       }
 
@@ -1032,7 +1126,7 @@ service cloud.firestore {
           isValidSettlementItem(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paid_at', 'from_member_id', 'to_member_id']) &&
-          canWorkspaceWrite(workspaceId);
+          isWorkspaceAdmin(workspaceId);
         allow delete: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceAdmin(workspaceId);
       }
 
@@ -1097,7 +1191,7 @@ service cloud.firestore {
 
     // 3. Tokenized Public Cycle Projection (Anti-Enumeration: get ONLY, no list; Admin-only write)
     match /public_cycles/{publicToken} {
-      allow get: if isValidId(publicToken);
+      allow get: if isValidId(publicToken) && publicToken.size() >= 12 && publicToken.size() <= 64;
       allow list: if false;
       allow create: if isSignedIn() && isValidId(publicToken) &&
         isValidPublicCycle(incoming(), publicToken) &&
@@ -1106,8 +1200,9 @@ service cloud.firestore {
         isValidPublicCycle(incoming(), publicToken) &&
         incoming().workspace_id == existing().workspace_id &&
         incoming().public_token == existing().public_token &&
+        (!('owner_uid' in incoming()) || ('owner_uid' in existing() && incoming().owner_uid == existing().owner_uid)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'workspace_name', 'cycle_name', 'cycle_status', 'privacy_masked',
+          'owner_uid', 'workspace_name', 'cycle_name', 'cycle_status', 'privacy_masked',
           'pool_balance', 'total_contributions', 'total_expenses',
           'bank_bin', 'bank_name', 'account_number', 'account_holder',
           'members_summary', 'recent_transactions', 'settlement_transfers', 'updated_at'
@@ -1118,7 +1213,7 @@ service cloud.firestore {
 
     // 4. Append-Only SHA-256 Audit Bundle Verification Registry (get ONLY, no list)
     match /public_bundle_hashes/{sha256Hash} {
-      allow get: if isValidId(sha256Hash);
+      allow get: if isValidId(sha256Hash) && sha256Hash.size() == 64 && sha256Hash.matches('^[a-fA-F0-9]+$');
       allow list: if false;
       allow create: if isSignedIn() && isValidId(sha256Hash) &&
         isValidPublicBundleHash(incoming(), sha256Hash) &&

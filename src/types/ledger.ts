@@ -356,6 +356,7 @@ export interface PublicMemberSummary {
   default_weight: number;
   sponsored_by_member_id: string;
   claim_token_hash: string;
+  claim_role?: 'MEMBER' | 'VIEWER';
   contributions_paid: number;
   p2p_paid: number;
   expense_shares: number;
@@ -396,7 +397,7 @@ export interface PublicTransferSummary {
 export interface PublicCycleProjection {
   public_token: string;
   workspace_id: string;
-  owner_uid: string;
+  owner_uid?: string;
   workspace_name: string;
   workspace_mode: WorkspaceMode;
   cycle_id: string;
@@ -421,7 +422,7 @@ export interface PublicCycleProjection {
 export interface PublicBundleHash {
   sha256_hash: string;
   workspace_id: string;
-  owner_uid: string;
+  owner_uid?: string;
   workspace_name: string;
   cycle_name: string;
   filename: string;

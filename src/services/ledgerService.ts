@@ -1,7 +1,9 @@
 import {
+  arrayRemove,
   arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -364,6 +366,7 @@ export async function claimWorkspaceByEmail(
     let claimedMember: WorkspaceMember | undefined;
     for (const mDoc of memSnap.docs) {
       const m = mDoc.data() as WorkspaceMember;
+      if (m.status !== 'ACTIVE') continue;
       if ((m.email || '').trim().toLowerCase() !== cleanEmail) continue;
       if (!claimedMember || m.base_role === 'OWNER') {
         claimedMember = m;
@@ -382,20 +385,17 @@ export async function claimWorkspaceByEmail(
     if (!wsSnap.exists()) return;
     const ws = wsSnap.data() as Workspace;
 
+    if (!claimedMember) return;
+
     const patch: Record<string, unknown> = {
       member_uids: arrayUnion(uid),
+      last_claimed_member_id: claimedMember.id,
+      [`member_roles.${uid}`]: claimedMember.base_role,
       updated_at: nowIso(),
     };
-    if (claimedMember) {
-      patch.last_claimed_member_id = claimedMember.id;
-      patch.member_roles = {
-        ...(ws.member_roles || {}),
-        [uid]: claimedMember.base_role,
-      };
-      if (ws.migrated_pending_claim && claimedMember.base_role === 'OWNER') {
-        patch.owner_uid = uid;
-        patch.migrated_pending_claim = false;
-      }
+    if (ws.migrated_pending_claim && claimedMember.base_role === 'OWNER') {
+      patch.owner_uid = uid;
+      patch.migrated_pending_claim = false;
     }
     await updateDoc(wsRef, patch);
   } catch {
@@ -434,6 +434,99 @@ function isFirestorePermissionDenied(error: unknown): boolean {
   const code = (error as { code?: string } | null)?.code || '';
   const msg = error instanceof Error ? error.message : String(error || '');
   return code === 'permission-denied' || /permission[-_ ]denied|missing or insufficient permissions/i.test(msg);
+}
+
+/**
+ * Admin-only subscription to virtual member claim_token secrets stored in
+ * /workspaces/{workspaceId}/member_secrets/{memberId}.
+ * Silently no-ops on permission-denied for non-admin roles.
+ */
+export function subscribeWorkspaceMemberSecrets(
+  workspaceId: string,
+  onUpdate: (secrets: Record<string, string>) => void,
+): () => void {
+  let disposed = false;
+  const q = query(
+    collection(db, 'workspaces', workspaceId, 'member_secrets'),
+    where('workspace_id', '==', workspaceId),
+  );
+  const unsub = onSnapshot(
+    q,
+    (snap) => {
+      if (disposed) return;
+      const map: Record<string, string> = {};
+      for (const d of snap.docs) {
+        const data = d.data() as { id?: string; claim_token?: string };
+        const id = data.id || d.id;
+        if (typeof data.claim_token === 'string' && data.claim_token) {
+          map[id] = data.claim_token;
+        }
+      }
+      onUpdate(map);
+    },
+    () => {
+      // Non-fatal: non-admin members are intentionally denied read access to member_secrets
+      if (!disposed) onUpdate({});
+    },
+  );
+  return () => {
+    disposed = true;
+    unsub();
+  };
+}
+
+/**
+ * One-time silent background migration for legacy workspaces created before member_secrets:
+ * atomically moves plaintext `claim_token` from `/members/{id}` into admin-only
+ * `/member_secrets/{id}` and clears `members/{id}.claim_token = ''` (preserving the exact
+ * token value so existing magic links remain 100% valid).
+ * Idempotent & non-fatal (silently no-ops if rules are not yet deployed or caller is non-admin).
+ */
+export async function migrateLegacyMemberSecrets(
+  workspaceId: string,
+  rawMembers: WorkspaceMember[],
+  existingSecretIds: Iterable<string> = [],
+): Promise<number> {
+  const candidates = rawMembers.filter((m) => (m.claim_token || '').trim().length > 0);
+  if (candidates.length === 0) return 0;
+
+  const existingSet = new Set(existingSecretIds);
+  const now = nowIso();
+  const CHUNK_SIZE = 200; // Up to 2 ops per member (400 <= 500 Firestore batch limit)
+  let migrated = 0;
+
+  try {
+    for (let i = 0; i < candidates.length; i += CHUNK_SIZE) {
+      const slice = candidates.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const m of slice) {
+        const cleanToken = (m.claim_token || '').trim();
+        const isActiveVirtual =
+          m.status === 'ACTIVE' &&
+          m.member_kind !== 'REAL' &&
+          !m.user_id &&
+          /^[a-zA-Z0-9_-]{12,128}$/.test(cleanToken);
+
+        if (isActiveVirtual && !existingSet.has(m.id)) {
+          batch.set(doc(db, 'workspaces', workspaceId, 'member_secrets', m.id), {
+            id: m.id,
+            workspace_id: workspaceId,
+            claim_token: cleanToken,
+            created_at: m.created_at || now,
+          });
+        }
+        batch.update(doc(db, 'workspaces', workspaceId, 'members', m.id), {
+          claim_token: '',
+        });
+        migrated += 1;
+      }
+      await batch.commit();
+    }
+    return migrated;
+  } catch {
+    // Non-fatal: will retry on next admin session once updated Firestore rules are live
+    return 0;
+  }
 }
 
 export function subscribeWorkspaceData(
@@ -1254,20 +1347,22 @@ export async function transferWorkspaceOwnership(params: {
   };
 
   try {
-    await updateDoc(doc(db, 'workspaces', params.workspace.id), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workspaces', params.workspace.id), {
       owner_uid: params.targetMember.user_id,
       member_uids: nextMemberUids,
       member_roles: nextMemberRoles,
       updated_at: nowIso(),
     });
-    await updateDoc(
+    batch.update(
       doc(db, 'workspaces', params.workspace.id, 'members', params.targetMember.id),
       { base_role: 'OWNER' },
     );
-    await updateDoc(
+    batch.update(
       doc(db, 'workspaces', params.workspace.id, 'members', params.currentOwnerMember.id),
       { base_role: 'ADMIN' },
     );
+    await batch.commit();
     await appendAuditLog({
       workspaceId: params.workspace.id,
       actorMemberId: params.currentOwnerMember.id,
@@ -1474,6 +1569,10 @@ export function doesTransactionRequireApproval(params: {
   if (params.forceApproved) return false;
   if (params.workspace.mode === 'PERSONAL' || !params.workspace.approval_required) return false;
 
+  const isAdminActor =
+    params.actorMember?.base_role === 'OWNER' ||
+    params.actorMember?.base_role === 'ADMIN';
+
   const isGovernedType =
     params.txType === 'EXPENSE' ||
     params.txType === 'ADVANCE' ||
@@ -1481,22 +1580,18 @@ export function doesTransactionRequireApproval(params: {
     params.txType === 'REFUND' ||
     (params.txType === 'TRANSFER' && Boolean(params.parentTransactionId));
 
+  // When approval_required is active, non-admin writers must go through approval for ALL tx types
+  // (including CONTRIBUTION and TRANSFER) to prevent self-approved deposit forgery.
+  if (!isAdminActor) return true;
+
   if (!isGovernedType) return false;
 
   if (params.workspace.mode === 'ORGANIZATION') {
     return true;
   }
 
-  // GROUP with approval_required enabled: OWNER/ADMIN actions auto-approve for smooth UX;
-  // regular members' submissions & reversals go through the approval queue.
-  if (
-    params.actorMember?.base_role === 'OWNER' ||
-    params.actorMember?.base_role === 'ADMIN'
-  ) {
-    return false;
-  }
-
-  return true;
+  // GROUP with approval_required enabled: OWNER/ADMIN actions auto-approve for smooth UX.
+  return false;
 }
 
 export async function reviewPendingTransaction(params: {
@@ -1622,7 +1717,8 @@ export async function addWorkspaceMember(params: {
 }): Promise<WorkspaceMember> {
   const id = generateId('mem');
   const now = nowIso();
-  const member: WorkspaceMember = {
+  const secretToken = params.memberKind === 'REAL' ? '' : generateToken(14);
+  const memberDocForDb: WorkspaceMember = {
     id,
     workspace_id: params.workspaceId,
     user_id: '',
@@ -1632,7 +1728,7 @@ export async function addWorkspaceMember(params: {
     default_weight: Math.max(0.1, Number(params.defaultWeight) || 1),
     sponsored_by_member_id: params.memberKind === 'REAL' ? '' : params.sponsoredByMemberId,
     sub_group_id: params.subGroupId || '',
-    claim_token: params.memberKind === 'REAL' ? '' : generateToken(14),
+    claim_token: '',
     status: 'ACTIVE',
     merged_into_member_id: '',
     payment_bank_bin: params.paymentBankBin || '970436',
@@ -1642,7 +1738,17 @@ export async function addWorkspaceMember(params: {
   };
   const path = `workspaces/${params.workspaceId}/members/${id}`;
   try {
-    await setDoc(doc(db, 'workspaces', params.workspaceId, 'members', id), member);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'workspaces', params.workspaceId, 'members', id), memberDocForDb);
+    if (secretToken) {
+      batch.set(doc(db, 'workspaces', params.workspaceId, 'member_secrets', id), {
+        id,
+        workspace_id: params.workspaceId,
+        claim_token: secretToken,
+        created_at: now,
+      });
+    }
+    await batch.commit();
     await appendAuditLog({
       workspaceId: params.workspaceId,
       actorMemberId: params.actor.id,
@@ -1650,9 +1756,9 @@ export async function addWorkspaceMember(params: {
       action: 'ADD_MEMBER',
       entityType: 'MEMBER',
       entityId: id,
-      newSummary: `${member.display_name} (${member.member_kind}, w=${member.default_weight})`,
+      newSummary: `${memberDocForDb.display_name} (${memberDocForDb.member_kind}, w=${memberDocForDb.default_weight})`,
     });
-    return member;
+    return { ...memberDocForDb, claim_token: secretToken };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -1680,7 +1786,9 @@ export async function mergeVirtualMemberIntoReal(params: {
     batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.sourceMember.id), {
       status: 'MERGED',
       merged_into_member_id: params.targetMember.id,
+      claim_token: '',
     });
+    batch.delete(doc(db, 'workspaces', params.workspaceId, 'member_secrets', params.sourceMember.id));
     for (const req of params.contributionRequests) {
       if (req.member_id === params.sourceMember.id) {
         batch.update(doc(db, 'workspaces', params.workspaceId, 'contribution_requests', req.id), {
@@ -1727,9 +1835,34 @@ export async function setMemberLifecycleStatus(params: {
   }
   const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
   try {
-    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
       status: params.status,
     });
+    const cleanUid = (params.member.user_id || '').trim();
+    const cleanEmail = (params.member.email || '').trim().toLowerCase();
+    if (cleanUid || cleanEmail) {
+      const wsPatch: Record<string, unknown> = { updated_at: nowIso() };
+      if (params.status === 'EXITED') {
+        if (cleanUid) {
+          wsPatch.member_uids = arrayRemove(cleanUid);
+          wsPatch[`member_roles.${cleanUid}`] = deleteField();
+        }
+        if (cleanEmail) {
+          wsPatch.member_emails = arrayRemove(cleanEmail);
+        }
+      } else {
+        if (cleanUid) {
+          wsPatch.member_uids = arrayUnion(cleanUid);
+          wsPatch[`member_roles.${cleanUid}`] = params.member.base_role;
+        }
+        if (cleanEmail) {
+          wsPatch.member_emails = arrayUnion(cleanEmail);
+        }
+      }
+      batch.update(doc(db, 'workspaces', params.workspaceId), wsPatch);
+    }
+    await batch.commit();
     await appendAuditLog({
       workspaceId: params.workspaceId,
       actorMemberId: params.actor.id,
@@ -1762,14 +1895,33 @@ export async function anonymizeMemberAccount(params: {
   const anonymizedName = buildAnonymizedMemberLabel(params.member.id);
   const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
   try {
-    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
       user_id: '',
       display_name: anonymizedName,
+      claim_token: '',
+      email: '',
+      avatar_url: '',
       payment_bank_bin: '',
       payment_account_no: '',
       payment_account_name: '',
       status: 'ANONYMIZED',
     });
+    batch.delete(doc(db, 'workspaces', params.workspaceId, 'member_secrets', params.member.id));
+    const cleanUid = (params.member.user_id || '').trim();
+    const cleanEmail = (params.member.email || '').trim().toLowerCase();
+    if (cleanUid || cleanEmail) {
+      const wsPatch: Record<string, unknown> = { updated_at: nowIso() };
+      if (cleanUid) {
+        wsPatch.member_uids = arrayRemove(cleanUid);
+        wsPatch[`member_roles.${cleanUid}`] = deleteField();
+      }
+      if (cleanEmail) {
+        wsPatch.member_emails = arrayRemove(cleanEmail);
+      }
+      batch.update(doc(db, 'workspaces', params.workspaceId), wsPatch);
+    }
+    await batch.commit();
     await appendAuditLog({
       workspaceId: params.workspaceId,
       actorMemberId: params.actor.id,
@@ -1897,7 +2049,23 @@ export async function deleteWorkspaceMember(params: {
   }
   const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id));
+    batch.delete(doc(db, 'workspaces', params.workspaceId, 'member_secrets', params.member.id));
+    const cleanUid = (params.member.user_id || '').trim();
+    const cleanEmail = (params.member.email || '').trim().toLowerCase();
+    if (cleanUid || cleanEmail) {
+      const wsPatch: Record<string, unknown> = { updated_at: nowIso() };
+      if (cleanUid) {
+        wsPatch.member_uids = arrayRemove(cleanUid);
+        wsPatch[`member_roles.${cleanUid}`] = deleteField();
+      }
+      if (cleanEmail) {
+        wsPatch.member_emails = arrayRemove(cleanEmail);
+      }
+      batch.update(doc(db, 'workspaces', params.workspaceId), wsPatch);
+    }
+    await batch.commit();
     await appendAuditLog({
       workspaceId: params.workspaceId,
       actorMemberId: params.actor.id,
@@ -3834,6 +4002,18 @@ export async function publishPublicCycleProjection(params: {
     const raw = memberMap.get(memberId)?.display_name || fallback;
     return masked ? maskMemberName(raw) : raw;
   };
+  const redactPublicTitle = (title: string): string => {
+    if (!masked || !title) return title;
+    let out = title;
+    for (const m of params.members) {
+      const name = (m.display_name || '').trim();
+      if (name.length >= 3 && out.toLowerCase().includes(name.toLowerCase())) {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        out = out.replace(new RegExp(escaped, 'gi'), maskMemberName(name));
+      }
+    }
+    return out;
+  };
 
   const membersSummary = await Promise.all(
     metrics.member_positions.slice(0, 50).map(async (pos) => {
@@ -3842,9 +4022,9 @@ export async function publishPublicCycleProjection(params: {
         (r) => r.cycle_id === params.cycle.id && r.member_id === pos.member_id,
       );
       const claimTokenHash = m?.claim_token ? await hashClaimToken(m.claim_token) : '';
-      const bankBin = (m?.payment_bank_bin || '').trim();
-      const accountNo = (m?.payment_account_no || '').trim();
-      const rawHolder = (m?.payment_account_name || '').trim();
+      const bankBin = masked ? '' : (m?.payment_bank_bin || '').trim();
+      const accountNo = masked ? '' : (m?.payment_account_no || '').trim();
+      const rawHolder = masked ? '' : (m?.payment_account_name || '').trim();
       return {
         member_id: pos.member_id,
         display_name: masked ? maskMemberName(pos.display_name) : pos.display_name,
@@ -3852,6 +4032,9 @@ export async function publishPublicCycleProjection(params: {
         default_weight: pos.default_weight,
         sponsored_by_member_id: pos.sponsored_by_member_id,
         claim_token_hash: claimTokenHash,
+        ...(claimTokenHash
+          ? { claim_role: (m?.base_role === 'VIEWER' ? 'VIEWER' : 'MEMBER') as 'MEMBER' | 'VIEWER' }
+          : {}),
         contributions_paid: pos.contributions_paid,
         p2p_paid: pos.p2p_expenses_paid,
         expense_shares: pos.expense_shares,
@@ -3861,7 +4044,7 @@ export async function publishPublicCycleProjection(params: {
         payment_bank_bin: bankBin,
         payment_bank_name: bankBin ? findBankByBin(bankBin)?.name || '' : '',
         payment_account_no: accountNo,
-        payment_account_name: masked && rawHolder ? maskMemberName(rawHolder) : rawHolder,
+        payment_account_name: rawHolder,
       };
     }),
   );
@@ -3882,7 +4065,7 @@ export async function publishPublicCycleProjection(params: {
         id: t.id,
         server_seq: t.server_seq,
         tx_type: t.tx_type,
-        title: t.title,
+        title: redactPublicTitle(t.title),
         payer_name: formatPublicMemberName(t.payer_member_id),
         base_amount: t.base_amount,
         occurred_at: t.occurred_at,
@@ -3918,10 +4101,10 @@ export async function publishPublicCycleProjection(params: {
             status: 'PENDING' as const,
           }));
 
+  const rawFundHolder = (bankAcc?.account_holder || '').trim();
   const projection: PublicCycleProjection = {
     public_token: params.cycle.public_token,
     workspace_id: params.workspace.id,
-    owner_uid: params.workspace.owner_uid,
     workspace_name: params.workspace.name,
     workspace_mode: params.workspace.mode,
     cycle_id: params.cycle.id,
@@ -3936,7 +4119,7 @@ export async function publishPublicCycleProjection(params: {
     bank_bin: bankAcc?.bank_bin || '',
     bank_name: bankAcc?.bank_name || '',
     account_number: bankAcc?.account_number || '',
-    account_holder: bankAcc?.account_holder || '',
+    account_holder: masked && rawFundHolder ? maskMemberName(rawFundHolder) : rawFundHolder,
     members_summary: membersSummary,
     recent_transactions: recentTxs,
     settlement_transfers: settlementTransfers,
@@ -3957,12 +4140,14 @@ export async function claimVirtualMemberViaMagicLink(params: {
   workspaceId: string;
   memberId: string;
   claimToken: string;
+  targetRole?: 'MEMBER' | 'VIEWER';
 }): Promise<void> {
   const uid = requireUid();
   const cleanToken = params.claimToken.trim();
   if (cleanToken.length < 12) {
     throw new Error('Mã xác thực liên kết tài khoản không hợp lệ.');
   }
+  const safeRole: 'MEMBER' | 'VIEWER' = params.targetRole === 'VIEWER' ? 'VIEWER' : 'MEMBER';
   const batch = writeBatch(db);
   batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.memberId), {
     user_id: uid,
@@ -3970,8 +4155,10 @@ export async function claimVirtualMemberViaMagicLink(params: {
     claim_token: '',
     claimed_with_token: cleanToken,
   });
+  batch.delete(doc(db, 'workspaces', params.workspaceId, 'member_secrets', params.memberId));
   batch.update(doc(db, 'workspaces', params.workspaceId), {
     member_uids: arrayUnion(uid),
+    [`member_roles.${uid}`]: safeRole,
     last_claimed_member_id: params.memberId,
     updated_at: nowIso(),
   });
@@ -4326,7 +4513,6 @@ export async function registerExportBundle(params: {
   const pubRec: PublicBundleHash = {
     sha256_hash: params.sha256Hash,
     workspace_id: params.workspace.id,
-    owner_uid: params.workspace.owner_uid,
     workspace_name: params.workspace.name,
     cycle_name: params.cycle.name,
     filename: rec.filename,
@@ -4554,9 +4740,26 @@ export async function fetchFullWorkspaceSnapshot(workspaceId: string): Promise<W
     fetchWorkspaceSubCollectionOnce<ExportBundle>(workspaceId, 'export_bundles'),
   ]);
 
+  let secretMap: Record<string, string> = {};
+  try {
+    const secrets = await fetchWorkspaceSubCollectionOnce<{ id: string; claim_token: string }>(
+      workspaceId,
+      'member_secrets',
+    );
+    for (const s of secrets) {
+      if (s.id && s.claim_token) secretMap[s.id] = s.claim_token;
+    }
+  } catch {
+    // Non-admin callers are denied member_secrets — keep claim_token empty
+  }
+
+  const hydratedMembers = members
+    .map((m) => (secretMap[m.id] ? { ...m, claim_token: secretMap[m.id] } : m))
+    .sort((a, b) => a.display_name.localeCompare(b.display_name));
+
   return {
     subGroups: [...subGroups].sort((a, b) => a.name.localeCompare(b.name)),
-    members: [...members].sort((a, b) => a.display_name.localeCompare(b.display_name)),
+    members: hydratedMembers,
     funds: [...funds].sort((a, b) => a.name.localeCompare(b.name)),
     fundPermissions: [...fundPermissions].sort((a, b) => a.created_at.localeCompare(b.created_at)),
     accounts: [...accounts].sort((a, b) => a.name.localeCompare(b.name)),

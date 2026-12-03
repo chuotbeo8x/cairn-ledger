@@ -641,7 +641,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             const sponsor = members.find((x) => x.id === m.sponsored_by_member_id);
             const sg = subGroups.find((s) => s.id === m.sub_group_id);
             const magicUrl =
-              cycle && m.claim_token
+              isAdmin && cycle && m.claim_token
                 ? `${window.location.origin}/p/${cycle.public_token}#m=${m.claim_token}`
                 : '';
             const isEditing = editingMemberId === m.id;
@@ -762,7 +762,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 ? tonePalette[toneHash % tonePalette.length]
                 : 'bg-slate-100 text-slate-500 border-slate-200';
 
-            const hasMagicLink = m.status === 'ACTIVE' && Boolean(m.claim_token) && Boolean(cycle);
+            const hasMagicLink = isAdmin && m.status === 'ACTIVE' && Boolean(m.claim_token) && Boolean(cycle);
             const rawAvatarUrl = m.avatar_url;
             const avatarUrl =
               rawAvatarUrl && /^https:\/\//i.test(rawAvatarUrl) && !failedAvatarIds[m.id]

@@ -42,12 +42,14 @@ import {
   claimWorkspaceByEmail,
   clearCycleTransactionsCache,
   createWorkspace,
+  migrateLegacyMemberSecrets,
   OptionalWorkspaceCollectionKey,
   subscribeAllWorkspaceTransactions,
   subscribeCycleTransactions,
   subscribeOptionalWorkspaceCollection,
   subscribeUserWorkspaces,
   subscribeWorkspaceData,
+  subscribeWorkspaceMemberSecrets,
   syncUserProfileToWorkspaces,
   updateUserLang,
   updateWorkspaceSettings,
@@ -75,23 +77,22 @@ import {
 } from './core/userPreferences.ts';
 import { useDict } from './i18n/translations.ts';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
-import { OverviewView } from './views/OverviewView.tsx';
-import { LedgerView } from './views/LedgerView.tsx';
 import { WorkspaceCycleSwitcher } from './components/WorkspaceCycleSwitcher.tsx';
-import { QuickTransactionSheet, TransactionDraft } from './components/QuickTransactionSheet.tsx';
-import { WorkspaceDirectoryView } from './views/WorkspaceDirectoryView.tsx';
+import type { TransactionDraft } from './components/QuickTransactionSheet.tsx';
 import { ViewChunkSkeleton, WorkspaceOverviewSkeleton } from './components/LoadingSkeletons.tsx';
-import { CreateWorkspaceModal } from './components/CreateWorkspaceModal.tsx';
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
 import { LangFlag } from './components/LangFlag.tsx';
 import { GoogleSignInButton } from './components/GoogleSignInButton.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
-import { LandingPageView } from './views/LandingPageView.tsx';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
 import type { LegalPageType } from './views/LegalPageView.tsx';
 import type { ShareScenario } from './components/ShareSheetModal.tsx';
 
-// Code-split secondary views & heavy modals so initial page load stays lean and snappy
+// Code-split views & heavy modals so landing, public routes, directory, and workspace stay lean
+const loadLandingPageView = () => import('./views/LandingPageView.tsx');
+const loadWorkspaceDirectoryView = () => import('./views/WorkspaceDirectoryView.tsx');
+const loadOverviewView = () => import('./views/OverviewView.tsx');
+const loadLedgerView = () => import('./views/LedgerView.tsx');
 const loadFundsAccountsView = () => import('./views/FundsAccountsView.tsx');
 const loadCycleHistoryView = () => import('./views/CycleHistoryView.tsx');
 const loadMembersSubGroupsView = () => import('./views/MembersSubGroupsView.tsx');
@@ -105,11 +106,17 @@ const loadSettingsProfileView = () => import('./views/SettingsProfileView.tsx');
 const loadPublicCyclePage = () => import('./views/PublicCyclePage.tsx');
 const loadQuickJoinPage = () => import('./views/QuickJoinPage.tsx');
 const loadLegalPageView = () => import('./views/LegalPageView.tsx');
+const loadCreateWorkspaceModal = () => import('./components/CreateWorkspaceModal.tsx');
+const loadQuickTransactionSheet = () => import('./components/QuickTransactionSheet.tsx');
 const loadTransactionComposer = () => import('./components/TransactionComposer.tsx');
 const loadReverseTransactionModal = () => import('./components/ReverseTransactionModal.tsx');
 const loadDatabaseImportModal = () => import('./components/DatabaseImportModal.tsx');
 const loadShareSheetModal = () => import('./components/ShareSheetModal.tsx');
 
+const LandingPageView = lazy(() => loadLandingPageView().then((m) => ({ default: m.LandingPageView })));
+const WorkspaceDirectoryView = lazy(() => loadWorkspaceDirectoryView().then((m) => ({ default: m.WorkspaceDirectoryView })));
+const OverviewView = lazy(() => loadOverviewView().then((m) => ({ default: m.OverviewView })));
+const LedgerView = lazy(() => loadLedgerView().then((m) => ({ default: m.LedgerView })));
 const FundsAccountsView = lazy(() => loadFundsAccountsView().then((m) => ({ default: m.FundsAccountsView })));
 const CycleHistoryView = lazy(() => loadCycleHistoryView().then((m) => ({ default: m.CycleHistoryView })));
 const MembersSubGroupsView = lazy(() => loadMembersSubGroupsView().then((m) => ({ default: m.MembersSubGroupsView })));
@@ -123,6 +130,8 @@ const SettingsProfileView = lazy(() => loadSettingsProfileView().then((m) => ({ 
 const PublicCyclePage = lazy(() => loadPublicCyclePage().then((m) => ({ default: m.PublicCyclePage })));
 const QuickJoinPage = lazy(() => loadQuickJoinPage().then((m) => ({ default: m.QuickJoinPage })));
 const LegalPageView = lazy(() => loadLegalPageView().then((m) => ({ default: m.LegalPageView })));
+const CreateWorkspaceModal = lazy(() => loadCreateWorkspaceModal().then((m) => ({ default: m.CreateWorkspaceModal })));
+const QuickTransactionSheet = lazy(() => loadQuickTransactionSheet().then((m) => ({ default: m.QuickTransactionSheet })));
 const TransactionComposer = lazy(() => loadTransactionComposer().then((m) => ({ default: m.TransactionComposer })));
 const ReverseTransactionModal = lazy(() =>
   loadReverseTransactionModal().then((m) => ({ default: m.ReverseTransactionModal })),
@@ -131,6 +140,8 @@ const DatabaseImportModal = lazy(() => loadDatabaseImportModal().then((m) => ({ 
 const ShareSheetModal = lazy(() => loadShareSheetModal().then((m) => ({ default: m.ShareSheetModal })));
 
 const PRELOADERS: Partial<Record<ActiveNavTab, () => Promise<unknown>>> = {
+  overview: loadOverviewView,
+  ledger: loadLedgerView,
   funds: loadFundsAccountsView,
   cycles: loadCycleHistoryView,
   members: loadMembersSubGroupsView,
@@ -245,12 +256,15 @@ export default function App() {
   const wsListUnsubRef = useRef<(() => void) | null>(null);
   const wsDataUnsubRef = useRef<(() => void) | null>(null);
   const wsTxUnsubRef = useRef<(() => void) | null>(null);
+  const wsMemberSecretsUnsubRef = useRef<(() => void) | null>(null);
+  const migratedLegacySecretsRef = useRef<Set<string>>(new Set());
   const wsOptionalUnsubsRef = useRef<Map<OptionalWorkspaceCollectionKey, () => void>>(new Map());
   const wsOptionalWsIdRef = useRef<string>('');
   const signingOutRef = useRef(false);
   const wsMemoryCacheRef = useRef<Map<string, WorkspaceHydratedData>>(new Map());
   const [activeCycleId, setActiveCycleId] = useState<string>('');
-  const [wsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
+  const [rawWsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
+  const [memberSecrets, setMemberSecrets] = useState<Record<string, string>>({});
   const [wsDataLoading, setWsDataLoading] = useState<boolean>(false);
 
   // Navigation & UI overlays
@@ -688,6 +702,60 @@ export default function App() {
     [workspaces, activeWorkspaceId],
   );
   const activeWorkspaceMode = activeWorkspace?.mode;
+  const isActiveWorkspaceAdmin = useMemo(() => {
+    if (!user || !activeWorkspace) return false;
+    return (
+      activeWorkspace.owner_uid === user.uid ||
+      activeWorkspace.member_roles?.[user.uid] === 'OWNER' ||
+      activeWorkspace.member_roles?.[user.uid] === 'ADMIN'
+    );
+  }, [user, activeWorkspace]);
+
+  // Admin-only subscription to /member_secrets/{memberId} so claim_tokens stay isolated from non-admins & IndexedDB cache
+  useEffect(() => {
+    if (!user || !activeWorkspaceId || !isActiveWorkspaceAdmin || signingOutRef.current) {
+      setMemberSecrets({});
+      return;
+    }
+    const isVerifiedMember =
+      confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
+      pendingJoinWorkspaceIdRef.current === activeWorkspaceId;
+    if (!isVerifiedMember) {
+      setMemberSecrets({});
+      return;
+    }
+    const unsub = subscribeWorkspaceMemberSecrets(activeWorkspaceId, setMemberSecrets);
+    wsMemberSecretsUnsubRef.current = unsub;
+    return () => {
+      if (wsMemberSecretsUnsubRef.current === unsub) wsMemberSecretsUnsubRef.current = null;
+      unsub();
+    };
+  }, [user, activeWorkspaceId, isActiveWorkspaceAdmin, workspacesConfirmedTick]);
+
+  // Silent one-time admin migration moving legacy plaintext members/{id}.claim_token -> admin-only member_secrets/{id}
+  useEffect(() => {
+    if (!user || !activeWorkspaceId || !isActiveWorkspaceAdmin || signingOutRef.current) return;
+    if (!confirmedWorkspaceIdsRef.current.has(activeWorkspaceId)) return;
+    const legacyMembers = rawWsData.members.filter((m) => (m.claim_token || '').trim().length > 0);
+    if (legacyMembers.length === 0) return;
+
+    const batchKey = `${activeWorkspaceId}:${legacyMembers.map((m) => m.id).sort().join(',')}`;
+    if (migratedLegacySecretsRef.current.has(batchKey)) return;
+    migratedLegacySecretsRef.current.add(batchKey);
+
+    void migrateLegacyMemberSecrets(activeWorkspaceId, legacyMembers, Object.keys(memberSecrets));
+  }, [user, activeWorkspaceId, isActiveWorkspaceAdmin, rawWsData.members, memberSecrets, workspacesConfirmedTick]);
+
+  // Hydrate admin-only claim_token secrets in memory without writing them into IndexedDB snapshot cache
+  const wsData = useMemo<WorkspaceHydratedData>(() => {
+    if (!isActiveWorkspaceAdmin || Object.keys(memberSecrets).length === 0) return rawWsData;
+    return {
+      ...rawWsData,
+      members: rawWsData.members.map((m) =>
+        memberSecrets[m.id] ? { ...m, claim_token: memberSecrets[m.id] } : m,
+      ),
+    };
+  }, [rawWsData, memberSecrets, isActiveWorkspaceAdmin]);
 
   // Compute ONLY the optional collections required by the active tab, open modals, and workspace mode.
   // PERSONAL workspaces skip all group-only collections (contribution_requests, sub_groups,
@@ -952,12 +1020,19 @@ export default function App() {
   );
   const actorMember = useMemo(() => {
     if (!user) return undefined;
+    const cleanEmail = (user.email || '').trim().toLowerCase();
     return (
       wsData.members.find((m) => m.user_id === user.uid && m.status === 'ACTIVE') ||
-      wsData.members.find((m) => m.base_role === 'OWNER') ||
-      wsData.members[0]
+      (cleanEmail
+        ? wsData.members.find(
+            (m) => (m.email || '').trim().toLowerCase() === cleanEmail && m.status === 'ACTIVE',
+          )
+        : undefined) ||
+      (activeWorkspace?.owner_uid === user.uid
+        ? wsData.members.find((m) => m.base_role === 'OWNER') || wsData.members[0]
+        : undefined)
     );
-  }, [wsData.members, user]);
+  }, [wsData.members, user, activeWorkspace?.owner_uid]);
 
   // Auto-inherit personal payout bank info from UserProfile into any workspace where user's member record has none yet
   const autoSyncedPayoutWsRef = useRef<Set<string>>(new Set());
@@ -1177,6 +1252,8 @@ export default function App() {
       wsDataUnsubRef.current = null;
       wsTxUnsubRef.current?.();
       wsTxUnsubRef.current = null;
+      wsMemberSecretsUnsubRef.current?.();
+      wsMemberSecretsUnsubRef.current = null;
       disposeAllOptionalListeners();
       clearCycleTransactionsCache();
       wsListUnsubRef.current?.();
@@ -1185,10 +1262,13 @@ export default function App() {
       confirmedWorkspaceIdsRef.current.clear();
       pendingJoinWorkspaceIdRef.current = '';
       wsMemoryCacheRef.current.clear();
+      setMemberSecrets({});
       setActiveWorkspaceId('');
       setWsData(EMPTY_DATA);
       setWorkspaces([]);
       await logoutUser();
+      // Hard reload ensures a fresh Firestore client instance after terminate() + clearIndexedDbPersistence()
+      window.location.replace('/');
     } finally {
       signingOutRef.current = false;
     }
@@ -1410,23 +1490,31 @@ export default function App() {
   if (!user) {
     return (
       <>
-        <LandingPageView
-          lang={lang}
-          signingIn={signingIn}
-          toast=""
-          onSignIn={async () => {
-            setSigningIn(true);
-            try {
-              await signInWithGoogle();
-            } catch (err) {
-              showToast((err as Error).message);
-            } finally {
-              setSigningIn(false);
-            }
-          }}
-          onToggleLang={handleToggleLang}
-          onNavigateLegal={navigateLegal}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#F5F8FC] flex items-center justify-center">
+              <div className="w-8 h-8 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <LandingPageView
+            lang={lang}
+            signingIn={signingIn}
+            toast=""
+            onSignIn={async () => {
+              setSigningIn(true);
+              try {
+                await signInWithGoogle();
+              } catch (err) {
+                showToast((err as Error).message);
+              } finally {
+                setSigningIn(false);
+              }
+            }}
+            onToggleLang={handleToggleLang}
+            onNavigateLegal={navigateLegal}
+          />
+        </Suspense>
         <ToastHost />
       </>
     );
@@ -2277,40 +2365,46 @@ export default function App() {
       />
 
       {/* REDESIGNED CREATE WORKSPACE MODAL */}
-      <CreateWorkspaceModal
-        open={newWsModalOpen}
-        lang={lang}
-        creating={creatingWs}
-        onClose={() => setNewWsModalOpen(false)}
-        onSubmit={handleCreateWorkspace}
-      />
+      {newWsModalOpen && (
+        <Suspense fallback={null}>
+          <CreateWorkspaceModal
+            open={newWsModalOpen}
+            lang={lang}
+            creating={creatingWs}
+            onClose={() => setNewWsModalOpen(false)}
+            onSubmit={handleCreateWorkspace}
+          />
+        </Suspense>
+      )}
 
       {/* MOBILE DOCKED QUICK-INPUT BAR & SLIDE-UP SHEET */}
       {activeWorkspace && (
-        <QuickTransactionSheet
-          key={`quick-${activeWorkspace.id}`}
-          open={quickSheetOpen}
-          hideDockedBar={activeTab !== 'overview' || composerOpen || mobileMenuOpen || importDbModalOpen || shareSheetState.open}
-          onOpenChange={setQuickSheetOpen}
-          onExpandToFull={(draft) => {
-            setQuickSheetOpen(false);
-            setComposerParentTx(null);
-            setComposerEditingTx(null);
-            setComposerDraft(draft);
-            setComposerOpen(true);
-          }}
-          workspace={activeWorkspace}
-          cycle={activeCycle}
-          actorMember={actorMember}
-          members={wsData.members}
-          funds={wsData.funds}
-          accounts={wsData.accounts}
-          recentTransactions={wsData.transactions}
-          lang={lang}
-          simulatedOffline={simulatedOffline}
-          onSuccess={showToast}
-          onOfflineQueued={refreshOfflineQueue}
-        />
+        <Suspense fallback={null}>
+          <QuickTransactionSheet
+            key={`quick-${activeWorkspace.id}`}
+            open={quickSheetOpen}
+            hideDockedBar={activeTab !== 'overview' || composerOpen || mobileMenuOpen || importDbModalOpen || shareSheetState.open}
+            onOpenChange={setQuickSheetOpen}
+            onExpandToFull={(draft) => {
+              setQuickSheetOpen(false);
+              setComposerParentTx(null);
+              setComposerEditingTx(null);
+              setComposerDraft(draft);
+              setComposerOpen(true);
+            }}
+            workspace={activeWorkspace}
+            cycle={activeCycle}
+            actorMember={actorMember}
+            members={wsData.members}
+            funds={wsData.funds}
+            accounts={wsData.accounts}
+            recentTransactions={wsData.transactions}
+            lang={lang}
+            simulatedOffline={simulatedOffline}
+            onSuccess={showToast}
+            onOfflineQueued={refreshOfflineQueue}
+          />
+        </Suspense>
       )}
 
       {/* TRANSACTION COMPOSER (Desktop Slide-over / Mobile Bottom Sheet) */}

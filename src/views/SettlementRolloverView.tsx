@@ -63,6 +63,7 @@ interface SettlementRowProps {
   currency: string;
   lang: Lang;
   paid?: boolean;
+  rolledOver?: boolean;
   preview?: boolean;
   meta?: string;
   actions?: React.ReactNode;
@@ -75,6 +76,7 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
   currency,
   lang,
   paid,
+  rolledOver,
   preview,
   meta,
   actions,
@@ -82,7 +84,7 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
   <div className="px-3 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-x-2.5 gap-y-2 bg-white hover:bg-slate-50/60 transition-colors">
     <span
       className={`w-2 h-2 rounded-full shrink-0 ${
-        preview ? 'bg-slate-300' : paid ? 'bg-emerald-500' : 'bg-amber-500'
+        preview ? 'bg-slate-300' : paid ? 'bg-emerald-500' : rolledOver ? 'bg-sky-500' : 'bg-amber-500'
       }`}
       title={
         preview
@@ -93,9 +95,13 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
             ? lang === 'vi'
               ? 'Đã thanh toán'
               : 'Paid'
-            : lang === 'vi'
-              ? 'Chờ thanh toán'
-              : 'Pending'
+            : rolledOver
+              ? lang === 'vi'
+                ? 'Đã kết chuyển sang kỳ sau'
+                : 'Carried forward'
+              : lang === 'vi'
+                ? 'Chờ thanh toán'
+                : 'Pending'
       }
     />
     <div className="min-w-0 flex-1">
@@ -327,6 +333,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
     }
 
     if (isJournaled && !wasUndoSynced) return null;
+    if (isPastCycleItem && !wasUndoSynced) return null;
     return (
       <>
         {!isJournaled && !wasUndoSynced && !isPastCycleItem && cycle && cycle.status !== 'CLOSED' && (
@@ -685,6 +692,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     amount={st.amount}
                     currency={workspace.base_currency}
                     paid={isPaid}
+                    rolledOver={st.status === 'ROLLED_OVER'}
                     lang={lang}
                     meta={st.reference_code}
                     actions={
@@ -860,6 +868,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 amount={st.amount}
                 currency={workspace.base_currency}
                 paid={st.status === 'PAID'}
+                rolledOver={st.status === 'ROLLED_OVER'}
                 lang={lang}
                 meta={[st.reference_code, cycleNameById.get(st.cycle_id), st.paid_at ? formatDate(st.paid_at) : '']
                   .filter(Boolean)

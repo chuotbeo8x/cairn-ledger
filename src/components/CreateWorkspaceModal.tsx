@@ -156,32 +156,44 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
     <AnimatePresence>
       {open && (
         <motion.div
+          key="create-ws-backdrop"
+          aria-hidden="true"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
+          onClick={() => {
+            if (!creating) onClose();
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/45 will-change-[opacity]"
+        />
+      )}
+      {open && (
+        <div
+          key="create-ws-shell"
           onClick={(e) => {
             if (e.target === e.currentTarget && !creating) onClose();
           }}
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 pointer-events-none"
         >
           <motion.form
-            initial={{ opacity: 0, y: 44, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 40, scale: 0.98 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+            initial={{ opacity: 0, y: 36 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 32 }}
+            transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
             drag="y"
             dragControls={dragControls}
             dragListener={false}
             dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 0.04, bottom: 0.45 }}
+            dragElastic={{ top: 0.04, bottom: 0.4 }}
             onDragEnd={(_, info) => {
-              if (!creating && (info.offset.y > 90 || info.velocity.y > 450)) {
+              if (!creating && (info.offset.y > 85 || info.velocity.y > 420)) {
                 onClose();
               }
             }}
             onSubmit={handleFormSubmit}
-            className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200/90 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden"
+            style={{ contain: 'layout style paint' }}
+            className="pointer-events-auto w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200/90 shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden will-change-transform transform-gpu"
           >
             {/* Mobile drag handle (swipe down to close) */}
             <div
@@ -209,20 +221,19 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                     : 'Choose your fund type carefully (cannot be changed after creation; name and currency remain editable).'}
                 </p>
               </div>
-              <motion.button
+              <button
                 type="button"
                 disabled={creating}
-                whileTap={{ scale: 0.9 }}
                 onClick={onClose}
                 aria-label={lang === 'vi' ? 'Đóng' : 'Close'}
                 className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200/80 text-slate-600 flex items-center justify-center shrink-0 transition-colors"
               >
                 <X className="w-4 h-4" />
-              </motion.button>
+              </button>
             </div>
 
             {/* Scrollable Body */}
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+            <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-5">
               {/* Step 1: Fund Type Explanation Cards */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -239,12 +250,9 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                     const selected = mode === opt.mode;
                     const highlights = lang === 'vi' ? opt.highlightsVi : opt.highlightsEn;
                     return (
-                      <motion.button
+                      <button
                         key={opt.mode}
                         type="button"
-                        layout="position"
-                        whileTap={{ scale: 0.988 }}
-                        transition={{ layout: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } }}
                         onClick={() => setMode(opt.mode)}
                         aria-pressed={selected}
                         className={`w-full text-left rounded-2xl border p-3.5 transition-colors ${
@@ -254,9 +262,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                         }`}
                       >
                         <div className="flex items-start gap-3">
-                          <motion.div
-                            animate={{ scale: selected ? 1.04 : 1 }}
-                            transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+                          <div
                             className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
                               selected
                                 ? 'bg-brand text-white border-brand shadow-xs shadow-brand/25'
@@ -264,7 +270,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                             }`}
                           >
                             {opt.icon}
-                          </motion.div>
+                          </div>
 
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center justify-between gap-2">
@@ -338,7 +344,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                             </AnimatePresence>
                           </div>
                         </div>
-                      </motion.button>
+                      </button>
                     );
                   })}
                 </div>
@@ -373,29 +379,21 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                   {CURRENCIES.map((cur) => {
                     const active = currency === cur.code;
                     return (
-                      <motion.button
+                      <button
                         key={cur.code}
                         type="button"
-                        whileTap={{ scale: 0.95 }}
                         onClick={() => setCurrency(cur.code)}
                         aria-pressed={active}
                         title={lang === 'vi' ? cur.labelVi : cur.labelEn}
                         className={`relative min-h-[46px] rounded-xl border px-2 py-2 flex flex-col items-center justify-center transition-colors ${
                           active
-                            ? 'border-brand text-brand font-bold'
+                            ? 'border-brand bg-sky-50 ring-2 ring-brand/15 text-brand font-bold'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-semibold'
                         }`}
                       >
-                        {active && (
-                          <motion.span
-                            layoutId="create-ws-currency-pill"
-                            transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                            className="absolute inset-0 rounded-xl bg-sky-50 ring-2 ring-brand/15"
-                          />
-                        )}
-                        <span className="relative z-10 text-xs font-mono leading-tight">{cur.code}</span>
-                        <span className="relative z-10 text-[11px] opacity-75 leading-tight mt-0.5">{cur.symbol}</span>
-                      </motion.button>
+                        <span className="text-xs font-mono leading-tight">{cur.code}</span>
+                        <span className="text-[11px] opacity-75 leading-tight mt-0.5">{cur.symbol}</span>
+                      </button>
                     );
                   })}
                 </div>
@@ -427,7 +425,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
               </button>
             </div>
           </motion.form>
-        </motion.div>
+        </div>
       )}
     </AnimatePresence>
   );

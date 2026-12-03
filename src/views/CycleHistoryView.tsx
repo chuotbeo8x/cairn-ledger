@@ -903,7 +903,7 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
       {/* Create New Cycle Modal */}
       {showCreateModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-[2px] p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/45 p-0 sm:p-4 animate-fade-in"
           onClick={(e) => {
             if (e.target === e.currentTarget && !creating) setShowCreateModal(false);
           }}

@@ -510,7 +510,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/45 flex items-end sm:items-center justify-center sm:p-4 animate-fade-in"
     >
       <div className="w-full sm:max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
         {/* Mobile grab handle */}

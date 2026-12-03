@@ -298,7 +298,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center bg-slate-950/55 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center bg-slate-950/50 p-0 sm:p-4 animate-fade-in"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           stopStream();
@@ -306,7 +306,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         }
       }}
     >
-      <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3.5 max-h-[calc(100dvh-1.5rem)] overflow-y-auto pb-safe shadow-2xl">
+      <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3.5 max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain pb-safe shadow-2xl animate-sheet-in">
         <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto sm:hidden" />
 
         <div className="flex items-start justify-between gap-2">

@@ -249,7 +249,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[90] bg-slate-950/55 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[90] bg-slate-950/50 flex items-center justify-center p-3 sm:p-4 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={lang === 'vi' ? 'Mời nhanh bằng mã QR' : 'Quick Join via QR Code'}

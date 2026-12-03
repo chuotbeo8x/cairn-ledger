@@ -204,7 +204,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-[#F5F7FA] text-slate-900 flex flex-col">
         {/* TOP BAR CONTRACT: 3 clean zones (Wordmark — 4 single-line nav links — 1 primary CTA) */}
-        <header className="sticky top-0 z-30 bg-white/92 backdrop-blur-md border-b border-slate-200/90">
+        <header className="sticky top-0 z-30 bg-white/98 lg:bg-white/92 lg:backdrop-blur-md border-b border-slate-200/90">
           <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-6 lg:gap-8">
             {/* Zone 1: Single-line Brand Wordmark */}
             <a

@@ -417,7 +417,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   return (
     <div className="min-h-screen bg-[#EDF1F7] pb-24 lg:pb-12">
       {/* Compact Sticky Header */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 py-2.5">
+      <header className="sticky top-0 z-20 bg-white/98 lg:bg-white/95 lg:backdrop-blur-md border-b border-slate-200 px-4 py-2.5">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
           <button
             type="button"
@@ -1075,7 +1075,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       </main>
 
       {/* Fixed Mobile Thumb-Zone Bottom Action Bar (separate STK & Transfer Note copy buttons!) */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3.5 py-2.5 pb-safe shadow-[0_-4px_18px_-6px_rgba(15,23,42,0.1)]">
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/98 border-t border-slate-200 px-3.5 py-2.5 pb-safe shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)]">
         <div className="max-w-xl mx-auto flex items-center gap-2">
           {qrConfig.bank?.accountNumber && data.cycle_status !== 'CLOSED' && (
             <>

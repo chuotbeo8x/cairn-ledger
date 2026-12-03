@@ -194,7 +194,7 @@ const MENU_META: Record<ActiveNavTab, MenuItemMeta> = {
   },
 };
 
-export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
+export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = React.memo(({
   activeWorkspace,
   cycles,
   activeCycle,
@@ -288,64 +288,47 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
       {/* FIXED MOBILE BOTTOM TAB BAR (< lg) */}
       <nav
         aria-label={lang === 'vi' ? 'Điều hướng chính' : 'Primary Navigation'}
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/95 shadow-[0_-4px_20px_-6px_rgba(15,23,42,0.1)] pb-safe"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/98 border-t border-slate-200/95 shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)] pb-safe"
       >
         {activeWorkspace ? (
           <div className="grid grid-cols-4 h-16 max-w-lg mx-auto">
             {/* Tab 1: Overview */}
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.9 }}
               onClick={() => onNavigateTab('overview')}
               className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors ${
                 activeTab === 'overview' ? 'text-brand font-bold' : 'text-slate-600 font-semibold'
               }`}
             >
               {activeTab === 'overview' && (
-                <motion.span
-                  layoutId="mobile-tab-indicator"
-                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                  className="absolute top-0 w-9 h-[3px] rounded-full bg-brand"
-                />
+                <span className="absolute top-0 w-9 h-[3px] rounded-full bg-brand" />
               )}
-              <motion.span
-                animate={{ scale: activeTab === 'overview' ? 1.08 : 1, y: activeTab === 'overview' ? -1 : 0 }}
-                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
-              >
+              <span className={`transition-transform duration-150 ${activeTab === 'overview' ? 'scale-105 -translate-y-0.5' : ''}`}>
                 <LayoutDashboard className="w-5 h-5" />
-              </motion.span>
+              </span>
               <span className="leading-none mt-0.5">{lang === 'vi' ? 'Tổng quan' : 'Overview'}</span>
-            </motion.button>
+            </button>
 
             {/* Tab 2: Ledger */}
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.9 }}
               onClick={() => onNavigateTab('ledger')}
               className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors ${
                 activeTab === 'ledger' ? 'text-brand font-bold' : 'text-slate-600 font-semibold'
               }`}
             >
               {activeTab === 'ledger' && (
-                <motion.span
-                  layoutId="mobile-tab-indicator"
-                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                  className="absolute top-0 w-9 h-[3px] rounded-full bg-brand"
-                />
+                <span className="absolute top-0 w-9 h-[3px] rounded-full bg-brand" />
               )}
-              <motion.span
-                animate={{ scale: activeTab === 'ledger' ? 1.08 : 1, y: activeTab === 'ledger' ? -1 : 0 }}
-                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
-              >
+              <span className={`transition-transform duration-150 ${activeTab === 'ledger' ? 'scale-105 -translate-y-0.5' : ''}`}>
                 <BookOpen className="w-5 h-5" />
-              </motion.span>
+              </span>
               <span className="leading-none mt-0.5">{lang === 'vi' ? 'Thu chi' : 'Ledger'}</span>
-            </motion.button>
+            </button>
 
             {/* Tab 3: Members (Group/Org) or Funds & Wallets (Personal) */}
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.9 }}
               onTouchStart={() => onPreloadTab(thirdTabId)}
               onClick={() => onNavigateTab(thirdTabId)}
               className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors ${
@@ -353,18 +336,11 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
               }`}
             >
               {activeTab === thirdTabId && (
-                <motion.span
-                  layoutId="mobile-tab-indicator"
-                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                  className="absolute top-0 w-9 h-[3px] rounded-full bg-brand"
-                />
+                <span className="absolute top-0 w-9 h-[3px] rounded-full bg-brand" />
               )}
-              <motion.span
-                animate={{ scale: activeTab === thirdTabId ? 1.08 : 1, y: activeTab === thirdTabId ? -1 : 0 }}
-                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
-              >
+              <span className={`transition-transform duration-150 ${activeTab === thirdTabId ? 'scale-105 -translate-y-0.5' : ''}`}>
                 {isPersonal ? <Wallet className="w-5 h-5" /> : <Users className="w-5 h-5" />}
-              </motion.span>
+              </span>
               <span className="leading-none mt-0.5">
                 {isPersonal
                   ? lang === 'vi'
@@ -374,73 +350,52 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                     ? 'Thành viên'
                     : 'Members'}
               </span>
-            </motion.button>
+            </button>
 
             {/* Tab 4: Menu Drawer */}
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.9 }}
               onClick={() => onSetMenuOpen(true)}
               className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors ${
                 isMenuTabActive || menuOpen ? 'text-brand font-bold' : 'text-slate-600 font-semibold'
               }`}
             >
               {isMenuTabActive && (
-                <motion.span
-                  layoutId="mobile-tab-indicator"
-                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                  className="absolute top-0 w-9 h-[3px] rounded-full bg-brand"
-                />
+                <span className="absolute top-0 w-9 h-[3px] rounded-full bg-brand" />
               )}
-              <motion.span
-                animate={{ scale: menuOpen ? 1.08 : 1, rotate: menuOpen ? 90 : 0 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                className="relative"
+              <span
+                className={`relative transition-transform duration-200 ${menuOpen ? 'scale-105 rotate-90' : ''}`}
               >
                 <Menu className="w-5 h-5" />
-                <AnimatePresence>
-                  {menuBadgeCount > 0 && (
-                    <motion.span
-                      initial={{ scale: 0 }}
-                      animate={{ scale: 1 }}
-                      exit={{ scale: 0 }}
-                      transition={{ type: 'spring', stiffness: 500, damping: 24 }}
-                      className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center leading-none shadow-xs"
-                    >
-                      {menuBadgeCount > 9 ? '9+' : menuBadgeCount}
-                    </motion.span>
-                  )}
-                </AnimatePresence>
-              </motion.span>
+                {menuBadgeCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center leading-none shadow-xs">
+                    {menuBadgeCount > 9 ? '9+' : menuBadgeCount}
+                  </span>
+                )}
+              </span>
               <span className="leading-none mt-0.5">{lang === 'vi' ? 'Menu' : 'Menu'}</span>
-            </motion.button>
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-3 h-16 max-w-lg mx-auto">
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.9 }}
               onClick={() => onNavigateTab('overview')}
               className={`relative flex flex-col items-center justify-center gap-1 text-[11px] ${
                 activeTab !== 'settings' ? 'text-brand font-bold' : 'text-slate-600 font-semibold'
               }`}
             >
               {activeTab !== 'settings' && (
-                <motion.span
-                  layoutId="mobile-tab-indicator"
-                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                  className="absolute top-0 w-10 h-[3px] rounded-full bg-brand"
-                />
+                <span className="absolute top-0 w-10 h-[3px] rounded-full bg-brand" />
               )}
               <span className="h-6 flex items-center justify-center">
                 <LayoutGrid className="w-5 h-5" />
               </span>
               <span className="leading-none">{lang === 'vi' ? 'Tất cả quỹ' : 'All Funds'}</span>
-            </motion.button>
+            </button>
 
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.92 }}
               onClick={onOpenCreateWorkspace}
               className="relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-brand"
             >
@@ -448,62 +403,64 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                 <Plus className="w-4 h-4 stroke-[2.5]" />
               </span>
               <span className="leading-none">{lang === 'vi' ? 'Tạo quỹ mới' : 'New Fund'}</span>
-            </motion.button>
+            </button>
 
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.9 }}
               onClick={() => onSetMenuOpen(true)}
               className={`relative flex flex-col items-center justify-center gap-1 text-[11px] ${
                 activeTab === 'settings' || menuOpen ? 'text-brand font-bold' : 'text-slate-600 font-semibold'
               }`}
             >
               {activeTab === 'settings' && (
-                <motion.span
-                  layoutId="mobile-tab-indicator"
-                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                  className="absolute top-0 w-10 h-[3px] rounded-full bg-brand"
-                />
+                <span className="absolute top-0 w-10 h-[3px] rounded-full bg-brand" />
               )}
               <span className="h-6 flex items-center justify-center">
                 <Menu className="w-5 h-5" />
               </span>
               <span className="leading-none">{lang === 'vi' ? 'Menu' : 'Menu'}</span>
-            </motion.button>
+            </button>
           </div>
         )}
       </nav>
 
-      {/* REDESIGNED MOBILE MENU SHEET */}
+      {/* REDESIGNED MOBILE MENU SHEET (GPU-composited scrim + sheet, zero backdrop-blur jank) */}
       <AnimatePresence>
         {menuOpen && (
           <motion.div
+            key="mobile-menu-backdrop"
+            aria-hidden="true"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) onSetMenuOpen(false);
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            onClick={() => onSetMenuOpen(false)}
+            className="lg:hidden fixed inset-0 z-50 bg-slate-950/45 will-change-[opacity]"
+          />
+        )}
+        {menuOpen && (
+          <motion.div
+            key="mobile-menu-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'vi' ? 'Menu điều hướng' : 'Navigation menu'}
+            initial={{ y: '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: '100%' }}
+            transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+            drag="y"
+            dragControls={dragControls}
+            dragListener={false}
+            dragConstraints={{ top: 0, bottom: 0 }}
+            dragElastic={{ top: 0.04, bottom: 0.4 }}
+            onDragEnd={(_, info) => {
+              if (info.offset.y > 85 || info.velocity.y > 420) {
+                onSetMenuOpen(false);
+              }
             }}
-            className="lg:hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end"
+            style={{ contain: 'layout style paint' }}
+            className="lg:hidden fixed inset-x-0 bottom-0 z-50 w-full bg-[#F5F7FA] rounded-t-3xl border-t border-slate-200 max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden will-change-transform transform-gpu"
           >
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', stiffness: 380, damping: 36 }}
-              drag="y"
-              dragControls={dragControls}
-              dragListener={false}
-              dragConstraints={{ top: 0, bottom: 0 }}
-              dragElastic={{ top: 0.04, bottom: 0.45 }}
-              onDragEnd={(_, info) => {
-                if (info.offset.y > 90 || info.velocity.y > 450) {
-                  onSetMenuOpen(false);
-                }
-              }}
-              className="w-full bg-[#F5F7FA] rounded-t-3xl border-t border-slate-200 max-h-[88vh] flex flex-col shadow-2xl overflow-hidden"
-            >
               {/* Drag Handle & Sticky Sheet Header (swipe down to dismiss) */}
               <div
                 onPointerDown={(e) => {
@@ -547,28 +504,19 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                       )}
                     </div>
                   </div>
-                  <motion.button
+                  <button
                     type="button"
-                    whileTap={{ scale: 0.9 }}
                     onClick={() => onSetMenuOpen(false)}
                     aria-label={lang === 'vi' ? 'Đóng menu' : 'Close menu'}
                     className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200/80 text-slate-600 flex items-center justify-center shrink-0"
                   >
                     <X className="w-4 h-4" />
-                  </motion.button>
+                  </button>
                 </div>
               </div>
 
-              {/* Scrollable Sheet Content with Subtle Stagger */}
-              <motion.div
-                initial="hidden"
-                animate="visible"
-                variants={{
-                  hidden: {},
-                  visible: { transition: { delayChildren: 0.04, staggerChildren: 0.04 } },
-                }}
-                className="flex-1 overflow-y-auto px-4 py-4 space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-              >
+              {/* Scrollable Sheet Content (no nested JS stagger animations for 60/120fps slide-up) */}
+              <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
                 {/* Quick Actions Strip inside a Workspace */}
                 {activeWorkspace ? (
                   <div className="space-y-3">
@@ -678,14 +626,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
 
                     {/* Grouped Navigation Lists */}
                     {groupedSections.map((section) => (
-                      <motion.div
-                        key={section.key}
-                        variants={{
-                          hidden: { opacity: 0, y: 10 },
-                          visible: { opacity: 1, y: 0, transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } },
-                        }}
-                        className="space-y-1.5"
-                      >
+                      <div key={section.key} className="space-y-1.5">
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
                           {section.title}
                         </div>
@@ -740,7 +681,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                             );
                           })}
                         </div>
-                      </motion.div>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -815,13 +756,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                 )}
 
                 {/* Quick Preferences Strip: Privacy + Language + Install */}
-                <motion.div
-                  variants={{
-                    hidden: { opacity: 0, y: 10 },
-                    visible: { opacity: 1, y: 0, transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } },
-                  }}
-                  className="space-y-2"
-                >
+                <div className="space-y-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
                     {lang === 'vi' ? 'Tiện ích nhanh' : 'Quick Preferences'}
                   </div>
@@ -892,16 +827,10 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                       <span>{lang === 'vi' ? 'Tắt chế độ thử mất mạng' : 'Exit Offline Test'}</span>
                     </button>
                   )}
-                </motion.div>
+                </div>
 
                 {/* Account Footer Card */}
-                <motion.div
-                  variants={{
-                    hidden: { opacity: 0, y: 10 },
-                    visible: { opacity: 1, y: 0, transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } },
-                  }}
-                  className="bg-white rounded-2xl border border-slate-200/90 p-3 flex items-center justify-between gap-2.5 shadow-2xs"
-                >
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-3 flex items-center justify-between gap-2.5 shadow-2xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -914,6 +843,8 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                       <img
                         src={userAvatarUrl}
                         alt={userDisplayName}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setFailedAvatarUrl(userAvatarUrl)}
                         className="w-10 h-10 rounded-full border border-slate-200 object-cover shrink-0"
@@ -944,12 +875,11 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                     <LogOut className="w-3.5 h-3.5" />
                     <span>{lang === 'vi' ? 'Thoát' : 'Sign out'}</span>
                   </button>
-                </motion.div>
-              </motion.div>
-            </motion.div>
+                </div>
+              </div>
           </motion.div>
         )}
       </AnimatePresence>
     </>
   );
-};
+});

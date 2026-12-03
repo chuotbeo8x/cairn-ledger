@@ -150,7 +150,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
               className={`sticky top-14 z-10 w-full min-h-[48px] px-3.5 py-2.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/40 ${
                 isCollapsed
                   ? 'rounded-2xl bg-white hover:bg-slate-50/90'
-                  : 'rounded-t-2xl bg-slate-50/95 backdrop-blur-xs border-b border-slate-200/85 hover:bg-slate-100/90'
+                  : 'rounded-t-2xl bg-slate-50/98 border-b border-slate-200/85 hover:bg-slate-100/90'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">

@@ -945,9 +945,9 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
             onClick={() => onOpenChange(false)}
-            className="lg:hidden fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-xs"
+            className="lg:hidden fixed inset-0 z-40 bg-slate-950/40 will-change-[opacity]"
           />
         )}
       </AnimatePresence>
@@ -986,7 +986,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: 'auto', opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
                 className="overflow-hidden border-b border-slate-200"
               >
                 {/* Compact Fund Context Indicator so user never records to the wrong fund */}

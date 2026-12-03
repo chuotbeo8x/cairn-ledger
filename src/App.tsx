@@ -1723,7 +1723,7 @@ export default function App() {
 
         {/* Desktop & Mobile Top Header (Frosted glass native app header with subtle mode identity accent) */}
         <header
-          className={`sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-3.5 sm:px-4 lg:px-6 flex items-center ${
+          className={`sticky top-0 z-20 h-14 bg-white/98 lg:bg-white/95 lg:backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-3.5 sm:px-4 lg:px-6 flex items-center ${
             activeWorkspace?.mode === 'PERSONAL'
               ? 'border-t-2 border-t-violet-500'
               : activeWorkspace?.mode === 'ORGANIZATION'
@@ -1937,13 +1937,11 @@ export default function App() {
           </div>
         </header>
 
-        {/* Main Workspace Canvas with Silky Non-Blocking Page Transitions */}
+        {/* Main Workspace Canvas with Lightweight CSS Fade (preserves position:sticky & 120fps) */}
         <main className="flex-1 p-4 lg:p-6 pb-36 lg:pb-10 max-w-6xl w-full mx-auto">
-          <motion.div
+          <div
             key={`${activeWorkspaceId || 'none'}-${activeTab}`}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="animate-view-in"
           >
           <Suspense fallback={<ViewChunkSkeleton />}>
           {activeTab === 'settings' ? (
@@ -2322,7 +2320,7 @@ export default function App() {
             </>
           )}
           </Suspense>
-          </motion.div>
+          </div>
         </main>
       </div>
 

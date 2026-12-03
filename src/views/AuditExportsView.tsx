@@ -720,7 +720,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
 
       {/* Vietnamese Accounting Voucher Printable Modal (Phiếu Thu / Phiếu Chi / Sổ Quỹ TT 200) */}
       {voucherType && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/45 flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 no-print">
               <div className="flex items-center gap-1.5">

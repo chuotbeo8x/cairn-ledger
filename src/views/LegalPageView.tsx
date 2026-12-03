@@ -22,7 +22,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
-      <header className="px-6 py-4 border-b border-slate-200/80 bg-white/80 backdrop-blur-sm sticky top-0 z-20">
+      <header className="px-6 py-4 border-b border-slate-200/80 bg-white/98 lg:bg-white/85 lg:backdrop-blur-sm sticky top-0 z-20">
         <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-3">
           <button
             type="button"

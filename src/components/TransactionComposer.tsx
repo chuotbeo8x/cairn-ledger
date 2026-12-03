@@ -611,21 +611,22 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     parentTx?.tx_type === 'ADVANCE' ? baseAmount - parentTx.base_amount : 0;
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.16 }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-end lg:items-stretch lg:justify-end bg-slate-950/45 backdrop-blur-xs"
-    >
+    <div className="fixed inset-0 z-50 flex items-end lg:items-stretch lg:justify-end">
+      <motion.div
+        aria-hidden="true"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.16, ease: 'easeOut' }}
+        onClick={onClose}
+        className="fixed inset-0 bg-slate-950/45 will-change-[opacity]"
+      />
       <motion.form
-        initial={{ opacity: 0, y: 24, x: 0 }}
-        animate={{ opacity: 1, y: 0, x: 0 }}
-        transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+        initial={{ opacity: 0, y: 28 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
         onSubmit={handleSubmit}
-        className="w-full lg:max-w-xl bg-white rounded-t-3xl lg:rounded-none lg:rounded-l-2xl border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col max-h-[92vh] lg:max-h-screen shadow-2xl"
+        style={{ contain: 'layout style paint' }}
+        className="relative z-10 w-full lg:max-w-xl bg-white rounded-t-3xl lg:rounded-none lg:rounded-l-2xl border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col max-h-[92dvh] lg:max-h-screen shadow-2xl will-change-transform transform-gpu"
       >
         {/* Mobile grab handle */}
         <div className="pt-3 pb-1 lg:hidden">
@@ -1437,6 +1438,6 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           </button>
         </div>
       </motion.form>
-    </motion.div>
+    </div>
   );
 };

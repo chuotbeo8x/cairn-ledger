@@ -192,22 +192,26 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
       <AnimatePresence>
         {mobileSheetOpen && (
           <motion.div
+            key="ws-switcher-backdrop"
+            aria-hidden="true"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setMobileSheetOpen(false);
-            }}
-            className="lg:hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end"
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            onClick={() => setMobileSheetOpen(false)}
+            className="lg:hidden fixed inset-0 z-50 bg-slate-950/45 will-change-[opacity]"
+          />
+        )}
+        {mobileSheetOpen && (
+          <motion.div
+            key="ws-switcher-sheet"
+            initial={{ y: '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: '100%' }}
+            transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+            style={{ contain: 'layout style paint' }}
+            className="lg:hidden fixed inset-x-0 bottom-0 z-50 w-full bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl max-h-[85dvh] flex flex-col overflow-hidden will-change-transform transform-gpu"
           >
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', stiffness: 380, damping: 36 }}
-              className="w-full bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl max-h-[85vh] flex flex-col overflow-hidden"
-            >
               {/* Drag handle + Header */}
               <div className="pt-2.5 pb-3 px-4 border-b border-slate-100 shrink-0">
                 <div className="w-10 h-1 rounded-full bg-slate-200 mx-auto mb-2.5" />
@@ -226,7 +230,7 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
               </div>
 
               {/* Body */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5">
                 {/* Active Cycle Entry Card -> Dedicated Cycle History Page */}
                 {cycles.length > 0 && activeCycle && (
                   <div className="space-y-1.5 pb-2.5 mb-0.5 border-b border-slate-100">
@@ -410,7 +414,6 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                   )}
                 </div>
               )}
-            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>

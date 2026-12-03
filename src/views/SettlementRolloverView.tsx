@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDownLeft,
+  ArrowLeftRight,
   ArrowRight,
+  ArrowUpRight,
   CheckCircle2,
   Lock,
   QrCode,
@@ -56,9 +59,12 @@ import { findBankByBin } from '../core/vietqr.ts';
 
 const HISTORY_PREVIEW = 6;
 
+type SettlementDirection = 'TO_POOL' | 'FROM_POOL' | 'P2P';
+
 interface SettlementRowProps {
   from: string;
   to: string;
+  direction: SettlementDirection;
   amount: number;
   currency: string;
   lang: Lang;
@@ -72,6 +78,7 @@ interface SettlementRowProps {
 const SettlementRow: React.FC<SettlementRowProps> = ({
   from,
   to,
+  direction,
   amount,
   currency,
   lang,
@@ -80,46 +87,120 @@ const SettlementRow: React.FC<SettlementRowProps> = ({
   preview,
   meta,
   actions,
-}) => (
-  <div className="px-3 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-x-2.5 gap-y-2 bg-white hover:bg-slate-50/60 transition-colors">
-    <span
-      className={`w-2 h-2 rounded-full shrink-0 ${
-        preview ? 'bg-slate-300' : paid ? 'bg-emerald-500' : rolledOver ? 'bg-sky-500' : 'bg-amber-500'
-      }`}
-      title={
-        preview
-          ? lang === 'vi'
-            ? 'Dự kiến'
-            : 'Proposed'
-          : paid
-            ? lang === 'vi'
-              ? 'Đã thanh toán'
-              : 'Paid'
-            : rolledOver
-              ? lang === 'vi'
-                ? 'Đã kết chuyển sang kỳ sau'
-                : 'Carried forward'
-              : lang === 'vi'
-                ? 'Chờ thanh toán'
-                : 'Pending'
-      }
-    />
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 min-w-0">
-        <span className="truncate">{from}</span>
-        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-        <span className="truncate">{to}</span>
+}) => {
+  const rowTone =
+    direction === 'TO_POOL'
+      ? 'border-l-[3px] border-l-emerald-500 bg-emerald-50/20 hover:bg-emerald-50/45'
+      : direction === 'FROM_POOL'
+        ? 'border-l-[3px] border-l-amber-500 bg-amber-50/20 hover:bg-amber-50/45'
+        : 'border-l-[3px] border-l-sky-500 bg-sky-50/15 hover:bg-sky-50/40';
+
+  const iconTone =
+    direction === 'TO_POOL'
+      ? 'bg-emerald-50 border-emerald-200/90 text-emerald-700'
+      : direction === 'FROM_POOL'
+        ? 'bg-amber-50 border-amber-200/90 text-amber-700'
+        : 'bg-sky-50 border-sky-200/90 text-brand';
+
+  const arrowTone =
+    direction === 'TO_POOL'
+      ? 'text-emerald-600'
+      : direction === 'FROM_POOL'
+        ? 'text-amber-600'
+        : 'text-sky-600';
+
+  const amountTone =
+    direction === 'TO_POOL'
+      ? 'text-emerald-700'
+      : direction === 'FROM_POOL'
+        ? 'text-amber-700'
+        : 'text-brand';
+
+  const directionTag =
+    direction === 'TO_POOL'
+      ? lang === 'vi'
+        ? 'Thu về quỹ'
+        : 'To Pool'
+      : direction === 'FROM_POOL'
+        ? lang === 'vi'
+          ? 'Quỹ hoàn trả'
+          : 'Payout'
+        : lang === 'vi'
+          ? 'Trực tiếp'
+          : 'Direct';
+
+  const directionTagTone =
+    direction === 'TO_POOL'
+      ? 'bg-emerald-100/80 text-emerald-800 border-emerald-200/80'
+      : direction === 'FROM_POOL'
+        ? 'bg-amber-100/80 text-amber-800 border-amber-200/80'
+        : 'bg-sky-100/80 text-sky-800 border-sky-200/80';
+
+  const statusPill = preview ? null : paid ? (
+    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
+      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+      {lang === 'vi' ? 'Đã trả' : 'Paid'}
+    </span>
+  ) : rolledOver ? (
+    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-700 text-[11px] font-semibold">
+      <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
+      {lang === 'vi' ? 'Kết chuyển' : 'Carried'}
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-semibold">
+      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+      {lang === 'vi' ? 'Chờ trả' : 'Pending'}
+    </span>
+  );
+
+  return (
+    <div className={`px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 transition-colors ${rowTone}`}>
+      <span className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${iconTone}`}>
+        {direction === 'TO_POOL' ? (
+          <ArrowDownLeft className="w-4 h-4" />
+        ) : direction === 'FROM_POOL' ? (
+          <ArrowUpRight className="w-4 h-4" />
+        ) : (
+          <ArrowLeftRight className="w-4 h-4" />
+        )}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900 min-w-0">
+          <span
+            className={
+              direction === 'FROM_POOL'
+                ? 'px-1.5 py-0.5 rounded-md bg-amber-100/75 border border-amber-200/80 text-amber-900 text-xs font-semibold'
+                : 'truncate'
+            }
+          >
+            {from}
+          </span>
+          <ArrowRight className={`w-3.5 h-3.5 shrink-0 ${arrowTone}`} />
+          <span
+            className={
+              direction === 'TO_POOL'
+                ? 'px-1.5 py-0.5 rounded-md bg-emerald-100/75 border border-emerald-200/80 text-emerald-900 text-xs font-semibold'
+                : 'truncate'
+            }
+          >
+            {to}
+          </span>
+          <span className={`px-1.5 py-0.5 rounded-md border text-[11px] font-semibold shrink-0 ${directionTagTone}`}>
+            {directionTag}
+          </span>
+          {statusPill}
+        </div>
+        {meta && <div className="text-[11px] text-slate-500 truncate mt-0.5">{meta}</div>}
       </div>
-      {meta && <div className="text-[11px] text-slate-500 truncate font-mono mt-0.5">{meta}</div>}
-    </div>
-    <div className="flex items-center gap-2 shrink-0 ml-auto">
-      <div className="text-sm font-bold font-mono tabular-nums text-slate-900">
-        {formatCurrency(amount, currency)}
+      <div className="flex items-center gap-2 shrink-0 ml-auto">
+        <div className={`text-sm font-bold font-mono tabular-nums ${amountTone}`}>
+          {formatCurrency(amount, currency)}
+        </div>
+        {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
       </div>
-      {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
     </div>
-  </div>
-);
+  );
+};
 
 interface SettlementRolloverViewProps {
   workspace: Workspace;
@@ -689,6 +770,13 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   <SettlementRow
                     from={memberName(st.from_member_id)}
                     to={memberName(st.to_member_id)}
+                    direction={
+                      st.to_member_id === SYSTEM_POOL_ID
+                        ? 'TO_POOL'
+                        : st.from_member_id === SYSTEM_POOL_ID
+                          ? 'FROM_POOL'
+                          : 'P2P'
+                    }
                     amount={st.amount}
                     currency={workspace.base_currency}
                     paid={isPaid}
@@ -816,6 +904,13 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     key={i}
                     from={memberName(tr.from_member_id)}
                     to={memberName(tr.to_member_id)}
+                    direction={
+                      tr.to_member_id === SYSTEM_POOL_ID
+                        ? 'TO_POOL'
+                        : tr.from_member_id === SYSTEM_POOL_ID
+                          ? 'FROM_POOL'
+                          : 'P2P'
+                    }
                     amount={tr.amount}
                     currency={workspace.base_currency}
                     lang={lang}
@@ -865,6 +960,13 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 key={st.id}
                 from={memberName(st.from_member_id)}
                 to={memberName(st.to_member_id)}
+                direction={
+                  st.to_member_id === SYSTEM_POOL_ID
+                    ? 'TO_POOL'
+                    : st.from_member_id === SYSTEM_POOL_ID
+                      ? 'FROM_POOL'
+                      : 'P2P'
+                }
                 amount={st.amount}
                 currency={workspace.base_currency}
                 paid={st.status === 'PAID'}

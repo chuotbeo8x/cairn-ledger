@@ -517,7 +517,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                                 {ws.name}
                               </h4>
                               {ws.archived && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
+                                <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
                                   {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
                                 </span>
                               )}
@@ -651,7 +651,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                                 {f.name}
                               </h4>
                               {f.expenseCount > 0 && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
                                   {f.expenseCount} khoản chi
                                 </span>
                               )}
@@ -687,7 +687,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
               {/* Selected Fund Configuration */}
               {selectedFund && (
                 <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
                     <UserCheck className="w-4 h-4 text-blue-500" />
                     Cấu hình Quỹ & Chủ quỹ
                   </h4>
@@ -887,7 +887,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
                     {importResult.transactionsImported}
                   </div>
-                  <div className="text-[10px] text-slate-400">Bảo toàn 100%</div>
+                  <div className="text-[11px] text-slate-400">Bảo toàn 100%</div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700">
@@ -895,7 +895,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   <div className="text-base font-bold text-slate-900 dark:text-white truncate">
                     {formatCurrency(importResult.totalExpenseAmount, 'VND')}
                   </div>
-                  <div className="text-[10px] text-slate-400">Đã cập nhật</div>
+                  <div className="text-[11px] text-slate-400">Đã cập nhật</div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700">
@@ -903,7 +903,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   <div className="text-lg font-bold text-blue-600 dark:text-blue-400">
                     {importResult.cyclesImported}
                   </div>
-                  <div className="text-[10px] text-slate-400">Theo mốc thời gian</div>
+                  <div className="text-[11px] text-slate-400">Theo mốc thời gian</div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700">
@@ -911,7 +911,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   <div className="text-lg font-bold text-slate-900 dark:text-white">
                     {importResult.membersImported}
                   </div>
-                  <div className="text-[10px] text-slate-400">Đầy đủ quyền hạn</div>
+                  <div className="text-[11px] text-slate-400">Đầy đủ quyền hạn</div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700">
@@ -919,7 +919,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   <div className="text-lg font-bold text-slate-900 dark:text-white">
                     {importResult.contributionRequestsImported}
                   </div>
-                  <div className="text-[10px] text-slate-400">Đã phân bổ</div>
+                  <div className="text-[11px] text-slate-400">Đã phân bổ</div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700">
@@ -927,7 +927,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   <div className="text-lg font-bold text-purple-600 dark:text-purple-400">
                     {importResult.settlementsImported}
                   </div>
-                  <div className="text-[10px] text-slate-400">Đã ghi nhận</div>
+                  <div className="text-[11px] text-slate-400">Đã ghi nhận</div>
                 </div>
               </div>
 

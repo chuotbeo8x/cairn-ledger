@@ -161,7 +161,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                     }`}
                   />
                   <span
-                    className={`text-[13px] font-bold tracking-tight ${
+                    className={`text-sm font-bold tracking-tight ${
                       group.isToday ? 'text-brand' : 'text-slate-900'
                     }`}
                   >
@@ -306,7 +306,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
 
                           <div className="text-right shrink-0">
                             <div
-                              className={`font-mono text-sm sm:text-[15px] font-bold tabular-nums whitespace-nowrap leading-snug ${
+                              className={`font-mono text-sm sm:text-base font-bold tabular-nums whitespace-nowrap leading-snug ${
                                 isInflow ? 'text-emerald-700' : 'text-slate-950'
                               }`}
                             >

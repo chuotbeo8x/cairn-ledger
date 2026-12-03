@@ -743,7 +743,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
 
   const perPersonShare = useMemo(() => {
     if (txType !== 'EXPENSE' || numericAmount <= 0 || selectedSplitIds.length === 0) return 0;
-    return Math.round(numericAmount / selectedSplitIds.length);
+    return Math.ceil(numericAmount / selectedSplitIds.length);
   }, [txType, numericAmount, selectedSplitIds.length]);
 
   const handleAmountChange = (val: string) => {
@@ -1021,7 +1021,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       {workspace.name}
                     </span>
                   </span>
-                  {cycle && <span className="font-mono text-[10px] opacity-80 shrink-0">{cycle.code}</span>}
+                  {cycle && <span className="font-mono text-[11px] opacity-80 shrink-0">{cycle.code}</span>}
                 </div>
 
                 {/* Top Controls: Chi tiêu / Thu quỹ + Chi tiết + Close */}
@@ -1030,7 +1030,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     <button
                       type="button"
                       onClick={() => setTxType('EXPENSE')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-all ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-all ${
                         txType === 'EXPENSE'
                           ? 'bg-white text-rose-700 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -1050,7 +1050,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     <button
                       type="button"
                       onClick={() => setTxType('CONTRIBUTION')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-all ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-all ${
                         txType === 'CONTRIBUTION'
                           ? 'bg-white text-emerald-700 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -1077,7 +1077,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     <button
                       type="button"
                       onClick={handleExpand}
-                      className="px-2.5 py-1.5 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 text-brand text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                      className="px-2.5 py-1.5 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 text-brand text-xs font-semibold inline-flex items-center gap-1 transition-colors"
                     >
                       <Maximize2 className="w-3.5 h-3.5" />
                       <span>{lang === 'vi' ? 'Chi tiết' : 'Details'}</span>
@@ -1140,7 +1140,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                               }`}
                             >
                               <span className="max-w-[130px] truncate font-medium">{tx.title}</span>
-                              <span className={`font-mono text-[11px] font-bold shrink-0 ${tx.tx_type === 'CONTRIBUTION' ? 'text-emerald-600' : 'text-slate-500'}`}>
+                              <span className={`font-mono text-[11px] font-semibold shrink-0 ${tx.tx_type === 'CONTRIBUTION' ? 'text-emerald-600' : 'text-slate-500'}`}>
                                 {amtLabel}
                               </span>
                             </button>
@@ -1201,7 +1201,12 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                                 </span>
                                 {perPersonShare > 0 && (
                                   <span className="font-mono font-bold text-slate-700">
-                                    ~{formatCurrency(perPersonShare, workspace.base_currency)}/người
+                                    {formatCurrency(perPersonShare, workspace.base_currency)}/người
+                                    {perPersonShare * selectedSplitIds.length > numericAmount && (
+                                      <span className="font-normal text-emerald-700 ml-1">
+                                        (+{formatCurrency(perPersonShare * selectedSplitIds.length - numericAmount, workspace.base_currency)} {lang === 'vi' ? 'vào quỹ' : 'to pool'})
+                                      </span>
+                                    )}
                                   </span>
                                 )}
                               </div>
@@ -1507,7 +1512,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="text-[10px] font-medium text-slate-500">
+                      <div className="text-[11px] font-medium text-slate-500">
                         {isOrg
                           ? lang === 'vi'
                             ? 'Nguồn tiền / Người nộp'
@@ -1516,7 +1521,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                             ? 'Thành viên nộp quỹ'
                             : 'Contributor'}
                       </div>
-                      <div className="text-xs font-bold text-slate-900 truncate mt-0.5">
+                      <div className="text-xs font-semibold text-slate-900 truncate mt-0.5">
                         {contribLabel}
                       </div>
                     </div>
@@ -1620,7 +1625,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     <button
                       type="button"
                       onClick={handleToggleVoice}
-                      className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold shrink-0 hover:bg-rose-700"
+                      className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold shrink-0 hover:bg-rose-700"
                     >
                       {lang === 'vi' ? 'Dừng' : 'Stop'}
                     </button>
@@ -1721,7 +1726,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
             />
             {numericAmount > 0 && (
               <span
-                className={`px-2.5 py-1 rounded-xl border text-xs font-extrabold font-mono whitespace-nowrap shrink-0 ${
+                className={`px-2.5 py-1 rounded-xl border text-xs font-semibold font-mono whitespace-nowrap shrink-0 ${
                   txType === 'CONTRIBUTION'
                     ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                     : 'bg-rose-50 border-rose-300 text-rose-700'
@@ -1746,7 +1751,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenChange(!open)}
-                className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-300 text-brand text-[11px] font-bold shrink-0 inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-300 text-brand text-[11px] font-semibold shrink-0 inline-flex items-center gap-1"
               >
                 <span>{open ? (lang === 'vi' ? 'Thu gọn' : 'Hide') : lang === 'vi' ? 'Tùy chọn' : 'Options'}</span>
               </button>

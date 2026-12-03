@@ -200,7 +200,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
               className="px-5 pt-2 sm:pt-5 pb-3.5 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0"
             >
               <div>
-                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                   {lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
@@ -226,7 +226,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
               {/* Step 1: Fund Type Explanation Cards */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                     {lang === 'vi' ? '1. Chọn loại quỹ' : '1. Choose fund type'}
                   </label>
                   <span className="text-[11px] font-medium text-amber-700">
@@ -273,7 +273,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                                   {lang === 'vi' ? opt.titleVi : opt.titleEn}
                                 </span>
                                 {(opt.tagVi || opt.tagEn) && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100/90 text-[#0066CC] text-[10px] font-bold">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100/90 text-[#0066CC] text-[11px] font-semibold">
                                     <Sparkles className="w-2.5 h-2.5" />
                                     {lang === 'vi' ? opt.tagVi : opt.tagEn}
                                   </span>
@@ -348,7 +348,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
               <div className="space-y-1.5">
                 <label
                   htmlFor="create-fund-name"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-500"
+                  className="block text-xs font-semibold uppercase tracking-wider text-slate-500"
                 >
                   {lang === 'vi' ? '2. Tên quỹ' : '2. Fund Name'}
                 </label>
@@ -366,7 +366,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
 
               {/* Step 3: Base Currency */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
                   {lang === 'vi' ? '3. Đơn vị tiền tệ' : '3. Base Currency'}
                 </label>
                 <div className="grid grid-cols-4 gap-2">

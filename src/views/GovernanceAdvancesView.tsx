@@ -100,7 +100,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-amber-600" />
               <span>{lang === 'vi' ? 'Đề nghị chi chờ phê duyệt' : 'Pending Expense Approvals'}</span>
             </h3>
@@ -197,7 +197,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
               <FileCheck2 className="w-4 h-4 text-emerald-600" />
               <span>{lang === 'vi' ? 'Theo dõi Tạm ứng & Hoàn ứng' : 'Cash Advances & Reimbursements'}</span>
             </h3>

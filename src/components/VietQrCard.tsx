@@ -168,7 +168,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
                   <button
                     type="button"
                     onClick={() => setRevealQr(false)}
-                    className="absolute top-1 right-1 h-6 px-1.5 rounded-md bg-slate-900/80 text-white text-[10px] font-semibold inline-flex items-center gap-1"
+                    className="absolute top-1 right-1 h-6 px-1.5 rounded-md bg-slate-900/80 text-white text-[11px] font-semibold inline-flex items-center gap-1"
                   >
                     <EyeOff className="w-3 h-3" />
                   </button>
@@ -218,7 +218,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
 
           <div className="flex items-center justify-between gap-2 py-1.5">
             <div className="min-w-0 flex-1">
-              <div className="text-[10.5px] text-slate-400">{lang === 'vi' ? 'Số tài khoản' : 'Account'}</div>
+              <div className="text-[11px] text-slate-400">{lang === 'vi' ? 'Số tài khoản' : 'Account'}</div>
               <div className="font-mono font-bold text-slate-900 break-all">
                 {accountNumber ? maskBankAccount(accountNumber) : '—'}
               </div>
@@ -237,7 +237,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
 
           {typeof amount === 'number' && amount > 0 && (
             <div className="py-1.5 flex items-center justify-between gap-2 min-w-0">
-              <span className="text-[10.5px] text-slate-400 shrink-0">
+              <span className="text-[11px] text-slate-400 shrink-0">
                 {lang === 'vi' ? 'Số tiền' : 'Amount'}
               </span>
               <span className="font-mono text-sm font-bold text-emerald-700 tabular-nums">
@@ -248,7 +248,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
 
           <div className="flex items-center justify-between gap-2 pt-1.5">
             <div className="min-w-0 flex-1">
-              <div className="text-[10.5px] text-slate-400">{lang === 'vi' ? 'Nội dung CK' : 'Note'}</div>
+              <div className="text-[11px] text-slate-400">{lang === 'vi' ? 'Nội dung CK' : 'Note'}</div>
               <div className="font-mono font-semibold text-slate-900 break-words">{purpose}</div>
             </div>
             <button

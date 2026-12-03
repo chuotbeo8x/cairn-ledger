@@ -84,6 +84,7 @@ import { ViewChunkSkeleton, WorkspaceOverviewSkeleton } from './components/Loadi
 import { CreateWorkspaceModal } from './components/CreateWorkspaceModal.tsx';
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
 import { LangFlag } from './components/LangFlag.tsx';
+import { GoogleSignInButton } from './components/GoogleSignInButton.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
 import { LandingPageView } from './views/LandingPageView.tsx';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
@@ -1343,7 +1344,7 @@ export default function App() {
               className="w-10 h-10 object-contain shrink-0"
             />
             <div>
-              <h1 className="text-lg font-extrabold text-slate-900">
+              <h1 className="text-lg font-bold text-slate-900">
                 {lang === 'vi' ? 'Khôi phục Quỹ Cũ' : 'Restore Previous Fund'}
               </h1>
               <p className="text-xs text-slate-500">FundHub — Your Funds, One Place</p>
@@ -1356,9 +1357,13 @@ export default function App() {
               : 'Sign in with the Google account you want to receive the fund. Right after signing in, you can choose any backup file to restore into that account.'}
           </p>
 
-          <button
-            type="button"
-            disabled={signingIn}
+          <GoogleSignInButton
+            lang={lang}
+            variant="signin"
+            size="md"
+            fullWidth
+            loading={signingIn}
+            loadingText={t.signingIn}
             onClick={async () => {
               setSigningIn(true);
               try {
@@ -1369,14 +1374,8 @@ export default function App() {
                 setSigningIn(false);
               }
             }}
-            className="w-full min-h-[48px] px-4 rounded-xl bg-brand text-white text-sm font-semibold hover:bg-brand-hover shadow-sm shadow-brand/20 disabled:opacity-50 transition-colors"
-          >
-            {signingIn
-              ? t.signingIn
-              : lang === 'vi'
-                ? 'Đăng nhập Google để khôi phục quỹ'
-                : 'Sign in with Google to Restore'}
-          </button>
+            className="min-h-[48px]"
+          />
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
             <button
@@ -1439,7 +1438,8 @@ export default function App() {
       : navItems.find((n) => n.id === activeTab)?.label || t.nav.overview;
   const userDisplayName =
     userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'User';
-  const rawUserAvatar = actorMember?.avatar_url || user.photoURL || '';
+  const rawUserAvatar =
+    actorMember?.avatar_url || user.photoURL || user.providerData?.[0]?.photoURL || '';
   const userAvatarUrl = /^https:\/\//i.test(rawUserAvatar) ? rawUserAvatar : '';
   const userInitials =
     userDisplayName
@@ -1460,7 +1460,7 @@ export default function App() {
       />
     ) : (
       <div
-        className={`${sizeClass} rounded-lg bg-sky-50 border border-sky-200 text-brand text-[11px] font-bold flex items-center justify-center shrink-0`}
+        className={`${sizeClass} rounded-lg bg-sky-50 border border-sky-200 text-brand text-[11px] font-semibold flex items-center justify-center shrink-0`}
       >
         {userInitials}
       </div>
@@ -1485,8 +1485,8 @@ export default function App() {
           >
             <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-8 h-8 object-contain shrink-0" />
             <div className="min-w-0 leading-tight">
-              <div className="text-sm font-extrabold text-slate-900 tracking-tight truncate">{t.brand}</div>
-              <div className="text-[10px] font-medium text-slate-500 truncate">{t.tagline}</div>
+              <div className="text-sm font-bold text-slate-900 tracking-tight truncate">{t.brand}</div>
+              <div className="text-[11px] font-medium text-slate-500 truncate">{t.tagline}</div>
             </div>
           </button>
           <button
@@ -1524,7 +1524,7 @@ export default function App() {
         <nav className="flex-1 overflow-y-auto p-2.5 space-y-4">
           {desktopNavGroups.map((group) => (
             <div key={group.key} className="space-y-0.5">
-              <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 {group.title}
               </div>
               {group.items.map((item) => {
@@ -1555,7 +1555,7 @@ export default function App() {
                     </span>
                     {item.badge !== undefined && (
                       <span
-                        className={`relative z-10 font-mono text-[11px] font-bold ${
+                        className={`relative z-10 font-mono text-[11px] font-semibold ${
                           active
                             ? 'text-white bg-white/20 px-1.5 py-0.5 rounded-md leading-none'
                             : 'text-amber-800 bg-amber-100/90 px-1.5 py-0.5 rounded-md leading-none'
@@ -1583,7 +1583,7 @@ export default function App() {
                 <WifiOff className="w-3.5 h-3.5 text-amber-600" />
                 <span>{t.offlineStatus}</span>
               </span>
-              <span className="text-[10px] font-mono">
+              <span className="text-[11px] font-mono">
                 {lang === 'vi' ? 'Bật lại' : 'Go online'}
               </span>
             </button>
@@ -1635,7 +1635,7 @@ export default function App() {
 
         {/* Desktop & Mobile Top Header (Frosted glass native app header with subtle mode identity accent) */}
         <header
-          className={`sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-4 lg:px-6 flex items-center ${
+          className={`sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-3.5 sm:px-4 lg:px-6 flex items-center ${
             activeWorkspace?.mode === 'PERSONAL'
               ? 'border-t-2 border-t-violet-500'
               : activeWorkspace?.mode === 'ORGANIZATION'
@@ -1645,8 +1645,8 @@ export default function App() {
                   : ''
           }`}
         >
-          <div className={`w-full flex items-center justify-between gap-3 ${!activeWorkspace ? 'max-w-6xl mx-auto' : ''}`}>
-          <div className="flex items-center gap-2 min-w-0">
+          <div className={`w-full flex items-center justify-between gap-2 lg:gap-3 ${!activeWorkspace ? 'max-w-6xl mx-auto' : ''}`}>
+          <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-initial">
             <button
               type="button"
               onClick={() => {
@@ -1658,18 +1658,18 @@ export default function App() {
             >
               <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-7 h-7 object-contain" />
               {!activeWorkspace && (
-                <span className="text-sm font-extrabold text-slate-900 tracking-tight">
+                <span className="text-sm font-bold text-slate-900 tracking-tight">
                   {t.brand}
                 </span>
               )}
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1 lg:flex-initial">
               <div className={`${activeWorkspace ? 'hidden lg:flex' : 'flex'} items-center gap-1.5 text-xs text-slate-500 min-w-0`}>
                 {activeWorkspace ? (
                   <>
                     <span
                       title={t.modes[activeWorkspace.mode]}
-                      className={`min-w-0 max-w-[240px] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-bold ${
+                      className={`min-w-0 max-w-[240px] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-semibold ${
                         activeWorkspace.mode === 'PERSONAL'
                           ? 'bg-violet-50 border-violet-200/90 text-violet-700'
                           : activeWorkspace.mode === 'ORGANIZATION'
@@ -1689,7 +1689,7 @@ export default function App() {
                       <span className="truncate">{activeWorkspace.name}</span>
                     </span>
                     {activeWorkspace.archived && (
-                      <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-800">
+                      <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-800">
                         {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
                       </span>
                     )}
@@ -1699,7 +1699,7 @@ export default function App() {
                 ) : (
                   <>
                     <span className="text-slate-300">/</span>
-                    <span className="text-[10px] font-medium text-slate-500 truncate">Your Funds, One Place</span>
+                    <span className="text-[11px] font-medium text-slate-500 truncate">Your Funds, One Place</span>
                   </>
                 )}
               </div>
@@ -1723,7 +1723,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <motion.button
               type="button"
               whileTap={{ scale: 0.92 }}
@@ -1747,7 +1747,7 @@ export default function App() {
                     ? 'Bật Chế độ riêng tư để ẩn số tiền, STK & QR (Alt+P)'
                     : 'Enable Privacy Mode to mask amounts, accounts & QR (Alt+P)'
               }
-              className={`h-9 px-2.5 lg:px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`h-9 w-9 lg:w-auto lg:px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 userPrefs.privacyMode
                   ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -1785,7 +1785,7 @@ export default function App() {
               onClick={handleToggleLang}
               aria-label={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
               title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
-              className={`${activeWorkspace ? 'lg:hidden' : ''} h-9 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center shrink-0 transition-colors`}
+              className={`${activeWorkspace ? 'lg:hidden' : ''} h-9 w-9 lg:w-auto lg:px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center shrink-0 transition-colors`}
             >
               <AnimatePresence mode="wait" initial={false}>
                 <motion.span
@@ -1960,7 +1960,7 @@ export default function App() {
                       type="button"
                       disabled={restoringWs}
                       onClick={() => void handleRestoreWorkspace(activeWorkspace)}
-                      className="min-h-[36px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 transition-colors"
+                      className="min-h-[36px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 transition-colors"
                     >
                       <RotateCcw className={`w-3.5 h-3.5 ${restoringWs ? 'animate-spin' : ''}`} />
                       <span>
@@ -1989,7 +1989,7 @@ export default function App() {
                         <strong className="text-slate-900">{activeCycle.name}</strong>
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => navigateTab('cycles')}
@@ -2254,6 +2254,7 @@ export default function App() {
           userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'FundHub'
         }
         userEmail={user.email || ''}
+        userAvatarUrl={userAvatarUrl}
         onSetMenuOpen={setMobileMenuOpen}
         onNavigateTab={navigateTab}
         onPreloadTab={preloadTabChunk}

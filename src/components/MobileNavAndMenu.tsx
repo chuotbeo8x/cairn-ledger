@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion, useDragControls } from 'motion/react';
 import {
   BookOpen,
@@ -52,6 +52,7 @@ interface MobileNavAndMenuProps {
   simulatedOffline: boolean;
   userDisplayName: string;
   userEmail: string;
+  userAvatarUrl?: string;
   onSetMenuOpen: (open: boolean) => void;
   onNavigateTab: (tab: ActiveNavTab) => void;
   onPreloadTab: (tab: ActiveNavTab) => void;
@@ -206,6 +207,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
   simulatedOffline,
   userDisplayName,
   userEmail,
+  userAvatarUrl = '',
   onSetMenuOpen,
   onNavigateTab,
   onPreloadTab,
@@ -221,6 +223,8 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
   onSignOut,
 }) => {
   const dragControls = useDragControls();
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState('');
+  const showAvatarImg = Boolean(userAvatarUrl) && failedAvatarUrl !== userAvatarUrl;
   const isPersonal = activeWorkspace?.mode === 'PERSONAL';
   const thirdTabId: ActiveNavTab = isPersonal ? 'funds' : 'members';
 
@@ -417,7 +421,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
               type="button"
               whileTap={{ scale: 0.9 }}
               onClick={() => onNavigateTab('overview')}
-              className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] ${
+              className={`relative flex flex-col items-center justify-center gap-1 text-[11px] ${
                 activeTab !== 'settings' ? 'text-brand font-bold' : 'text-slate-600 font-semibold'
               }`}
             >
@@ -428,17 +432,19 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                   className="absolute top-0 w-10 h-[3px] rounded-full bg-brand"
                 />
               )}
-              <LayoutGrid className="w-5 h-5" />
-              <span className="leading-none mt-0.5">{lang === 'vi' ? 'Tất cả quỹ' : 'All Funds'}</span>
+              <span className="h-6 flex items-center justify-center">
+                <LayoutGrid className="w-5 h-5" />
+              </span>
+              <span className="leading-none">{lang === 'vi' ? 'Tất cả quỹ' : 'All Funds'}</span>
             </motion.button>
 
             <motion.button
               type="button"
-              whileTap={{ scale: 0.9 }}
+              whileTap={{ scale: 0.92 }}
               onClick={onOpenCreateWorkspace}
-              className="relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold text-brand"
+              className="relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-brand"
             >
-              <span className="w-7 h-7 rounded-full bg-sky-50 border border-sky-200 flex items-center justify-center">
+              <span className="w-6 h-6 rounded-full bg-brand text-white shadow-xs shadow-brand/30 flex items-center justify-center">
                 <Plus className="w-4 h-4 stroke-[2.5]" />
               </span>
               <span className="leading-none">{lang === 'vi' ? 'Tạo quỹ mới' : 'New Fund'}</span>
@@ -448,7 +454,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
               type="button"
               whileTap={{ scale: 0.9 }}
               onClick={() => onSetMenuOpen(true)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] ${
+              className={`relative flex flex-col items-center justify-center gap-1 text-[11px] ${
                 activeTab === 'settings' || menuOpen ? 'text-brand font-bold' : 'text-slate-600 font-semibold'
               }`}
             >
@@ -459,8 +465,10 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                   className="absolute top-0 w-10 h-[3px] rounded-full bg-brand"
                 />
               )}
-              <Menu className="w-5 h-5" />
-              <span className="leading-none mt-0.5">{lang === 'vi' ? 'Menu' : 'Menu'}</span>
+              <span className="h-6 flex items-center justify-center">
+                <Menu className="w-5 h-5" />
+              </span>
+              <span className="leading-none">{lang === 'vi' ? 'Menu' : 'Menu'}</span>
             </motion.button>
           </div>
         )}
@@ -515,7 +523,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                       </span>
                     )}
                     <div className="min-w-0">
-                      <h2 className="text-base font-extrabold text-slate-900 truncate">
+                      <h2 className="text-base font-bold text-slate-900 truncate">
                         {activeWorkspace
                           ? activeWorkspace.name
                           : lang === 'vi'
@@ -571,7 +579,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                           onSetMenuOpen(false);
                           onViewAllWorkspaces();
                         }}
-                        className="min-h-[44px] px-3 rounded-2xl bg-white border border-slate-200/90 text-xs font-bold text-slate-800 flex items-center justify-center gap-2 shadow-2xs active:scale-[0.98] transition-all"
+                        className="min-h-[44px] px-3 rounded-2xl bg-white border border-slate-200/90 text-xs font-semibold text-slate-800 flex items-center justify-center gap-2 shadow-2xs active:scale-[0.98] transition-all"
                       >
                         <LayoutGrid className="w-4 h-4 text-slate-500 shrink-0" />
                         <span>{lang === 'vi' ? 'Tất cả các Quỹ' : 'All Funds'}</span>
@@ -583,7 +591,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                           onSetMenuOpen(false);
                           onOpenCreateWorkspace();
                         }}
-                        className="min-h-[44px] px-3 rounded-2xl bg-white border border-sky-200 text-xs font-bold text-brand flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all"
+                        className="min-h-[44px] px-3 rounded-2xl bg-white border border-sky-200 text-xs font-semibold text-brand flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-all"
                       >
                         <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
                         <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'New Fund'}</span>
@@ -614,7 +622,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                     {/* Active Cycle Entry Card -> Dedicated Cycle History Page */}
                     {cycles.length > 0 && activeCycle && (
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
                           {lang === 'vi' ? 'Kỳ quỹ đang xem' : 'Active Cycle'}
                         </div>
                         <button
@@ -631,7 +639,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                               <Calendar className="w-4 h-4" />
                             </span>
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-900 truncate">
+                              <div className="text-xs font-semibold text-slate-900 truncate">
                                 {activeCycle.name}
                               </div>
                               <div className="text-[11px] text-slate-500 mt-0.5">
@@ -678,7 +686,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                         }}
                         className="space-y-1.5"
                       >
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
                           {section.title}
                         </div>
                         <div className="bg-white rounded-2xl border border-slate-200/90 divide-y divide-slate-100 overflow-hidden shadow-2xs">
@@ -718,7 +726,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   {item.badge !== undefined && item.badge > 0 && (
-                                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-mono font-bold">
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-mono font-semibold">
                                       {item.badge}
                                     </span>
                                   )}
@@ -814,7 +822,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                   }}
                   className="space-y-2"
                 >
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
                     {lang === 'vi' ? 'Tiện ích nhanh' : 'Quick Preferences'}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -835,7 +843,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                         {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-xs font-bold leading-tight truncate">
+                        <div className="text-xs font-semibold leading-tight truncate">
                           {lang === 'vi' ? 'Ẩn số liệu' : 'Privacy'}
                         </div>
                         <div className="text-[11px] opacity-75 leading-tight mt-0.5">
@@ -859,7 +867,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                         <LangFlag lang={lang} className="w-5 h-3.5" />
                       </span>
                       <div className="min-w-0">
-                        <div className="text-xs font-bold leading-tight truncate">
+                        <div className="text-xs font-semibold leading-tight truncate">
                           {lang === 'vi' ? 'Ngôn ngữ' : 'Language'}
                         </div>
                         <div className="text-[11px] text-slate-500 leading-tight mt-0.5">
@@ -869,13 +877,16 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                     </button>
                   </div>
 
-                  <PWAInstallButton lang={lang} compact />
+                  <PWAInstallButton
+                    lang={lang}
+                    className="w-full min-h-[46px] px-3.5 rounded-2xl border-slate-200/90 justify-center shadow-2xs"
+                  />
 
                   {advancedMode && simulatedOffline && (
                     <button
                       type="button"
                       onClick={onExitSimulatedOffline}
-                      className="w-full min-h-[44px] px-3.5 rounded-2xl border border-amber-300 bg-amber-50 text-xs font-bold text-amber-900 flex items-center justify-center gap-2"
+                      className="w-full min-h-[44px] px-3.5 rounded-2xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900 flex items-center justify-center gap-2"
                     >
                       <Wifi className="w-4 h-4 text-amber-700" />
                       <span>{lang === 'vi' ? 'Tắt chế độ thử mất mạng' : 'Exit Offline Test'}</span>
@@ -899,9 +910,19 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                     }}
                     className="flex items-center gap-3 min-w-0 flex-1 text-left active:opacity-80"
                   >
-                    <div className="w-10 h-10 rounded-full bg-brand/10 border border-brand/20 text-brand font-extrabold text-xs flex items-center justify-center shrink-0">
-                      {initials}
-                    </div>
+                    {showAvatarImg ? (
+                      <img
+                        src={userAvatarUrl}
+                        alt={userDisplayName}
+                        referrerPolicy="no-referrer"
+                        onError={() => setFailedAvatarUrl(userAvatarUrl)}
+                        className="w-10 h-10 rounded-full border border-slate-200 object-cover shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-brand/10 border border-brand/20 text-brand font-semibold text-xs flex items-center justify-center shrink-0">
+                        {initials}
+                      </div>
+                    )}
                     <div className="min-w-0">
                       <div className="text-sm font-bold text-slate-900 truncate">
                         {userDisplayName}
@@ -918,7 +939,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = ({
                       onSetMenuOpen(false);
                       onSignOut();
                     }}
-                    className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-red-50 hover:border-red-200 text-xs font-bold text-red-600 inline-flex items-center gap-1.5 shrink-0"
+                    className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-red-50 hover:border-red-200 text-xs font-semibold text-red-600 inline-flex items-center gap-1.5 shrink-0"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>{lang === 'vi' ? 'Thoát' : 'Sign out'}</span>

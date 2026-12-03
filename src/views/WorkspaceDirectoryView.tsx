@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Clock,
   Database,
+  Filter,
   LayoutGrid,
   List,
   Plus,
@@ -412,7 +413,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-full h-full object-contain" />
         </div>
         <div className="space-y-1.5">
-          <div className="text-xs font-bold uppercase tracking-wider text-brand">{t.tagline}</div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-brand">{t.tagline}</div>
           <h2 className="text-xl font-bold text-slate-900">
             {lang === 'vi' ? 'Chưa có Quỹ nào' : 'No Funds Yet'}
           </h2>
@@ -501,11 +502,11 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <h3 className="text-base font-bold text-slate-900 group-hover:text-brand transition-colors truncate leading-snug">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-brand transition-colors truncate leading-snug">
                     {w.name}
                   </h3>
                   {isArchived && (
-                    <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100/90 border border-amber-200 text-[10px] font-bold text-amber-800">
+                    <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100/90 border border-amber-200 text-[11px] font-semibold text-amber-800">
                       {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
                     </span>
                   )}
@@ -567,14 +568,14 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               <span className="text-[11px] font-medium text-slate-500">
                 {lang === 'vi' ? 'Số dư hiện tại' : 'Current balance'}
               </span>
-              <span className="text-[10.5px] font-mono font-semibold text-slate-500">
+              <span className="text-[11px] font-mono font-semibold text-slate-500">
                 {w.base_currency}
               </span>
             </div>
 
             {sum ? (
               <div
-                className={`text-xl font-extrabold font-mono tabular-nums tracking-tight leading-tight ${
+                className={`text-xl font-bold font-mono tabular-nums tracking-tight leading-tight ${
                   sum.pool_balance < 0 ? 'text-rose-700' : 'text-slate-950'
                 }`}
               >
@@ -604,7 +605,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                 </span>
               )}
               {sum && (
-                <span className="font-mono text-[10.5px] text-slate-500 shrink-0">
+                <span className="font-mono text-[11px] text-slate-500 shrink-0">
                   {sum.tx_count} {lang === 'vi' ? 'GD' : 'tx'}
                 </span>
               )}
@@ -644,7 +645,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                   whileTap={{ scale: 0.93 }}
                   disabled={restoringId === w.id}
                   onClick={(e) => void handleRestoreClick(e, w)}
-                  className="min-h-[34px] px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-900 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  className="min-h-[34px] px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-900 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
                 >
                   <RotateCcw className={`w-3.5 h-3.5 ${restoringId === w.id ? 'animate-spin' : ''}`} />
                   <span>
@@ -673,7 +674,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                       recordWorkspaceUsage(w.id);
                       onQuickAddTransaction(w.id);
                     }}
-                    className="min-h-[34px] px-2.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[11px] font-bold text-[#0066CC] inline-flex items-center gap-1 transition-colors"
+                    className="min-h-[34px] px-2.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-[11px] font-semibold text-[#0066CC] inline-flex items-center gap-1 transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                     <span>{lang === 'vi' ? 'Thu/Chi' : 'Add'}</span>
@@ -698,7 +699,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             )}
           </div>
 
-          <span className="text-xs font-bold text-brand inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform shrink-0">
+          <span className="text-xs font-semibold text-brand inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform shrink-0">
             <span>{isArchived ? (lang === 'vi' ? 'Xem lại' : 'View') : (lang === 'vi' ? 'Mở' : 'Open')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </span>
@@ -758,7 +759,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                 {w.name}
               </span>
               {isArchived && (
-                <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-800">
+                <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-800">
                   {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
                 </span>
               )}
@@ -786,7 +787,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           <div className="text-right mr-1">
             {sum ? (
               <div
-                className={`text-sm font-extrabold font-mono tabular-nums ${
+                className={`text-sm font-bold font-mono tabular-nums ${
                   sum.pool_balance < 0 ? 'text-rose-700' : 'text-slate-950'
                 }`}
               >
@@ -795,7 +796,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             ) : (
               <div className="h-4 w-20 rounded bg-slate-200/80 animate-pulse" />
             )}
-            <div className="text-[10px] text-slate-400 font-mono">
+            <div className="text-[11px] text-slate-400 font-mono">
               {t.modes[w.mode]}
             </div>
           </div>
@@ -807,7 +808,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                 whileTap={{ scale: 0.9 }}
                 disabled={restoringId === w.id}
                 onClick={(e) => void handleRestoreClick(e, w)}
-                className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-900 inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-900 inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
               >
                 <RotateCcw className={`w-3.5 h-3.5 ${restoringId === w.id ? 'animate-spin' : ''}`} />
                 <span className="hidden sm:inline">{lang === 'vi' ? 'Khôi phục' : 'Restore'}</span>
@@ -880,143 +881,107 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
         className="hero-obsidian text-white rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-md relative overflow-hidden"
       >
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex items-center gap-2 text-xs text-slate-300 font-medium">
-              <span>{lang === 'vi' ? 'Tổng số dư các Quỹ đang hoạt động' : 'Combined Balance Across Active Funds'}</span>
-              <span className="px-2 py-0.5 rounded-full bg-white/12 border border-white/15 font-mono text-[11px] text-white font-bold">
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="flex items-center justify-between sm:justify-start gap-2 text-xs text-sky-100/90 font-medium">
+              <span className="truncate">{lang === 'vi' ? 'Tổng số dư các Quỹ đang hoạt động' : 'Combined Balance Across Active Funds'}</span>
+              <span className="shrink-0 px-2 py-0.5 rounded-full bg-white/15 border border-white/20 font-mono text-[11px] text-white font-semibold">
                 {activeWorkspaces.length} {lang === 'vi' ? 'quỹ' : 'funds'}
               </span>
             </div>
 
             {primaryCurrencyTotal ? (
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <div className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums tracking-tight text-white">
+                <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight text-white">
                   {formatCurrency(primaryCurrencyTotal[1], primaryCurrencyTotal[0])}
                 </div>
                 {secondaryCurrencyTotals.map(([cur, amt]) => (
                   <span
                     key={cur}
-                    className="text-xs sm:text-sm font-mono font-bold text-sky-200 bg-white/10 border border-white/15 px-2.5 py-0.5 rounded-lg"
+                    className="text-xs sm:text-sm font-mono font-semibold text-sky-200 bg-white/10 border border-white/15 px-2.5 py-0.5 rounded-lg"
                   >
                     + {formatCurrency(amt, cur)}
                   </span>
                 ))}
               </div>
             ) : activeWorkspaces.length === 0 ? (
-              <div className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums tracking-tight text-white/80">
+              <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight text-white/80">
                 {formatCurrency(0, 'VND')}
               </div>
             ) : (
               <div className="h-9 w-48 rounded-xl bg-white/15 animate-pulse" />
             )}
 
-            {/* Breakdown by fund type + cross-fund action badges */}
-            <div className="flex flex-wrap items-center gap-2 pt-2 text-xs">
-              {portfolioStats.groupCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setModeFilter((m) => (m === 'GROUP' ? 'ALL' : 'GROUP'))}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors ${
-                    modeFilter === 'GROUP'
-                      ? 'bg-brand border-sky-300/60 text-white font-bold'
-                      : 'bg-white/10 hover:bg-white/18 border-white/15 text-slate-100'
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5 text-sky-300" />
-                  <span>
-                    {lang === 'vi' ? 'Nhóm' : 'Group'} ({portfolioStats.groupCount})
+            {/* Clean 1-line portfolio breakdown + alert badges (filter pills live below toolbar) */}
+            {(portfolioStats.groupCount > 0 ||
+              portfolioStats.personalCount > 0 ||
+              portfolioStats.orgCount > 0 ||
+              portfolioStats.archivedCount > 0 ||
+              portfolioStats.totalPending > 0 ||
+              portfolioStats.totalUnpaid > 0) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
+                {(portfolioStats.groupCount > 0 ||
+                  portfolioStats.personalCount > 0 ||
+                  portfolioStats.orgCount > 0 ||
+                  portfolioStats.archivedCount > 0) && (
+                  <p className="text-xs text-sky-100/90 font-medium">
+                    {[
+                      portfolioStats.groupCount > 0
+                        ? `${portfolioStats.groupCount} ${lang === 'vi' ? 'Nhóm' : 'Group'}`
+                        : null,
+                      portfolioStats.personalCount > 0
+                        ? `${portfolioStats.personalCount} ${lang === 'vi' ? 'Cá nhân' : 'Personal'}`
+                        : null,
+                      portfolioStats.orgCount > 0
+                        ? `${portfolioStats.orgCount} ${lang === 'vi' ? 'Tổ chức' : 'Org'}`
+                        : null,
+                      portfolioStats.archivedCount > 0
+                        ? `${portfolioStats.archivedCount} ${lang === 'vi' ? 'Lưu trữ' : 'Archived'}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                )}
+                {portfolioStats.totalPending > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/35 text-[11px] text-amber-100 font-semibold">
+                    <Clock className="w-3 h-3 text-amber-300" />
+                    <span>
+                      {portfolioStats.totalPending} {lang === 'vi' ? 'chờ duyệt' : 'pending'}
+                    </span>
                   </span>
-                </button>
-              )}
-              {portfolioStats.personalCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setModeFilter((m) => (m === 'PERSONAL' ? 'ALL' : 'PERSONAL'))}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors ${
-                    modeFilter === 'PERSONAL'
-                      ? 'bg-brand border-sky-300/60 text-white font-bold'
-                      : 'bg-white/10 hover:bg-white/18 border-white/15 text-slate-100'
-                  }`}
-                >
-                  <Wallet className="w-3.5 h-3.5 text-violet-300" />
-                  <span>
-                    {lang === 'vi' ? 'Cá nhân' : 'Personal'} ({portfolioStats.personalCount})
+                )}
+                {portfolioStats.totalUnpaid > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-400/20 border border-rose-300/35 text-[11px] text-rose-100 font-semibold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-300" />
+                    <span>
+                      {portfolioStats.totalUnpaid} {lang === 'vi' ? 'chưa đóng' : 'unpaid'}
+                    </span>
                   </span>
-                </button>
-              )}
-              {portfolioStats.orgCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setModeFilter((m) => (m === 'ORGANIZATION' ? 'ALL' : 'ORGANIZATION'))}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors ${
-                    modeFilter === 'ORGANIZATION'
-                      ? 'bg-brand border-sky-300/60 text-white font-bold'
-                      : 'bg-white/10 hover:bg-white/18 border-white/15 text-slate-100'
-                  }`}
-                >
-                  <Building2 className="w-3.5 h-3.5 text-amber-300" />
-                  <span>
-                    {lang === 'vi' ? 'Tổ chức' : 'Org'} ({portfolioStats.orgCount})
-                  </span>
-                </button>
-              )}
-              {portfolioStats.archivedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setModeFilter((m) => (m === 'ARCHIVED' ? 'ALL' : 'ARCHIVED'))}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors ${
-                    modeFilter === 'ARCHIVED'
-                      ? 'bg-amber-500 border-amber-300 text-slate-950 font-bold'
-                      : 'bg-white/10 hover:bg-white/18 border-white/15 text-slate-200'
-                  }`}
-                >
-                  <Archive className={`w-3.5 h-3.5 ${modeFilter === 'ARCHIVED' ? 'text-slate-950' : 'text-amber-300'}`} />
-                  <span>
-                    {lang === 'vi' ? 'Đã lưu trữ' : 'Archived'} ({portfolioStats.archivedCount})
-                  </span>
-                </button>
-              )}
-
-              {portfolioStats.totalPending > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-300/35 text-amber-100 font-semibold">
-                  <Clock className="w-3.5 h-3.5 text-amber-300" />
-                  <span>
-                    {portfolioStats.totalPending} {lang === 'vi' ? 'chờ duyệt' : 'pending'}
-                  </span>
-                </span>
-              )}
-
-              {portfolioStats.totalUnpaid > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-400/20 border border-rose-300/35 text-rose-100 font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-300" />
-                  <span>
-                    {portfolioStats.totalUnpaid} {lang === 'vi' ? 'người chưa đóng' : 'unpaid'}
-                  </span>
-                </span>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+          <div className="w-full grid grid-cols-2 sm:w-auto sm:flex sm:flex-nowrap items-center gap-2 pt-3 border-t border-white/15 sm:pt-0 sm:border-t-0 shrink-0">
             <motion.button
               type="button"
               whileTap={{ scale: 0.96 }}
               onClick={onOpenSystemBackup || onImportDb}
-              className="min-h-[44px] px-3.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              className="min-h-[40px] sm:min-h-[44px] px-3.5 rounded-xl bg-white/14 hover:bg-white/24 border border-white/25 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
               title={
                 lang === 'vi'
                   ? 'Xuất sao lưu toàn hệ thống hoặc khôi phục từ tệp JSON'
                   : 'Export full system backup or restore from JSON'
               }
             >
-              <Database className="w-4 h-4 text-sky-300" />
+              <Database className="w-4 h-4 text-sky-200" />
               <span>{lang === 'vi' ? 'Sao lưu / Nhập' : 'Backup / Import'}</span>
             </motion.button>
             <motion.button
               type="button"
               whileTap={{ scale: 0.96 }}
               onClick={onCreateWorkspace}
-              className="min-h-[44px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs sm:text-sm font-bold shadow-sm shadow-brand/30 inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
+              className="min-h-[40px] sm:min-h-[44px] px-4 rounded-xl bg-white hover:bg-sky-50 text-[#0066CC] text-xs sm:text-sm font-bold shadow-sm shadow-slate-950/15 inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
               <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}</span>
@@ -1026,165 +991,213 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
       </motion.section>
 
       {/* 2. CONTROLS TOOLBAR: Search, Mode Filters, Sort & Grid/Compact Switch */}
-      <div className="space-y-2.5">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-          {/* Search */}
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                lang === 'vi' ? 'Tìm nhanh tên quỹ hoặc kỳ quỹ...' : 'Search by fund or cycle name...'
-              }
-              className="w-full h-10 pl-10 pr-9 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label={lang === 'vi' ? 'Xóa tìm kiếm' : 'Clear search'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-slate-100 text-slate-400 flex items-center justify-center"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+      {(() => {
+        const showModeFilter = activeWorkspaces.length > 1 || archivedWorkspaces.length > 0;
+        const modeFilterOptions = [
+          {
+            value: 'ALL',
+            label:
+              lang === 'vi'
+                ? `Đang hoạt động (${activeWorkspaces.length})`
+                : `Active (${activeWorkspaces.length})`,
+          },
+          { value: 'GROUP', label: t.modes.GROUP },
+          { value: 'PERSONAL', label: t.modes.PERSONAL },
+          { value: 'ORGANIZATION', label: t.modes.ORGANIZATION },
+          ...(archivedWorkspaces.length > 0
+            ? [
+                {
+                  value: 'ARCHIVED',
+                  label:
+                    lang === 'vi'
+                      ? `Đã lưu trữ (${archivedWorkspaces.length})`
+                      : `Archived (${archivedWorkspaces.length})`,
+                },
+              ]
+            : []),
+        ];
+
+        const renderViewModeToggle = (layoutSuffix: string) => (
+          <div className="inline-flex items-center p-1 rounded-xl bg-white border border-slate-300 h-10 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleChangeViewMode('grid')}
+              aria-pressed={viewMode === 'grid'}
+              title={lang === 'vi' ? 'Xem dạng thẻ' : 'Card grid view'}
+              className={`relative h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition-colors ${
+                viewMode === 'grid' ? 'text-brand' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {viewMode === 'grid' && (
+                <motion.span
+                  layoutId={`directory-view-pill-${layoutSuffix}`}
+                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                  className="absolute inset-0 rounded-lg bg-sky-50 border border-sky-200/80"
+                />
+              )}
+              <LayoutGrid className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10 hidden sm:inline">
+                {lang === 'vi' ? 'Thẻ' : 'Cards'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleChangeViewMode('compact')}
+              aria-pressed={viewMode === 'compact'}
+              title={lang === 'vi' ? 'Xem danh sách gọn' : 'Compact list view'}
+              className={`relative h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition-colors ${
+                viewMode === 'compact' ? 'text-brand' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {viewMode === 'compact' && (
+                <motion.span
+                  layoutId={`directory-view-pill-${layoutSuffix}`}
+                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                  className="absolute inset-0 rounded-lg bg-sky-50 border border-sky-200/80"
+                />
+              )}
+              <List className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10 hidden sm:inline">
+                {lang === 'vi' ? 'Gọn' : 'Compact'}
+              </span>
+            </button>
           </div>
+        );
 
-          {/* Sort + View Mode Toggle */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex-1 sm:flex-initial">
-              <AppSelect
-                value={sortBy}
-                onChange={(val) => setSortBy(val as SortOption)}
-                ariaLabel={lang === 'vi' ? 'Sắp xếp danh sách quỹ' : 'Sort funds'}
-                leadingIcon={<ArrowUpDown className="w-3.5 h-3.5 text-slate-500" />}
-                className="w-full sm:w-auto sm:min-w-[164px] border-slate-300 font-semibold"
-                options={[
-                  { value: 'most_used', label: lang === 'vi' ? 'Hay dùng nhất' : 'Most used' },
-                  { value: 'recent', label: lang === 'vi' ? 'Mới cập nhật' : 'Recently updated' },
-                  {
-                    value: 'highest_balance',
-                    label: lang === 'vi' ? 'Số dư cao nhất' : 'Highest balance',
-                  },
-                  { value: 'name_asc', label: lang === 'vi' ? 'Tên A → Z' : 'Name A → Z' },
-                ]}
-              />
-            </div>
-
-            {/* Grid vs Compact List Toggle */}
-            <div className="inline-flex items-center p-1 rounded-xl bg-white border border-slate-300 h-10 shrink-0">
-              <button
-                type="button"
-                onClick={() => handleChangeViewMode('grid')}
-                aria-pressed={viewMode === 'grid'}
-                title={lang === 'vi' ? 'Xem dạng thẻ' : 'Card grid view'}
-                className={`relative h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition-colors ${
-                  viewMode === 'grid' ? 'text-brand' : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {viewMode === 'grid' && (
-                  <motion.span
-                    layoutId="directory-view-pill"
-                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute inset-0 rounded-lg bg-sky-50 border border-sky-200/80"
+        return (
+          <div className="space-y-2.5">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              {/* Search (+ mobile view mode toggle on right) */}
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={
+                      lang === 'vi' ? 'Tìm nhanh tên quỹ hoặc kỳ quỹ...' : 'Search by fund or cycle name...'
+                    }
+                    className="w-full h-10 pl-10 pr-9 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20 transition-all"
                   />
-                )}
-                <LayoutGrid className="relative z-10 w-3.5 h-3.5" />
-                <span className="relative z-10 hidden sm:inline">
-                  {lang === 'vi' ? 'Thẻ' : 'Cards'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleChangeViewMode('compact')}
-                aria-pressed={viewMode === 'compact'}
-                title={lang === 'vi' ? 'Xem danh sách gọn' : 'Compact list view'}
-                className={`relative h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition-colors ${
-                  viewMode === 'compact' ? 'text-brand' : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {viewMode === 'compact' && (
-                  <motion.span
-                    layoutId="directory-view-pill"
-                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute inset-0 rounded-lg bg-sky-50 border border-sky-200/80"
-                  />
-                )}
-                <List className="relative z-10 w-3.5 h-3.5" />
-                <span className="relative z-10 hidden sm:inline">
-                  {lang === 'vi' ? 'Gọn' : 'Compact'}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Mode Filter Pills (including Archived tab when archived funds exist) */}
-        {(activeWorkspaces.length > 1 || archivedWorkspaces.length > 0) && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {(['ALL', 'GROUP', 'PERSONAL', 'ORGANIZATION'] as const).map((m) => {
-              const active = modeFilter === m;
-              return (
-                <motion.button
-                  key={m}
-                  type="button"
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setModeFilter(m)}
-                  className={`relative px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? 'border-brand text-brand'
-                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="directory-mode-pill"
-                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                      className="absolute inset-0 rounded-xl bg-sky-50"
-                    />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      aria-label={lang === 'vi' ? 'Xóa tìm kiếm' : 'Clear search'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-slate-100 text-slate-400 flex items-center justify-center"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   )}
-                  <span className="relative z-10">
-                    {m === 'ALL'
-                      ? lang === 'vi'
-                        ? `Đang hoạt động (${activeWorkspaces.length})`
-                        : `Active (${activeWorkspaces.length})`
-                      : t.modes[m]}
-                  </span>
-                </motion.button>
-              );
-            })}
+                </div>
+                <div className="sm:hidden shrink-0">{renderViewModeToggle('mobile')}</div>
+              </div>
 
-            {archivedWorkspaces.length > 0 && (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.95 }}
-                onClick={() => setModeFilter('ARCHIVED')}
-                className={`relative px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
-                  modeFilter === 'ARCHIVED'
-                    ? 'border-amber-400 text-amber-900'
-                    : 'border-slate-300 bg-white text-slate-600 hover:bg-amber-50/50'
-                }`}
-              >
-                {modeFilter === 'ARCHIVED' && (
-                  <motion.span
-                    layoutId="directory-mode-pill"
-                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute inset-0 rounded-xl bg-amber-50"
-                  />
+              {/* Mobile: Filter + Sort custom selects side-by-side; Desktop: Sort + View Mode Toggle */}
+              <div className="flex items-center gap-2 shrink-0">
+                {showModeFilter && (
+                  <div className="sm:hidden flex-1 min-w-0">
+                    <AppSelect
+                      value={modeFilter}
+                      onChange={(val) => setModeFilter(val as 'ALL' | WorkspaceMode | 'ARCHIVED')}
+                      ariaLabel={lang === 'vi' ? 'Lọc theo loại quỹ' : 'Filter by fund type'}
+                      leadingIcon={<Filter className="w-3.5 h-3.5 text-slate-500" />}
+                      className="w-full border-slate-300 font-semibold"
+                      options={modeFilterOptions}
+                    />
+                  </div>
                 )}
-                <Archive className="relative z-10 w-3.5 h-3.5 text-amber-600" />
-                <span className="relative z-10">
-                  {lang === 'vi'
-                    ? `Đã lưu trữ (${archivedWorkspaces.length})`
-                    : `Archived (${archivedWorkspaces.length})`}
-                </span>
-              </motion.button>
+
+                <div className="flex-1 min-w-0 sm:flex-initial">
+                  <AppSelect
+                    value={sortBy}
+                    onChange={(val) => setSortBy(val as SortOption)}
+                    ariaLabel={lang === 'vi' ? 'Sắp xếp danh sách quỹ' : 'Sort funds'}
+                    leadingIcon={<ArrowUpDown className="w-3.5 h-3.5 text-slate-500" />}
+                    className="w-full sm:w-auto sm:min-w-[164px] border-slate-300 font-semibold"
+                    options={[
+                      { value: 'most_used', label: lang === 'vi' ? 'Hay dùng nhất' : 'Most used' },
+                      { value: 'recent', label: lang === 'vi' ? 'Mới cập nhật' : 'Recently updated' },
+                      {
+                        value: 'highest_balance',
+                        label: lang === 'vi' ? 'Số dư cao nhất' : 'Highest balance',
+                      },
+                      { value: 'name_asc', label: lang === 'vi' ? 'Tên A → Z' : 'Name A → Z' },
+                    ]}
+                  />
+                </div>
+
+                <div className="hidden sm:block shrink-0">{renderViewModeToggle('desktop')}</div>
+              </div>
+            </div>
+
+            {/* Desktop/Tablet Mode Filter Pills (Mobile uses custom AppSelect above) */}
+            {showModeFilter && (
+              <div className="hidden sm:flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {(['ALL', 'GROUP', 'PERSONAL', 'ORGANIZATION'] as const).map((m) => {
+                  const active = modeFilter === m;
+                  return (
+                    <motion.button
+                      key={m}
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => setModeFilter(m)}
+                      className={`relative px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                        active
+                          ? 'border-brand text-brand'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="directory-mode-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                          className="absolute inset-0 rounded-xl bg-sky-50"
+                        />
+                      )}
+                      <span className="relative z-10">
+                        {m === 'ALL'
+                          ? lang === 'vi'
+                            ? `Đang hoạt động (${activeWorkspaces.length})`
+                            : `Active (${activeWorkspaces.length})`
+                          : t.modes[m]}
+                      </span>
+                    </motion.button>
+                  );
+                })}
+
+                {archivedWorkspaces.length > 0 && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => setModeFilter('ARCHIVED')}
+                    className={`relative px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                      modeFilter === 'ARCHIVED'
+                        ? 'border-amber-400 text-amber-900'
+                        : 'border-slate-300 bg-white text-slate-600 hover:bg-amber-50/50'
+                    }`}
+                  >
+                    {modeFilter === 'ARCHIVED' && (
+                      <motion.span
+                        layoutId="directory-mode-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                        className="absolute inset-0 rounded-xl bg-amber-50"
+                      />
+                    )}
+                    <Archive className="relative z-10 w-3.5 h-3.5 text-amber-600" />
+                    <span className="relative z-10">
+                      {lang === 'vi'
+                        ? `Đã lưu trữ (${archivedWorkspaces.length})`
+                        : `Archived (${archivedWorkspaces.length})`}
+                    </span>
+                  </motion.button>
+                )}
+              </div>
             )}
           </div>
-        )}
-      </div>
+        );
+      })()}
 
       {/* 3. FUNDS LIST (With Pinned Section Separation) */}
       {modeFilter === 'ARCHIVED' && filteredWorkspaces.length > 0 && (
@@ -1213,7 +1226,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             <button
               type="button"
               onClick={() => setModeFilter('ARCHIVED')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900 hover:bg-amber-100"
             >
               <Archive className="w-3.5 h-3.5" />
               <span>
@@ -1230,7 +1243,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                   setQuery('');
                   setModeFilter('ALL');
                 }}
-                className="text-xs font-bold text-brand hover:underline"
+                className="text-xs font-semibold text-brand hover:underline"
               >
                 {lang === 'vi' ? 'Xóa bộ lọc' : 'Reset filters'}
               </button>
@@ -1242,7 +1255,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           {pinnedVisible.length > 0 && unpinnedVisible.length > 0 ? (
             <>
               <div className="space-y-2.5">
-                <div className="flex items-center gap-1.5 px-1 text-xs font-bold uppercase tracking-wider text-amber-700">
+                <div className="flex items-center gap-1.5 px-1 text-xs font-semibold uppercase tracking-wider text-amber-700">
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
                   <span>{lang === 'vi' ? 'Quỹ đã ghim' : 'Pinned Funds'}</span>
                 </div>
@@ -1250,7 +1263,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               </div>
 
               <div className="space-y-2.5">
-                <div className="px-1 text-xs font-bold uppercase tracking-wider text-slate-400">
+                <div className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
                   {lang === 'vi' ? 'Các quỹ khác' : 'Other Funds'}
                 </div>
                 {renderSection(unpinnedVisible, pinnedVisible.length)}
@@ -1265,7 +1278,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowAll(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-bold text-slate-700 shadow-xs transition-all"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-700 shadow-xs transition-all"
               >
                 <span>
                   {lang === 'vi'
@@ -1282,7 +1295,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowAll(false)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-bold text-slate-700 shadow-xs transition-all"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-700 shadow-xs transition-all"
               >
                 <span>{lang === 'vi' ? 'Thu gọn danh sách' : 'Show fewer funds'}</span>
                 <ChevronDown className="w-4 h-4 text-slate-500 rotate-180" />

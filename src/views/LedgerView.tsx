@@ -430,6 +430,17 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
       ? ['ALL', 'CONTRIBUTION', 'EXPENSE', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER']
       : ['ALL', 'CONTRIBUTION', 'EXPENSE', 'REFUND', 'TRANSFER'];
 
+  const getTxTypeLabel = (opt: 'ALL' | TxType, allLabel = t.common.all): string => {
+    if (opt === 'ALL') return allLabel;
+    if (opt === 'CONTRIBUTION' && workspace.mode === 'PERSONAL') {
+      return lang === 'vi' ? 'Thu nhập' : 'Income';
+    }
+    if (opt === 'CONTRIBUTION' && workspace.mode === 'ORGANIZATION') {
+      return lang === 'vi' ? 'Thu ngân sách' : 'Budget Inflow';
+    }
+    return t.txTypes[opt];
+  };
+
   const searchPlaceholder =
     workspace.mode === 'PERSONAL'
       ? lang === 'vi'
@@ -528,12 +539,12 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
             )}
           </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center gap-2 shrink-0">
             {workspace.mode !== 'PERSONAL' && members.length > 0 && (
               <AppSelect
                 value={memberFilter}
                 onChange={(val) => setMemberFilter(val)}
-                className="h-11 min-w-[156px] font-semibold text-slate-700 flex-1 sm:flex-initial"
+                className="h-11 min-w-0 sm:min-w-[156px] font-semibold text-slate-700 w-full sm:w-auto"
                 options={[
                   { value: 'ALL', label: lang === 'vi' ? 'Mọi thành viên' : 'All Members' },
                   { value: SYSTEM_POOL_ID, label: t.common.pool },
@@ -548,7 +559,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
             <AppSelect
               value={statusFilter}
               onChange={(val) => setStatusFilter(val as 'ALL' | TxStatus)}
-              className="h-11 min-w-[144px] font-semibold text-slate-700 flex-1 sm:flex-initial"
+              className="h-11 min-w-0 sm:min-w-[144px] font-semibold text-slate-700 w-full sm:w-auto"
               options={[
                 { value: 'ALL', label: lang === 'vi' ? 'Mọi trạng thái' : 'All Status' },
                 { value: 'APPROVED', label: t.common.approved },
@@ -557,11 +568,26 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
               ]}
             />
 
+            <div className="sm:hidden min-w-0">
+              <AppSelect
+                value={typeFilter}
+                onChange={(val) => setTypeFilter(val as 'ALL' | TxType)}
+                ariaLabel={lang === 'vi' ? 'Lọc loại giao dịch' : 'Filter by transaction type'}
+                className="h-11 min-w-0 w-full font-semibold text-slate-700"
+                options={txTypeOptions.map((opt) => ({
+                  value: opt,
+                  label: getTxTypeLabel(opt, lang === 'vi' ? 'Tất cả loại' : 'All Types'),
+                }))}
+              />
+            </div>
+
             <button
               type="button"
               onClick={() => setShowAdvancedFilters((v) => !v)}
               aria-expanded={showAdvancedFilters}
-              className={`h-11 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`h-11 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors w-full sm:w-auto ${
+                workspace.mode === 'PERSONAL' || members.length === 0 ? 'col-span-2 sm:col-span-1' : ''
+              } ${
                 showAdvancedFilters || hasAmountFilter || fundFilter !== 'ALL'
                   ? 'border-brand/40 bg-brand/8 text-brand'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -570,7 +596,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
               <span>{lang === 'vi' ? 'Lọc số tiền' : 'Amount'}</span>
               {(hasAmountFilter || fundFilter !== 'ALL') && (
-                <span className="font-mono text-[11px] font-bold">
+                <span className="font-mono text-[11px] font-semibold">
                   ({(hasAmountFilter ? 1 : 0) + (fundFilter !== 'ALL' ? 1 : 0)})
                 </span>
               )}
@@ -578,36 +604,22 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           </div>
         </div>
 
-        {/* Transaction Type Segmented Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {txTypeOptions.map((opt) => {
-            const optLabel =
-              opt === 'ALL'
-                ? t.common.all
-                : opt === 'CONTRIBUTION' && workspace.mode === 'PERSONAL'
-                  ? lang === 'vi'
-                    ? 'Thu nhập'
-                    : 'Income'
-                  : opt === 'CONTRIBUTION' && workspace.mode === 'ORGANIZATION'
-                    ? lang === 'vi'
-                      ? 'Thu ngân sách'
-                      : 'Budget Inflow'
-                    : t.txTypes[opt];
-            return (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => setTypeFilter(opt)}
-                className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  typeFilter === opt
-                    ? 'bg-brand text-white hover:bg-brand-hover'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                {optLabel}
-              </button>
-            );
-          })}
+        {/* Desktop/Tablet Transaction Type Segmented Chips (Mobile uses custom AppSelect above) */}
+        <div className="hidden sm:flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {txTypeOptions.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => setTypeFilter(opt)}
+              className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                typeFilter === opt
+                  ? 'bg-brand text-white hover:bg-brand-hover'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {getTxTypeLabel(opt)}
+            </button>
+          ))}
         </div>
 
         {/* Collapsible Amount Range & Fund Filter Sub-Row */}
@@ -797,7 +809,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           <div className="overflow-x-auto snap-x snap-mandatory">
             <table className="w-full min-w-[840px] text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              <tr className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
                 <th className="py-3 px-4 w-14 whitespace-nowrap snap-start">#</th>
                 <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Nội dung giao dịch' : 'Transaction'}</th>
                 <th className="py-3 px-3 snap-start">{lang === 'vi' ? 'Người chi & Nguồn tiền' : 'Payer & Source'}</th>
@@ -1183,7 +1195,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           <button
             type="button"
             onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-bold text-slate-700 shadow-xs transition-all"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-700 shadow-xs transition-all"
           >
             <span>
               {lang === 'vi'

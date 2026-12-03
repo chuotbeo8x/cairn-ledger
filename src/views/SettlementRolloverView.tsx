@@ -409,7 +409,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             <div className="text-[11px] font-medium text-slate-500">
               {lang === 'vi' ? 'Kỳ quỹ' : 'Cycle'} · <span className="font-mono font-semibold">{cycle.code}</span>
             </div>
-            <h3 className="text-base font-bold text-slate-900 truncate">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
               {cycle.name} —{' '}
               <span
                 className={
@@ -546,7 +546,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       {/* Settlement Engine Config & Preview / Persisted Items */}
       <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900">
+          <h3 className="text-sm sm:text-base font-bold text-slate-900">
             {isOrg
               ? lang === 'vi'
                 ? 'Lệnh hoàn trả chi hộ & thu hồi tạm ứng'
@@ -742,7 +742,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       {pastSettlements.length > 0 && (
         <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Lịch sử quyết toán' : 'Settlement History'}
               <span className="ml-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono">
                 {pastSettlements.length}
@@ -789,7 +789,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         <form onSubmit={handleRollover} className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Repeat className="w-4 h-4 text-emerald-700" />
-            <h3 className="text-base font-bold text-slate-900">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Chuyển số dư sang kỳ mới' : 'Rollover to Next Cycle'}
             </h3>
           </div>
@@ -892,7 +892,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-rose-700 shrink-0" />
-            <h3 className="text-base font-bold text-slate-900">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Danh sách công nợ quá hạn' : 'Overdue Balances'}
             </h3>
           </div>

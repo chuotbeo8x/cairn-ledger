@@ -19,6 +19,7 @@ import {
 import { Lang, WorkspaceMode } from '../types/ledger.ts';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { LangFlag } from '../components/LangFlag.tsx';
+import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
 
 interface LandingPageViewProps {
   lang: Lang;
@@ -187,17 +188,6 @@ const PREVIEW_SCENARIOS: PreviewScenario[] = [
   },
 ];
 
-function GoogleGIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        fill="#FFFFFF"
-        d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.73 4.34-5.27 4.34-3.17 0-5.76-2.63-5.76-5.86s2.59-5.86 5.76-5.86c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.69 3.15 12.17 3.15 7.21 3.15 3.2 7.16 3.2 12.12s4.01 8.97 8.97 8.97c5.18 0 8.61-3.64 8.61-8.77 0-.59-.06-1.04-.15-1.22z"
-      />
-    </svg>
-  );
-}
-
 export const LandingPageView: React.FC<LandingPageViewProps> = ({
   lang,
   signingIn,
@@ -219,7 +209,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             {/* Zone 1: Single-line Brand Wordmark */}
             <a
               href="#top"
-              className="flex items-center gap-2.5 text-base font-extrabold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
+              className="flex items-center gap-2.5 text-base font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
             >
               <img
                 src="/assets/aistudio/logo-fundhub_9886d8fa.svg"
@@ -309,7 +299,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 </p>
 
                 <h1
-                  className="font-extrabold text-slate-950 tracking-tight leading-[1.12] [text-wrap:balance]"
+                  className="font-bold text-slate-950 tracking-tight leading-[1.12] [text-wrap:balance]"
                   style={{ fontSize: 'clamp(2.15rem, 4.1vw, 3.35rem)' }}
                 >
                   {lang === 'vi'
@@ -325,25 +315,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
 
                 {/* Primary CTA + Secondary Anchor */}
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.97 }}
-                    disabled={signingIn}
+                  <GoogleSignInButton
+                    lang={lang}
+                    variant="continue"
+                    size="lg"
+                    loading={signingIn}
+                    loadingText={lang === 'vi' ? 'Đang kết nối Google...' : 'Connecting Google...'}
                     onClick={onSignIn}
-                    className="min-h-[52px] px-6 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-brand/25 inline-flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap"
-                  >
-                    <GoogleGIcon className="w-4 h-4 shrink-0" />
-                    <span>
-                      {signingIn
-                        ? lang === 'vi'
-                          ? 'Đang kết nối Google...'
-                          : 'Connecting Google...'
-                        : lang === 'vi'
-                          ? 'Bắt đầu miễn phí với Google'
-                          : 'Start Free with Google'}
-                    </span>
-                    <ArrowRight className="w-4 h-4 shrink-0" />
-                  </motion.button>
+                    className="shadow-md shadow-slate-900/10"
+                  />
 
                   <a
                     href="#models"
@@ -445,18 +425,23 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                             >
                               {lang === 'vi' ? activeScenario.cycleVi : activeScenario.cycleEn}
                             </div>
-                            <div className="text-base sm:text-lg font-extrabold tracking-tight truncate mt-0.5">
+                            <div className="text-base sm:text-lg font-bold tracking-tight truncate mt-0.5">
                               {lang === 'vi' ? activeScenario.fundNameVi : activeScenario.fundNameEn}
                             </div>
                           </div>
                           <span
-                            className={`text-[11px] font-semibold shrink-0 ${
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold shrink-0 ${
                               activeScenario.mode === 'ORGANIZATION'
-                                ? 'px-2 py-0.5 rounded-full bg-[#607938]/90 border border-[#EEDFC7]/30 text-[#EEDFC7]'
-                                : 'text-emerald-300'
+                                ? 'bg-[#607938]/90 border-[#EEDFC7]/35 text-white'
+                                : 'bg-white/14 border-white/25 text-white'
                             }`}
                           >
-                            {lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}
+                            <ShieldCheck
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                activeScenario.mode === 'ORGANIZATION' ? 'text-[#EEDFC7]' : 'text-emerald-300'
+                              }`}
+                            />
+                            <span>{lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}</span>
                           </span>
                         </div>
 
@@ -473,7 +458,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                             >
                               {lang === 'vi' ? 'Số dư hiện tại' : 'Current balance'}
                             </div>
-                            <div className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums tracking-tight mt-0.5">
+                            <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight mt-0.5">
                               {activeScenario.balance}
                             </div>
                           </div>
@@ -553,7 +538,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                               className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0">
-                                <div className="text-xs font-bold text-slate-900 truncate">
+                                <div className="text-xs font-semibold text-slate-900 truncate">
                                   {row.name}
                                 </div>
                                 <div className="text-[11px] text-slate-500 truncate">
@@ -561,7 +546,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                                 </div>
                               </div>
                               <div
-                                className={`text-xs font-mono font-bold tabular-nums shrink-0 ${
+                                className={`text-xs font-mono font-semibold tabular-nums shrink-0 ${
                                   row.positive
                                     ? activeScenario.mode === 'ORGANIZATION'
                                       ? 'text-[#607938]'
@@ -610,7 +595,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 <p className="text-xs font-semibold text-brand">
                   {lang === 'vi' ? 'Ba mô hình chuyên biệt' : 'Three purpose-built fund models'}
                 </p>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight [text-wrap:balance]">
+                <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 tracking-tight [text-wrap:balance]">
                   {lang === 'vi'
                     ? 'Từ chi tiêu cá nhân đến quỹ công đoàn — giao diện tự gọn theo đúng nhu cầu.'
                     : 'From personal spending to company treasuries — each fund adapts to your workflow.'}
@@ -717,13 +702,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                         >
                           {item.icon}
                         </span>
-                        <span className="text-xs font-mono font-bold text-slate-400">
+                        <span className="text-xs font-mono font-semibold text-slate-400">
                           {item.num}
                         </span>
                       </div>
 
                       <div className="space-y-1.5">
-                        <h3 className="text-lg font-extrabold text-slate-950 tracking-tight">
+                        <h3 className="text-lg font-bold text-slate-950 tracking-tight">
                           {item.title}
                         </h3>
                         <p className="text-xs font-medium text-slate-500">{item.meta}</p>
@@ -747,7 +732,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                         setPreviewMode(item.mode);
                         document.getElementById('top')?.scrollIntoView({ behavior: 'smooth' });
                       }}
-                      className="text-xs font-bold text-brand hover:text-brand-hover inline-flex items-center gap-1.5 w-fit transition-colors"
+                      className="text-xs font-semibold text-brand hover:text-brand-hover inline-flex items-center gap-1.5 w-fit transition-colors"
                     >
                       <span>{lang === 'vi' ? 'Xem trước mô hình này' : 'Preview this model'}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -765,7 +750,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 <p className="text-xs font-semibold text-brand">
                   {lang === 'vi' ? 'Thiết kế cho thói quen sử dụng tại Việt Nam' : 'Built for real everyday workflows'}
                 </p>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight [text-wrap:balance]">
+                <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 tracking-tight [text-wrap:balance]">
                   {lang === 'vi'
                     ? 'Nhanh cho thủ quỹ, rõ ràng cho mọi thành viên.'
                     : 'Fast for treasurers, crystal clear for every member.'}
@@ -780,7 +765,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       <QrCode className="w-4 h-4 text-brand" />
                       <span>{lang === 'vi' ? 'Thu quỹ & Chia sẻ Zalo' : 'VietQR & Public Sharing'}</span>
                     </div>
-                    <h3 className="text-xl font-extrabold text-slate-950 tracking-tight">
+                    <h3 className="text-xl font-bold text-slate-950 tracking-tight">
                       {lang === 'vi'
                         ? 'Gửi 1 tin nhắn Zalo, ai thiếu bao nhiêu quét mã chuyển đúng bấy nhiêu.'
                         : 'One link shows everyone their balance and ready-to-scan VietQR.'}
@@ -828,7 +813,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       <Mic className="w-4 h-4 text-brand" />
                       <span>{lang === 'vi' ? 'Ghi nhanh & Giọng nói' : 'Quick Entry & Voice'}</span>
                     </div>
-                    <h3 className="text-xl font-extrabold text-slate-950 tracking-tight">
+                    <h3 className="text-xl font-bold text-slate-950 tracking-tight">
                       {lang === 'vi'
                         ? 'Nói hoặc gõ tự nhiên, tự tách số tiền trong 3 giây.'
                         : 'Speak or type naturally — parsed in 3 seconds.'}
@@ -863,7 +848,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       <EyeOff className="w-4 h-4 text-brand" />
                       <span>{lang === 'vi' ? 'Riêng tư & Đa thiết bị' : 'Privacy & Cross-Device'}</span>
                     </div>
-                    <h3 className="text-xl font-extrabold text-slate-950 tracking-tight">
+                    <h3 className="text-xl font-bold text-slate-950 tracking-tight">
                       {lang === 'vi'
                         ? 'Ẩn số liệu 1 chạm, dùng mượt cả khi mất sóng.'
                         : 'One-tap privacy mask and full offline resilience.'}
@@ -892,7 +877,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                       <ShieldCheck className="w-4 h-4 text-brand" />
                       <span>{lang === 'vi' ? 'Sổ sách minh bạch & Xuất báo cáo' : 'Immutable Ledger & Exports'}</span>
                     </div>
-                    <h3 className="text-xl font-extrabold text-slate-950 tracking-tight">
+                    <h3 className="text-xl font-bold text-slate-950 tracking-tight">
                       {lang === 'vi'
                         ? 'Lịch sử không thể sửa xóa ngầm — chốt kỳ & xuất Excel trong tích tắc.'
                         : 'Tamper-proof history with instant cycle settlement and Excel exports.'}
@@ -955,7 +940,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 ].map((s) => (
                   <div key={s.step} className="space-y-2">
                     <div className="text-sm font-mono font-bold text-brand">{s.step}</div>
-                    <h3 className="text-base font-extrabold text-slate-950">{s.title}</h3>
+                    <h3 className="text-base font-bold text-slate-950">{s.title}</h3>
                     <p className="text-sm text-slate-600 leading-relaxed">{s.desc}</p>
                   </div>
                 ))}
@@ -970,7 +955,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                   <p className="text-xs font-semibold text-sky-300">
                     {lang === 'vi' ? 'Minh bạch · Miễn phí · An toàn dữ liệu' : 'Transparent · Free · Secure'}
                   </p>
-                  <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight [text-wrap:balance]">
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight [text-wrap:balance]">
                     {lang === 'vi'
                       ? 'Sẵn sàng gom mọi quỹ về một chỗ rõ ràng?'
                       : 'Ready to bring all your funds into one clear place?'}
@@ -983,24 +968,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-3 shrink-0">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.97 }}
-                    disabled={signingIn}
+                  <GoogleSignInButton
+                    lang={lang}
+                    variant="signin"
+                    size="lg"
+                    loading={signingIn}
                     onClick={onSignIn}
-                    className="min-h-[52px] px-6 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-sm font-bold shadow-md shadow-brand/30 inline-flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap"
-                  >
-                    <GoogleGIcon className="w-4 h-4 shrink-0" />
-                    <span>
-                      {signingIn
-                        ? lang === 'vi'
-                          ? 'Đang đăng nhập...'
-                          : 'Signing in...'
-                        : lang === 'vi'
-                          ? 'Đăng nhập Google ngay'
-                          : 'Sign in with Google'}
-                    </span>
-                  </motion.button>
+                    className="shadow-md shadow-black/20 border-white/90"
+                  />
                   <PWAInstallButton lang={lang} className="min-h-[52px] px-5 text-sm" />
                 </div>
               </div>

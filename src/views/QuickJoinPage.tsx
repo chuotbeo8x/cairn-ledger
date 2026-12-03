@@ -17,6 +17,7 @@ import { fetchWorkspaceInvite, joinWorkspaceViaToken } from '../services/ledgerS
 import { signInWithGoogle } from '../lib/firebase.ts';
 import { useDict } from '../i18n/translations.ts';
 import { LangFlag } from '../components/LangFlag.tsx';
+import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
 
 interface QuickJoinPageProps {
   joinToken: string;
@@ -162,11 +163,11 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
               className="w-10 h-10 object-contain shrink-0"
             />
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-brand">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand">
                 <QrCode className="w-3.5 h-3.5" />
                 <span>{lang === 'vi' ? 'Tham gia nhanh qua mã QR' : 'Quick Join via QR'}</span>
               </div>
-              <h1 className="text-base font-extrabold text-slate-900 truncate">
+              <h1 className="text-base font-bold text-slate-900 truncate">
                 {lang === 'vi' ? 'Lời mời vào sổ quỹ chung' : 'Workspace Invitation'}
               </h1>
             </div>
@@ -221,7 +222,7 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-lg font-extrabold text-slate-900 break-words">
+                      <div className="text-lg font-bold text-slate-900 break-words">
                         {invite.workspace_name}
                       </div>
                       <div className="text-xs text-slate-500 mt-0.5">
@@ -229,7 +230,7 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
                         <span className="font-semibold text-slate-700">{invite.inviter_name}</span>
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 shrink-0">
+                    <span className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 shrink-0">
                       {t.modes[invite.workspace_mode]}
                     </span>
                   </div>
@@ -300,23 +301,15 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
                         ? 'Đăng nhập bằng tài khoản Google để xác nhận danh tính và tham gia ngay vào sổ quỹ này.'
                         : 'Sign in with Google to verify your identity and join this workspace immediately.'}
                     </p>
-                    <button
-                      type="button"
-                      disabled={signingIn}
+                    <GoogleSignInButton
+                      lang={lang}
+                      variant="continue"
+                      size="md"
+                      fullWidth
+                      loading={signingIn}
                       onClick={handleSignIn}
-                      className="w-full min-h-[46px] rounded-xl bg-brand text-white hover:bg-brand-hover text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-                    >
-                      {signingIn ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <UserPlus className="w-4 h-4" />
-                      )}
-                      <span>
-                        {lang === 'vi'
-                          ? 'Đăng nhập Google để tham gia'
-                          : 'Sign in with Google to Join'}
-                      </span>
-                    </button>
+                      className="min-h-[46px]"
+                    />
                   </div>
                 ) : (
                   <form onSubmit={handleJoin} className="space-y-4">

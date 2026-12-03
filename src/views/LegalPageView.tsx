@@ -35,7 +35,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               className="w-8 h-8 object-contain shrink-0"
             />
             <div className="leading-tight">
-              <div className="text-sm font-extrabold text-slate-900 tracking-tight">FundHub</div>
+              <div className="text-sm font-bold text-slate-900 tracking-tight">FundHub</div>
               <div className="text-[11px] font-medium text-slate-500">Your Funds, One Place</div>
             </div>
           </button>
@@ -78,7 +78,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                     : 'Terms of Service'}
               </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
               {isPrivacy
                 ? lang === 'vi'
                   ? 'Chính sách bảo mật FundHub'

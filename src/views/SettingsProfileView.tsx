@@ -876,7 +876,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-mono tabular-nums text-slate-900 disabled:bg-slate-50 disabled:text-slate-500"
                     />
                     {!canManageWorkspace && (
-                      <p className="text-[10.5px] text-slate-500">
+                      <p className="text-[11px] text-slate-500">
                         {lang === 'vi' ? 'Do quản trị quỹ điều chỉnh' : 'Managed by fund admin'}
                       </p>
                     )}
@@ -887,7 +887,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900">
+                    <div className="text-xs font-semibold text-slate-900">
                       {lang === 'vi' ? 'Tài khoản nhận hoàn tiền (VietQR)' : 'Payout Bank Account (VietQR)'}
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
@@ -950,7 +950,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
             {/* Preferences & Privacy */}
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                <div className="text-xs font-bold text-slate-900">
+                <div className="text-xs font-semibold text-slate-900">
                   {lang === 'vi' ? 'Ngôn ngữ & Mặc định ghi sổ' : 'Language & Quick Defaults'}
                 </div>
                 <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
@@ -1063,7 +1063,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
             {/* Personal VietQR Preview */}
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-900">
+                <h3 className="text-sm font-bold text-slate-900">
                   {lang === 'vi' ? 'Mã VietQR cá nhân' : 'Personal VietQR'}
                 </h3>
                 <QrCode className="w-4 h-4 text-slate-400" />
@@ -1092,7 +1092,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setRevealPersonalQr(false)}
-                        className="absolute top-1 right-1 h-5 px-1.5 rounded bg-slate-900/80 text-white text-[10px]"
+                        className="absolute top-1 right-1 h-5 px-1.5 rounded bg-slate-900/80 text-white text-[11px]"
                       >
                         <EyeOff className="w-3 h-3" />
                       </button>
@@ -1124,7 +1124,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
             {/* Workspaces Quick Switch */}
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-900">
+                <h3 className="text-sm font-bold text-slate-900">
                   {lang === 'vi' ? `Không gian quỹ (${workspaces.length})` : `Workspaces (${workspaces.length})`}
                 </h3>
                 {workspaces.length > 5 && (
@@ -1200,7 +1200,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 return (
                   <div className="pt-3 border-t border-slate-100 space-y-2.5">
                     <div className="space-y-1">
-                      <div className="text-xs font-bold text-slate-900">
+                      <div className="text-xs font-semibold text-slate-900">
                         {lang === 'vi'
                           ? `Rời quỹ & xóa thông tin cá nhân (${workspace.name})`
                           : `Leave & remove personal info (${workspace.name})`}
@@ -1240,7 +1240,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       </button>
                     ) : (
                       <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-2.5">
-                        <div className="text-xs font-bold text-rose-900">
+                        <div className="text-xs font-semibold text-rose-900">
                           {lang === 'vi'
                             ? 'Xác nhận ẩn danh? Thao tác này không thể hoàn tác:'
                             : 'Confirm anonymization? This cannot be undone:'}
@@ -1364,14 +1364,14 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
               >
                 {!isPersonalWorkspace && (
                   <div>
-                    <div className="text-[10.5px] text-slate-500">{lang === 'vi' ? 'Thành viên' : 'Members'}</div>
+                    <div className="text-[11px] text-slate-500">{lang === 'vi' ? 'Thành viên' : 'Members'}</div>
                     <div className="text-sm font-bold font-mono text-slate-900">
                       {members.filter((m) => m.status === 'ACTIVE').length}
                     </div>
                   </div>
                 )}
                 <div>
-                  <div className="text-[10.5px] text-slate-500">
+                  <div className="text-[11px] text-slate-500">
                     {isPersonalWorkspace
                       ? lang === 'vi'
                         ? 'Quỹ mục đích'
@@ -1383,13 +1383,13 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <div className="text-sm font-bold font-mono text-slate-900">{funds.length}</div>
                 </div>
                 <div>
-                  <div className="text-[10.5px] text-slate-500">
+                  <div className="text-[11px] text-slate-500">
                     {isPersonalWorkspace ? (lang === 'vi' ? 'Tài khoản / Ví' : 'Wallets') : lang === 'vi' ? 'Tài khoản' : 'Accounts'}
                   </div>
                   <div className="text-sm font-bold font-mono text-slate-900">{accounts.length}</div>
                 </div>
                 <div>
-                  <div className="text-[10.5px] text-slate-500">{lang === 'vi' ? 'GD / Kỳ' : 'Tx / Cycles'}</div>
+                  <div className="text-[11px] text-slate-500">{lang === 'vi' ? 'GD / Kỳ' : 'Tx / Cycles'}</div>
                   <div className="text-sm font-bold font-mono text-slate-900">
                     {transactions.length}/{cycles.length}
                   </div>
@@ -1429,7 +1429,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-bold text-slate-900">
+                  <h3 className="text-sm font-bold text-slate-900">
                     {lang === 'vi' ? 'Kỳ quỹ hiện tại' : 'Active Cycle'}
                   </h3>
                   <span className="text-[11px] font-semibold text-emerald-700">
@@ -1538,7 +1538,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 onSubmit={handleSaveWorkspaceSettings}
                 className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs"
               >
-                <div className="text-xs font-bold text-slate-900">
+                <div className="text-xs font-semibold text-slate-900">
                   {lang === 'vi' ? 'Quy tắc mặc định cho kỳ mới' : 'Default Workspace Rules'}
                 </div>
 
@@ -1647,7 +1647,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
           <div className="lg:col-span-5 space-y-4">
             {/* Purpose Funds */}
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
-              <h3 className="text-xs font-bold text-slate-900">
+              <h3 className="text-sm font-bold text-slate-900">
                 {lang === 'vi' ? `Quỹ mục đích (${funds.length})` : `Purpose Funds (${funds.length})`}
               </h3>
               {funds.length === 0 ? (
@@ -1659,7 +1659,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       <div key={f.id} className="py-2.5 space-y-2">
                         <div className="grid grid-cols-2 gap-2">
                           <label className="col-span-2 space-y-0.5 block">
-                            <span className="text-[10.5px] font-medium text-slate-500">
+                            <span className="text-[11px] font-medium text-slate-500">
                               {lang === 'vi' ? 'Tên quỹ mục đích' : 'Fund Name'}
                             </span>
                             <input
@@ -1672,7 +1672,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                             />
                           </label>
                           <label className="space-y-0.5 block">
-                            <span className="text-[10.5px] font-medium text-slate-500">
+                            <span className="text-[11px] font-medium text-slate-500">
                               {lang === 'vi' ? 'Mã quỹ' : 'Code'}
                             </span>
                             <input
@@ -1685,7 +1685,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                             />
                           </label>
                           <label className="space-y-0.5 block">
-                            <span className="text-[10.5px] font-medium text-slate-500">
+                            <span className="text-[11px] font-medium text-slate-500">
                               {lang === 'vi' ? `Hạn mức (${workspace.base_currency})` : `Budget Cap (${workspace.base_currency})`}
                             </span>
                             <input
@@ -1733,7 +1733,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                           <div className="text-xs font-semibold text-slate-900 truncate">
                             {f.name}
                             {!f.is_active && (
-                              <span className="ml-1.5 text-[10.5px] font-medium text-slate-400">
+                              <span className="ml-1.5 text-[11px] font-medium text-slate-400">
                                 ({lang === 'vi' ? 'Tạm ngưng' : 'Paused'})
                               </span>
                             )}
@@ -1761,7 +1761,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
             {/* Ownership Transfer (Group & Organization only) */}
             {!isPersonalWorkspace && (
               <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
                   <UserCog className="w-4 h-4 text-slate-500" />
                   <span>{lang === 'vi' ? 'Chuyển quyền Chủ quỹ' : 'Transfer Ownership'}</span>
                 </div>
@@ -1837,7 +1837,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
             {/* Archive */}
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 flex items-center justify-between gap-3 shadow-xs">
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                   <Archive className="w-4 h-4 text-slate-500 shrink-0" />
                   <span>
                     {workspace.archived
@@ -2002,7 +2002,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
 
           <div className="lg:col-span-5 space-y-4">
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3 shadow-xs">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
                 <Smartphone className="w-4 h-4 text-emerald-600" />
                 <span>{lang === 'vi' ? 'Thiết bị & Tính minh bạch' : 'Device & Integrity'}</span>
               </div>
@@ -2055,7 +2055,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
             </div>
 
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
                 <ShieldAlert className="w-4 h-4 text-slate-500" />
                 <span>{lang === 'vi' ? 'Công cụ nâng cao & Tùy chọn máy' : 'Advanced & Device Defaults'}</span>
               </div>

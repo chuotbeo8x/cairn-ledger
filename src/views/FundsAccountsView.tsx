@@ -359,7 +359,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <Wallet className="w-4 h-4 text-emerald-600" />
                 <span>{lang === 'vi' ? 'Quỹ con theo mục đích' : 'Purpose Sub-Funds'}</span>
               </h3>
@@ -597,7 +597,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
         {/* Physical Payment Accounts */}
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
           <div>
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
               <Landmark className="w-4 h-4 text-slate-700" />
               <span>{lang === 'vi' ? 'Tài khoản & Ví tiền' : 'Bank & Cash Accounts'}</span>
             </h3>
@@ -904,7 +904,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Shield className="w-4 h-4 text-emerald-600" />
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Phân quyền chuyên trách theo từng Quỹ' : 'Fund-Level Permissions'}
             </h3>
           </div>

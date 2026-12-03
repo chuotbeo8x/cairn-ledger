@@ -1283,6 +1283,32 @@ export async function transferWorkspaceOwnership(params: {
   }
 }
 
+/**
+ * Validates integer split allocation: EXACT_AMOUNT must match `baseAmt` to the cent,
+ * while equal/weighted/percentage splits may ceil-round up by at most 1 unit per member
+ * with the small surplus retained in the shared pool.
+ */
+function validateTransactionSplitSum(
+  baseAmt: number,
+  splits: TransactionSplit[],
+  splitMode: SplitMode,
+  transferTag?: string,
+): void {
+  if (splits.length === 0 || transferTag === 'CARRY_OVER_IN') return;
+  const splitSum = splits.reduce((acc, s) => acc + Math.round(s.amount), 0);
+  if (splitMode === 'EXACT_AMOUNT') {
+    if (splitSum !== baseAmt) {
+      throw new Error(`Tổng phân bổ chia tiền (${splitSum}) phải khớp chính xác số tiền gốc (${baseAmt}).`);
+    }
+    return;
+  }
+  if (splitSum < baseAmt || splitSum > baseAmt + splits.length) {
+    throw new Error(
+      `Tổng phân bổ chia tiền (${splitSum}) không hợp lệ so với số tiền gốc (${baseAmt}).`,
+    );
+  }
+}
+
 export async function postLedgerTransaction(params: {
   workspace: Workspace;
   cycle: Cycle;
@@ -1329,12 +1355,7 @@ export async function postLedgerTransaction(params: {
 
   // Verify integer split invariant
   const baseAmt = Math.max(0, Math.round(params.baseAmount));
-  if (params.splits.length > 0 && params.transferTag !== 'CARRY_OVER_IN') {
-    const splitSum = params.splits.reduce((acc, s) => acc + Math.round(s.amount), 0);
-    if (splitSum !== baseAmt) {
-      throw new Error(`Tổng phân bổ chia tiền (${splitSum}) phải khớp chính xác số tiền gốc (${baseAmt}).`);
-    }
-  }
+  validateTransactionSplitSum(baseAmt, params.splits, params.splitMode, params.transferTag);
 
   const needsApproval = doesTransactionRequireApproval({
     workspace: params.workspace,
@@ -1542,12 +1563,7 @@ export async function updatePendingTransaction(params: {
   if (baseAmt <= 0) {
     throw new Error('Số tiền phải lớn hơn 0.');
   }
-  if (params.splits.length > 0 && params.tx.transfer_tag !== 'CARRY_OVER_IN') {
-    const splitSum = params.splits.reduce((acc, s) => acc + Math.round(s.amount), 0);
-    if (splitSum !== baseAmt) {
-      throw new Error(`Tổng phân bổ chia tiền (${splitSum}) phải khớp chính xác số tiền gốc (${baseAmt}).`);
-    }
-  }
+  validateTransactionSplitSum(baseAmt, params.splits, params.splitMode, params.tx.transfer_tag);
 
   const now = nowIso();
   const path = `workspaces/${params.workspace.id}/transactions/${params.tx.id}`;

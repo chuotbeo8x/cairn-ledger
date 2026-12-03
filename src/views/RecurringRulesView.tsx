@@ -199,7 +199,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
         {/* Compact Header */}
         <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
               <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{lang === 'vi' ? 'Thu chi định kỳ' : 'Recurring Rules'}</span>
               <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono">
@@ -458,7 +458,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-slate-900 truncate">{r.title}</span>
                       <span
-                        className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded ${
+                        className={`text-[11px] font-semibold px-1.5 py-0.5 rounded ${
                           r.rule_kind === 'CONTRIBUTION_CALL'
                             ? 'bg-emerald-50 text-emerald-700'
                             : 'bg-slate-100 text-slate-700'
@@ -481,12 +481,12 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                             : 'Expense'}
                       </span>
                       {!r.is_active && (
-                        <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
+                        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
                           {lang === 'vi' ? 'Tạm dừng' : 'Paused'}
                         </span>
                       )}
                       {isDue && (
-                        <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
                           {lang === 'vi' ? 'Đến hạn' : 'Due'}
                         </span>
                       )}

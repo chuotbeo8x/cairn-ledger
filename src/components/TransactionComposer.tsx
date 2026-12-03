@@ -816,7 +816,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                 className="w-full h-11 rounded-xl border-2 border-brand/35 bg-sky-50/40 px-3.5 pr-28 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand focus:bg-white transition-all"
               />
               {originalAmount > 0 && quickText.trim() && (
-                <span className="absolute right-2.5 px-2.5 py-1 rounded-lg bg-white border border-brand/25 text-xs font-mono font-bold text-brand shadow-2xs pointer-events-none">
+                <span className="absolute right-2.5 px-2.5 py-1 rounded-lg bg-white border border-brand/25 text-xs font-mono font-semibold text-brand shadow-2xs pointer-events-none">
                   {formatCurrency(originalAmount, originalCurrency, false, { bypassPrivacy: true })}
                 </span>
               )}
@@ -1101,7 +1101,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                             >
                               <span>{sg.name}</span>
                               <span
-                                className={`font-mono text-[10px] ${
+                                className={`font-mono text-[11px] ${
                                   isIsolatedGroupActive ? 'text-sky-100' : 'text-slate-500'
                                 }`}
                               >
@@ -1138,7 +1138,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                         />
                         <span className="truncate font-medium text-slate-800">{m.display_name}</span>
                         {sgName && (
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-medium text-slate-600 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px] font-medium text-slate-600 shrink-0">
                             {sgName}
                           </span>
                         )}
@@ -1229,9 +1229,13 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
 
               {splitPreview.remainderAmount !== 0 && splitPreview.remainderAssignedTo && (
                 <p className="text-[11px] text-emerald-700">
-                  {lang === 'vi'
-                    ? `Tiền lẻ +${splitPreview.remainderAmount} ₫ đã tự cộng cho ${memberName(splitPreview.remainderAssignedTo)} để tổng chia vừa tròn.`
-                    : `Rounding remainder +${splitPreview.remainderAmount} added to ${memberName(splitPreview.remainderAssignedTo)} so the total matches evenly.`}
+                  {splitPreview.remainderAssignedTo === SYSTEM_POOL_ID
+                    ? lang === 'vi'
+                      ? `Đã làm tròn lên đều cho mọi người; phần dư +${formatCurrency(splitPreview.remainderAmount, workspace.base_currency)} giữ vào Quỹ chung.`
+                      : `Rounded up equally; +${formatCurrency(splitPreview.remainderAmount, workspace.base_currency)} surplus is kept in the Shared Pool.`
+                    : lang === 'vi'
+                      ? `Tiền lẻ +${formatCurrency(splitPreview.remainderAmount, workspace.base_currency)} đã tự cộng cho ${memberName(splitPreview.remainderAssignedTo)} để tổng chia vừa tròn.`
+                      : `Rounding remainder +${formatCurrency(splitPreview.remainderAmount, workspace.base_currency)} added to ${memberName(splitPreview.remainderAssignedTo)} so the total matches evenly.`}
                 </p>
               )}
               {splitPreview.error && <p className="text-xs text-red-600 font-medium">{splitPreview.error}</p>}

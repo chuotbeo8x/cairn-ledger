@@ -343,12 +343,12 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
             {/* Header row: Prominent Fund Name + Metadata on left, Balance Check badge on right */}
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div className="space-y-1.5 min-w-0">
-                <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white break-words leading-tight">
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white break-words leading-tight">
                   {workspace.name}
                 </h2>
                 <div className={`flex items-center gap-2 flex-wrap text-xs ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-200'}`}>
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-bold ${
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
                       isPersonal
                         ? 'bg-violet-300/20 border-violet-200/35 text-violet-100'
                         : isOrg
@@ -487,7 +487,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => onOpenShareSheet?.({ scenario: 'summary' })}
-                  className={`min-h-[40px] px-3.5 rounded-xl bg-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
+                  className={`min-h-[40px] px-3.5 rounded-xl bg-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
                     isOrg
                       ? 'text-[#533416] hover:bg-[#EEDFC7]'
                       : 'text-brand hover:bg-sky-50'
@@ -572,14 +572,14 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
           {/* Top Funds Utilization Snapshot */}
           <div className="pt-3.5 border-t border-slate-200/80 space-y-2.5 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 min-w-0">
+              <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 min-w-0">
                 <Wallet className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                 <span className="truncate">{lang === 'vi' ? 'Sức khỏe các Quỹ mục đích' : 'Purpose Funds Health'}</span>
               </span>
               <button
                 type="button"
                 onClick={() => onNavigate('funds')}
-                className="text-[11px] font-bold text-brand hover:text-brand-hover shrink-0"
+                className="text-[11px] font-semibold text-brand hover:text-brand-hover shrink-0"
               >
                 {lang === 'vi' ? 'Xem tất cả' : 'View all'}
               </button>
@@ -676,8 +676,98 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
         )}
       </AnimatePresence>
 
-      {/* Secondary 3-Column KPI Strip with Tactile Icon Tiles */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* Mobile Compact KPI Strip (2-col Thu/Chi + Action Alert only when items need attention) */}
+      <section className="sm:hidden space-y-2.5">
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="app-surface rounded-2xl p-3 flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+              <ArrowDownLeft className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-slate-500 truncate">
+                {isPersonal
+                  ? lang === 'vi'
+                    ? 'Tổng Thu'
+                    : 'Income'
+                  : isOrg
+                    ? lang === 'vi'
+                      ? 'Thu ngân sách'
+                      : 'Inflow'
+                    : lang === 'vi'
+                      ? 'Tổng Thu'
+                      : 'Collected'}
+              </div>
+              <div className="text-sm font-bold font-mono tabular-nums text-emerald-700 truncate">
+                {formatCurrency(metrics.total_contributions, workspace.base_currency)}
+              </div>
+            </div>
+          </div>
+
+          <div className="app-surface rounded-2xl p-3 flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 flex items-center justify-center shrink-0">
+              <ArrowUpRight className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-slate-500 truncate">
+                {lang === 'vi' ? 'Tổng Chi' : 'Expenses'}
+              </div>
+              <div className="text-sm font-bold font-mono tabular-nums text-slate-950 truncate">
+                {formatCurrency(metrics.total_expenses, workspace.base_currency)}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {!isPersonal &&
+          (metrics.pending_txs.length > 0 ||
+            (isOrg && metrics.unsettled_advance_txs.length > 0) ||
+            debtorsCount > 0) && (
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate(
+                  metrics.pending_txs.length > 0 || (isOrg && metrics.unsettled_advance_txs.length > 0)
+                    ? isOrg || workspace.approval_required
+                      ? 'governance'
+                      : 'ledger'
+                    : 'settlement',
+                )
+              }
+              className="w-full app-surface rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left active:bg-slate-50 transition-colors"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                    metrics.pending_txs.length > 0
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                      : 'bg-sky-50 border-sky-200 text-brand'
+                  }`}
+                >
+                  <Clock className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 truncate">
+                    {metrics.pending_txs.length > 0
+                      ? lang === 'vi'
+                        ? `${metrics.pending_txs.length} phiếu chờ duyệt`
+                        : `${metrics.pending_txs.length} pending approval`
+                      : isOrg && metrics.unsettled_advance_txs.length > 0
+                        ? lang === 'vi'
+                          ? `${metrics.unsettled_advance_txs.length} khoản tạm ứng chưa hoàn`
+                          : `${metrics.unsettled_advance_txs.length} open advances`
+                        : lang === 'vi'
+                          ? `${debtorsCount} thành viên cần đóng thêm`
+                          : `${debtorsCount} member(s) owe`}
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
+            </button>
+          )}
+      </section>
+
+      {/* Secondary 3-Column KPI Strip with Tactile Icon Tiles (Tablet/Desktop) */}
+      <section className="hidden sm:grid sm:grid-cols-3 gap-4">
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -867,9 +957,9 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {isPersonal ? (
           <section className="xl:col-span-7 min-w-0 app-surface rounded-3xl overflow-hidden flex flex-col">
-            <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-950">
+                <h3 className="text-sm sm:text-base font-bold text-slate-950">
                   {lang === 'vi' ? 'Phân bổ Quỹ mục đích & Ví tiền' : 'Funds & Wallets Overview'}
                 </h3>
                 <p className="text-xs text-slate-600">
@@ -881,7 +971,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => onNavigate('funds')}
-                className="text-xs font-bold text-brand hover:text-brand-hover inline-flex items-center gap-1 shrink-0"
+                className="text-xs font-semibold text-brand hover:text-brand-hover inline-flex items-center gap-1 shrink-0"
               >
                 <span>{lang === 'vi' ? 'Quản lý ví' : 'Manage'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -890,7 +980,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
 
             <div className="p-4 sm:p-5 space-y-5 flex-1">
               <div className="space-y-2.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   {lang === 'vi' ? 'Quỹ mục đích' : 'Funds'}
                 </div>
                 <div className="divide-y divide-slate-200/80 border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
@@ -916,7 +1006,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                         <div className="font-mono tabular-nums font-bold text-sm text-slate-950">
                           {formatCurrency(cumulativeBalance, workspace.base_currency)}
                         </div>
-                        <div className="text-[10.5px] text-slate-500">
+                        <div className="text-[11px] text-slate-500">
                           {lang === 'vi' ? 'Số dư hiện tại' : 'Balance'}
                         </div>
                       </div>
@@ -932,7 +1022,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
 
               {personalAccountRows.length > 0 && (
                 <div className="space-y-2.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     {lang === 'vi' ? 'Ví & Tài khoản thanh toán' : 'Wallets & Accounts'}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -944,7 +1034,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                         className="p-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/60 hover:bg-slate-50 text-left transition-colors flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-900 truncate">{account.name}</div>
+                          <div className="text-xs font-semibold text-slate-900 truncate">{account.name}</div>
                           <div className="text-[11px] text-slate-500 truncate">
                             {account.bank_name || (account.account_type === 'CASH' ? (lang === 'vi' ? 'Tiền mặt' : 'Cash') : account.account_type)}
                           </div>
@@ -962,9 +1052,9 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
         ) : (
         /* Member Net Positions Table (GROUP & ORGANIZATION) */
         <section data-table="true" className="xl:col-span-7 min-w-0 app-surface rounded-3xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-950">
+              <h3 className="text-sm sm:text-base font-bold text-slate-950">
                 {isOrg
                   ? lang === 'vi'
                     ? 'Công nợ nhân sự (Chi hộ & Tạm ứng)'
@@ -1048,43 +1138,45 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 <li
                   key={pos.member_id}
                   onClick={() => onNavigate('members')}
-                  className="px-4 py-3.5 active:bg-slate-50 transition-colors cursor-pointer"
+                  className="px-4 py-3 active:bg-slate-50 transition-colors cursor-pointer space-y-2"
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-start gap-2.5">
                     {avatarUrl ? (
                       <img
                         src={avatarUrl}
                         alt={displayName}
                         referrerPolicy="no-referrer"
-                        className="w-10 h-10 rounded-xl border border-slate-200 object-cover shrink-0"
+                        className="w-9 h-9 rounded-xl border border-slate-200 object-cover shrink-0 mt-0.5"
                       />
                     ) : (
                       <div
-                        className={`w-10 h-10 rounded-xl border text-xs font-bold flex items-center justify-center shrink-0 ${getAvatarTone(pos.member_id)}`}
+                        className={`w-9 h-9 rounded-xl border text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 ${getAvatarTone(pos.member_id)}`}
                       >
                         {getInitials(displayName)}
                       </div>
                     )}
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold text-slate-950 truncate">{displayName}</div>
-                      <div className="text-xs text-slate-600 truncate">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-sm font-bold text-slate-950 break-words leading-tight">
+                        {displayName}
+                      </div>
+                      <div className="text-xs text-slate-500 leading-snug">
                         {t.memberKinds[pos.member_kind]}
-                        {!isOrg && pos.default_weight !== 1 && ` · ×${pos.default_weight}`}
+                        {!isOrg && pos.default_weight !== 1 && ` · ${pos.default_weight} ${lang === 'vi' ? 'suất' : 'shares'}`}
                         {pos.sponsored_by_member_id &&
                           ` · ${lang === 'vi' ? 'Bảo lãnh' : 'Sponsored'}: ${memberName(pos.sponsored_by_member_id)}`}
                       </div>
                     </div>
-                    <div className="text-right shrink-0">
+                    <div className="text-right shrink-0 space-y-0.5">
                       <div
-                        className={`font-mono tabular-nums font-bold text-base whitespace-nowrap ${
-                          isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-700' : 'text-slate-600'
+                        className={`font-mono tabular-nums font-bold text-base whitespace-nowrap leading-tight ${
+                          isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-700' : 'text-slate-700'
                         }`}
                       >
                         {formatCurrency(pos.net_position, workspace.base_currency, true)}
                       </div>
                       <div
-                        className={`text-[11px] font-semibold ${
-                          isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-700' : 'text-slate-600'
+                        className={`text-[11px] font-semibold leading-snug whitespace-nowrap ${
+                          isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-700' : 'text-slate-500'
                         }`}
                       >
                         {statusLabel}
@@ -1092,40 +1184,38 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                     </div>
                   </div>
 
-                  <div className="mt-2.5 pl-[52px] flex items-center gap-3">
-                    <div className="flex-1 min-w-0 grid grid-cols-2 gap-2 text-xs">
-                      <div className="rounded-lg bg-slate-100/80 border border-slate-200/75 px-2.5 py-1.5 min-w-0">
-                        <div className="text-[11px] font-medium text-slate-600">
-                          {isOrg
-                            ? lang === 'vi'
-                              ? 'Chi hộ / Nộp'
-                              : 'Paid / Claim'
-                            : lang === 'vi'
-                              ? 'Đã đóng / Ứng'
-                              : 'Paid'}
-                        </div>
-                        <div className="font-mono tabular-nums font-bold text-slate-900 truncate">
-                          {formatCurrency(paid, workspace.base_currency)}
-                        </div>
-                      </div>
-                      <div className="rounded-lg bg-slate-100/80 border border-slate-200/75 px-2.5 py-1.5 min-w-0">
-                        <div className="text-[11px] font-medium text-slate-600">
-                          {isOrg
-                            ? lang === 'vi'
-                              ? 'Tạm ứng'
-                              : 'Advances'
-                            : lang === 'vi'
-                              ? 'Phần chi'
-                              : 'Share'}
-                        </div>
-                        <div className="font-mono tabular-nums font-bold text-slate-900 truncate">
-                          {formatCurrency(share, workspace.base_currency)}
-                        </div>
-                      </div>
+                  <div className="rounded-xl bg-slate-100/75 border border-slate-200/70 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <div className="inline-flex items-baseline gap-1.5">
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        {isOrg
+                          ? lang === 'vi'
+                            ? 'Chi hộ / Nộp:'
+                            : 'Paid / Claim:'
+                          : lang === 'vi'
+                            ? 'Đã đóng / Ứng:'
+                            : 'Paid:'}
+                      </span>
+                      <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                        {formatCurrency(paid, workspace.base_currency)}
+                      </span>
+                    </div>
+                    <div className="inline-flex items-baseline gap-1.5">
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        {isOrg
+                          ? lang === 'vi'
+                            ? 'Tạm ứng:'
+                            : 'Advances:'
+                          : lang === 'vi'
+                            ? 'Phần chi:'
+                            : 'Share:'}
+                      </span>
+                      <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                        {formatCurrency(share, workspace.base_currency)}
+                      </span>
                     </div>
                   </div>
                   {pos.net_position !== 0 && (
-                    <div className="mt-2 ml-[52px] h-1.5 rounded-full bg-slate-200/85 overflow-hidden">
+                    <div className="h-1 rounded-full bg-slate-200/85 overflow-hidden">
                       <div
                         style={{ width: `${Math.max(8, barPct)}%` }}
                         className={`h-full rounded-full ${isPositive ? 'bg-emerald-600' : 'bg-rose-600'}`}
@@ -1145,7 +1235,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
           <div className="hidden md:block overflow-x-auto snap-x snap-mandatory">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-100/70 text-[11px] font-bold text-slate-600">
+                <tr className="border-b border-slate-200 bg-slate-100/70 text-[11px] font-semibold text-slate-600">
                   <th className="py-3 px-4 snap-start">
                     {isOrg ? (lang === 'vi' ? 'Nhân sự' : 'Staff') : lang === 'vi' ? 'Thành viên' : 'Member'}
                   </th>
@@ -1186,16 +1276,16 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                             />
                           ) : (
                             <div
-                              className={`w-8 h-8 rounded-xl border text-[11px] font-bold flex items-center justify-center shrink-0 ${getAvatarTone(pos.member_id)}`}
+                              className={`w-8 h-8 rounded-xl border text-[11px] font-semibold flex items-center justify-center shrink-0 ${getAvatarTone(pos.member_id)}`}
                             >
                               {getInitials(displayName)}
                             </div>
                           )}
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-950 truncate">{displayName}</div>
-                            <div className="text-[11px] text-slate-600 truncate">
+                            <div className="text-[11px] text-slate-500 truncate">
                               {t.memberKinds[pos.member_kind]}
-                              {pos.default_weight !== 1 && ` · ×${pos.default_weight}`}
+                              {pos.default_weight !== 1 && ` · ${pos.default_weight} ${lang === 'vi' ? 'suất' : 'shares'}`}
                               {pos.sponsored_by_member_id &&
                                 ` · ${lang === 'vi' ? 'Bảo lãnh' : 'Sponsored'}: ${memberName(pos.sponsored_by_member_id)}`}
                             </div>
@@ -1250,13 +1340,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
         {/* Recent Immutable Ledger Entries */}
         <section className="xl:col-span-5 app-surface rounded-3xl overflow-hidden flex flex-col">
           <div className="px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200/80 flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-950">
+            <h3 className="text-sm sm:text-base font-bold text-slate-950">
               {lang === 'vi' ? 'Giao dịch gần nhất' : 'Recent Transactions'}
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('ledger')}
-              className="text-xs font-bold text-brand hover:text-brand-hover inline-flex items-center gap-1 shrink-0"
+              className="text-xs font-semibold text-brand hover:text-brand-hover inline-flex items-center gap-1 shrink-0"
             >
               <span>{lang === 'vi' ? 'Xem sổ thu chi' : 'View all'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -1311,12 +1401,12 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                   <div className="flex-1 min-w-0">
                     {/* Row 1: Uncut Title + Right-Aligned Amount on the same line */}
                     <div className="flex items-start justify-between gap-2.5">
-                      <div className="text-[13px] sm:text-sm font-semibold text-slate-950 break-words leading-snug min-w-0">
+                      <div className="text-sm font-semibold text-slate-950 break-words leading-snug min-w-0">
                         {tx.title}
                       </div>
                       <div className="text-right shrink-0">
                         <div
-                          className={`font-mono text-[13px] sm:text-sm font-bold tabular-nums whitespace-nowrap leading-snug ${
+                          className={`font-mono text-sm font-bold tabular-nums whitespace-nowrap leading-snug ${
                             isIn ? 'text-emerald-700' : 'text-slate-900'
                           }`}
                         >
@@ -1324,7 +1414,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                           {formatCurrency(tx.base_amount, workspace.base_currency)}
                         </div>
                         {tx.original_currency !== workspace.base_currency && (
-                          <div className="font-mono text-[10px] tabular-nums text-slate-400 whitespace-nowrap leading-tight">
+                          <div className="font-mono text-[11px] tabular-nums text-slate-400 whitespace-nowrap leading-tight">
                             {formatCurrency(tx.original_amount, tx.original_currency)}
                           </div>
                         )}

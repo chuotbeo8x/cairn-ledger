@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
-  ChevronRight,
   Copy,
   ExternalLink,
   GitMerge,
@@ -429,36 +428,68 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
       {/* Members Registry */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden min-w-0">
         <div className="px-4 sm:px-5 py-4 border-b border-slate-200 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-0.5">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Users className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>{lang === 'vi' ? 'Danh sách Thành viên' : 'Members'}</span>
-              </h3>
+          <div className="space-y-2 sm:space-y-0 sm:flex sm:items-start sm:justify-between sm:gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                  <Users className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="truncate">{lang === 'vi' ? 'Danh sách Thành viên' : 'Members'}</span>
+                </h3>
+                <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+                  {canOpenQuickJoin && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickJoinModal(true)}
+                      className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
+                    >
+                      <QrCode className="w-3.5 h-3.5 text-brand shrink-0" />
+                      <span>QR</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowAddMember((v) => !v)}
+                    className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                      showAddMember
+                        ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        : 'bg-brand text-white hover:bg-brand-hover'
+                    }`}
+                  >
+                    {showAddMember ? (
+                      <>
+                        <X className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t.common.cancel}</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
               <p className="text-xs text-slate-500 leading-relaxed">
                 {lang === 'vi'
                   ? 'Chạm vào thành viên để xem hồ sơ, chênh lệch thu chi, mã VietQR và lịch sử giao dịch.'
                   : 'Tap any member to open their profile, balance, VietQR payout details, and history.'}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden sm:flex items-center gap-2 shrink-0">
               {canOpenQuickJoin && (
                 <button
                   type="button"
                   onClick={() => setShowQuickJoinModal(true)}
-                  className="min-h-[40px] px-3 sm:px-3.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
                 >
                   <QrCode className="w-4 h-4 text-brand shrink-0" />
-                  <span className="hidden sm:inline">
-                    {lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}
-                  </span>
-                  <span className="sm:hidden">QR</span>
+                  <span>{lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setShowAddMember((v) => !v)}
-                className={`min-h-[40px] px-3 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
                   showAddMember
                     ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
                     : 'bg-brand text-white hover:bg-brand-hover'
@@ -484,7 +515,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             <button
               type="button"
               onClick={() => setStatusFilter('ACTIVE')}
-              className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-lg text-xs font-semibold text-center transition-colors ${
+              className={`min-h-[36px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
                 statusFilter === 'ACTIVE'
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -497,7 +528,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             <button
               type="button"
               onClick={() => setStatusFilter('INACTIVE')}
-              className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-lg text-xs font-semibold text-center transition-colors ${
+              className={`min-h-[36px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
                 statusFilter === 'INACTIVE'
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -510,7 +541,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             <button
               type="button"
               onClick={() => setStatusFilter('ALL')}
-              className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-lg text-xs font-semibold text-center transition-colors ${
+              className={`min-h-[36px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
                 statusFilter === 'ALL'
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -524,7 +555,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         {/* Collapsible Add Member Form (accessible right at top on mobile) */}
         {showAddMember && (
           <form onSubmit={handleAddMember} className="p-4 sm:p-5 border-b border-slate-200 bg-sky-50/40 space-y-3">
-            <div className="text-xs font-bold text-slate-800">
+            <div className="text-xs font-semibold text-slate-800">
               {lang === 'vi' ? 'Thêm Thành viên / Khách không dùng app / Hộ gia đình' : 'Add Member / Guest'}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
@@ -622,7 +653,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   key={m.id}
                   className="rounded-2xl sm:rounded-none border border-brand/30 sm:border-0 bg-white sm:bg-slate-50/70 p-4 sm:px-5 sm:py-4 space-y-3"
                 >
-                  <div className="text-xs font-bold text-slate-800">
+                  <div className="text-xs font-semibold text-slate-800">
                     {lang === 'vi' ? 'Chỉnh sửa thông tin thành viên' : 'Edit Member'}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -741,82 +772,89 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             return (
               <article
                 key={m.id}
-                className="rounded-2xl sm:rounded-none border border-slate-200/90 sm:border-0 bg-white p-3.5 sm:px-5 sm:py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors min-w-0"
+                className={`rounded-2xl sm:rounded-none border border-slate-200/90 sm:border-0 bg-white p-3 sm:px-5 sm:py-3.5 flex ${
+                  isConfirmingDelete
+                    ? 'flex-col sm:flex-row sm:items-center'
+                    : 'flex-row items-center'
+                } lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 hover:bg-slate-50/70 transition-colors min-w-0`}
               >
-                {/* Identity Header: whole row tappable on mobile to open profile */}
+                {/* Identity Header: whole left block tappable on mobile to open profile */}
                 <button
                   type="button"
                   onClick={() => setSelectedMemberId(m.id)}
-                  className="flex items-center justify-between gap-3 min-w-0 text-left flex-1 group"
+                  className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left flex-1 group"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {avatarUrl ? (
-                      <img
-                        src={avatarUrl}
-                        alt={shownName}
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedAvatarIds((prev) => ({ ...prev, [m.id]: true }))
-                        }
-                        className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl border border-slate-200 object-cover shrink-0"
-                      />
-                    ) : (
-                      <div
-                        className={`w-11 h-11 sm:w-10 sm:h-10 rounded-xl border text-xs font-bold flex items-center justify-center shrink-0 ${avatarTone}`}
-                      >
-                        {avatarLetters}
-                      </div>
-                    )}
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-base sm:text-sm font-bold sm:font-semibold text-slate-900 group-hover:text-brand transition-colors break-words">
-                          {shownName}
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={shownName}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setFailedAvatarIds((prev) => ({ ...prev, [m.id]: true }))
+                      }
+                      className="w-10 h-10 rounded-xl border border-slate-200 object-cover shrink-0"
+                    />
+                  ) : (
+                    <div
+                      className={`w-10 h-10 rounded-xl border text-xs font-semibold flex items-center justify-center shrink-0 ${avatarTone}`}
+                    >
+                      {avatarLetters}
+                    </div>
+                  )}
+                  <div className="min-w-0 space-y-0.5 sm:space-y-1">
+                    <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                      <span className="text-sm font-bold sm:font-semibold text-slate-900 group-hover:text-brand transition-colors truncate max-w-full">
+                        {shownName}
+                      </span>
+                      {m.status !== 'ACTIVE' && (
+                        <span
+                          className={`px-1.5 sm:px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${
+                            m.status === 'EXITED'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          {renderStatusLabel(m.status)}
                         </span>
-                        {m.status !== 'ACTIVE' && (
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                              m.status === 'EXITED'
-                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                : 'bg-slate-100 text-slate-600 border border-slate-200'
-                            }`}
-                          >
-                            {renderStatusLabel(m.status)}
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-slate-600">
+                      <span className="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800 font-semibold">
+                        {t.roles[m.base_role]}
+                      </span>
+                      <span className="truncate">{t.memberKinds[m.member_kind]}</span>
+                      {m.default_weight !== 1 && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span className="font-mono font-semibold text-slate-700">
+                            {m.default_weight} {lang === 'vi' ? 'suất' : 'shares'}
                           </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800 font-semibold">
-                          {t.roles[m.base_role]}
-                        </span>
-                        <span>{t.memberKinds[m.member_kind]}</span>
-                        <span aria-hidden="true" className="text-slate-400">·</span>
-                        <span className="font-mono font-bold text-slate-800">×{m.default_weight}</span>
-                        {sponsor && (
-                          <>
-                            <span aria-hidden="true" className="text-slate-400">·</span>
-                            <span>
-                              {lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: {maskDisplayName(sponsor.display_name)}
-                            </span>
-                          </>
-                        )}
-                        {sg && (
-                          <>
-                            <span aria-hidden="true" className="text-slate-400">·</span>
-                            <span className="text-brand font-semibold">{sg.name}</span>
-                          </>
-                        )}
-                        {m.merged_into_member_id && (
-                          <>
-                            <span aria-hidden="true" className="text-slate-400">·</span>
-                            <span>
-                              → {maskDisplayName(members.find((x) => x.id === m.merged_into_member_id)?.display_name || m.merged_into_member_id)}
-                            </span>
-                          </>
-                        )}
-                      </div>
+                        </>
+                      )}
+                      {sponsor && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span>
+                            {lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: {maskDisplayName(sponsor.display_name)}
+                          </span>
+                        </>
+                      )}
+                      {sg && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span className="text-brand font-semibold">{sg.name}</span>
+                        </>
+                      )}
+                      {m.merged_into_member_id && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-400">·</span>
+                          <span>
+                            → {maskDisplayName(members.find((x) => x.id === m.merged_into_member_id)?.display_name || m.merged_into_member_id)}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
-                  <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-slate-800 shrink-0 sm:hidden" />
                 </button>
 
                 {/* Primary Action + Overflow Dropdown Menu */}
@@ -894,7 +932,13 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   }
 
                   return (
-                    <div className="pt-2.5 sm:pt-0 border-t border-slate-200/80 sm:border-0 flex items-center justify-end gap-2 shrink-0">
+                    <div
+                      className={`${
+                        isConfirmingDelete
+                          ? 'pt-2 border-t border-slate-200/80 sm:pt-0 sm:border-0 w-full sm:w-auto'
+                          : ''
+                      } flex items-center justify-end gap-1.5 sm:gap-2 shrink-0`}
+                    >
                       {isConfirmingDelete ? (
                         <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end">
                           <span className="text-xs text-red-700 font-medium mr-1 hidden sm:inline">
@@ -922,10 +966,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenShareSheet({ scenario: 'member', memberId: m.id })}
-                              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-[34px] px-3 rounded-xl sm:rounded-lg border border-brand/25 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              aria-label={lang === 'vi' ? 'Gửi riêng' : 'Share'}
+                              title={lang === 'vi' ? 'Gửi riêng' : 'Share'}
+                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 rounded-xl sm:rounded-lg border border-brand/25 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <Share2 className="w-3.5 h-3.5 shrink-0" />
-                              <span>{lang === 'vi' ? 'Gửi riêng' : 'Share'}</span>
+                              <span className="hidden sm:inline">{lang === 'vi' ? 'Gửi riêng' : 'Share'}</span>
                             </button>
                           )}
                           {primaryKind === 'copy' && (
@@ -939,10 +985,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                                     : 'Copied share link.',
                                 );
                               }}
-                              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-[34px] px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              aria-label={lang === 'vi' ? 'Chép link' : 'Copy link'}
+                              title={lang === 'vi' ? 'Chép link' : 'Copy link'}
+                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <Copy className="w-3.5 h-3.5 shrink-0" />
-                              <span>{lang === 'vi' ? 'Chép link' : 'Copy link'}</span>
+                              <span className="hidden sm:inline">{lang === 'vi' ? 'Chép link' : 'Copy link'}</span>
                             </button>
                           )}
                           {primaryKind === 'reactivate' && (
@@ -950,20 +998,24 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               type="button"
                               disabled={busy}
                               onClick={() => handleToggleExit(m, 'ACTIVE')}
-                              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-[34px] px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-45"
+                              aria-label={lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}
+                              title={lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}
+                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-45"
                             >
                               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                              <span>{lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}</span>
+                              <span className="hidden sm:inline">{lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}</span>
                             </button>
                           )}
                           {primaryKind === 'profile' && (
                             <button
                               type="button"
                               onClick={() => setSelectedMemberId(m.id)}
-                              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-[34px] px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              aria-label={lang === 'vi' ? 'Hồ sơ' : 'Profile'}
+                              title={lang === 'vi' ? 'Hồ sơ' : 'Profile'}
+                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <UserCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span>{lang === 'vi' ? 'Hồ sơ' : 'Profile'}</span>
+                              <span className="hidden sm:inline">{lang === 'vi' ? 'Hồ sơ' : 'Profile'}</span>
                             </button>
                           )}
 
@@ -1026,7 +1078,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
                 <span className="font-semibold text-slate-800">
                   {opts.title}
-                  <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-brand/10 text-brand font-mono font-bold text-[11px]">
+                  <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-brand/10 text-brand font-mono font-semibold text-[11px]">
                     {opts.selectedIds.length}
                   </span>
                 </span>
@@ -1117,7 +1169,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       </span>
                       {otherGroup && (
                         <span
-                          className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 truncate max-w-[96px]"
+                          className="text-[11px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 truncate max-w-[96px]"
                           title={otherGroup}
                         >
                           {otherGroup}
@@ -1133,9 +1185,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
         return (
           <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden min-w-0">
-            <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
-              <div className="min-w-0 space-y-0.5">
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+            <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                   <Users className="w-4 h-4 text-brand shrink-0" />
                   <span>{lang === 'vi' ? 'Phòng ban & Nhóm nhỏ' : 'Sub-Groups & Departments'}</span>
                   <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-xs font-mono font-semibold text-slate-700">
@@ -1155,7 +1207,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   setEditingSgId(null);
                   setConfirmDeleteSgId(null);
                 }}
-                className={`min-h-[40px] px-3 sm:px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                className={`w-full sm:w-auto min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
                   showAddSubGroup
                     ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
                     : 'bg-brand text-white hover:bg-brand-hover'
@@ -1181,7 +1233,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 onSubmit={handleAddSubGroup}
                 className="p-4 sm:p-5 border-b border-slate-200 bg-sky-50/40 space-y-3"
               >
-                <div className="text-xs font-bold text-slate-800">
+                <div className="text-xs font-semibold text-slate-800">
                   {lang === 'vi' ? 'Tạo phòng ban / nhóm nhỏ mới' : 'Create New Sub-Group'}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -1294,7 +1346,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                           className="md:col-span-2 p-4 rounded-2xl border border-brand/30 bg-slate-50/80 space-y-3"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-900">
+                            <span className="text-xs font-semibold text-slate-900">
                               {lang === 'vi'
                                 ? `Chỉnh sửa nhóm & thành viên — ${sg.name}`
                                 : `Edit group & members — ${sg.name}`}

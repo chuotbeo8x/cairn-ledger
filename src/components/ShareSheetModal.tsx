@@ -602,7 +602,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                   <Users className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{lang === 'vi' ? 'Tổng kết quỹ' : 'Full Summary'}</span>
                 </span>
@@ -620,7 +620,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                   <BellRing className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{lang === 'vi' ? 'Nhắc đóng quỹ' : 'Reminder'}</span>
                 </span>
@@ -644,7 +644,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                   <UserRound className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{lang === 'vi' ? 'Gửi riêng' : '1-on-1'}</span>
                 </span>
@@ -687,7 +687,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
                           : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
                       }`}
                     >
-                      <div className="text-xs font-bold whitespace-nowrap">{m.display_name}</div>
+                      <div className="text-xs font-semibold whitespace-nowrap">{m.display_name}</div>
                       <div className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${netColor}`}>
                         {m.net_position < 0
                           ? `${lang === 'vi' ? 'Đóng' : 'Due'} ${formatCurrency(Math.abs(m.net_position), workspace.base_currency, false, { bypassPrivacy: true })}`

@@ -7,6 +7,7 @@
   --color-brand-cyan: #00A8E8;
   --color-brand-green: #16A34A;
   --font-sans: 'Google Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
 @layer base {

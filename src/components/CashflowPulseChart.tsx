@@ -266,7 +266,7 @@ export const CashflowPulseChart: React.FC<CashflowPulseChartProps> = ({
             <button
               type="button"
               onClick={() => onSelectDay(todayIso)}
-              className="px-2 py-1 rounded-lg text-[11px] font-bold text-brand hover:bg-brand/10 transition-colors whitespace-nowrap"
+              className="px-2 py-1 rounded-lg text-[11px] font-semibold text-brand hover:bg-brand/10 transition-colors whitespace-nowrap"
             >
               {lang === 'vi' ? 'Hôm nay' : 'Today'}
             </button>

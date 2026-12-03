@@ -248,7 +248,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
                       <div className="min-w-0">
                         <div className="truncate">{opt.label}</div>
                         {opt.hint && (
-                          <div className="text-[10px] text-slate-400 truncate mt-0.5">{opt.hint}</div>
+                          <div className="text-[11px] text-slate-400 truncate mt-0.5">{opt.hint}</div>
                         )}
                       </div>
                       {isSelected && <Check className="w-3.5 h-3.5 text-brand shrink-0" />}

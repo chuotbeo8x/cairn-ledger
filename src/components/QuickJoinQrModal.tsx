@@ -315,7 +315,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
                   )}
                   {!invite.is_active && (
                     <div className="absolute inset-0 flex items-center justify-center">
-                      <span className="px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-[11px] font-bold shadow">
+                      <span className="px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-[11px] font-semibold shadow">
                         {lang === 'vi' ? 'Đang tạm khóa' : 'Paused'}
                       </span>
                     </div>

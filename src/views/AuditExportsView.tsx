@@ -418,7 +418,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-slate-900">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Xuất báo cáo & Chứng từ' : 'Reports, Exports & Vouchers'}
             </h3>
             <p className="text-xs text-slate-500">
@@ -464,7 +464,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                 >
                   <FileJson className="w-4 h-4 text-brand shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900">
+                    <div className="text-xs font-semibold text-slate-900">
                       {lang === 'vi' ? 'Sao lưu toàn bộ quỹ (.json)' : 'Full Workspace Backup (.json)'}
                     </div>
                     <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
@@ -482,7 +482,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                 >
                   <FileText className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900">
+                    <div className="text-xs font-semibold text-slate-900">
                       {lang === 'vi' ? 'Toàn bộ sổ giao dịch (.csv)' : 'All Transactions (.csv)'}
                     </div>
                     <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
@@ -629,7 +629,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
                 <span>{lang === 'vi' ? 'Kiểm tra khóa bảo vệ lịch sử' : 'Ledger Protection Check'}</span>
               </h3>
@@ -671,7 +671,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       {/* Append-Only Audit Trail */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+          <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-slate-700" />
             <span>{lang === 'vi' ? 'Lịch sử hoạt động' : 'Activity History'}</span>
           </h3>

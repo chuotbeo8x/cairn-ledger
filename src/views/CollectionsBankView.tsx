@@ -429,7 +429,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             {/* Calls Header + Scope + Issue Toggle */}
             <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
                   {lang === 'vi' ? 'Đợt thu quỹ' : 'Contribution Calls'}
                 </h3>
                 <div className="inline-flex bg-slate-100 p-0.5 rounded-lg gap-0.5 text-[11px] font-semibold">
@@ -629,12 +629,12 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                             </span>
                             <span className="text-[11px] font-mono text-slate-500">{req.reference_code}</span>
                             {scope === 'all' && reqCycle && (
-                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-medium">
                                 {reqCycle.name}
                               </span>
                             )}
                             {!isReqCycleOpen && req.status !== 'PAID' && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-semibold">
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px] font-semibold">
                                 {lang === 'vi' ? 'Kỳ đã chốt' : 'Closed'}
                               </span>
                             )}
@@ -655,7 +655,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                             {formatCurrency(req.paid_amount, workspace.base_currency)}
                           </div>
                           {req.expected_amount !== req.paid_amount && (
-                            <div className="text-[10.5px] text-slate-400">
+                            <div className="text-[11px] text-slate-400">
                               / {formatCurrency(req.expected_amount, workspace.base_currency)}
                             </div>
                           )}
@@ -816,7 +816,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
               className="w-full px-4 py-3 flex items-center justify-between gap-2 hover:bg-slate-50/70 transition-colors"
             >
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
                   {lang === 'vi' ? 'Lịch sử đã đóng quỹ' : 'Contribution History'}
                 </h3>
                 <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono">
@@ -1032,7 +1032,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3.5 shadow-xs">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>{lang === 'vi' ? 'Nhập sao kê ngân hàng (.CSV / .XLSX)' : 'Import Bank Statement (.CSV / .XLSX)'}</span>
               </h3>

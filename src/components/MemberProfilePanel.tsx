@@ -1023,7 +1023,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setRevealQr(false)}
-                          className="absolute top-1.5 right-1.5 h-6 px-1.5 rounded-md bg-slate-900/80 text-white text-[10px] font-semibold inline-flex items-center gap-1"
+                          className="absolute top-1.5 right-1.5 h-6 px-1.5 rounded-md bg-slate-900/80 text-white text-[11px] font-semibold inline-flex items-center gap-1"
                         >
                           <EyeOff className="w-3 h-3" />
                         </button>

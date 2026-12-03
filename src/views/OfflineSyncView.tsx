@@ -111,7 +111,7 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
               </span>
             </div>
           )}
-          <h3 className="text-base font-bold text-slate-900">
+          <h3 className="text-sm sm:text-base font-bold text-slate-900">
             {lang === 'vi' ? 'Giao dịch lưu tạm khi mất mạng' : 'Offline Saved Transactions'}
           </h3>
           <p className="text-xs text-slate-500">

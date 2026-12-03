@@ -210,9 +210,10 @@ export function resolveMemberId(memberId: string, members: WorkspaceMember[]): s
 }
 
 /**
- * Canonical integer split calculation with deterministic remainder allocation.
- * Remainder is assigned to payer_member_id (if among beneficiaries) or first beneficiary
- * in deterministic lexicographical ID sort order so SUM(splits.amount) === baseAmount ALWAYS holds.
+ * Canonical integer split calculation with fair ceiling rounding.
+ * Equal/weighted/percentage shares round UP (`Math.ceil`) so identical weights
+ * always pay the exact same amount, and any small positive surplus (`allocatedSum - total`)
+ * stays in `SYSTEM_POOL_ID` (the shared fund) rather than penalizing one member.
  */
 export function calculateSplits(params: {
   baseAmount: number;
@@ -277,30 +278,31 @@ export function calculateSplits(params: {
     return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: 'Tổng số suất chia phải lớn hơn 0' };
   }
 
-  const rawSplits: TransactionSplit[] = sorted.map((b, idx) => ({
-    member_id: b.member_id,
-    weight: weights[idx],
-    amount: Math.floor((total * weights[idx]) / totalWeight),
-  }));
+  const count = sorted.length;
+  const rawSplits: TransactionSplit[] = sorted.map((b, idx) => {
+    let amount = 0;
+    if (total > 0 && weights[idx] > 0) {
+      if (params.mode === 'EQUAL') {
+        amount = Math.floor((total + count - 1) / count);
+      } else {
+        const exact = (total * weights[idx]) / totalWeight;
+        amount = Math.ceil(exact - 1e-9);
+      }
+    }
+    return {
+      member_id: b.member_id,
+      weight: weights[idx],
+      amount,
+    };
+  });
 
   const allocatedSum = rawSplits.reduce((acc, s) => acc + s.amount, 0);
-  const remainder = total - allocatedSum;
-
-  let remainderRecipient: string | null = null;
-  if (remainder !== 0 && rawSplits.length > 0) {
-    const payerIdx = rawSplits.findIndex((s) => s.member_id === params.payerMemberId);
-    const targetIdx = payerIdx >= 0 ? payerIdx : 0;
-    rawSplits[targetIdx] = {
-      ...rawSplits[targetIdx],
-      amount: rawSplits[targetIdx].amount + remainder,
-    };
-    remainderRecipient = rawSplits[targetIdx].member_id;
-  }
+  const poolSurplus = Math.max(0, allocatedSum - total);
 
   return {
     splits: rawSplits,
-    remainderAssignedTo: remainderRecipient,
-    remainderAmount: remainder,
+    remainderAssignedTo: poolSurplus > 0 ? SYSTEM_POOL_ID : null,
+    remainderAmount: poolSurplus,
     error: null,
   };
 }
@@ -659,6 +661,22 @@ export function computeSettlementPlan(params: {
     c.amount -= transferAmt;
     if (d.amount === 0) i++;
     if (c.amount === 0) j++;
+  }
+
+  // Any remaining member debtor balance stems from fair round-up surplus -> settle to Shared Pool
+  while (i < debtors.length) {
+    const d = debtors[i];
+    if (d.amount > 0 && d.id !== SYSTEM_POOL_ID) {
+      transfers.push({
+        from_member_id: d.id,
+        to_member_id: SYSTEM_POOL_ID,
+        amount: d.amount,
+        billing_mode: params.billingMode,
+        algorithm: 'P2P_MIN_TRANSFERS',
+        note: 'Phần dư làm tròn nộp về Quỹ chung',
+      });
+    }
+    i++;
   }
 
   return transfers;

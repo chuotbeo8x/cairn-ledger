@@ -10,13 +10,9 @@ import {
   FileJson,
   FolderOpen,
   Loader2,
-  Receipt,
-  RefreshCw,
   Sparkles,
   UploadCloud,
   UserCheck,
-  Users,
-  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -34,6 +30,7 @@ import {
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { Lang, UserProfile, Workspace, WorkspaceMember } from '../types/ledger.ts';
 import { useDict } from '../i18n/translations.ts';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 
 interface DatabaseImportModalProps {
   isOpen: boolean;
@@ -61,6 +58,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   onToast,
 }) => {
   const t = useDict(lang);
+  useBodyScrollLock(isOpen);
 
   const [step, setStep] = useState<'SOURCE' | 'SELECT' | 'IMPORTING' | 'SUCCESS'>('SOURCE');
   const [loadingFile, setLoadingFile] = useState(false);

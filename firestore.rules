@@ -1007,60 +1007,81 @@ service cloud.firestore {
       // - APPROVED and REJECTED transactions are 100% immutable forever
       // - VIEWER role is strictly read-only
       // - Approval workflow and Maker-Checker enforced at database layer
+    function canCreateTransaction(workspaceId, txId, incomingData) {
+      let wsSnap = getWorkspace(workspaceId);
+      let wsData = wsSnap.data;
+      let role = getWorkspaceRoleDoc(wsData);
+      let cycStatus = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incomingData.cycle_id)).data.status;
+      return isValidId(workspaceId) &&
+        isValidId(txId) &&
+        incomingData.id == txId &&
+        incomingData.created_by_uid == request.auth.uid &&
+        isValidTransaction(incomingData, workspaceId) &&
+        wsSnap != null &&
+        isWorkspaceMemberDoc(wsData) &&
+        role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
+        isAllowedCreateTxStatus(wsData, incomingData) && (
+          cycStatus == 'OPEN' ||
+          (cycStatus == 'SETTLING' &&
+            role in ['OWNER', 'ADMIN'] &&
+            (incomingData.tx_type == 'CONTRIBUTION' ||
+              (incomingData.tx_type == 'TRANSFER' && incomingData.transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN'])))
+        );
+    }
+
+    function canUpdateTransaction(workspaceId, txId, existingData, incomingData) {
+      let wsSnap = getWorkspace(workspaceId);
+      let wsData = wsSnap.data;
+      let role = getWorkspaceRoleDoc(wsData);
+      return isValidId(workspaceId) &&
+        isValidId(txId) &&
+        existingData.status == 'PENDING' &&
+        incomingData.id == existingData.id &&
+        incomingData.workspace_id == existingData.workspace_id &&
+        incomingData.cycle_id == existingData.cycle_id &&
+        incomingData.server_seq == existingData.server_seq &&
+        incomingData.tx_type == existingData.tx_type &&
+        incomingData.parent_transaction_id == existingData.parent_transaction_id &&
+        incomingData.transfer_tag == existingData.transfer_tag &&
+        incomingData.created_by_uid == existingData.created_by_uid &&
+        incomingData.created_by_member_id == existingData.created_by_member_id &&
+        incomingData.created_at == existingData.created_at &&
+        isValidTransaction(incomingData, workspaceId) &&
+        wsSnap != null &&
+        isWorkspaceMemberDoc(wsData) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(existingData.cycle_id)).data.status != 'CLOSED' && (
+          // Action 1: Approve or Reject a PENDING transaction (Approver/Admin/Owner + Maker-Checker in multi-user Org)
+          (incomingData.status in ['APPROVED', 'REJECTED'] &&
+            role in ['OWNER', 'ADMIN', 'APPROVER'] &&
+            (wsData.mode != 'ORGANIZATION' ||
+              wsData.member_uids.size() <= 1 ||
+              existingData.created_by_uid != request.auth.uid) &&
+            incomingData.base_amount == existingData.base_amount &&
+            incomingData.original_amount == existingData.original_amount &&
+            incomingData.exchange_rate == existingData.exchange_rate &&
+            incomingData.payer_member_id == existingData.payer_member_id &&
+            incomingData.splits == existingData.splits &&
+            incomingData.diff(existingData).affectedKeys().hasOnly(['status', 'approved_by_member_id', 'updated_at'])) ||
+          // Action 2: Edit a PENDING draft before approval (creator or Admin/Owner only; status must remain PENDING)
+          (incomingData.status == 'PENDING' &&
+            role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
+            (existingData.created_by_uid == request.auth.uid || role in ['OWNER', 'ADMIN']) &&
+            incomingData.approved_by_member_id == existingData.approved_by_member_id &&
+            incomingData.diff(existingData).affectedKeys().hasOnly([
+              'title', 'notes', 'payer_member_id', 'fund_id', 'to_fund_id',
+              'payment_account_id', 'to_payment_account_id', 'original_amount',
+              'original_currency', 'exchange_rate', 'base_amount', 'split_mode',
+              'splits', 'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename',
+              'occurred_at', 'updated_at'
+            ]))
+        );
+    }
+
       match /transactions/{txId} {
         allow get: if isValidId(workspaceId) && isValidId(txId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
-        allow create: if isValidId(workspaceId) && isValidId(txId) &&
-          isValidTransaction(incoming(), workspaceId) &&
-          incoming().id == txId &&
-          incoming().created_by_uid == request.auth.uid &&
-          canWorkspaceWrite(workspaceId) &&
-          isAllowedCreateTxStatus(getWorkspace(workspaceId).data, incoming()) && (
-            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incoming().cycle_id)).data.status == 'OPEN' ||
-            (getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incoming().cycle_id)).data.status == 'SETTLING' &&
-              (incoming().tx_type == 'CONTRIBUTION' ||
-                (incoming().tx_type == 'TRANSFER' && incoming().transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN'])) &&
-              isWorkspaceAdmin(workspaceId))
-          );
-        allow update: if isValidId(workspaceId) && isValidId(txId) &&
-          isValidTransaction(incoming(), workspaceId) &&
-          existing().status == 'PENDING' &&
-          get(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(existing().cycle_id)).data.status != 'CLOSED' &&
-          incoming().id == existing().id &&
-          incoming().workspace_id == existing().workspace_id &&
-          incoming().cycle_id == existing().cycle_id &&
-          incoming().server_seq == existing().server_seq &&
-          incoming().tx_type == existing().tx_type &&
-          incoming().parent_transaction_id == existing().parent_transaction_id &&
-          incoming().transfer_tag == existing().transfer_tag &&
-          incoming().created_by_uid == existing().created_by_uid &&
-          incoming().created_by_member_id == existing().created_by_member_id &&
-          incoming().created_at == existing().created_at && (
-            // Action 1: Approve or Reject a PENDING transaction (Approver/Admin/Owner + Maker-Checker in multi-user Org)
-            (incoming().status in ['APPROVED', 'REJECTED'] &&
-              isWorkspaceApprover(workspaceId) &&
-              (getWorkspace(workspaceId).data.mode != 'ORGANIZATION' ||
-                getWorkspace(workspaceId).data.member_uids.size() <= 1 ||
-                existing().created_by_uid != request.auth.uid) &&
-              incoming().base_amount == existing().base_amount &&
-              incoming().original_amount == existing().original_amount &&
-              incoming().exchange_rate == existing().exchange_rate &&
-              incoming().payer_member_id == existing().payer_member_id &&
-              incoming().splits == existing().splits &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approved_by_member_id', 'updated_at'])) ||
-            // Action 2: Edit a PENDING draft before approval (creator or Admin/Owner only; status must remain PENDING)
-            (incoming().status == 'PENDING' &&
-              canWorkspaceWrite(workspaceId) &&
-              (existing().created_by_uid == request.auth.uid || isWorkspaceAdmin(workspaceId)) &&
-              incoming().approved_by_member_id == existing().approved_by_member_id &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'title', 'notes', 'payer_member_id', 'fund_id', 'to_fund_id',
-                'payment_account_id', 'to_payment_account_id', 'original_amount',
-                'original_currency', 'exchange_rate', 'base_amount', 'split_mode',
-                'splits', 'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename',
-                'occurred_at', 'updated_at'
-              ]))
-          );
+        allow create: if canCreateTransaction(workspaceId, txId, incoming());
+        allow update: if canUpdateTransaction(workspaceId, txId, existing(), incoming());
         allow delete: if false;
       }
 

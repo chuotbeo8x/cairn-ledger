@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Smartphone, WifiOff, X } from 'lucide-react';
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall.ts';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { Lang } from '../types/ledger.ts';
 import { useDict } from '../i18n/translations.ts';
 
@@ -13,6 +14,7 @@ export const PWAInstallButton: React.FC<{
 }> = ({ lang, compact, onlyWhenInstallable, className = '' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+  useBodyScrollLock(showGuide);
   const t = useDict(lang);
 
   if (isInstalled) return null;

@@ -8,7 +8,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && oxlint src tests && eslint --config eslint.config.js firestore.rules",
+    "test": "vitest run --exclude tests/rules/**",
+    "test:rules": "node scripts/runFirestoreRulesTests.mjs",
+    "test:watch": "vitest",
     "import:inspect": "node scripts/importDbCli.mjs",
     "icons:generate": "node scripts/generate-pwa-icons.mjs"
   },
@@ -25,7 +28,10 @@
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.14.0",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
@@ -33,12 +39,15 @@
     "@vitejs/plugin-react": "^6.1.1",
     "autoprefixer": "^10.4.21",
     "eslint": "^10.16.0",
+    "jsdom": "^31.0.1",
     "lru-cache": "^11.5.4",
+    "oxlint": "^1.96.0",
     "sharp": "^0.35.6",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.0",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
   }
 }

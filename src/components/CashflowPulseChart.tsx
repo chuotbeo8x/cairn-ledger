@@ -67,7 +67,7 @@ function buildMonotonePath(pts: XY[]): string {
     slopes.push(dyi / dxi);
   }
 
-  const tangents: number[] = new Array(n).fill(0);
+  const tangents: number[] = Array.from({ length: n }, () => 0);
   tangents[0] = slopes[0];
   tangents[n - 1] = slopes[n - 2];
 
@@ -247,26 +247,27 @@ export const CashflowPulseChart: React.FC<CashflowPulseChartProps> = ({
       : '#0080EE';
 
   return (
-    <div className="space-y-2.5 min-w-0">
-      {/* Header Row: Title + Count + Segmented Mode Switch */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
-          <h3 className="text-sm font-bold text-slate-900 truncate">
-            {lang === 'vi' ? 'Nhịp dòng tiền trong kỳ' : 'Cycle Cashflow Pulse'}
+    <div className="space-y-2 sm:space-y-2.5 min-w-0">
+      {/* Header Row: Title + Count + Segmented Mode Switch (single compact row on mobile) */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <h3 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+            <span className="sm:hidden">{lang === 'vi' ? 'Nhịp dòng tiền' : 'Cashflow'}</span>
+            <span className="hidden sm:inline">{lang === 'vi' ? 'Nhịp dòng tiền trong kỳ' : 'Cycle Cashflow Pulse'}</span>
           </h3>
           {points.length > 0 && (
-            <span className="text-xs font-mono text-slate-500 tabular-nums shrink-0">
+            <span className="text-[11px] sm:text-xs font-mono text-slate-500 tabular-nums shrink-0">
               · {points.length} {lang === 'vi' ? 'ngày' : 'd'}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {hasToday && inspected?.day !== todayIso && (
             <button
               type="button"
               onClick={() => onSelectDay(todayIso)}
-              className="px-2 py-1 rounded-lg text-[11px] font-semibold text-brand hover:bg-brand/10 transition-colors whitespace-nowrap"
+              className="hidden sm:inline-flex px-2 py-1 rounded-lg text-[11px] font-semibold text-brand hover:bg-brand/10 transition-colors whitespace-nowrap"
             >
               {lang === 'vi' ? 'Hôm nay' : 'Today'}
             </button>
@@ -280,7 +281,7 @@ export const CashflowPulseChart: React.FC<CashflowPulseChartProps> = ({
               type="button"
               onClick={() => setChartMode('flow')}
               aria-pressed={chartMode === 'flow'}
-              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+              className={`h-6 sm:h-7 px-2 rounded-md text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap inline-flex items-center ${
                 chartMode === 'flow'
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -292,7 +293,7 @@ export const CashflowPulseChart: React.FC<CashflowPulseChartProps> = ({
               type="button"
               onClick={() => setChartMode('balance')}
               aria-pressed={chartMode === 'balance'}
-              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+              className={`h-6 sm:h-7 px-2 rounded-md text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap inline-flex items-center ${
                 chartMode === 'balance'
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -306,7 +307,7 @@ export const CashflowPulseChart: React.FC<CashflowPulseChartProps> = ({
 
       {/* Live Inspected Day Readout Strip (Quiet Hairline — No Heavy Box) */}
       {inspected ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-mono tabular-nums pb-1 border-b border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 text-[11px] sm:text-xs font-mono tabular-nums pb-1 border-b border-slate-100">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
               className={
@@ -323,16 +324,25 @@ export const CashflowPulseChart: React.FC<CashflowPulseChartProps> = ({
             <span className="text-slate-500">
               {inspected.txCount} {lang === 'vi' ? 'GD' : 'tx'}
             </span>
+            {hasToday && inspected.day !== todayIso && (
+              <button
+                type="button"
+                onClick={() => onSelectDay(todayIso)}
+                className="sm:hidden ml-0.5 px-1.5 py-0.5 rounded bg-brand/10 text-brand text-[10px] font-sans font-semibold whitespace-nowrap"
+              >
+                {lang === 'vi' ? 'Hôm nay' : 'Today'}
+              </button>
+            )}
           </div>
 
           {chartMode === 'flow' ? (
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-              <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
-                <span className="w-2 h-0.5 rounded-full bg-emerald-500" />
+              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold sm:font-bold">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                 +{formatCurrency(inspected.inflow, currency)}
               </span>
-              <span className="inline-flex items-center gap-1 text-brand font-bold">
-                <span className="w-2 h-0.5 rounded-full bg-brand" />
+              <span className="inline-flex items-center gap-1 text-brand font-semibold sm:font-bold">
+                <span className="w-1.5 h-1.5 rounded-full bg-brand shrink-0" />
                 -{formatCurrency(inspected.outflow, currency)}
               </span>
             </div>

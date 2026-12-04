@@ -1,4 +1,5 @@
 import React from 'react';
+import { reportClientError } from '../core/errorTelemetry.ts';
 
 interface State {
   hasError: boolean;
@@ -20,7 +21,10 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error) {
-    console.error('ErrorBoundary caught:', error);
+    reportClientError('ErrorBoundary', error);
+    if (import.meta.env.DEV) {
+      console.error('ErrorBoundary caught:', error);
+    }
   }
 
   render() {

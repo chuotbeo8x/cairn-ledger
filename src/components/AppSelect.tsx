@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 
@@ -62,7 +62,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
     );
   }, [options, query]);
 
-  const updatePosition = () => {
+  const updatePosition = useCallback(() => {
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -94,23 +94,33 @@ export const AppSelect: React.FC<AppSelectProps> = ({
         maxWidth: Math.min(360, viewportW - 16),
       });
     }
-  };
+  }, [options.length, showSearch]);
+
+  const initialSelectionRef = useRef({ options, value });
+  useEffect(() => {
+    initialSelectionRef.current = { options, value };
+  });
 
   useEffect(() => {
     if (!open) {
       setQuery('');
       return;
     }
-    updatePosition();
+    const { options: currentOptions, value: currentValue } = initialSelectionRef.current;
     const selectedIdx = Math.max(
       0,
-      filteredOptions.findIndex((o) => o.value === value && !o.disabled),
+      currentOptions.findIndex((o) => o.value === currentValue && !o.disabled),
     );
     setHighlightIndex(selectedIdx);
 
     if (showSearch) {
       requestAnimationFrame(() => searchRef.current?.focus());
     }
+  }, [open, showSearch]);
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
 
     const handleOutside = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node | null;
@@ -134,7 +144,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setHighlightIndex((i) => Math.max(0, i - 1));
-      } else if (e.key === 'Enter' && open) {
+      } else if (e.key === 'Enter') {
         const opt = filteredOptions[highlightIndex];
         if (opt && !opt.disabled) {
           e.preventDefault();
@@ -158,7 +168,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
       window.removeEventListener('resize', handleReposition);
       window.removeEventListener('scroll', handleReposition, true);
     };
-  }, [open, filteredOptions.length, highlightIndex]);
+  }, [open, filteredOptions, highlightIndex, onChange, updatePosition]);
 
   return (
     <>

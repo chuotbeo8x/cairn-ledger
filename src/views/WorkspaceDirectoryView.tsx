@@ -169,7 +169,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
       if (cancelled) return;
 
       const mergedFromCache: Record<string, WorkspaceDirectorySummary> = {
-        ...(cachedMapEntry?.payload || {}),
+        ...cachedMapEntry?.payload,
         ...memUpdates,
       };
 

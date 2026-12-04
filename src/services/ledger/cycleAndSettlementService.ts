@@ -1,0 +1,817 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from "firebase/firestore";
+import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
+import {
+  BillingMode,
+  Cycle,
+  LedgerTransaction,
+  OverdueDebt,
+  RolloverMode,
+  SettlementAlgorithm,
+  SettlementItem,
+  SettlementMode,
+  SYSTEM_POOL_ID,
+  TransactionSplit,
+  Workspace,
+  WorkspaceMember,
+} from "../../types/ledger.ts";
+import {
+  computeCycleMetrics,
+  computeSettlementPlan,
+  generateId,
+  generateToken,
+} from "../../core/ledgerMath.ts";
+import {
+  appendAuditLog,
+  nowIso,
+} from "./shared.ts";
+import { buildCycleSummarySnapshot, fetchCycleTransactionsOnce } from "./subscriptionService.ts";
+import { postLedgerTransaction } from "./transactionService.ts";
+
+// ==========================================
+// CYCLE LIFECYCLE, SETTLEMENT & ROLLOVER
+// ==========================================
+
+export async function createNewCycle(params: {
+  workspace: Workspace;
+  name: string;
+  code: string;
+  settlementMode: SettlementMode;
+  rolloverMode: RolloverMode;
+  openingPoolBalance?: number;
+  sourceCycleId?: string;
+  actor: WorkspaceMember;
+}): Promise<Cycle> {
+  const id = generateId('cyc');
+  const now = nowIso();
+  const cycle: Cycle = {
+    id,
+    workspace_id: params.workspace.id,
+    name: params.name.trim().slice(0, 120),
+    code: params.code.trim().toUpperCase().slice(0, 24) || 'CYC',
+    status: 'OPEN',
+    settlement_mode: params.settlementMode,
+    rollover_mode: params.rolloverMode,
+    public_token: generateToken(16),
+    privacy_masked: false,
+    opening_pool_balance: Math.round(params.openingPoolBalance ?? 0),
+    source_cycle_id: params.sourceCycleId || '',
+    start_date: now.slice(0, 10),
+    end_date: '',
+    closed_at: '',
+    created_at: now,
+  };
+  await setDoc(doc(db, 'workspaces', params.workspace.id, 'cycles', id), cycle);
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'CREATE_CYCLE',
+    entityType: 'CYCLE',
+    entityId: id,
+    newSummary: `${cycle.name} (${cycle.code}) · Opening Pool=${cycle.opening_pool_balance}`,
+  });
+  return cycle;
+}
+
+export async function updateCycleDetails(params: {
+  workspaceId: string;
+  cycle: Cycle;
+  name: string;
+  settlementMode: SettlementMode;
+  rolloverMode: RolloverMode;
+  endDate: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  if (params.cycle.status === 'CLOSED') {
+    throw new Error('Kỳ quỹ đã khóa sổ không thể chỉnh sửa.');
+  }
+  const cleanName = params.name.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Tên kỳ quỹ không được để trống.');
+  const path = `workspaces/${params.workspaceId}/cycles/${params.cycle.id}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'cycles', params.cycle.id), {
+      name: cleanName,
+      settlement_mode: params.settlementMode,
+      rollover_mode: params.rolloverMode,
+      end_date: params.endDate.trim().slice(0, 32),
+    });
+    await appendAuditLog({
+      workspaceId: params.workspaceId,
+      actorMemberId: params.actor.id,
+      actorName: params.actor.display_name,
+      action: 'UPDATE_CYCLE',
+      entityType: 'CYCLE',
+      entityId: params.cycle.id,
+      oldSummary: params.cycle.name,
+      newSummary: `${cleanName} (${params.settlementMode} / ${params.rolloverMode})`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function transitionCycleState(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  targetStatus: 'OPEN' | 'SETTLING' | 'CLOSED';
+  billingMode?: BillingMode;
+  algorithm?: SettlementAlgorithm;
+  members?: WorkspaceMember[];
+  transactions?: LedgerTransaction[];
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const cycleRef = doc(db, 'workspaces', params.workspace.id, 'cycles', params.cycle.id);
+  const now = nowIso();
+
+  if (params.targetStatus === 'SETTLING' && params.members && params.transactions) {
+    const metrics = computeCycleMetrics(params.cycle, params.members, params.transactions);
+    const plan = computeSettlementPlan({
+      positions: metrics.member_positions,
+      poolBalance: metrics.pool_balance,
+      algorithm: params.algorithm || (params.cycle.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT'),
+      billingMode: params.billingMode || 'SEPARATE',
+    });
+
+    // Remove any stale PENDING settlement items for this cycle so re-opening & re-settling never duplicates them.
+    // Query by workspace_id to satisfy firestore.rules `allow list: resource.data.workspace_id == workspaceId`.
+    const existingSnap = await getDocs(
+      query(
+        collection(db, 'workspaces', params.workspace.id, 'settlement_items'),
+        where('workspace_id', '==', params.workspace.id),
+      ),
+    );
+    const batch = writeBatch(db);
+    existingSnap.docs.forEach((d) => {
+      const existing = d.data() as SettlementItem;
+      if (existing.cycle_id === params.cycle.id && existing.status === 'PENDING') {
+        batch.delete(d.ref);
+      }
+    });
+    batch.update(cycleRef, { status: 'SETTLING' });
+    plan.forEach((tr, idx) => {
+      const sid = generateId('stl');
+      const item: SettlementItem = {
+        id: sid,
+        workspace_id: params.workspace.id,
+        cycle_id: params.cycle.id,
+        from_member_id: tr.from_member_id,
+        to_member_id: tr.to_member_id,
+        amount: tr.amount,
+        billing_mode: tr.billing_mode,
+        algorithm: tr.algorithm,
+        status: 'PENDING',
+        reference_code: `${params.cycle.code} QT${String(idx + 1).padStart(2, '0')}`,
+        paid_at: '',
+        created_at: now,
+      };
+      batch.set(doc(db, 'workspaces', params.workspace.id, 'settlement_items', sid), item);
+    });
+    await batch.commit();
+  } else if (params.targetStatus === 'OPEN') {
+    await updateDoc(cycleRef, { status: 'OPEN' });
+  } else if (params.targetStatus === 'CLOSED') {
+    const txsForSummary =
+      params.transactions ?? (await fetchCycleTransactionsOnce(params.workspace.id, params.cycle.id, false));
+    const closedSummary = buildCycleSummarySnapshot(
+      params.cycle,
+      params.members ?? [],
+      txsForSummary,
+    );
+    await updateDoc(cycleRef, {
+      status: 'CLOSED',
+      closed_at: now,
+      end_date: now.slice(0, 10),
+      closed_summary: closedSummary,
+    });
+  }
+
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: `CYCLE_${params.targetStatus}`,
+    entityType: 'CYCLE',
+    entityId: params.cycle.id,
+    oldSummary: `status=${params.cycle.status}`,
+    newSummary: `status=${params.targetStatus}`,
+  });
+}
+
+export function settlementItemHasLedgerEntry(
+  item: SettlementItem,
+  transactions: LedgerTransaction[],
+): boolean {
+  const stlMarker = `[STL:${item.id}]`;
+  const refMarker = item.reference_code ? `(${item.reference_code})` : '';
+  return transactions.some(
+    (tx) =>
+      tx.status !== 'REJECTED' &&
+      (tx.notes.includes(stlMarker) ||
+        (tx.cycle_id === item.cycle_id && Boolean(refMarker) && tx.notes.includes(refMarker))),
+  );
+}
+
+/**
+ * Returns active APPROVED transactions created via "Sync Ledger" ([STL:<item.id>])
+ * that have not yet been reversed by a linked counter-entry.
+ */
+export function findActiveSettlementSyncTransactions(
+  item: SettlementItem,
+  transactions: LedgerTransaction[],
+): LedgerTransaction[] {
+  const stlMarker = `[STL:${item.id}]`;
+  const reversedIds = new Set<string>();
+  for (const tx of transactions) {
+    if (tx.status !== 'REJECTED' && tx.parent_transaction_id) {
+      reversedIds.add(tx.parent_transaction_id);
+    }
+  }
+  return transactions.filter(
+    (tx) =>
+      tx.status === 'APPROVED' &&
+      tx.notes.includes(stlMarker) &&
+      !reversedIds.has(tx.id),
+  );
+}
+
+export function hasReversedSettlementSync(
+  item: SettlementItem,
+  transactions: LedgerTransaction[],
+): boolean {
+  const stlMarker = `[STL:${item.id}]`;
+  const undoMarker = `[UNDO_STL:${item.id}]`;
+  if (transactions.some((tx) => tx.status !== 'REJECTED' && tx.notes.includes(undoMarker))) {
+    return true;
+  }
+  const hasAnyStl = transactions.some((tx) => tx.status !== 'REJECTED' && tx.notes.includes(stlMarker));
+  return hasAnyStl && findActiveSettlementSyncTransactions(item, transactions).length === 0;
+}
+
+async function postSettlementLedgerEntries(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  item: SettlementItem;
+  members: WorkspaceMember[];
+  defaultFundId: string;
+  defaultAccountId: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const { workspace, cycle, item, members, defaultFundId, defaultAccountId, actor } = params;
+  if (item.amount <= 0) return;
+
+  const memberName = (id: string) =>
+    members.find((m) => m.id === id)?.display_name || id;
+  const marker = `${item.reference_code ? `(${item.reference_code}) ` : ''}[STL:${item.id}]`;
+
+  if (item.to_member_id === SYSTEM_POOL_ID) {
+    // Member pays debt into Shared Pool -> CONTRIBUTION
+    await postLedgerTransaction({
+      workspace,
+      cycle,
+      actorMember: actor,
+      txType: 'CONTRIBUTION',
+      title: `Thu quyết toán: ${memberName(item.from_member_id)} ➔ Quỹ chung`,
+      notes: `Xác nhận lệnh quyết toán ${marker}`,
+      payerMemberId: item.from_member_id,
+      fundId: defaultFundId,
+      paymentAccountId: defaultAccountId,
+      originalAmount: item.amount,
+      originalCurrency: workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: item.amount,
+      splitMode: 'NONE',
+      splits: [],
+      forceApproved: true,
+      allowSettling: true,
+    });
+  } else if (item.from_member_id === SYSTEM_POOL_ID) {
+    // Shared Pool pays out surplus to Member -> paired CARRY_OVER_OUT + CARRY_OVER_IN adjustment
+    const toName = memberName(item.to_member_id);
+    await postLedgerTransaction({
+      workspace,
+      cycle,
+      actorMember: actor,
+      txType: 'TRANSFER',
+      title: `Chi quyết toán từ Quỹ ➔ ${toName}`,
+      notes: `Xác nhận chi quyết toán ${marker}`,
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: defaultFundId,
+      paymentAccountId: defaultAccountId,
+      originalAmount: item.amount,
+      originalCurrency: workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: item.amount,
+      splitMode: 'NONE',
+      splits: [],
+      transferTag: 'CARRY_OVER_OUT',
+      forceApproved: true,
+      allowSettling: true,
+    });
+    await postLedgerTransaction({
+      workspace,
+      cycle,
+      actorMember: actor,
+      txType: 'TRANSFER',
+      title: `Điều chỉnh công nợ nhận chi quyết toán: ${toName}`,
+      notes: `Điều chỉnh nhận chi quyết toán ${marker}`,
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: defaultFundId,
+      paymentAccountId: defaultAccountId,
+      originalAmount: item.amount,
+      originalCurrency: workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: item.amount,
+      splitMode: 'EXACT_AMOUNT',
+      splits: [{ member_id: item.to_member_id, weight: 1, amount: -item.amount }],
+      transferTag: 'CARRY_OVER_IN',
+      forceApproved: true,
+      allowSettling: true,
+    });
+  } else {
+    // Direct P2P transfer between two members
+    const fromName = memberName(item.from_member_id);
+    const toName = memberName(item.to_member_id);
+    await postLedgerTransaction({
+      workspace,
+      cycle,
+      actorMember: actor,
+      txType: 'TRANSFER',
+      title: `Thanh toán quyết toán: ${fromName} ➔ ${toName}`,
+      notes: `Quyết toán P2P ${marker}`,
+      payerMemberId: item.from_member_id,
+      fundId: defaultFundId,
+      paymentAccountId: defaultAccountId,
+      originalAmount: item.amount,
+      originalCurrency: workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: item.amount,
+      splitMode: 'EXACT_AMOUNT',
+      splits: [
+        { member_id: item.from_member_id, weight: 1, amount: item.amount },
+        { member_id: item.to_member_id, weight: 1, amount: -item.amount },
+      ],
+      transferTag: 'CARRY_OVER_IN',
+      forceApproved: true,
+      allowSettling: true,
+    });
+  }
+}
+
+export async function confirmSettlementItemPaid(
+  workspaceId: string,
+  item: SettlementItem,
+  actor: WorkspaceMember,
+  ctx?: {
+    workspace: Workspace;
+    cycle: Cycle;
+    members: WorkspaceMember[];
+    transactions: LedgerTransaction[];
+    defaultFundId: string;
+    defaultAccountId: string;
+  },
+): Promise<void> {
+  if (item.status === 'PAID') return;
+  await updateDoc(doc(db, 'workspaces', workspaceId, 'settlement_items', item.id), {
+    status: 'PAID',
+    paid_at: nowIso(),
+  });
+  if (ctx && !settlementItemHasLedgerEntry(item, ctx.transactions)) {
+    await postSettlementLedgerEntries({
+      workspace: ctx.workspace,
+      cycle: ctx.cycle,
+      item,
+      members: ctx.members,
+      defaultFundId: ctx.defaultFundId,
+      defaultAccountId: ctx.defaultAccountId,
+      actor,
+    });
+  }
+  await appendAuditLog({
+    workspaceId,
+    actorMemberId: actor.id,
+    actorName: actor.display_name,
+    action: 'CONFIRM_SETTLEMENT_PAID',
+    entityType: 'SETTLEMENT_ITEM',
+    entityId: item.id,
+    newSummary: `${item.from_member_id} -> ${item.to_member_id}: ${item.amount}`,
+  });
+}
+
+export async function syncPaidSettlementToLedger(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  item: SettlementItem;
+  members: WorkspaceMember[];
+  transactions: LedgerTransaction[];
+  defaultFundId: string;
+  defaultAccountId: string;
+  actor: WorkspaceMember;
+}): Promise<boolean> {
+  if (params.item.status !== 'PAID') return false;
+  if (settlementItemHasLedgerEntry(params.item, params.transactions)) return false;
+  await postSettlementLedgerEntries(params);
+  return true;
+}
+
+/**
+ * Reverses mistaken ledger entries created by `syncPaidSettlementToLedger` ([STL:<id>]),
+ * preserving immutable ledger history while restoring exact pool & member balances.
+ */
+export async function undoPaidSettlementSync(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  cycles?: Cycle[];
+  item: SettlementItem;
+  transactions: LedgerTransaction[];
+  actor: WorkspaceMember;
+}): Promise<{ reversedCount: number; pendingApproval: boolean }> {
+  const activeSynced = findActiveSettlementSyncTransactions(params.item, params.transactions);
+  if (activeSynced.length === 0) {
+    return { reversedCount: 0, pendingApproval: false };
+  }
+
+  const canForceApprove = !(
+    params.workspace.mode === 'ORGANIZATION' &&
+    params.workspace.approval_required &&
+    (params.workspace.member_uids?.length ?? 0) > 1
+  );
+  const undoMarker = `[UNDO_STL:${params.item.id}]`;
+  let reversedCount = 0;
+
+  // Group by target cycle so SETTLING cycles with CONTRIBUTION refunds are handled cleanly
+  const byCycle = new Map<string, LedgerTransaction[]>();
+  for (const tx of activeSynced) {
+    const arr = byCycle.get(tx.cycle_id) || [];
+    arr.push(tx);
+    byCycle.set(tx.cycle_id, arr);
+  }
+
+  for (const [targetCycleId, txs] of byCycle.entries()) {
+    const targetCycle =
+      params.cycles?.find((c) => c.id === targetCycleId) ||
+      (params.cycle.id === targetCycleId ? params.cycle : undefined);
+    if (!targetCycle) {
+      throw new Error('Không tìm thấy kỳ quỹ chứa bút toán cần hoàn tác.');
+    }
+    if (targetCycle.status === 'CLOSED') {
+      throw new Error(
+        `Kỳ "${targetCycle.name}" đã đóng sổ nên không thể tự hoàn tác. Vui lòng tạo giao dịch điều chỉnh ở kỳ đang mở.`,
+      );
+    }
+
+    const needsTempOpen =
+      targetCycle.status === 'SETTLING' && txs.some((t) => t.tx_type === 'CONTRIBUTION');
+    const cycleRef = doc(db, 'workspaces', params.workspace.id, 'cycles', targetCycle.id);
+
+    if (needsTempOpen) {
+      await updateDoc(cycleRef, { status: 'OPEN' });
+    }
+
+    try {
+      const effectiveCycle: Cycle = needsTempOpen
+        ? { ...targetCycle, status: 'OPEN' }
+        : targetCycle;
+
+      for (const tx of txs) {
+        if (tx.tx_type === 'CONTRIBUTION') {
+          await postLedgerTransaction({
+            workspace: params.workspace,
+            cycle: effectiveCycle,
+            actorMember: params.actor,
+            txType: 'REFUND',
+            title: `Hoàn tác ghi sổ: ${tx.title}`,
+            notes: `Hoàn tác lệnh quyết toán ghi nhầm ${undoMarker}`,
+            payerMemberId: tx.payer_member_id,
+            fundId: tx.fund_id,
+            paymentAccountId: tx.payment_account_id,
+            originalAmount: tx.original_amount,
+            originalCurrency: tx.original_currency,
+            exchangeRate: tx.exchange_rate || 1,
+            baseAmount: tx.base_amount,
+            splitMode: 'NONE',
+            splits: [],
+            parentTransactionId: tx.id,
+            forceApproved: canForceApprove,
+          });
+          reversedCount += 1;
+        } else if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_OUT') {
+          const toLabel = tx.title.replace(/^Chi quyết toán từ Quỹ\s*➔\s*/i, '').trim();
+          await postLedgerTransaction({
+            workspace: params.workspace,
+            cycle: effectiveCycle,
+            actorMember: params.actor,
+            txType: 'TRANSFER',
+            title: `Hoàn tác chi quyết toán: ${toLabel}`,
+            notes: `Hoàn tác chi quyết toán ghi nhầm ${undoMarker}`,
+            payerMemberId: SYSTEM_POOL_ID,
+            fundId: tx.fund_id,
+            paymentAccountId: tx.payment_account_id,
+            originalAmount: tx.original_amount,
+            originalCurrency: tx.original_currency,
+            exchangeRate: tx.exchange_rate || 1,
+            baseAmount: tx.base_amount,
+            splitMode: 'NONE',
+            splits: [],
+            parentTransactionId: tx.id,
+            transferTag: 'CARRY_OVER_OUT',
+            forceApproved: canForceApprove,
+            allowSettling: true,
+          });
+          reversedCount += 1;
+        } else if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_IN') {
+          await postLedgerTransaction({
+            workspace: params.workspace,
+            cycle: effectiveCycle,
+            actorMember: params.actor,
+            txType: 'TRANSFER',
+            title: `Hoàn tác ghi sổ: ${tx.title}`,
+            notes: `Hoàn tác công nợ quyết toán ghi nhầm ${undoMarker}`,
+            payerMemberId: tx.payer_member_id,
+            fundId: tx.fund_id,
+            paymentAccountId: tx.payment_account_id,
+            originalAmount: tx.original_amount,
+            originalCurrency: tx.original_currency,
+            exchangeRate: tx.exchange_rate || 1,
+            baseAmount: tx.base_amount,
+            splitMode: tx.splits.length > 0 ? 'EXACT_AMOUNT' : 'NONE',
+            splits: tx.splits.map((s) => ({
+              member_id: s.member_id,
+              weight: s.weight,
+              amount: -Math.round(s.amount),
+            })),
+            parentTransactionId: tx.id,
+            transferTag: 'CARRY_OVER_IN',
+            forceApproved: canForceApprove,
+            allowSettling: true,
+          });
+          reversedCount += 1;
+        }
+      }
+    } finally {
+      if (needsTempOpen) {
+        await updateDoc(cycleRef, { status: 'SETTLING' });
+      }
+    }
+  }
+
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'UNDO_SETTLEMENT_SYNC',
+    entityType: 'SETTLEMENT_ITEM',
+    entityId: params.item.id,
+    newSummary: `Reversed ${reversedCount} ledger entry(ies) for ${params.item.from_member_id} -> ${params.item.to_member_id} (${params.item.amount})`,
+  });
+
+  return { reversedCount, pendingApproval: !canForceApprove };
+}
+
+export async function deleteSettlementItem(
+  workspaceId: string,
+  itemId: string,
+): Promise<void> {
+  await deleteDoc(doc(db, 'workspaces', workspaceId, 'settlement_items', itemId));
+}
+
+export async function syncCycleOpeningBalance(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  sourceCycle: Cycle;
+  members: WorkspaceMember[];
+  transactions: LedgerTransaction[];
+  defaultFundId: string;
+  defaultAccountId: string;
+  actor: WorkspaceMember;
+}): Promise<void> {
+  const { workspace, cycle, sourceCycle, members, transactions, defaultFundId, defaultAccountId, actor } = params;
+  const prevMetrics = computeCycleMetrics(sourceCycle, members, transactions);
+  const openingPool = Math.max(0, prevMetrics.pool_balance);
+
+  await updateDoc(doc(db, 'workspaces', workspace.id, 'cycles', cycle.id), {
+    opening_pool_balance: Math.round(openingPool),
+  });
+
+  const carrySplits: TransactionSplit[] = prevMetrics.member_positions
+    .filter((p) => p.net_position !== 0)
+    .map((p) => ({ member_id: p.member_id, weight: 1, amount: p.net_position }));
+
+  const alreadyHasMemberCarry = transactions.some(
+    (tx) =>
+      tx.status !== 'REJECTED' &&
+      tx.cycle_id === cycle.id &&
+      tx.transfer_tag === 'CARRY_OVER_IN' &&
+      tx.title.startsWith('Kết chuyển số dư thành viên'),
+  );
+
+  if (carrySplits.length > 0 && !alreadyHasMemberCarry) {
+    await postLedgerTransaction({
+      workspace,
+      cycle,
+      actorMember: actor,
+      txType: 'TRANSFER',
+      title: `Kết chuyển số dư thành viên từ ${sourceCycle.name}`,
+      notes: `Đồng bộ số dư đầu kỳ & công nợ thành viên từ ${sourceCycle.code}`,
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: defaultFundId,
+      paymentAccountId: defaultAccountId,
+      originalAmount: openingPool,
+      originalCurrency: workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: openingPool,
+      splitMode: 'EXACT_AMOUNT',
+      splits: carrySplits,
+      transferTag: 'CARRY_OVER_IN',
+      forceApproved: true,
+      allowSettling: true,
+    });
+  }
+}
+
+/**
+ * Execute Inter-Cycle Rollover (FULL_ROLLOVER, POOL_ONLY_ROLLOVER, PARTIAL_ROLLOVER):
+ * Creates paired double-entry CARRY_OVER_OUT (Cycle N) and CARRY_OVER_IN (Cycle N+1),
+ * closes Cycle N, creates Cycle N+1 with Opening Pool Balance & carry-forward credits/debts,
+ * and logs unpaid exiting debtors in Overdue Debt Registry.
+ */
+export async function executeInterCycleRollover(params: {
+  workspace: Workspace;
+  sourceCycle: Cycle;
+  nextCycleName: string;
+  nextCycleCode: string;
+  rolloverMode: RolloverMode;
+  exitingMemberIds: string[];
+  members: WorkspaceMember[];
+  transactions: LedgerTransaction[];
+  settlementItems: SettlementItem[];
+  defaultFundId: string;
+  defaultAccountId: string;
+  actor: WorkspaceMember;
+}): Promise<Cycle> {
+  const metrics = computeCycleMetrics(params.sourceCycle, params.members, params.transactions);
+  const nextPoolOpening = Math.max(0, metrics.pool_balance);
+
+  // 1. Create Cycle N+1 (OPEN)
+  const nextCycle = await createNewCycle({
+    workspace: params.workspace,
+    name: params.nextCycleName,
+    code: params.nextCycleCode,
+    settlementMode: params.sourceCycle.settlement_mode,
+    rolloverMode: params.rolloverMode,
+    openingPoolBalance: nextPoolOpening,
+    sourceCycleId: params.sourceCycle.id,
+    actor: params.actor,
+  });
+
+  // 2. Post CARRY_OVER_OUT in Cycle N if pool balance > 0
+  let carryOutTx: LedgerTransaction | null = null;
+  if (nextPoolOpening > 0) {
+    carryOutTx = await postLedgerTransaction({
+      workspace: params.workspace,
+      cycle: params.sourceCycle,
+      actorMember: params.actor,
+      txType: 'TRANSFER',
+      title: `Chuyển số dư quỹ sang ${nextCycle.name}`,
+      notes:
+        params.rolloverMode === 'FULL_ROLLOVER'
+          ? 'Chuyển toàn bộ số dư'
+          : params.rolloverMode === 'POOL_ONLY_ROLLOVER'
+            ? 'Chỉ chuyển số dư quỹ chung'
+            : 'Chuyển một phần số dư',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: params.defaultFundId,
+      paymentAccountId: params.defaultAccountId,
+      originalAmount: nextPoolOpening,
+      originalCurrency: params.workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: nextPoolOpening,
+      splitMode: 'NONE',
+      splits: [],
+      transferTag: 'CARRY_OVER_OUT',
+      forceApproved: true,
+    });
+  }
+
+  // 3. Determine per-member carry-over splits & Overdue Debt Registry
+  const carrySplits: TransactionSplit[] = [];
+  const exitingSet = new Set(params.exitingMemberIds);
+
+  for (const pos of metrics.member_positions) {
+    const isExiting = exitingSet.has(pos.member_id);
+    if (params.rolloverMode === 'FULL_ROLLOVER' && !isExiting && pos.net_position !== 0) {
+      carrySplits.push({ member_id: pos.member_id, weight: 1, amount: pos.net_position });
+    } else if (params.rolloverMode === 'PARTIAL_ROLLOVER') {
+      if (!isExiting && pos.member_kind === 'REAL' && pos.net_position !== 0) {
+        carrySplits.push({ member_id: pos.member_id, weight: 1, amount: pos.net_position });
+      }
+    }
+    // Exiting debtor with unpaid balance -> record in global Overdue Debt Registry
+    if (isExiting && pos.net_position < 0) {
+      const debtId = generateId('dbt');
+      const debt: OverdueDebt = {
+        id: debtId,
+        workspace_id: params.workspace.id,
+        source_cycle_id: params.sourceCycle.id,
+        member_id: pos.member_id,
+        member_name: pos.display_name,
+        amount: Math.abs(pos.net_position),
+        status: 'OPEN',
+        settled_at: '',
+        created_at: nowIso(),
+      };
+      await setDoc(doc(db, 'workspaces', params.workspace.id, 'overdue_debts', debtId), debt);
+    }
+  }
+
+  // 4. Post CARRY_OVER_IN in Cycle N+1
+  if (nextPoolOpening > 0 || carrySplits.length > 0) {
+    await postLedgerTransaction({
+      workspace: params.workspace,
+      cycle: nextCycle,
+      actorMember: params.actor,
+      txType: 'TRANSFER',
+      title: `Nhận kết chuyển đầu kỳ từ ${params.sourceCycle.name}`,
+      notes:
+        params.rolloverMode === 'FULL_ROLLOVER'
+          ? 'Chuyển toàn bộ số dư'
+          : params.rolloverMode === 'POOL_ONLY_ROLLOVER'
+            ? 'Chỉ chuyển số dư quỹ chung'
+            : 'Chuyển một phần số dư',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: params.defaultFundId,
+      paymentAccountId: params.defaultAccountId,
+      originalAmount: nextPoolOpening,
+      originalCurrency: params.workspace.base_currency,
+      exchangeRate: 1,
+      baseAmount: nextPoolOpening,
+      splitMode: 'NONE',
+      splits: carrySplits,
+      transferTag: 'CARRY_OVER_IN',
+      forceApproved: true,
+    });
+  }
+
+  // 5. Mark remaining PENDING settlement items as ROLLED_OVER and hard-close Cycle N
+  const batch = writeBatch(db);
+  for (const st of params.settlementItems) {
+    if (st.cycle_id === params.sourceCycle.id && st.status === 'PENDING') {
+      batch.update(doc(db, 'workspaces', params.workspace.id, 'settlement_items', st.id), {
+        status: 'ROLLED_OVER',
+      });
+    }
+  }
+  const finalSourceTxs = carryOutTx ? [...params.transactions, carryOutTx] : params.transactions;
+  const closedSummary = buildCycleSummarySnapshot(params.sourceCycle, params.members, finalSourceTxs);
+  const closeNow = nowIso();
+  batch.update(doc(db, 'workspaces', params.workspace.id, 'cycles', params.sourceCycle.id), {
+    status: 'CLOSED',
+    closed_at: closeNow,
+    end_date: closeNow.slice(0, 10),
+    closed_summary: closedSummary,
+  });
+  await batch.commit();
+
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'EXECUTE_CYCLE_ROLLOVER',
+    entityType: 'CYCLE',
+    entityId: params.sourceCycle.id,
+    oldSummary: `${params.sourceCycle.name} -> CLOSED`,
+    newSummary: `${nextCycle.name} (${params.rolloverMode}, openingPool=${nextPoolOpening})`,
+  });
+
+  return nextCycle;
+}
+
+export async function settleOverdueDebt(
+  workspaceId: string,
+  debt: OverdueDebt,
+  actor: WorkspaceMember,
+): Promise<void> {
+  await updateDoc(doc(db, 'workspaces', workspaceId, 'overdue_debts', debt.id), {
+    status: 'SETTLED',
+    settled_at: nowIso(),
+  });
+  await appendAuditLog({
+    workspaceId,
+    actorMemberId: actor.id,
+    actorName: actor.display_name,
+    action: 'SETTLE_OVERDUE_DEBT',
+    entityType: 'OVERDUE_DEBT',
+    entityId: debt.id,
+    newSummary: `${debt.member_name} đã tất toán ${debt.amount}`,
+  });
+}
+

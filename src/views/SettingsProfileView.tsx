@@ -2,30 +2,18 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Building2,
-  Check,
   Copy,
-  Database,
-  Download,
   ExternalLink,
   Eye,
   EyeOff,
   Globe,
-  HardDrive,
   LogOut,
   QrCode,
-  RefreshCw,
-  RotateCcw,
   Save,
   Settings,
   Share2,
-  ShieldAlert,
-  Smartphone,
-  Trash2,
-  UploadCloud,
   UserCircle,
   UserCog,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import {
   ContributionRequest,
@@ -74,11 +62,11 @@ import {
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
-import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { QrScannerModal } from '../components/QrScannerModal.tsx';
 import { LangFlag } from '../components/LangFlag.tsx';
+import { SystemSettingsTab } from './settings/SystemSettingsTab.tsx';
 
 export type SettingsSubTab =
   | 'personal_profile'
@@ -286,7 +274,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
     setCycleEndDate(cycle.end_date ? cycle.end_date.slice(0, 10) : '');
     setCycleSettlementMode(cycle.settlement_mode);
     setCycleRolloverMode(cycle.rollover_mode);
-  }, [cycle?.id, cycle?.name, cycle?.end_date, cycle?.settlement_mode, cycle?.rollover_mode]);
+  }, [cycle]);
 
   // --- 3. Personal Preferences ---
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadUserPreferences());
@@ -1871,244 +1859,32 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TAB 3: HỆ THỐNG (Kết nối + PWA + Cache + Công cụ thử nghiệm)      */}
-      {/* ================================================================= */}
+      {/* TAB 3: HỆ THỐNG */}
       {activeTab === 'system' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <div className="lg:col-span-7 space-y-4">
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-slate-900">
-                  {lang === 'vi' ? 'Ứng dụng & Đồng bộ' : 'App & Cloud Sync'}
-                </span>
-                <span
-                  className={`text-xs font-semibold inline-flex items-center gap-1.5 ${
-                    isOnline ? 'text-emerald-700' : 'text-amber-700'
-                  }`}
-                >
-                  {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-                  <span>{isOnline ? t.onlineStatus : t.offlineStatus}</span>
-                </span>
-              </div>
-              <PWAInstallButton lang={lang} />
-            </div>
-
-            {/* System-Wide Backup & Restore (All Active + Archived Workspaces) */}
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                    <Database className="w-4 h-4 text-brand" />
-                    <span>
-                      {lang === 'vi'
-                        ? 'Sao lưu & Khôi phục toàn hệ thống'
-                        : 'System-Wide Export & Import'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {lang === 'vi'
-                      ? `Xuất toàn bộ ${workspaces.length} quỹ (bao gồm cả quỹ đang hoạt động và quỹ đã lưu trữ) ra 1 tệp JSON duy nhất, hoặc nhập lại tệp sao lưu bất kỳ.`
-                      : `Export all ${workspaces.length} workspaces (active & archived) into a single JSON backup, or restore from any FundHub/legacy JSON file.`}
-                  </p>
-                </div>
-              </div>
-
-              {exportSystemStatus && (
-                <div className="text-xs text-brand bg-sky-50 border border-sky-200/80 rounded-xl px-3 py-2 font-medium">
-                  {exportSystemStatus}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  disabled={exportingSystem || workspaces.length === 0}
-                  onClick={() => void handleExportFullSystem()}
-                  className="min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>
-                    {exportingSystem
-                      ? lang === 'vi'
-                        ? 'Đang xuất toàn hệ thống...'
-                        : 'Exporting system...'
-                      : lang === 'vi'
-                        ? `Xuất toàn bộ (${workspaces.length} quỹ · .json)`
-                        : `Export All (${workspaces.length} funds · .json)`}
-                  </span>
-                </button>
-
-                {onOpenImportDbModal && (
-                  <button
-                    type="button"
-                    disabled={exportingSystem}
-                    onClick={onOpenImportDbModal}
-                    className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <UploadCloud className="w-4 h-4 text-brand" />
-                    <span>
-                      {lang === 'vi' ? 'Nhập / Khôi phục (.json)' : 'Import / Restore (.json)'}
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                  <HardDrive className="w-4 h-4 text-slate-500" />
-                  <span>{lang === 'vi' ? 'Bộ nhớ cục bộ' : 'Local Cache'}</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {offlineQueue.length > 0 && workspace && onOpenOfflineSync && (
-                    <button
-                      type="button"
-                      onClick={onOpenOfflineSync}
-                      className="h-8 px-3 rounded-lg bg-brand/10 text-brand hover:bg-brand/15 text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <span>{lang === 'vi' ? 'Mở hàng đợi' : 'Open Queue'}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={clearingCache}
-                    onClick={handleClearLocalCache}
-                    className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{clearingCache ? '...' : lang === 'vi' ? 'Xóa đệm' : 'Clear Cache'}</span>
-                  </button>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                  <div className="text-slate-500">{lang === 'vi' ? 'Chờ đồng bộ' : 'Offline Queue'}</div>
-                  <div className="text-base font-bold font-mono text-slate-900 mt-0.5">{offlineQueue.length}</div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                  <div className="text-slate-500">{lang === 'vi' ? 'Quỹ đã lưu đệm' : 'Cached Funds'}</div>
-                  <div className="text-base font-bold font-mono text-slate-900 mt-0.5">{cachedWsCount}</div>
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                {lang === 'vi'
-                  ? 'Thao tác "Xóa đệm" chỉ xóa bản lưu tạm giúp tải lại dữ liệu mới từ đám mây, không xóa các giao dịch đang nằm trong hàng đợi Chờ đồng bộ.'
-                  : '"Clear Cache" only removes local read snapshots for a fresh reload and never deletes pending offline queue entries.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="lg:col-span-5 space-y-4">
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3 shadow-xs">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
-                <Smartphone className="w-4 h-4 text-emerald-600" />
-                <span>{lang === 'vi' ? 'Thiết bị & Tính minh bạch' : 'Device & Integrity'}</span>
-              </div>
-              <dl className="divide-y divide-slate-100 text-xs">
-                <div className="py-2 flex items-center justify-between gap-2">
-                  <dt className="text-slate-500">{lang === 'vi' ? 'Nền tảng' : 'Platform'}</dt>
-                  <dd className="font-semibold text-slate-800">
-                    {platform.isNativeCapacitor
-                      ? lang === 'vi'
-                        ? 'Ứng dụng di động'
-                        : 'Mobile App'
-                      : lang === 'vi'
-                        ? 'Trình duyệt web'
-                        : 'Web Browser'}
-                  </dd>
-                </div>
-                <div className="py-2 flex items-center justify-between gap-2">
-                  <dt className="text-slate-500">{lang === 'vi' ? 'Chia sẻ trực tiếp' : 'Native Share'}</dt>
-                  <dd className="font-semibold text-slate-800">
-                    {platform.isNativeCapacitor || platform.supportsWebShare
-                      ? lang === 'vi'
-                        ? 'Có hỗ trợ'
-                        : 'Supported'
-                      : lang === 'vi'
-                        ? 'Tải ảnh & chép link'
-                        : 'Download & Copy'}
-                  </dd>
-                </div>
-                <div className="py-2 flex items-center justify-between gap-2">
-                  <dt className="text-slate-500">{lang === 'vi' ? 'Quét mã QR' : 'QR Scanner'}</dt>
-                  <dd className="font-semibold text-slate-800">
-                    {platform.isNativeCapacitor || platform.supportsBarcodeDetector
-                      ? lang === 'vi'
-                        ? 'Camera trực tiếp'
-                        : 'Live Camera'
-                      : lang === 'vi'
-                        ? 'Dán chuỗi VietQR'
-                        : 'Paste VietQR'}
-                  </dd>
-                </div>
-              </dl>
-              <div className="pt-2 border-t border-slate-100 flex items-start gap-1.5 text-[11px] text-slate-600 leading-relaxed">
-                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                <span>
-                  {lang === 'vi'
-                    ? 'Giao dịch đã duyệt không sửa/xóa ngầm; điều chỉnh luôn ghi nhận bút toán hoàn tác.'
-                    : 'Confirmed entries cannot be silently altered; adjustments always log reversals.'}
-                </span>
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
-                <ShieldAlert className="w-4 h-4 text-slate-500" />
-                <span>{lang === 'vi' ? 'Công cụ nâng cao & Tùy chọn máy' : 'Advanced & Device Defaults'}</span>
-              </div>
-              <div className="divide-y divide-slate-100">
-                {renderSwitchRow({
-                  label: lang === 'vi' ? 'Bật công cụ nâng cao' : 'Enable Advanced Tools',
-                  hint: lang === 'vi' ? 'Hiện thêm mục thử webhook & chế độ offline.' : 'Enable testing & webhook tools.',
-                  checked: advancedMode,
-                  onToggle: onToggleAdvancedMode,
-                })}
-                {advancedMode && (
-                  <div className="py-2.5 flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-slate-800">
-                      {lang === 'vi' ? 'Giả lập mất mạng' : 'Simulate Offline'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onToggleSimulatedOffline}
-                      className={`h-7 px-3 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 ${
-                        simulatedOffline
-                          ? 'border-amber-300 bg-amber-50 text-amber-900'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>{simulatedOffline ? t.offlineStatus : lang === 'vi' ? 'Trực tuyến' : 'Online'}</span>
-                    </button>
-                  </div>
-                )}
-                <div className="pt-2.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900">
-                      {lang === 'vi' ? 'Khôi phục tùy chọn mặc định' : 'Reset Default Preferences'}
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {lang === 'vi'
-                        ? 'Đặt lại tiền tệ, mật độ bảng & chế độ riêng tư trên máy này.'
-                        : 'Reset currency, table density & privacy toggles on this device.'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleResetLocalPreferences}
-                    className="h-7 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>{lang === 'vi' ? 'Đặt lại' : 'Reset'}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <SystemSettingsTab
+          lang={lang}
+          isOnline={isOnline}
+          onlineStatusLabel={t.onlineStatus}
+          offlineStatusLabel={t.offlineStatus}
+          workspacesCount={workspaces.length}
+          workspace={workspace}
+          exportSystemStatus={exportSystemStatus}
+          exportingSystem={exportingSystem}
+          onExportFullSystem={() => void handleExportFullSystem()}
+          onOpenImportDbModal={onOpenImportDbModal}
+          offlineQueue={offlineQueue}
+          cachedWsCount={cachedWsCount}
+          clearingCache={clearingCache}
+          onOpenOfflineSync={onOpenOfflineSync}
+          onClearLocalCache={handleClearLocalCache}
+          platform={platform}
+          advancedMode={advancedMode}
+          simulatedOffline={simulatedOffline}
+          onToggleAdvancedMode={onToggleAdvancedMode}
+          onToggleSimulatedOffline={onToggleSimulatedOffline}
+          onResetLocalPreferences={handleResetLocalPreferences}
+          renderSwitchRow={renderSwitchRow}
+        />
       )}
 
       <QrScannerModal

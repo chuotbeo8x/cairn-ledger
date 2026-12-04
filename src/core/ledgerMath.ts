@@ -1111,7 +1111,7 @@ export function generateCycleCodeFromName(
   }
 
   // Match MM/YYYY or MM-YYYY
-  const mmyyyy = ascii.match(/(?:^|\D)(0?[1-9]|1[0-2])\s*[/\-]\s*(\d{4})(?:\D|$)/);
+  const mmyyyy = ascii.match(/(?:^|\D)(0?[1-9]|1[0-2])\s*[/-]\s*(\d{4})(?:\D|$)/);
   if (mmyyyy) {
     const mm = mmyyyy[1].padStart(2, '0');
     const yyyy = mmyyyy[2];
@@ -1119,7 +1119,7 @@ export function generateCycleCodeFromName(
   }
 
   // Match YYYY-MM or YYYY/MM
-  const yyyymm = ascii.match(/(?:^|\D)(\d{4})\s*[/\-]\s*(0?[1-9]|1[0-2])(?:\D|$)/);
+  const yyyymm = ascii.match(/(?:^|\D)(\d{4})\s*[/-]\s*(0?[1-9]|1[0-2])(?:\D|$)/);
   if (yyyymm) {
     const yyyy = yyyymm[1];
     const mm = yyyymm[2].padStart(2, '0');
@@ -1184,7 +1184,7 @@ export function suggestNextCycleInfo(
   }
 
   const asciiName = stripDiacriticsAscii(sourceCycle.name);
-  const mmYyyyMatch = sourceCycle.name.match(/(\d{1,2})\s*([/\-])\s*(\d{4})/);
+  const mmYyyyMatch = sourceCycle.name.match(/(\d{1,2})\s*([/-])\s*(\d{4})/);
   const codeCkMatch = sourceCycle.code.match(/^CK-(\d{4})(\d{2})$/i);
 
   if (mmYyyyMatch) {

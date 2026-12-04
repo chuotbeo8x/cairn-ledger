@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const postLedgerMock = vi.fn().mockResolvedValue({ id: 'tx_created', status: 'APPROVED' });
+const enqueueOfflineMock = vi.fn().mockResolvedValue(undefined);
+
+vi.mock('../src/services/ledgerService.ts', () => ({
+  postLedgerTransaction: (...args: unknown[]) => postLedgerMock(...args),
+}));
+
+vi.mock('../src/core/offlineDb.ts', () => ({
+  enqueueOfflineTx: (...args: unknown[]) => enqueueOfflineMock(...args),
+}));
+
+vi.mock('../src/hooks/usePWAInstall.ts', () => ({
+  useOnlineStatus: () => true,
+}));
+
+import { QuickTransactionSheet } from '../src/components/QuickTransactionSheet.tsx';
+import { Cycle, Fund, PaymentAccount, Workspace, WorkspaceMember } from '../src/types/ledger.ts';
+
+afterEach(() => {
+  cleanup();
+  postLedgerMock.mockClear();
+  enqueueOfflineMock.mockClear();
+});
+
+const workspace: Workspace = {
+  id: 'ws_1',
+  name: 'Nhóm Du Lịch',
+  mode: 'GROUP',
+  base_currency: 'VND',
+  approval_required: false,
+  default_settlement_mode: 'POOL_ONLY',
+  default_rollover_mode: 'FULL_ROLLOVER',
+  owner_uid: 'u1',
+  member_uids: ['u1', 'u2'],
+  next_server_seq: 1,
+  last_claimed_member_id: '',
+  archived: false,
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-01T00:00:00.000Z',
+};
+
+const cycle: Cycle = {
+  id: 'cyc_1',
+  workspace_id: 'ws_1',
+  name: 'Tháng 12/2026',
+  code: 'CK-202612',
+  status: 'OPEN',
+  settlement_mode: 'POOL_ONLY',
+  rollover_mode: 'FULL_ROLLOVER',
+  public_token: 'pub_1',
+  privacy_masked: false,
+  opening_pool_balance: 0,
+  source_cycle_id: '',
+  start_date: '2026-12-01',
+  end_date: '',
+  closed_at: '',
+  created_at: '2026-12-01T00:00:00.000Z',
+};
+
+const members: WorkspaceMember[] = [
+  {
+    id: 'm1',
+    workspace_id: 'ws_1',
+    user_id: 'u1',
+    display_name: 'An',
+    member_kind: 'REAL',
+    base_role: 'OWNER',
+    default_weight: 1,
+    sponsored_by_member_id: '',
+    sub_group_id: '',
+    claim_token: '',
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: '',
+    payment_account_no: '',
+    payment_account_name: '',
+    created_at: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'm2',
+    workspace_id: 'ws_1',
+    user_id: 'u2',
+    display_name: 'Bình',
+    member_kind: 'REAL',
+    base_role: 'MEMBER',
+    default_weight: 1,
+    sponsored_by_member_id: '',
+    sub_group_id: '',
+    claim_token: '',
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: '',
+    payment_account_no: '',
+    payment_account_name: '',
+    created_at: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+const funds: Fund[] = [
+  {
+    id: 'f1',
+    workspace_id: 'ws_1',
+    name: 'Quỹ chung',
+    code: 'GEN',
+    budget_cap: 0,
+    sub_group_id: '',
+    is_active: true,
+    created_at: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+const accounts: PaymentAccount[] = [
+  {
+    id: 'a1',
+    workspace_id: 'ws_1',
+    name: 'Tiền mặt',
+    account_type: 'CASH',
+    bank_bin: '',
+    bank_name: '',
+    account_number: '',
+    account_holder: '',
+    opening_balance: 0,
+    currency: 'VND',
+    created_at: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+describe('QuickTransactionSheet end-to-end flow', () => {
+  it('parses natural quick text, toggles options icon button, and queues offline tx when simulatedOffline is true', async () => {
+    const onOpenChange = vi.fn();
+    const onOfflineQueued = vi.fn();
+    const onSuccess = vi.fn();
+
+    render(
+      <QuickTransactionSheet
+        open={false}
+        onOpenChange={onOpenChange}
+        onExpandToFull={vi.fn()}
+        workspace={workspace}
+        cycle={cycle}
+        actorMember={members[0]}
+        members={members}
+        funds={funds}
+        accounts={accounts}
+        lang="vi"
+        simulatedOffline={true}
+        onSuccess={onSuccess}
+        onOfflineQueued={onOfflineQueued}
+      />,
+    );
+
+    // Docked bar shows Options icon button with accessible label "Tùy chọn"
+    const optionsBtn = screen.getByRole('button', { name: 'Tùy chọn' });
+    fireEvent.click(optionsBtn);
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+
+    // Enter natural quick entry phrase on docked input and submit offline
+    const input = screen.getByPlaceholderText(/Gõ nhanh/i);
+    fireEvent.change(input, { target: { value: '50k cafe sáng' } });
+
+    const form = input.closest('form')!;
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(enqueueOfflineMock).toHaveBeenCalledTimes(1);
+    });
+    expect(enqueueOfflineMock.mock.calls[0][0]).toMatchObject({
+      workspace_id: 'ws_1',
+      cycle_id: 'cyc_1',
+      title: 'cafe sáng',
+      original_amount: 50_000,
+    });
+    expect(onOfflineQueued).toHaveBeenCalledTimes(1);
+  });
+});

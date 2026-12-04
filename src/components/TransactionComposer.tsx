@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ChevronDown, Clock, FileCode2, SlidersHorizontal, WifiOff, X } from 'lucide-react';
+import { MemberSplitGrid } from './composer/MemberSplitGrid.tsx';
 import {
   Cycle,
   Fund,
@@ -34,8 +35,10 @@ import { useDict } from '../i18n/translations.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
-import { TransactionDraft, parseQuickEntry } from './QuickTransactionSheet.tsx';
+import { parseQuickEntry } from '../core/quickEntryParser.ts';
+import type { TransactionDraft } from './QuickTransactionSheet.tsx';
 import { AppSelect } from './AppSelect.tsx';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 
 interface TransactionComposerProps {
   open: boolean;
@@ -81,6 +84,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   onOfflineQueued,
 }) => {
   const t = useDict(lang);
+  useBodyScrollLock(open);
   const browserOnline = useOnlineStatus();
   const isOffline = !browserOnline || simulatedOffline;
 
@@ -1001,246 +1005,28 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
 
           {/* Splits Configurator (GROUP expenses & ORGANIZATION advances only) */}
           {showSplitConfigurator && (
-            <div className="border border-slate-200 rounded-xl p-3.5 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-xs font-semibold text-slate-900">
-                  {txType === 'ADVANCE'
-                    ? lang === 'vi'
-                      ? 'Nhân viên nhận tạm ứng'
-                      : 'Advance Recipient'
-                    : lang === 'vi'
-                      ? 'Chia tiền cho thành viên'
-                      : 'Split Among Members'}
-                </span>
-                {txType !== 'ADVANCE' && (
-                  <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
-                    {(['EQUAL', 'WEIGHTED', 'EXACT_AMOUNT', 'PERCENTAGE'] as SplitMode[]).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => setSplitMode(mode)}
-                        className={`px-2 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap ${
-                          splitMode === mode ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
-                        }`}
-                      >
-                        {mode === 'EQUAL'
-                          ? lang === 'vi'
-                            ? 'Chia đều'
-                            : 'Equal'
-                          : mode === 'WEIGHTED'
-                            ? lang === 'vi'
-                              ? 'Số suất'
-                              : 'Shares'
-                            : mode === 'EXACT_AMOUNT'
-                              ? lang === 'vi'
-                                ? 'Số tiền'
-                                : 'Exact'
-                              : '%'}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {txType !== 'ADVANCE' && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(() => {
-                    const isAllSelected =
-                      activeMembers.length > 0 &&
-                      selectedBeneficiaries.length === activeMembers.length;
-                    return (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedBeneficiaries(activeMembers.map((m) => m.id))}
-                          className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors ${
-                            isAllSelected
-                              ? 'border-brand bg-brand text-white'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          {lang === 'vi'
-                            ? `Tất cả (${activeMembers.length})`
-                            : `All (${activeMembers.length})`}
-                        </button>
-                        {selectedBeneficiaries.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedBeneficiaries([])}
-                            className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition-colors"
-                          >
-                            {lang === 'vi' ? 'Bỏ chọn' : 'Clear'}
-                          </button>
-                        )}
-                        {subGroupBuckets.map((sg) => {
-                          const selectedCount = sg.memberIds.filter((id) =>
-                            selectedBeneficiaries.includes(id),
-                          ).length;
-                          const allInGroup = selectedCount === sg.memberIds.length;
-                          const isIsolatedGroupActive =
-                            allInGroup && (!isAllSelected || subGroupBuckets.length === 1);
-                          const partialInGroup = selectedCount > 0 && !allInGroup;
-                          return (
-                            <button
-                              key={sg.id}
-                              type="button"
-                              onClick={() => handleQuickSelectGroup(sg.memberIds)}
-                              title={
-                                isAllSelected
-                                  ? lang === 'vi'
-                                    ? `Chỉ chọn nhóm ${sg.name}`
-                                    : `Select only ${sg.name}`
-                                  : undefined
-                              }
-                              className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors inline-flex items-center gap-1 ${
-                                isIsolatedGroupActive
-                                  ? 'border-brand bg-brand text-white'
-                                  : partialInGroup
-                                    ? 'border-sky-300 bg-sky-50 text-brand'
-                                    : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
-                              }`}
-                            >
-                              <span>{sg.name}</span>
-                              <span
-                                className={`font-mono text-[11px] ${
-                                  isIsolatedGroupActive ? 'text-sky-100' : 'text-slate-500'
-                                }`}
-                              >
-                                {selectedCount > 0 && !allInGroup
-                                  ? `${selectedCount}/${sg.memberIds.length}`
-                                  : `(${sg.memberIds.length})`}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-
-              <div className="divide-y divide-slate-100">
-                {activeMembers.map((m) => {
-                  const checked = selectedBeneficiaries.includes(m.id);
-                  const computed = splitPreview.splits.find((s) => s.member_id === m.id);
-                  const sgName = m.sub_group_id ? subGroupNameById.get(m.sub_group_id) : undefined;
-                  return (
-                    <div key={m.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                      <label className="flex items-center gap-2.5 min-w-0 cursor-pointer">
-                        <input
-                          type={txType === 'ADVANCE' ? 'radio' : 'checkbox'}
-                          name="beneficiary"
-                          checked={checked}
-                          onChange={() => {
-                            if (txType === 'ADVANCE') setSelectedBeneficiaries([m.id]);
-                            else toggleBeneficiary(m.id);
-                          }}
-                          className="w-4 h-4 rounded accent-slate-900"
-                        />
-                        <span className="truncate font-medium text-slate-800">{m.display_name}</span>
-                        {sgName && (
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px] font-medium text-slate-600 shrink-0">
-                            {sgName}
-                          </span>
-                        )}
-                        {m.default_weight !== 1 && splitMode !== 'WEIGHTED' && (
-                          <span className="font-mono text-slate-400 shrink-0">×{m.default_weight}</span>
-                        )}
-                      </label>
-
-                      {checked && splitMode === 'WEIGHTED' && txType !== 'ADVANCE' ? (
-                        <div className="flex items-center gap-2 shrink-0">
-                          <div className="flex items-center gap-1">
-                            <span className="text-slate-400 font-mono">×</span>
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min={0}
-                              step="0.5"
-                              value={weightMap[m.id] ?? String(m.default_weight ?? 1)}
-                              onChange={(e) =>
-                                setWeightMap((prev) => ({ ...prev, [m.id]: e.target.value }))
-                              }
-                              aria-label={lang === 'vi' ? `Số suất của ${m.display_name}` : `Shares for ${m.display_name}`}
-                              className="w-16 h-8 rounded-lg border border-slate-200 px-2 text-right font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
-                            />
-                          </div>
-                          <span className="font-mono tabular-nums font-semibold text-slate-900 min-w-[82px] text-right">
-                            {formatCurrency(computed?.amount ?? 0, workspace.base_currency, false, { bypassPrivacy: true })}
-                          </span>
-                        </div>
-                      ) : checked && splitMode === 'EXACT_AMOUNT' && txType !== 'ADVANCE' ? (
-                        <input
-                          type="number"
-                          min={0}
-                          value={exactMap[m.id] ?? ''}
-                          onChange={(e) =>
-                            setExactMap((prev) => ({ ...prev, [m.id]: Math.round(Number(e.target.value) || 0) }))
-                          }
-                          className="w-28 h-8 rounded-lg border border-slate-200 px-2 text-right font-mono tabular-nums"
-                        />
-                      ) : checked && splitMode === 'PERCENTAGE' && txType !== 'ADVANCE' ? (
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            value={pctMap[m.id] ?? ''}
-                            onChange={(e) =>
-                              setPctMap((prev) => ({ ...prev, [m.id]: Number(e.target.value) || 0 }))
-                            }
-                            className="w-16 h-8 rounded-lg border border-slate-200 px-2 text-right font-mono tabular-nums"
-                          />
-                          <span className="text-slate-500">%</span>
-                        </div>
-                      ) : (
-                        <span className="font-mono tabular-nums font-semibold text-slate-900 shrink-0">
-                          {checked ? formatCurrency(computed?.amount ?? 0, workspace.base_currency, false, { bypassPrivacy: true }) : '—'}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {splitMode === 'WEIGHTED' && txType !== 'ADVANCE' && (
-                <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">
-                  <span className="font-mono tabular-nums">
-                    {lang === 'vi' ? 'Tổng số suất:' : 'Total shares:'}{' '}
-                    <strong className="text-slate-800">
-                      {Math.round(
-                        splitPreview.splits.reduce((acc, s) => acc + s.weight, 0) * 100,
-                      ) / 100}
-                    </strong>{' '}
-                    {lang === 'vi' ? 'suất' : 'shares'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const reset: Record<string, string> = {};
-                      for (const m of activeMembers) reset[m.id] = String(m.default_weight ?? 1);
-                      setWeightMap(reset);
-                    }}
-                    className="text-emerald-700 hover:underline font-medium"
-                  >
-                    {lang === 'vi' ? 'Dùng mặc định' : 'Reset defaults'}
-                  </button>
-                </div>
-              )}
-
-              {splitPreview.remainderAmount !== 0 && splitPreview.remainderAssignedTo && (
-                <p className="text-[11px] text-emerald-700">
-                  {splitPreview.remainderAssignedTo === SYSTEM_POOL_ID
-                    ? lang === 'vi'
-                      ? `Đã làm tròn lên đều cho mọi người; phần dư +${formatCurrency(splitPreview.remainderAmount, workspace.base_currency)} giữ vào Quỹ chung.`
-                      : `Rounded up equally; +${formatCurrency(splitPreview.remainderAmount, workspace.base_currency)} surplus is kept in the Shared Pool.`
-                    : lang === 'vi'
-                      ? `Tiền lẻ +${formatCurrency(splitPreview.remainderAmount, workspace.base_currency)} đã tự cộng cho ${memberName(splitPreview.remainderAssignedTo)} để tổng chia vừa tròn.`
-                      : `Rounding remainder +${formatCurrency(splitPreview.remainderAmount, workspace.base_currency)} added to ${memberName(splitPreview.remainderAssignedTo)} so the total matches evenly.`}
-                </p>
-              )}
-              {splitPreview.error && <p className="text-xs text-red-600 font-medium">{splitPreview.error}</p>}
-            </div>
+            <MemberSplitGrid
+              txType={txType}
+              lang={lang}
+              baseCurrency={workspace.base_currency}
+              activeMembers={activeMembers}
+              splitMode={splitMode}
+              onChangeSplitMode={setSplitMode}
+              selectedBeneficiaries={selectedBeneficiaries}
+              onChangeSelectedBeneficiaries={setSelectedBeneficiaries}
+              onToggleBeneficiary={toggleBeneficiary}
+              onQuickSelectGroup={handleQuickSelectGroup}
+              subGroupBuckets={subGroupBuckets}
+              subGroupNameById={subGroupNameById}
+              weightMap={weightMap}
+              onChangeWeightMap={setWeightMap}
+              exactMap={exactMap}
+              onChangeExactMap={setExactMap}
+              pctMap={pctMap}
+              onChangePctMap={setPctMap}
+              splitPreview={splitPreview}
+              memberName={memberName}
+            />
           )}
 
           {/* Collapsible Optional / Secondary Details (Date, Currency, Fund, Account, E-Invoice, Notes) */}

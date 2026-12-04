@@ -1,0 +1,322 @@
+import { describe, expect, it } from 'vitest';
+import {
+  calculateSplits,
+  computeCycleMetrics,
+  computeSettlementPlan,
+  evaluateCyclePreFlightGuards,
+  generateCycleCodeFromName,
+  suggestNextCycleInfo,
+} from '../src/core/ledgerMath.ts';
+import {
+  Cycle,
+  LedgerTransaction,
+  SYSTEM_POOL_ID,
+  WorkspaceMember,
+} from '../src/types/ledger.ts';
+
+function makeMember(id: string, name: string, overrides: Partial<WorkspaceMember> = {}): WorkspaceMember {
+  return {
+    id,
+    workspace_id: 'ws_1',
+    user_id: `uid_${id}`,
+    display_name: name,
+    member_kind: 'REAL',
+    base_role: 'MEMBER',
+    default_weight: 1,
+    sponsored_by_member_id: '',
+    sub_group_id: '',
+    claim_token: '',
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: '',
+    payment_account_no: '',
+    payment_account_name: '',
+    created_at: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeCycle(id = 'cyc_1', overrides: Partial<Cycle> = {}): Cycle {
+  return {
+    id,
+    workspace_id: 'ws_1',
+    name: 'Chu kỳ Tháng 11/2026',
+    code: 'CK-202611',
+    status: 'OPEN',
+    settlement_mode: 'POOL_ONLY',
+    rollover_mode: 'FULL_ROLLOVER',
+    public_token: 'pub_1',
+    privacy_masked: false,
+    opening_pool_balance: 0,
+    source_cycle_id: '',
+    start_date: '2026-11-01',
+    end_date: '2026-11-30',
+    closed_at: '',
+    created_at: '2026-11-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeTx(id: string, overrides: Partial<LedgerTransaction>): LedgerTransaction {
+  return {
+    id,
+    workspace_id: 'ws_1',
+    cycle_id: 'cyc_1',
+    server_seq: 1,
+    tx_type: 'EXPENSE',
+    status: 'APPROVED',
+    title: 'Test Tx',
+    notes: '',
+    payer_member_id: SYSTEM_POOL_ID,
+    fund_id: 'fund_1',
+    to_fund_id: '',
+    payment_account_id: 'acc_1',
+    to_payment_account_id: '',
+    original_amount: 0,
+    original_currency: 'VND',
+    exchange_rate: 1,
+    base_amount: 0,
+    split_mode: 'EQUAL',
+    splits: [],
+    parent_transaction_id: '',
+    transfer_tag: '',
+    e_invoice_tax_code: '',
+    e_invoice_number: '',
+    receipt_filename: '',
+    created_by_uid: 'uid_1',
+    created_by_member_id: 'm1',
+    approved_by_member_id: 'm1',
+    occurred_at: '2026-11-10',
+    created_at: '2026-11-10T00:00:00.000Z',
+    updated_at: '2026-11-10T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('calculateSplits', () => {
+  it('rounds EQUAL splits up so members stay equal and surplus stays in Shared Pool', () => {
+    const res = calculateSplits({
+      baseAmount: 100,
+      mode: 'EQUAL',
+      payerMemberId: SYSTEM_POOL_ID,
+      beneficiaries: [{ member_id: 'm1' }, { member_id: 'm2' }, { member_id: 'm3' }],
+    });
+    expect(res.error).toBeNull();
+    expect(res.splits.map((s) => s.amount)).toEqual([34, 34, 34]);
+    expect(res.remainderAssignedTo).toBe(SYSTEM_POOL_ID);
+    expect(res.remainderAmount).toBe(2);
+  });
+
+  it('computes WEIGHTED splits and handles zero weight cleanly', () => {
+    const res = calculateSplits({
+      baseAmount: 300_000,
+      mode: 'WEIGHTED',
+      payerMemberId: SYSTEM_POOL_ID,
+      beneficiaries: [
+        { member_id: 'm1', weight: 2 },
+        { member_id: 'm2', weight: 1 },
+        { member_id: 'm3', weight: 0 },
+      ],
+    });
+    expect(res.error).toBeNull();
+    expect(res.splits).toEqual([
+      { member_id: 'm1', weight: 2, amount: 200_000 },
+      { member_id: 'm2', weight: 1, amount: 100_000 },
+      { member_id: 'm3', weight: 0, amount: 0 },
+    ]);
+    expect(res.remainderAmount).toBe(0);
+  });
+
+  it('validates EXACT_AMOUNT and PERCENTAGE totals', () => {
+    const exactBad = calculateSplits({
+      baseAmount: 100_000,
+      mode: 'EXACT_AMOUNT',
+      payerMemberId: SYSTEM_POOL_ID,
+      beneficiaries: [
+        { member_id: 'm1', exact_amount: 60_000 },
+        { member_id: 'm2', exact_amount: 30_000 },
+      ],
+    });
+    expect(exactBad.error).toBeTruthy();
+
+    const pctOk = calculateSplits({
+      baseAmount: 200_000,
+      mode: 'PERCENTAGE',
+      payerMemberId: SYSTEM_POOL_ID,
+      beneficiaries: [
+        { member_id: 'm1', percentage: 25 },
+        { member_id: 'm2', percentage: 75 },
+      ],
+    });
+    expect(pctOk.error).toBeNull();
+    expect(pctOk.splits.map((s) => s.amount)).toEqual([50_000, 150_000]);
+  });
+});
+
+describe('computeCycleMetrics', () => {
+  it('preserves zero-sum accounting invariant across contributions, pool expenses, and P2P expenses', () => {
+    const members = [makeMember('m1', 'An'), makeMember('m2', 'Bình')];
+    const cycle = makeCycle('cyc_1');
+    const txs: LedgerTransaction[] = [
+      makeTx('t1', {
+        tx_type: 'CONTRIBUTION',
+        payer_member_id: 'm1',
+        base_amount: 500_000,
+        original_amount: 500_000,
+        split_mode: 'NONE',
+      }),
+      makeTx('t2', {
+        tx_type: 'EXPENSE',
+        payer_member_id: SYSTEM_POOL_ID,
+        base_amount: 300_000,
+        original_amount: 300_000,
+        splits: [
+          { member_id: 'm1', weight: 1, amount: 150_000 },
+          { member_id: 'm2', weight: 1, amount: 150_000 },
+        ],
+      }),
+      makeTx('t3', {
+        tx_type: 'EXPENSE',
+        payer_member_id: 'm2',
+        base_amount: 100_000,
+        original_amount: 100_000,
+        splits: [
+          { member_id: 'm1', weight: 1, amount: 50_000 },
+          { member_id: 'm2', weight: 1, amount: 50_000 },
+        ],
+      }),
+    ];
+
+    const metrics = computeCycleMetrics(cycle, members, txs);
+    expect(metrics.pool_balance).toBe(200_000);
+    expect(metrics.total_contributions).toBe(500_000);
+    expect(metrics.total_expenses).toBe(400_000);
+    expect(metrics.invariant_diff).toBe(0);
+
+    const an = metrics.member_positions.find((p) => p.member_id === 'm1')!;
+    const binh = metrics.member_positions.find((p) => p.member_id === 'm2')!;
+    expect(an.net_position).toBe(300_000);
+    expect(binh.net_position).toBe(-100_000);
+  });
+
+  it('handles pooled settlement CARRY_OVER_OUT and its REVERSAL accurately', () => {
+    const members = [makeMember('m1', 'An'), makeMember('m2', 'Bình')];
+    const cycle = makeCycle('cyc_1', { opening_pool_balance: 200_000 });
+    const txs: LedgerTransaction[] = [
+      makeTx('t_settle', {
+        tx_type: 'TRANSFER',
+        payer_member_id: SYSTEM_POOL_ID,
+        base_amount: 150_000,
+        transfer_tag: 'CARRY_OVER_OUT',
+        title: 'Chi quyết toán (P2P_MIN_TRANSFERS): Quỹ chung -> An',
+        splits: [{ member_id: 'm1', weight: 1, amount: 150_000 }],
+      }),
+      makeTx('t_rev', {
+        tx_type: 'TRANSFER',
+        transfer_tag: 'CARRY_OVER_OUT',
+        payer_member_id: 'm1',
+        base_amount: 150_000,
+        parent_transaction_id: 't_settle',
+        notes: 'REVERSAL — Hoàn tác đồng bộ quyết toán',
+        title: '[Hoàn tác tất toán] Chi quyết toán',
+        splits: [{ member_id: 'm1', weight: 1, amount: 150_000 }],
+      }),
+    ];
+
+    const metrics = computeCycleMetrics(cycle, members, txs);
+    // Original payout (-150k) and its reversal (+150k) cancel cleanly back to opening balance
+    expect(metrics.pool_balance).toBe(200_000);
+  });
+
+  it('handles negative CARRY_OVER_IN split amounts without double-counting when cycle is undefined', () => {
+    const members = [makeMember('m1', 'An')];
+    const cycle = makeCycle('cyc_2');
+    const carryIn = makeTx('t_carry', {
+      cycle_id: 'cyc_2',
+      tx_type: 'TRANSFER',
+      transfer_tag: 'CARRY_OVER_IN',
+      title: 'Nhận kết chuyển đầu kỳ',
+      splits: [{ member_id: 'm1', weight: 1, amount: -50_000 }],
+    });
+
+    const inCycle = computeCycleMetrics(cycle, members, [carryIn]);
+    expect(inCycle.member_positions[0].net_position).toBe(-50_000);
+
+    const allHistory = computeCycleMetrics(undefined, members, [carryIn]);
+    expect(allHistory.member_positions[0].net_position).toBe(0);
+  });
+});
+
+describe('computeSettlementPlan & pre-flight guards', () => {
+  it('merges sponsored virtual members when billingMode is ROLLUP and uses minimal P2P transfers', () => {
+    const plan = computeSettlementPlan({
+      positions: [
+        {
+          member_id: 'm_real',
+          display_name: 'An',
+          member_kind: 'REAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          contributions_paid: 200_000,
+          p2p_expenses_paid: 0,
+          expense_shares: 0,
+          unsettled_advances: 0,
+          net_position: 200_000,
+        },
+        {
+          member_id: 'm_guest',
+          display_name: 'Khách của An',
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          default_weight: 1,
+          sponsored_by_member_id: 'm_real',
+          contributions_paid: 0,
+          p2p_expenses_paid: 0,
+          expense_shares: 50_000,
+          unsettled_advances: 0,
+          net_position: -50_000,
+        },
+      ],
+      poolBalance: 150_000,
+      algorithm: 'P2P_MIN_TRANSFERS',
+      billingMode: 'ROLLUP',
+    });
+
+    expect(plan).toHaveLength(1);
+    expect(plan[0]).toMatchObject({
+      from_member_id: SYSTEM_POOL_ID,
+      to_member_id: 'm_real',
+      amount: 150_000,
+    });
+  });
+
+  it('blocks transition to SETTLING when pending approvals or unsettled advances exist', () => {
+    const metrics = computeCycleMetrics(
+      makeCycle('cyc_1'),
+      [makeMember('m1', 'An')],
+      [
+        makeTx('p1', { status: 'PENDING', base_amount: 10_000 }),
+        makeTx('adv1', { tx_type: 'ADVANCE', base_amount: 50_000, splits: [{ member_id: 'm1', weight: 1, amount: 50_000 }] }),
+      ],
+    );
+    const guard = evaluateCyclePreFlightGuards(metrics, []);
+    expect(guard.canTransitionToSettling).toBe(false);
+    expect(guard.blockers.map((b) => b.code)).toEqual(['PENDING_APPROVAL', 'UNSETTLED_ADVANCE']);
+  });
+});
+
+describe('cycle code & next-cycle helpers', () => {
+  it('generates clean ASCII codes and deduplicates collisions', () => {
+    expect(generateCycleCodeFromName('Chu kỳ Tháng 12/2026')).toBe('CK-202612');
+    expect(generateCycleCodeFromName('Chu kỳ Tháng 12/2026', ['CK-202612'])).toBe('CK-202612-2');
+    expect(generateCycleCodeFromName('Quý 4/2026')).toBe('Q4-2026');
+  });
+
+  it('advances December to January of the following year cleanly', () => {
+    const decCycle = makeCycle('c1', { name: 'Chu kỳ Tháng 12/2026', code: 'CK-202612' });
+    const next = suggestNextCycleInfo(decCycle, [decCycle], 'vi');
+    expect(next).toEqual({
+      name: 'Chu kỳ Tháng 01/2027',
+      code: 'CK-202701',
+    });
+  });
+});

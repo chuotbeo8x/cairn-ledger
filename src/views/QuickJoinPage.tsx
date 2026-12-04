@@ -80,14 +80,10 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
   }, [joinToken]);
 
   useEffect(() => {
-    if (!displayName && (userProfile?.display_name || user?.displayName || user?.email)) {
-      setDisplayName(
-        (userProfile?.display_name || user?.displayName || user?.email?.split('@')[0] || '').slice(
-          0,
-          120,
-        ),
-      );
-    }
+    const defaultName =
+      userProfile?.display_name || user?.displayName || user?.email?.split('@')[0] || '';
+    if (!defaultName) return;
+    setDisplayName((prev) => prev || defaultName.slice(0, 120));
   }, [userProfile?.display_name, user?.displayName, user?.email]);
 
   const alreadyMember = Boolean(

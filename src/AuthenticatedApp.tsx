@@ -1,0 +1,2278 @@
+import React, { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import {
+  Archive,
+  BookOpen,
+  Calendar,
+  CalendarClock,
+  Database,
+  Eye,
+  EyeOff,
+  Landmark,
+  LayoutDashboard,
+  LogOut,
+  Plus,
+  Receipt,
+  Repeat,
+  RotateCcw,
+  Settings,
+  ShieldCheck,
+  Users,
+  Wallet,
+  WifiOff,
+} from 'lucide-react';
+import {
+  ActiveNavTab,
+  Lang,
+  LedgerTransaction,
+  OfflineQueuedTx,
+  UserPreferences,
+  UserProfile,
+  Workspace,
+  WorkspaceMode,
+} from './types/ledger.ts';
+import {
+  auth,
+  logoutUser,
+  testFirestoreConnection,
+} from './lib/firebase.ts';
+import {
+  claimWorkspaceByEmail,
+  clearCycleTransactionsCache,
+  createWorkspace,
+  migrateLegacyMemberSecrets,
+  OptionalWorkspaceCollectionKey,
+  subscribeAllWorkspaceTransactions,
+  subscribeCycleTransactions,
+  subscribeOptionalWorkspaceCollection,
+  subscribeUserWorkspaces,
+  subscribeWorkspaceData,
+  subscribeWorkspaceMemberSecrets,
+  syncUserProfileToWorkspaces,
+  updateUserLang,
+  updateWorkspaceSettings,
+  upsertUserProfile,
+  WorkspaceHydratedData,
+} from './services/ledgerService.ts';
+import {
+  flushWorkspaceSnapshotCache,
+  listOfflineQueue,
+  loadWorkspaceSnapshotCache,
+  scheduleWorkspaceSnapshotCache,
+} from './core/offlineDb.ts';
+import {
+  maskEmailAddress,
+  setGlobalPrivacyDisplayMask,
+} from './core/ledgerMath.ts';
+import {
+  clearLastWorkspaceId,
+  loadLastWorkspaceId,
+  loadUserPreferences,
+  saveLastWorkspaceId,
+  saveUserPreferences,
+  USER_PREFS_EVENT,
+} from './core/userPreferences.ts';
+import { useDict } from './i18n/translations.ts';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { WorkspaceCycleSwitcher } from './components/WorkspaceCycleSwitcher.tsx';
+import type { TransactionDraft } from './components/QuickTransactionSheet.tsx';
+import { ViewChunkSkeleton, WorkspaceOverviewSkeleton } from './components/LoadingSkeletons.tsx';
+import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
+import { LangFlag } from './components/LangFlag.tsx';
+import { emitToast, ToastHost } from './components/ToastHost.tsx';
+import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
+import type { ShareScenario } from './components/ShareSheetModal.tsx';
+
+// Code-split workspace views & heavy modals so initial workspace load stays lean
+const loadWorkspaceDirectoryView = () => import('./views/WorkspaceDirectoryView.tsx');
+const loadOverviewView = () => import('./views/OverviewView.tsx');
+const loadLedgerView = () => import('./views/LedgerView.tsx');
+const loadFundsAccountsView = () => import('./views/FundsAccountsView.tsx');
+const loadCycleHistoryView = () => import('./views/CycleHistoryView.tsx');
+const loadMembersSubGroupsView = () => import('./views/MembersSubGroupsView.tsx');
+const loadRecurringRulesView = () => import('./views/RecurringRulesView.tsx');
+const loadCollectionsBankView = () => import('./views/CollectionsBankView.tsx');
+const loadSettlementRolloverView = () => import('./views/SettlementRolloverView.tsx');
+const loadGovernanceAdvancesView = () => import('./views/GovernanceAdvancesView.tsx');
+const loadOfflineSyncView = () => import('./views/OfflineSyncView.tsx');
+const loadAuditExportsView = () => import('./views/AuditExportsView.tsx');
+const loadSettingsProfileView = () => import('./views/SettingsProfileView.tsx');
+const loadQuickJoinPage = () => import('./views/QuickJoinPage.tsx');
+const loadCreateWorkspaceModal = () => import('./components/CreateWorkspaceModal.tsx');
+const loadQuickTransactionSheet = () => import('./components/QuickTransactionSheet.tsx');
+const loadTransactionComposer = () => import('./components/TransactionComposer.tsx');
+const loadReverseTransactionModal = () => import('./components/ReverseTransactionModal.tsx');
+const loadDatabaseImportModal = () => import('./components/DatabaseImportModal.tsx');
+const loadShareSheetModal = () => import('./components/ShareSheetModal.tsx');
+
+const WorkspaceDirectoryView = lazy(() => loadWorkspaceDirectoryView().then((m) => ({ default: m.WorkspaceDirectoryView })));
+const OverviewView = lazy(() => loadOverviewView().then((m) => ({ default: m.OverviewView })));
+const LedgerView = lazy(() => loadLedgerView().then((m) => ({ default: m.LedgerView })));
+const FundsAccountsView = lazy(() => loadFundsAccountsView().then((m) => ({ default: m.FundsAccountsView })));
+const CycleHistoryView = lazy(() => loadCycleHistoryView().then((m) => ({ default: m.CycleHistoryView })));
+const MembersSubGroupsView = lazy(() => loadMembersSubGroupsView().then((m) => ({ default: m.MembersSubGroupsView })));
+const RecurringRulesView = lazy(() => loadRecurringRulesView().then((m) => ({ default: m.RecurringRulesView })));
+const CollectionsBankView = lazy(() => loadCollectionsBankView().then((m) => ({ default: m.CollectionsBankView })));
+const SettlementRolloverView = lazy(() => loadSettlementRolloverView().then((m) => ({ default: m.SettlementRolloverView })));
+const GovernanceAdvancesView = lazy(() => loadGovernanceAdvancesView().then((m) => ({ default: m.GovernanceAdvancesView })));
+const OfflineSyncView = lazy(() => loadOfflineSyncView().then((m) => ({ default: m.OfflineSyncView })));
+const AuditExportsView = lazy(() => loadAuditExportsView().then((m) => ({ default: m.AuditExportsView })));
+const SettingsProfileView = lazy(() => loadSettingsProfileView().then((m) => ({ default: m.SettingsProfileView })));
+const QuickJoinPage = lazy(() => loadQuickJoinPage().then((m) => ({ default: m.QuickJoinPage })));
+const CreateWorkspaceModal = lazy(() => loadCreateWorkspaceModal().then((m) => ({ default: m.CreateWorkspaceModal })));
+const QuickTransactionSheet = lazy(() => loadQuickTransactionSheet().then((m) => ({ default: m.QuickTransactionSheet })));
+const TransactionComposer = lazy(() => loadTransactionComposer().then((m) => ({ default: m.TransactionComposer })));
+const ReverseTransactionModal = lazy(() =>
+  loadReverseTransactionModal().then((m) => ({ default: m.ReverseTransactionModal })),
+);
+const DatabaseImportModal = lazy(() => loadDatabaseImportModal().then((m) => ({ default: m.DatabaseImportModal })));
+const ShareSheetModal = lazy(() => loadShareSheetModal().then((m) => ({ default: m.ShareSheetModal })));
+
+const PRELOADERS: Partial<Record<ActiveNavTab, () => Promise<unknown>>> = {
+  overview: loadOverviewView,
+  ledger: loadLedgerView,
+  funds: loadFundsAccountsView,
+  cycles: loadCycleHistoryView,
+  members: loadMembersSubGroupsView,
+  recurring: loadRecurringRulesView,
+  collections: loadCollectionsBankView,
+  settlement: loadSettlementRolloverView,
+  governance: loadGovernanceAdvancesView,
+  offline: loadOfflineSyncView,
+  audit: loadAuditExportsView,
+  settings: loadSettingsProfileView,
+};
+
+function preloadTabChunk(tab: ActiveNavTab) {
+  PRELOADERS[tab]?.();
+}
+
+const EMPTY_DATA: WorkspaceHydratedData = {
+  subGroups: [],
+  members: [],
+  funds: [],
+  fundPermissions: [],
+  accounts: [],
+  cycles: [],
+  transactions: [],
+  recurringRules: [],
+  contributionRequests: [],
+  unmatchedIncoming: [],
+  settlementItems: [],
+  overdueDebts: [],
+  syncQuarantine: [],
+  auditLogs: [],
+  exportBundles: [],
+};
+
+export interface AuthenticatedAppProps {
+  user: User;
+  lang: Lang;
+  onChangeLang: (next: Lang) => void;
+  joinTokenRoute: string | null;
+  onClearJoinRoute: () => void;
+  onOpenJoinRoute: (joinToken: string) => void;
+  onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
+  initialImportOpen: boolean;
+  onClearImportRoute: () => void;
+}
+
+export function AuthenticatedApp({
+  user,
+  lang,
+  onChangeLang,
+  joinTokenRoute,
+  onClearJoinRoute,
+  onOpenJoinRoute,
+  onOpenPublicRoute,
+  initialImportOpen,
+  onClearImportRoute,
+}: AuthenticatedAppProps) {
+  const t = useDict(lang);
+
+  // User profile
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+  // Workspaces & hydrated active workspace data (with instant in-memory LRU cache)
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspacesLoading, setWorkspacesLoading] = useState<boolean>(true);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  // True once the last-viewed fund has been restored for the current signed-in session
+  const wsRestoreDoneRef = useRef(false);
+  const pendingJoinWorkspaceIdRef = useRef('');
+  const confirmedWorkspaceIdsRef = useRef<Set<string>>(new Set());
+  const [workspacesConfirmedTick, setWorkspacesConfirmedTick] = useState(0);
+  const wsListUnsubRef = useRef<(() => void) | null>(null);
+  const wsDataUnsubRef = useRef<(() => void) | null>(null);
+  const wsTxUnsubRef = useRef<(() => void) | null>(null);
+  const wsMemberSecretsUnsubRef = useRef<(() => void) | null>(null);
+  const migratedLegacySecretsRef = useRef<Set<string>>(new Set());
+  const wsOptionalUnsubsRef = useRef<Map<OptionalWorkspaceCollectionKey, () => void>>(new Map());
+  const wsOptionalWsIdRef = useRef<string>('');
+  const signingOutRef = useRef(false);
+  const wsMemoryCacheRef = useRef<Map<string, WorkspaceHydratedData>>(new Map());
+  const [activeCycleId, setActiveCycleId] = useState<string>('');
+  const [rawWsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
+  const [memberSecrets, setMemberSecrets] = useState<Record<string, string>>({});
+  const [wsDataLoading, setWsDataLoading] = useState<boolean>(false);
+
+  // Navigation & UI overlays
+  const [activeTab, setActiveTab] = useState<ActiveNavTab>('overview');
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('personal_profile');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [quickSheetOpen, setQuickSheetOpen] = useState(false);
+  const [shareSheetState, setShareSheetState] = useState<{
+    open: boolean;
+    scenario: ShareScenario;
+    memberId?: string;
+  }>({ open: false, scenario: 'summary' });
+  const [composerDraft, setComposerDraft] = useState<TransactionDraft | null>(null);
+  const [composerParentTx, setComposerParentTx] = useState<LedgerTransaction | null>(null);
+  const [composerCounterIntent, setComposerCounterIntent] = useState<'reverse' | 'refund' | undefined>(
+    undefined,
+  );
+  const [reverseModalState, setReverseModalState] = useState<{
+    parentTx: LedgerTransaction;
+    intent: 'reverse' | 'refund';
+  } | null>(null);
+  const [composerEditingTx, setComposerEditingTx] = useState<LedgerTransaction | null>(null);
+  const [pendingDirAction, setPendingDirAction] = useState<{
+    workspaceId: string;
+    action: 'new_tx' | 'share';
+  } | null>(null);
+  const [newWsModalOpen, setNewWsModalOpen] = useState(false);
+  const [importDbModalOpen, setImportDbModalOpen] = useState(() => initialImportOpen);
+
+  useEffect(() => {
+    if (initialImportOpen) {
+      setImportDbModalOpen(true);
+    }
+  }, [initialImportOpen]);
+  const [creatingWs, setCreatingWs] = useState(false);
+  const [restoringWs, setRestoringWs] = useState(false);
+
+  // Offline IndexedDB queue & advanced developer sandbox mode (default OFF for everyday users)
+  const [advancedMode, setAdvancedMode] = useState(false);
+  const [simulatedOffline, setSimulatedOffline] = useState(false);
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedTx[]>([]);
+
+  // Global Privacy Mode preferences (synced with localStorage & SettingsProfileView)
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>(() => loadUserPreferences());
+
+  // Synchronously sync global display mask BEFORE child components render
+  setGlobalPrivacyDisplayMask(userPrefs.privacyMode, userPrefs.privacyMaskNames);
+
+  // Sync compact table density preference to root html attribute
+  useEffect(() => {
+    document.documentElement.dataset.compactTables = userPrefs.compactTables ? 'true' : 'false';
+  }, [userPrefs.compactTables]);
+
+  // Isolated toast feedback emitter (never re-renders App tree)
+  const showToast = emitToast;
+
+  const handleTogglePrivacyMode = useCallback(() => {
+    const current = loadUserPreferences();
+    const next: UserPreferences = { ...current, privacyMode: !current.privacyMode };
+    setUserPrefs(next);
+    saveUserPreferences(next);
+    showToast(
+      next.privacyMode
+        ? lang === 'vi'
+          ? 'Đã bật Chế độ riêng tư — Đang ẩn số tiền, số tài khoản & mã QR.'
+          : 'Privacy Mode enabled — Balances, accounts & QR codes are masked.'
+        : lang === 'vi'
+          ? 'Đã tắt Chế độ riêng tư — Hiển thị lại đầy đủ số liệu.'
+          : 'Privacy Mode disabled — Figures are visible again.',
+    );
+  }, [lang, showToast]);
+
+  // Listen for preference changes from SettingsProfileView & other tabs
+  useEffect(() => {
+    const onPrefsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<UserPreferences>).detail;
+      setUserPrefs(detail || loadUserPreferences());
+    };
+    const onStorage = () => setUserPrefs(loadUserPreferences());
+    window.addEventListener(USER_PREFS_EVENT, onPrefsUpdated);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(USER_PREFS_EVENT, onPrefsUpdated);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  // Keyboard shortcut: Alt + P toggles Privacy Mode instantly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== 'p') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      handleTogglePrivacyMode();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleTogglePrivacyMode]);
+
+  // Auto-enable Privacy Mode when switching tabs or backgrounding app (if user enabled it)
+  useEffect(() => {
+    if (!userPrefs.privacyAutoHideOnSwitch) return;
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        const current = loadUserPreferences();
+        if (!current.privacyMode) {
+          const next: UserPreferences = { ...current, privacyMode: true };
+          setUserPrefs(next);
+          saveUserPreferences(next);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [userPrefs.privacyAutoHideOnSwitch]);
+
+  // Boot Firestore connectivity check
+  useEffect(() => {
+    testFirestoreConnection();
+  }, []);
+
+  // Refresh IndexedDB offline queue (scoped to current authenticated user)
+  const refreshOfflineQueue = useCallback(async () => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) {
+      setOfflineQueue([]);
+      return;
+    }
+    const list = await listOfflineQueue(undefined, uid);
+    setOfflineQueue(list);
+  }, []);
+
+  useEffect(() => {
+    refreshOfflineQueue();
+  }, [refreshOfflineQueue, user]);
+
+  // Instant in-memory LRU cache helpers (zero-flash workspace switching + hover prefetch)
+  const putMemoryCache = useCallback((wsId: string, data: WorkspaceHydratedData) => {
+    const cache = wsMemoryCacheRef.current;
+    if (cache.has(wsId)) cache.delete(wsId);
+    cache.set(wsId, data);
+    if (cache.size > 12) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey) cache.delete(oldestKey);
+    }
+  }, []);
+
+  const getMemoryCachedData = useCallback((wsId: string) => {
+    return wsMemoryCacheRef.current.get(wsId);
+  }, []);
+
+  const prefetchWorkspaceCache = useCallback(
+    (wsId: string) => {
+      if (!wsId || wsMemoryCacheRef.current.has(wsId)) return;
+      void loadWorkspaceSnapshotCache<WorkspaceHydratedData>(`ws_${wsId}`).then((cached) => {
+        if (cached?.payload && !wsMemoryCacheRef.current.has(wsId)) {
+          putMemoryCache(wsId, cached.payload);
+        }
+      });
+    },
+    [putMemoryCache],
+  );
+
+  const navigateTab = useCallback((nextTab: ActiveNavTab) => {
+    preloadTabChunk(nextTab);
+    startTransition(() => setActiveTab(nextTab));
+  }, []);
+
+  const selectWorkspaceSmooth = useCallback((wsId: string, resetToOverview = false) => {
+    startTransition(() => {
+      setActiveWorkspaceId(wsId);
+      if (resetToOverview) setActiveTab('overview');
+    });
+  }, []);
+
+  // Hydrate authenticated user's profile on mount / uid change
+  useEffect(() => {
+    let cancelled = false;
+    void upsertUserProfile(user, 'vi')
+      .then((prof) => {
+        if (cancelled) return;
+        setUserProfile(prof);
+        if (prof.preferred_lang === 'vi' || prof.preferred_lang === 'en') {
+          onChangeLang(prof.preferred_lang);
+        }
+      })
+      .catch(() => {
+        // Non-fatal profile sync error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, onChangeLang]);
+
+  // Subscribe user workspaces (with instant IndexedDB hydration so directory never flashes empty)
+  useEffect(() => {
+    if (!user) {
+      confirmedWorkspaceIdsRef.current.clear();
+      return;
+    }
+    let cancelled = false;
+    wsRestoreDoneRef.current = false;
+    confirmedWorkspaceIdsRef.current.clear();
+    setWorkspacesLoading(true);
+
+    const applyWorkspaceList = (list: Workspace[], fromCache: boolean) => {
+      if (cancelled) return;
+      setWorkspaces(list);
+      if (!fromCache) {
+        confirmedWorkspaceIdsRef.current = new Set(list.map((w) => w.id));
+        setWorkspacesConfirmedTick((n) => n + 1);
+      }
+      if (!fromCache || list.length > 0) {
+        setWorkspacesLoading(false);
+      }
+      const pendingJoinId = pendingJoinWorkspaceIdRef.current;
+      if (pendingJoinId && list.some((w) => w.id === pendingJoinId)) {
+        pendingJoinWorkspaceIdRef.current = '';
+        wsRestoreDoneRef.current = true;
+        confirmedWorkspaceIdsRef.current.add(pendingJoinId);
+        setActiveWorkspaceId(pendingJoinId);
+        return;
+      }
+      // Only restore last-viewed workspace after live Firestore confirms membership,
+      // preventing unauthorized subcollection listeners on stale/revoked cached workspaces.
+      if (fromCache) return;
+
+      let restoreId = '';
+      if (!wsRestoreDoneRef.current && list.length > 0) {
+        wsRestoreDoneRef.current = true;
+        if (loadUserPreferences().rememberLastWorkspace) {
+          const last = loadLastWorkspaceId(user.uid);
+          if (last && list.some((w) => w.id === last && !w.archived)) {
+            restoreId = last;
+          } else if (last) {
+            clearLastWorkspaceId(user.uid);
+          }
+        }
+      }
+      setActiveWorkspaceId((prev) => {
+        if (prev && list.some((w) => w.id === prev)) return prev;
+        if (prev && pendingJoinWorkspaceIdRef.current === prev) return prev;
+        return restoreId;
+      });
+    };
+
+    // Hydrate workspace list immediately from local IndexedDB cache
+    void loadWorkspaceSnapshotCache<Workspace[]>(`ws_list_${user.uid}`).then((cached) => {
+      if (!cancelled && cached?.payload && cached.payload.length > 0) {
+        applyWorkspaceList(cached.payload, true);
+      }
+    });
+
+    const unsub = subscribeUserWorkspaces(
+      user.uid,
+      (list) => {
+        applyWorkspaceList(list, false);
+        scheduleWorkspaceSnapshotCache(`ws_list_${user.uid}`, list, 350);
+        // Auto-link current UID, role & migrated ownership if workspace matched via member_emails
+        if (user.email) {
+          const cleanEmail = user.email.trim().toLowerCase();
+          for (const w of list) {
+            const needsClaim =
+              !w.member_uids.includes(user.uid) ||
+              !w.member_roles?.[user.uid] ||
+              (w.migrated_pending_claim && (w.member_emails || []).includes(cleanEmail));
+            if (needsClaim) {
+              void claimWorkspaceByEmail(w.id, user.uid, user.email);
+            }
+          }
+        }
+      },
+      (err) => {
+        if (!cancelled) setWorkspacesLoading(false);
+        showToast(err.message);
+      },
+      user.email || undefined,
+    );
+    wsListUnsubRef.current = unsub;
+    return () => {
+      cancelled = true;
+      if (wsListUnsubRef.current === unsub) wsListUnsubRef.current = null;
+      unsub();
+    };
+  }, [user, showToast]);
+
+  // Persist the last viewed fund ('' = All Funds) so the next launch reopens it
+  useEffect(() => {
+    if (!user) return;
+    if (!userPrefs.rememberLastWorkspace) {
+      clearLastWorkspaceId(user.uid);
+      return;
+    }
+    // Don't overwrite the stored value before the initial restore has happened
+    if (!wsRestoreDoneRef.current) return;
+    saveLastWorkspaceId(user.uid, activeWorkspaceId);
+  }, [user, activeWorkspaceId, userPrefs.rememberLastWorkspace]);
+
+  const disposeAllOptionalListeners = useCallback(() => {
+    for (const unsub of wsOptionalUnsubsRef.current.values()) {
+      try {
+        unsub();
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+    wsOptionalUnsubsRef.current.clear();
+    wsOptionalWsIdRef.current = '';
+  }, []);
+
+  const handleWorkspacePermissionDenied = useCallback(
+    (deniedWorkspaceId: string) => {
+      if (signingOutRef.current) return;
+      disposeAllOptionalListeners();
+      confirmedWorkspaceIdsRef.current.delete(deniedWorkspaceId);
+      wsMemoryCacheRef.current.delete(deniedWorkspaceId);
+      clearCycleTransactionsCache(deniedWorkspaceId);
+      if (user) {
+        const last = loadLastWorkspaceId(user.uid);
+        if (last === deniedWorkspaceId) clearLastWorkspaceId(user.uid);
+      }
+      setActiveWorkspaceId((prev) => (prev === deniedWorkspaceId ? '' : prev));
+      setWsData(EMPTY_DATA);
+      setWsDataLoading(false);
+      showToast(
+        lang === 'vi'
+          ? 'Bạn không còn quyền truy cập quỹ này hoặc quỹ không tồn tại.'
+          : 'You no longer have access to this workspace.',
+      );
+    },
+    [user, lang, showToast, disposeAllOptionalListeners],
+  );
+
+  const activeTabRef = useRef(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  });
+
+  // Subscribe active workspace collections with 2-tier progressive hydration, memory cache & debounced IDB writes
+  useEffect(() => {
+    if (!user || !activeWorkspaceId || signingOutRef.current) {
+      setWsData(EMPTY_DATA);
+      setWsDataLoading(false);
+      return;
+    }
+
+    // Only attach Firestore subcollection listeners once membership is verified against live Firestore
+    // (or immediately after creating/joining the workspace in this session).
+    const isVerifiedMember =
+      confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
+      pendingJoinWorkspaceIdRef.current === activeWorkspaceId;
+    if (!isVerifiedMember) {
+      return;
+    }
+
+    let cancelled = false;
+    const cacheKey = `ws_${activeWorkspaceId}`;
+
+    // 1. Instant synchronous memory-cache hit (0ms workspace switching, zero 0 ₫ flicker)
+    const memCached = wsMemoryCacheRef.current.get(activeWorkspaceId);
+    if (memCached) {
+      setWsData(memCached);
+      setWsDataLoading(false);
+    } else {
+      setWsData(EMPTY_DATA);
+      setWsDataLoading(true);
+      // 2. Fast IndexedDB cache fallback while Firestore syncs deltas
+      void loadWorkspaceSnapshotCache<WorkspaceHydratedData>(cacheKey).then((cached) => {
+        if (cancelled) return;
+        if (cached?.payload) {
+          putMemoryCache(activeWorkspaceId, cached.payload);
+          setWsData((prev) => (prev === EMPTY_DATA ? cached.payload : { ...cached.payload, ...prev }));
+          setWsDataLoading(false);
+        }
+      });
+    }
+
+    const unsub = subscribeWorkspaceData(
+      activeWorkspaceId,
+      (partial) => {
+        if (cancelled) return;
+        setWsData((prev) => {
+          const next = { ...prev, ...partial };
+          putMemoryCache(activeWorkspaceId, next);
+          scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+          return next;
+        });
+      },
+      (err) => {
+        if (!cancelled) setWsDataLoading(false);
+        showToast(err.message);
+      },
+      {
+        eagerSecondary: activeTabRef.current !== 'overview' && activeTabRef.current !== 'ledger',
+        onCoreReady: () => {
+          if (!cancelled) setWsDataLoading(false);
+        },
+        onPermissionDenied: () => {
+          if (!cancelled) handleWorkspacePermissionDenied(activeWorkspaceId);
+        },
+      },
+    );
+    wsDataUnsubRef.current = unsub;
+    return () => {
+      cancelled = true;
+      if (wsDataUnsubRef.current === unsub) wsDataUnsubRef.current = null;
+      flushWorkspaceSnapshotCache(cacheKey);
+      unsub();
+    };
+  }, [
+    user,
+    activeWorkspaceId,
+    workspacesConfirmedTick,
+    putMemoryCache,
+    showToast,
+    handleWorkspacePermissionDenied,
+  ]);
+
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId),
+    [workspaces, activeWorkspaceId],
+  );
+  const activeWorkspaceMode = activeWorkspace?.mode;
+  const isActiveWorkspaceAdmin = useMemo(() => {
+    if (!user || !activeWorkspace) return false;
+    return (
+      activeWorkspace.owner_uid === user.uid ||
+      activeWorkspace.member_roles?.[user.uid] === 'OWNER' ||
+      activeWorkspace.member_roles?.[user.uid] === 'ADMIN'
+    );
+  }, [user, activeWorkspace]);
+
+  // Admin-only subscription to /member_secrets/{memberId} so claim_tokens stay isolated from non-admins & IndexedDB cache
+  useEffect(() => {
+    if (!user || !activeWorkspaceId || !isActiveWorkspaceAdmin || signingOutRef.current) {
+      setMemberSecrets({});
+      return;
+    }
+    const isVerifiedMember =
+      confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
+      pendingJoinWorkspaceIdRef.current === activeWorkspaceId;
+    if (!isVerifiedMember) {
+      setMemberSecrets({});
+      return;
+    }
+    const unsub = subscribeWorkspaceMemberSecrets(activeWorkspaceId, setMemberSecrets);
+    wsMemberSecretsUnsubRef.current = unsub;
+    return () => {
+      if (wsMemberSecretsUnsubRef.current === unsub) wsMemberSecretsUnsubRef.current = null;
+      unsub();
+    };
+  }, [user, activeWorkspaceId, isActiveWorkspaceAdmin, workspacesConfirmedTick]);
+
+  // Silent one-time admin migration moving legacy plaintext members/{id}.claim_token -> admin-only member_secrets/{id}
+  useEffect(() => {
+    if (!user || !activeWorkspaceId || !isActiveWorkspaceAdmin || signingOutRef.current) return;
+    if (!confirmedWorkspaceIdsRef.current.has(activeWorkspaceId)) return;
+    const legacyMembers = rawWsData.members.filter((m) => (m.claim_token || '').trim().length > 0);
+    if (legacyMembers.length === 0) return;
+
+    const batchKey = `${activeWorkspaceId}:${legacyMembers.map((m) => m.id).sort().join(',')}`;
+    if (migratedLegacySecretsRef.current.has(batchKey)) return;
+    migratedLegacySecretsRef.current.add(batchKey);
+
+    void migrateLegacyMemberSecrets(activeWorkspaceId, legacyMembers, Object.keys(memberSecrets));
+  }, [user, activeWorkspaceId, isActiveWorkspaceAdmin, rawWsData.members, memberSecrets, workspacesConfirmedTick]);
+
+  // Hydrate admin-only claim_token secrets in memory without writing them into IndexedDB snapshot cache
+  const wsData = useMemo<WorkspaceHydratedData>(() => {
+    if (!isActiveWorkspaceAdmin || Object.keys(memberSecrets).length === 0) return rawWsData;
+    return {
+      ...rawWsData,
+      members: rawWsData.members.map((m) =>
+        memberSecrets[m.id] ? { ...m, claim_token: memberSecrets[m.id] } : m,
+      ),
+    };
+  }, [rawWsData, memberSecrets, isActiveWorkspaceAdmin]);
+
+  // Compute ONLY the optional collections required by the active tab, open modals, and workspace mode.
+  // PERSONAL workspaces skip all group-only collections (contribution_requests, sub_groups,
+  // fund_permissions, unmatched_incoming, settlement_items, overdue_debts).
+  const requiredOptionalKeys = useMemo<OptionalWorkspaceCollectionKey[]>(() => {
+    if (!activeWorkspaceId) return [];
+    const keys = new Set<OptionalWorkspaceCollectionKey>();
+    const isPersonal = activeWorkspaceMode === 'PERSONAL';
+
+    if (!isPersonal) {
+      if (
+        activeTab === 'overview' ||
+        activeTab === 'collections' ||
+        activeTab === 'members' ||
+        shareSheetState.open
+      ) {
+        keys.add('contributionRequests');
+      }
+      if (activeTab === 'collections' || activeTab === 'settlement') {
+        keys.add('unmatchedIncoming');
+      }
+      if (activeTab === 'settlement' || activeTab === 'members' || shareSheetState.open) {
+        keys.add('settlementItems');
+      }
+      if (activeTab === 'settlement') {
+        keys.add('overdueDebts');
+      }
+      if (activeTab === 'members' || activeTab === 'funds' || composerOpen) {
+        keys.add('subGroups');
+      }
+      if (activeTab === 'funds') {
+        keys.add('fundPermissions');
+      }
+    }
+
+    if (activeTab === 'recurring') {
+      keys.add('recurringRules');
+    }
+    if (activeTab === 'audit') {
+      keys.add('auditData');
+    }
+    if (activeTab === 'offline' || advancedMode) {
+      keys.add('syncQuarantine');
+    }
+
+    return Array.from(keys).sort();
+  }, [
+    activeWorkspaceId,
+    activeWorkspaceMode,
+    activeTab,
+    shareSheetState.open,
+    composerOpen,
+    advancedMode,
+  ]);
+
+  // Key-diffed optional collection listener manager:
+  // keeps shared collections alive across tab switches and tears down unused ones immediately.
+  useEffect(() => {
+    const isVerified =
+      Boolean(user && activeWorkspaceId && !signingOutRef.current) &&
+      (confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
+        pendingJoinWorkspaceIdRef.current === activeWorkspaceId);
+
+    if (!isVerified) {
+      disposeAllOptionalListeners();
+      return;
+    }
+
+    if (wsOptionalWsIdRef.current && wsOptionalWsIdRef.current !== activeWorkspaceId) {
+      disposeAllOptionalListeners();
+    }
+    wsOptionalWsIdRef.current = activeWorkspaceId;
+
+    const needed = new Set<OptionalWorkspaceCollectionKey>(requiredOptionalKeys);
+    const activeMap = wsOptionalUnsubsRef.current;
+
+    for (const [k, unsub] of Array.from(activeMap.entries())) {
+      if (!needed.has(k)) {
+        try {
+          unsub();
+        } catch {
+          // Ignore teardown errors
+        }
+        activeMap.delete(k);
+      }
+    }
+
+    const cacheKey = `ws_${activeWorkspaceId}`;
+    const handlePartial = (partial: Partial<WorkspaceHydratedData>) => {
+      if (wsOptionalWsIdRef.current !== activeWorkspaceId) return;
+      setWsData((prev) => {
+        const next = { ...prev, ...partial };
+        putMemoryCache(activeWorkspaceId, next);
+        scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+        return next;
+      });
+    };
+
+    const onPermDenied = () => {
+      if (wsOptionalWsIdRef.current === activeWorkspaceId) {
+        handleWorkspacePermissionDenied(activeWorkspaceId);
+      }
+    };
+
+    for (const key of requiredOptionalKeys) {
+      if (activeMap.has(key)) continue;
+      const unsub = subscribeOptionalWorkspaceCollection(
+        activeWorkspaceId,
+        key,
+        handlePartial,
+        (err) => showToast(err.message),
+        onPermDenied,
+      );
+      activeMap.set(key, unsub);
+    }
+  }, [
+    user,
+    activeWorkspaceId,
+    requiredOptionalKeys,
+    workspacesConfirmedTick,
+    putMemoryCache,
+    showToast,
+    handleWorkspacePermissionDenied,
+    disposeAllOptionalListeners,
+  ]);
+
+  // Clean up all optional listeners on App unmount
+  useEffect(() => disposeAllOptionalListeners, [disposeAllOptionalListeners]);
+
+  // Keep activeCycleId synchronized with active workspace cycles
+  useEffect(() => {
+    setActiveCycleId((prev) => {
+      if (prev && wsData.cycles.some((c) => c.id === prev)) return prev;
+      const openOne = wsData.cycles.find((c) => c.status === 'OPEN');
+      return openOne?.id || wsData.cycles[0]?.id || '';
+    });
+  }, [wsData.cycles]);
+
+  const resolvedTxCycleId = useMemo(
+    () =>
+      activeCycleId && wsData.cycles.some((c) => c.id === activeCycleId)
+        ? activeCycleId
+        : wsData.cycles.find((c) => c.status === 'OPEN')?.id || wsData.cycles[0]?.id || '',
+    [activeCycleId, wsData.cycles],
+  );
+
+  // Determine whether Funds & Accounts can compute exact cumulative balances purely from
+  // closed_summary deltas + active cycle's live transactions (O(active_cycle) instead of O(all_history)).
+  const canRollupFundsFromSummaries = useMemo(() => {
+    if (wsData.cycles.length === 0) return false;
+    const nonClosed = wsData.cycles.filter((c) => c.status !== 'CLOSED');
+    if (nonClosed.length > 1) return false;
+    if (nonClosed.length === 1 && nonClosed[0].id !== resolvedTxCycleId) return false;
+    return wsData.cycles.every(
+      (c) =>
+        c.status !== 'CLOSED' ||
+        Boolean(c.closed_summary?.fund_deltas && c.closed_summary?.account_deltas),
+    );
+  }, [wsData.cycles, resolvedTxCycleId]);
+
+  const needsAllHistoryTx =
+    activeTab === 'collections' || (activeTab === 'funds' && !canRollupFundsFromSummaries);
+
+  // Cycle-scoped real-time transactions subscription (O(cycle_size) Firestore reads).
+  // Depends ONLY on the boolean `needsAllHistoryTx` (not `activeTab`) so switching tabs
+  // within the same cycle NEVER tears down or re-subscribes Firestore listeners.
+  useEffect(() => {
+    if (!user || !activeWorkspaceId || signingOutRef.current) return;
+    if (
+      !confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) &&
+      pendingJoinWorkspaceIdRef.current !== activeWorkspaceId
+    ) {
+      return;
+    }
+
+    if (!needsAllHistoryTx && !resolvedTxCycleId) return;
+
+    let cancelled = false;
+    const cacheKey = `ws_${activeWorkspaceId}`;
+
+    const handleTransactions = (txs: LedgerTransaction[]) => {
+      if (cancelled) return;
+      setWsData((prev) => {
+        const next = { ...prev, transactions: txs };
+        putMemoryCache(activeWorkspaceId, next);
+        scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+        return next;
+      });
+    };
+
+    const onPermDenied = () => {
+      if (!cancelled) handleWorkspacePermissionDenied(activeWorkspaceId);
+    };
+
+    const unsub = needsAllHistoryTx
+      ? subscribeAllWorkspaceTransactions(
+          activeWorkspaceId,
+          handleTransactions,
+          (err) => showToast(err.message),
+          onPermDenied,
+        )
+      : subscribeCycleTransactions(
+          activeWorkspaceId,
+          resolvedTxCycleId,
+          handleTransactions,
+          (err) => showToast(err.message),
+          { onPermissionDenied: onPermDenied },
+        );
+
+    wsTxUnsubRef.current = unsub;
+    return () => {
+      cancelled = true;
+      if (wsTxUnsubRef.current === unsub) wsTxUnsubRef.current = null;
+      unsub();
+    };
+  }, [
+    user,
+    activeWorkspaceId,
+    resolvedTxCycleId,
+    needsAllHistoryTx,
+    workspacesConfirmedTick,
+    putMemoryCache,
+    showToast,
+    handleWorkspacePermissionDenied,
+  ]);
+
+  // Execute queued 1-tap directory actions (Quick Add Transaction / Share) once workspace hydrates
+  useEffect(() => {
+    if (!pendingDirAction) return;
+    if (activeWorkspaceId !== pendingDirAction.workspaceId) return;
+    if (wsDataLoading && wsData.cycles.length === 0) return;
+
+    const action = pendingDirAction.action;
+    setPendingDirAction(null);
+    if (action === 'new_tx') {
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setQuickSheetOpen(true);
+      } else {
+        void loadTransactionComposer();
+        setComposerParentTx(null);
+        setComposerEditingTx(null);
+        setComposerOpen(true);
+      }
+    } else if (action === 'share') {
+      void loadShareSheetModal();
+      setShareSheetState({ open: true, scenario: 'summary' });
+    }
+  }, [pendingDirAction, activeWorkspaceId, wsDataLoading, wsData.cycles.length]);
+  const switcherWorkspaces = useMemo(
+    () => workspaces.filter((w) => !w.archived || w.id === activeWorkspaceId),
+    [workspaces, activeWorkspaceId],
+  );
+  const activeCycle = useMemo(
+    () => wsData.cycles.find((c) => c.id === activeCycleId) || wsData.cycles[0],
+    [wsData.cycles, activeCycleId],
+  );
+  const openCycle = useMemo(
+    () => wsData.cycles.find((c) => c.status === 'OPEN'),
+    [wsData.cycles],
+  );
+  const actorMember = useMemo(() => {
+    if (!user) return undefined;
+    const cleanEmail = (user.email || '').trim().toLowerCase();
+    return (
+      wsData.members.find((m) => m.user_id === user.uid && m.status === 'ACTIVE') ||
+      (cleanEmail
+        ? wsData.members.find(
+            (m) => (m.email || '').trim().toLowerCase() === cleanEmail && m.status === 'ACTIVE',
+          )
+        : undefined) ||
+      (activeWorkspace?.owner_uid === user.uid
+        ? wsData.members.find((m) => m.base_role === 'OWNER') || wsData.members[0]
+        : undefined)
+    );
+  }, [wsData.members, user, activeWorkspace?.owner_uid]);
+
+  // Auto-inherit personal payout bank info from UserProfile into any workspace where user's member record has none yet
+  const autoSyncedPayoutWsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!user || !activeWorkspace || !actorMember) return;
+    if (actorMember.user_id !== user.uid || actorMember.status !== 'ACTIVE') return;
+    if (!userProfile?.payment_account_no || actorMember.payment_account_no) return;
+    const key = `${activeWorkspace.id}:${actorMember.id}:${userProfile.payment_account_no}`;
+    if (autoSyncedPayoutWsRef.current.has(key)) return;
+    autoSyncedPayoutWsRef.current.add(key);
+    void syncUserProfileToWorkspaces({
+      uid: user.uid,
+      workspaces: [activeWorkspace],
+      paymentBankBin: userProfile.payment_bank_bin || '',
+      paymentAccountNo: userProfile.payment_account_no,
+      paymentAccountName: userProfile.payment_account_name || userProfile.display_name || '',
+    });
+  }, [
+    user,
+    activeWorkspace,
+    actorMember,
+    userProfile?.payment_bank_bin,
+    userProfile?.payment_account_no,
+    userProfile?.payment_account_name,
+    userProfile?.display_name,
+  ]);
+
+  // Progressive Disclosure Navigation items based on Workspace Mode (with section grouping)
+  const navItems = useMemo(() => {
+    const mode = activeWorkspace?.mode || 'GROUP';
+    const items: Array<{
+      id: ActiveNavTab;
+      group: 'core' | 'group_ops' | 'system';
+      label: string;
+      icon: React.ReactNode;
+      badge?: number;
+    }> = [
+      { id: 'overview', group: 'core', label: t.nav.overview, icon: <LayoutDashboard className="w-4 h-4" /> },
+      { id: 'ledger', group: 'core', label: t.nav.ledger, icon: <BookOpen className="w-4 h-4" /> },
+      { id: 'funds', group: 'core', label: t.nav.funds, icon: <Wallet className="w-4 h-4" /> },
+      { id: 'recurring', group: 'core', label: t.nav.recurring, icon: <CalendarClock className="w-4 h-4" /> },
+    ];
+    if (mode !== 'PERSONAL') {
+      items.push(
+        { id: 'members', group: 'group_ops', label: t.nav.members, icon: <Users className="w-4 h-4" /> },
+        {
+          id: 'collections',
+          group: 'group_ops',
+          label: t.nav.collections,
+          icon: <Landmark className="w-4 h-4" />,
+          badge: wsData.unmatchedIncoming.filter((u) => u.status === 'UNMATCHED').length || undefined,
+        },
+        { id: 'settlement', group: 'group_ops', label: t.nav.settlement, icon: <Repeat className="w-4 h-4" /> },
+      );
+    }
+    if (mode === 'ORGANIZATION' || activeWorkspace?.approval_required) {
+      const pendingCount = wsData.transactions.filter(
+        (tx) => (!activeCycle || tx.cycle_id === activeCycle.id) && tx.status === 'PENDING',
+      ).length;
+      items.push({
+        id: 'governance',
+        group: 'group_ops',
+        label: t.nav.governance,
+        icon: <ShieldCheck className="w-4 h-4" />,
+        badge: pendingCount || undefined,
+      });
+    }
+    const queueCount =
+      offlineQueue.filter((q) => q.workspace_id === activeWorkspaceId).length +
+      wsData.syncQuarantine.filter((q) => q.status === 'QUARANTINED').length;
+    if (advancedMode || queueCount > 0) {
+      items.push({
+        id: 'offline',
+        group: 'system',
+        label: t.nav.offline,
+        icon: <Database className="w-4 h-4" />,
+        badge: queueCount || undefined,
+      });
+    }
+    items.push({ id: 'audit', group: 'system', label: t.nav.audit, icon: <Receipt className="w-4 h-4" /> });
+    items.push({ id: 'settings', group: 'system', label: t.nav.settings, icon: <Settings className="w-4 h-4" /> });
+    return items;
+  }, [activeWorkspace, activeCycle, wsData, offlineQueue, activeWorkspaceId, advancedMode, t]);
+
+  const desktopNavGroups = useMemo(() => {
+    return [
+      {
+        key: 'core',
+        title: lang === 'vi' ? 'Quản lý & Ghi chép' : 'Core & Ledger',
+        items: navItems.filter((n) => n.group === 'core'),
+      },
+      {
+        key: 'group_ops',
+        title: lang === 'vi' ? 'Thành viên & Thu quỹ' : 'Members & Collections',
+        items: navItems.filter((n) => n.group === 'group_ops'),
+      },
+      {
+        key: 'system',
+        title: lang === 'vi' ? 'Báo cáo & Cài đặt' : 'Reports & Settings',
+        items: navItems.filter((n) => n.group === 'system'),
+      },
+    ].filter((g) => g.items.length > 0);
+  }, [navItems, lang]);
+
+  const handleChangeLang = async (next: Lang) => {
+    onChangeLang(next);
+    if (user) {
+      try {
+        await updateUserLang(user.uid, next);
+      } catch {
+        // Non-fatal
+      }
+    }
+  };
+
+  const handleToggleLang = async () => {
+    await handleChangeLang(lang === 'vi' ? 'en' : 'vi');
+  };
+
+  const handleToggleAdvancedMode = () => {
+    setAdvancedMode((prev) => {
+      const next = !prev;
+      if (!next) {
+        setSimulatedOffline(false);
+        if (
+          activeTab === 'offline' &&
+          offlineQueue.length === 0 &&
+          wsData.syncQuarantine.filter((q) => q.status === 'QUARANTINED').length === 0
+        ) {
+          setActiveTab('overview');
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleOpenPublicRoute = onOpenPublicRoute;
+  const handleOpenJoinRoute = onOpenJoinRoute;
+  const handleExitJoinRoute = onClearJoinRoute;
+
+  const openShareSheet = useCallback(
+    (opts?: { scenario?: ShareScenario; memberId?: string }) => {
+      void loadShareSheetModal();
+      setShareSheetState({
+        open: true,
+        scenario: opts?.scenario || 'summary',
+        memberId: opts?.memberId,
+      });
+    },
+    [],
+  );
+
+  const handleOpenNewComposer = useCallback(() => {
+    setComposerParentTx(null);
+    setComposerCounterIntent(undefined);
+    setComposerEditingTx(null);
+    setComposerOpen(true);
+  }, []);
+
+  const handleCreateCounterTx = useCallback(
+    (parentTx: LedgerTransaction, intent?: 'reverse' | 'refund') => {
+      if (parentTx.tx_type === 'ADVANCE') {
+        setComposerEditingTx(null);
+        setComposerParentTx(parentTx);
+        setComposerCounterIntent(intent);
+        setComposerOpen(true);
+      } else {
+        void loadReverseTransactionModal();
+        setReverseModalState({
+          parentTx,
+          intent: intent || 'reverse',
+        });
+      }
+    },
+    [],
+  );
+
+  const handleEditPendingTx = useCallback((pendingTx: LedgerTransaction) => {
+    setComposerParentTx(null);
+    setComposerCounterIntent(undefined);
+    setComposerEditingTx(pendingTx);
+    setComposerOpen(true);
+  }, []);
+
+  const privacyVersion = `${userPrefs.privacyMode ? '1' : '0'}:${userPrefs.privacyMaskNames ? '1' : '0'}`;
+
+  const handleSignOut = useCallback(async () => {
+    signingOutRef.current = true;
+    try {
+      // Detach every active Firestore listener BEFORE invalidating the Firebase Auth token
+      // so sign-out never triggers spurious "Missing or insufficient permissions" errors.
+      wsDataUnsubRef.current?.();
+      wsDataUnsubRef.current = null;
+      wsTxUnsubRef.current?.();
+      wsTxUnsubRef.current = null;
+      wsMemberSecretsUnsubRef.current?.();
+      wsMemberSecretsUnsubRef.current = null;
+      disposeAllOptionalListeners();
+      clearCycleTransactionsCache();
+      wsListUnsubRef.current?.();
+      wsListUnsubRef.current = null;
+
+      confirmedWorkspaceIdsRef.current.clear();
+      pendingJoinWorkspaceIdRef.current = '';
+      wsMemoryCacheRef.current.clear();
+      setMemberSecrets({});
+      setActiveWorkspaceId('');
+      setWsData(EMPTY_DATA);
+      setWorkspaces([]);
+      await logoutUser();
+      // Hard reload ensures a fresh Firestore client instance after terminate() + clearIndexedDbPersistence()
+      window.location.replace('/');
+    } finally {
+      signingOutRef.current = false;
+    }
+  }, [disposeAllOptionalListeners]);
+
+  const handleJoinedWorkspace = (workspaceId: string) => {
+    onClearJoinRoute();
+    pendingJoinWorkspaceIdRef.current = workspaceId;
+    confirmedWorkspaceIdsRef.current.add(workspaceId);
+    setWorkspacesConfirmedTick((n) => n + 1);
+    wsRestoreDoneRef.current = true;
+    if (user && userPrefs.rememberLastWorkspace) {
+      saveLastWorkspaceId(user.uid, workspaceId);
+    }
+    setActiveWorkspaceId(workspaceId);
+    setActiveTab('overview');
+    showToast(
+      lang === 'vi'
+        ? 'Chào mừng bạn đã tham gia sổ quỹ!'
+        : 'Welcome! You have joined the workspace.',
+    );
+  };
+
+  const handleCreateWorkspace = async (payload: {
+    name: string;
+    mode: WorkspaceMode;
+    baseCurrency: string;
+  }) => {
+    if (!user || !payload.name.trim()) return;
+    setCreatingWs(true);
+    try {
+      const created = await createWorkspace({
+        name: payload.name.trim(),
+        mode: payload.mode,
+        baseCurrency: payload.baseCurrency,
+        ownerDisplayName:
+          userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'Chủ quỹ',
+        ownerPaymentBankBin: userProfile?.payment_bank_bin,
+        ownerPaymentAccountNo: userProfile?.payment_account_no,
+        ownerPaymentAccountName: userProfile?.payment_account_name,
+      });
+      confirmedWorkspaceIdsRef.current.add(created.id);
+      setWorkspacesConfirmedTick((n) => n + 1);
+      setActiveWorkspaceId(created.id);
+      setNewWsModalOpen(false);
+      setActiveTab('overview');
+      showToast(lang === 'vi' ? `Đã tạo quỹ "${created.name}".` : `Created "${created.name}".`);
+    } catch (err) {
+      showToast((err as Error).message);
+    } finally {
+      setCreatingWs(false);
+    }
+  };
+
+  const handleRestoreWorkspace = useCallback(
+    async (ws: Workspace) => {
+      if (!user || restoringWs) return;
+      setRestoringWs(true);
+      try {
+        await updateWorkspaceSettings(
+          ws.id,
+          { archived: false },
+          {
+            id: actorMember?.id || user.uid,
+            name:
+              userProfile?.display_name ||
+              user.displayName ||
+              user.email?.split('@')[0] ||
+              'Owner',
+          },
+        );
+        showToast(
+          lang === 'vi'
+            ? `Đã khôi phục quỹ "${ws.name}" về trạng thái hoạt động.`
+            : `Restored "${ws.name}" to active status.`,
+        );
+      } catch (err) {
+        showToast((err as Error).message);
+      } finally {
+        setRestoringWs(false);
+      }
+    },
+    [user, restoringWs, actorMember?.id, userProfile?.display_name, lang, showToast],
+  );
+
+  // Quick Join QR Deep-Link Route (/join/:joinToken or ?join=:joinToken)
+  if (joinTokenRoute) {
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#EDF1F7] p-6 max-w-md mx-auto"><ViewChunkSkeleton /></div>}>
+        <QuickJoinPage
+          joinToken={joinTokenRoute}
+          user={user}
+          userProfile={userProfile}
+          workspaces={workspaces}
+          lang={lang}
+          onToggleLang={handleToggleLang}
+          onJoinedWorkspace={handleJoinedWorkspace}
+          onExitToApp={handleExitJoinRoute}
+        />
+      </Suspense>
+    );
+  }
+
+  const currentTabTitle =
+    activeTab === 'cycles'
+      ? t.nav.cycles
+      : navItems.find((n) => n.id === activeTab)?.label || t.nav.overview;
+  const userDisplayName =
+    userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'User';
+  const rawUserAvatar =
+    actorMember?.avatar_url || user.photoURL || user.providerData?.[0]?.photoURL || '';
+  const userAvatarUrl = /^https:\/\//i.test(rawUserAvatar) ? rawUserAvatar : '';
+  const userInitials =
+    userDisplayName
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(-2)
+      .map((p) => p[0])
+      .join('')
+      .toUpperCase() || 'U';
+  const renderUserAvatar = (sizeClass: string) =>
+    userAvatarUrl ? (
+      <img
+        src={userAvatarUrl}
+        alt={userDisplayName}
+        referrerPolicy="no-referrer"
+        className={`${sizeClass} rounded-lg border border-slate-200 object-cover shrink-0`}
+      />
+    ) : (
+      <div
+        className={`${sizeClass} rounded-lg bg-sky-50 border border-sky-200 text-brand text-[11px] font-semibold flex items-center justify-center shrink-0`}
+      >
+        {userInitials}
+      </div>
+    );
+
+  return (
+    <MotionConfig reducedMotion="user">
+    <div className="min-h-screen flex flex-col lg:flex-row">
+      {/* DESKTOP SIDEBAR (252px fixed — shown only inside an active workspace) */}
+      {activeWorkspace && (
+      <aside className="hidden lg:flex lg:flex-col lg:w-[252px] lg:fixed lg:inset-y-0 bg-white/95 backdrop-blur-md border-r border-slate-200/80 z-30">
+        {/* Brand */}
+        <div className="h-14 px-4 border-b border-slate-200/80 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveWorkspaceId('');
+              setActiveTab('overview');
+            }}
+            className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer"
+            title={lang === 'vi' ? 'Về Danh sách các Quỹ' : 'All Funds'}
+          >
+            <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-8 h-8 object-contain shrink-0" />
+            <div className="min-w-0 leading-tight">
+              <div className="text-sm font-bold text-slate-900 tracking-tight truncate">{t.brand}</div>
+              <div className="text-[11px] font-medium text-slate-500 truncate">{t.tagline}</div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleLang}
+            aria-label={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
+            title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
+            className="h-8 px-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 inline-flex items-center justify-center shrink-0 transition-colors"
+          >
+            <LangFlag lang={lang} className="w-[22px] h-[15px]" />
+          </button>
+        </div>
+
+        {/* Workspace Switcher & Active Cycle Button */}
+        <WorkspaceCycleSwitcher
+          variant="sidebar"
+          workspaces={switcherWorkspaces}
+          activeWorkspace={activeWorkspace}
+          cycles={wsData.cycles}
+          activeCycle={activeCycle}
+          isCyclePageActive={activeTab === 'cycles'}
+          lang={lang}
+          onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
+          onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
+          onOpenCycleHistory={() => navigateTab('cycles')}
+          onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
+          onCreateWorkspace={() => setNewWsModalOpen(true)}
+          onOpenImportDb={() => {
+            void loadDatabaseImportModal();
+            setImportDbModalOpen(true);
+          }}
+        />
+
+        {/* Grouped Progressive Disclosure Navigation with Gliding Active Pill */}
+        <nav className="flex-1 overflow-y-auto p-2.5 space-y-4">
+          {desktopNavGroups.map((group) => (
+            <div key={group.key} className="space-y-0.5">
+              <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {group.title}
+              </div>
+              {group.items.map((item) => {
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseEnter={() => preloadTabChunk(item.id)}
+                    onFocus={() => preloadTabChunk(item.id)}
+                    onClick={() => navigateTab(item.id)}
+                    className={`relative w-full min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${
+                      active
+                        ? 'text-white'
+                        : 'text-slate-700 hover:text-slate-950 hover:bg-slate-100'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="desktop-nav-active"
+                        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                        className="absolute inset-0 rounded-xl bg-brand shadow-sm shadow-brand/25"
+                      />
+                    )}
+                    <span className="relative z-10 inline-flex items-center gap-2.5 truncate">
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge !== undefined && (
+                      <span
+                        className={`relative z-10 font-mono text-[11px] font-semibold ${
+                          active
+                            ? 'text-white bg-white/20 px-1.5 py-0.5 rounded-md leading-none'
+                            : 'text-amber-800 bg-amber-100/90 px-1.5 py-0.5 rounded-md leading-none'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        {/* Sidebar Footer: Offline indicator (when testing), Installable PWA button, Compact User Profile */}
+        <div className="p-2.5 border-t border-slate-200/90 space-y-2">
+          {advancedMode && simulatedOffline && (
+            <button
+              type="button"
+              onClick={() => setSimulatedOffline(false)}
+              className="w-full h-8 px-2.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold flex items-center justify-between"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <WifiOff className="w-3.5 h-3.5 text-amber-600" />
+                <span>{t.offlineStatus}</span>
+              </span>
+              <span className="text-[11px] font-mono">
+                {lang === 'vi' ? 'Bật lại' : 'Go online'}
+              </span>
+            </button>
+          )}
+
+          <PWAInstallButton lang={lang} compact onlyWhenInstallable className="w-full" />
+
+          <div className="flex items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsSubTab('personal_profile');
+                setActiveTab('settings');
+              }}
+              className="min-w-0 flex-1 flex items-center gap-2.5 text-left rounded-xl p-1.5 hover:bg-slate-100/90 transition-colors"
+              title={lang === 'vi' ? 'Mở Hồ sơ cá nhân & Cài đặt' : 'Open Personal Profile & Settings'}
+            >
+              {renderUserAvatar('w-8 h-8')}
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-slate-900 truncate leading-tight">
+                  {userDisplayName}
+                </div>
+                <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                  {maskEmailAddress(user.email || '')}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="w-8 h-8 rounded-lg border border-slate-200/80 bg-white flex items-center justify-center text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition-colors shrink-0"
+              title={t.signOut}
+              aria-label={t.signOut}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </aside>
+      )}
+
+      {/* MAIN CONTENT SHELL */}
+      <div className={`flex-1 ${activeWorkspace ? 'lg:pl-[252px]' : ''} flex flex-col min-w-0`}>
+        <OfflineIndicator
+          lang={lang}
+          simulatedOffline={simulatedOffline}
+          queuedCount={offlineQueue.length}
+        />
+
+        {/* Desktop & Mobile Top Header (Frosted glass native app header with subtle mode identity accent) */}
+        <header
+          className={`sticky top-0 z-20 h-14 bg-white/98 lg:bg-white/95 lg:backdrop-blur-md border-b border-slate-200/95 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-3.5 sm:px-4 lg:px-6 flex items-center ${
+            activeWorkspace?.mode === 'PERSONAL'
+              ? 'border-t-2 border-t-violet-500'
+              : activeWorkspace?.mode === 'ORGANIZATION'
+                ? 'border-t-2 border-t-amber-500'
+                : activeWorkspace
+                  ? 'border-t-2 border-t-[#0080EE]'
+                  : ''
+          }`}
+        >
+          <div className={`w-full flex items-center justify-between gap-2 lg:gap-3 ${!activeWorkspace ? 'max-w-6xl mx-auto' : ''}`}>
+          <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-initial">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveWorkspaceId('');
+                setActiveTab('overview');
+              }}
+              className={`${activeWorkspace ? 'lg:hidden' : 'flex items-center gap-2'} shrink-0 hover:opacity-80 active:scale-95 transition-all`}
+              title={lang === 'vi' ? 'Về Danh sách các Quỹ' : 'All Funds'}
+            >
+              <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-7 h-7 object-contain" />
+              {!activeWorkspace && (
+                <span className="text-sm font-bold text-slate-900 tracking-tight">
+                  {t.brand}
+                </span>
+              )}
+            </button>
+            <div className="min-w-0 flex-1 lg:flex-initial">
+              <div className={`${activeWorkspace ? 'hidden lg:flex' : 'flex'} items-center gap-1.5 text-xs text-slate-500 min-w-0`}>
+                {activeWorkspace ? (
+                  <>
+                    <span
+                      title={t.modes[activeWorkspace.mode]}
+                      className={`min-w-0 max-w-[240px] inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-semibold ${
+                        activeWorkspace.mode === 'PERSONAL'
+                          ? 'bg-violet-50 border-violet-200/90 text-violet-700'
+                          : activeWorkspace.mode === 'ORGANIZATION'
+                            ? 'bg-amber-50 border-amber-300/80 text-amber-800'
+                            : 'bg-sky-50 border-sky-200/90 text-[#0066CC]'
+                      }`}
+                    >
+                      <span
+                        className={`shrink-0 w-1.5 h-1.5 rounded-full ${
+                          activeWorkspace.mode === 'PERSONAL'
+                            ? 'bg-violet-500'
+                            : activeWorkspace.mode === 'ORGANIZATION'
+                              ? 'bg-amber-500'
+                              : 'bg-[#0080EE]'
+                        }`}
+                      />
+                      <span className="truncate">{activeWorkspace.name}</span>
+                    </span>
+                    {activeWorkspace.archived && (
+                      <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-800">
+                        {lang === 'vi' ? 'Lưu trữ' : 'Archived'}
+                      </span>
+                    )}
+                    <span className="shrink-0 text-slate-400">/</span>
+                    <span className="shrink-0 font-bold text-slate-900">{currentTabTitle}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-slate-300">/</span>
+                    <span className="text-[11px] font-medium text-slate-500 truncate">Your Funds, One Place</span>
+                  </>
+                )}
+              </div>
+              {activeWorkspace && (
+                <WorkspaceCycleSwitcher
+                  variant="mobile-header"
+                  workspaces={switcherWorkspaces}
+                  activeWorkspace={activeWorkspace}
+                  cycles={wsData.cycles}
+                  activeCycle={activeCycle}
+                  isCyclePageActive={activeTab === 'cycles'}
+                  lang={lang}
+                  onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
+                  onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
+                  onOpenCycleHistory={() => navigateTab('cycles')}
+                  onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
+                  onCreateWorkspace={() => setNewWsModalOpen(true)}
+                  onOpenImportDb={() => setImportDbModalOpen(true)}
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={handleTogglePrivacyMode}
+              aria-pressed={userPrefs.privacyMode}
+              aria-label={
+                userPrefs.privacyMode
+                  ? lang === 'vi'
+                    ? 'Tắt chế độ riêng tư (Alt+P)'
+                    : 'Disable Privacy Mode (Alt+P)'
+                  : lang === 'vi'
+                    ? 'Bật chế độ riêng tư để ẩn số tiền (Alt+P)'
+                    : 'Enable Privacy Mode to hide amounts (Alt+P)'
+              }
+              title={
+                userPrefs.privacyMode
+                  ? lang === 'vi'
+                    ? 'Đang bật Chế độ riêng tư — Bấm hoặc nhấn Alt+P để hiện lại số liệu'
+                    : 'Privacy Mode is ON — Click or press Alt+P to reveal'
+                  : lang === 'vi'
+                    ? 'Bật Chế độ riêng tư để ẩn số tiền, STK & QR (Alt+P)'
+                    : 'Enable Privacy Mode to mask amounts, accounts & QR (Alt+P)'
+              }
+              className={`h-9 w-9 lg:w-auto lg:px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                userPrefs.privacyMode
+                  ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={userPrefs.privacyMode ? 'off' : 'on'}
+                  initial={{ scale: 0.65, opacity: 0, rotate: -16 }}
+                  animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                  exit={{ scale: 0.65, opacity: 0, rotate: 16 }}
+                  transition={{ duration: 0.14 }}
+                  className="inline-flex items-center justify-center shrink-0"
+                >
+                  {userPrefs.privacyMode ? (
+                    <EyeOff className="w-4 h-4 text-amber-700" />
+                  ) : (
+                    <Eye className="w-4 h-4 text-slate-600" />
+                  )}
+                </motion.span>
+              </AnimatePresence>
+              <span className="hidden lg:inline">
+                {userPrefs.privacyMode
+                  ? lang === 'vi'
+                    ? 'Đang ẩn số'
+                    : 'Private'
+                  : lang === 'vi'
+                    ? 'Ẩn số liệu'
+                    : 'Privacy'}
+              </span>
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={handleToggleLang}
+              aria-label={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
+              title={lang === 'vi' ? 'Tiếng Việt (Bấm để chuyển English)' : 'English (Click for Tiếng Việt)'}
+              className={`${activeWorkspace ? 'lg:hidden' : ''} h-9 w-9 lg:w-auto lg:px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center shrink-0 transition-colors`}
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={lang}
+                  initial={{ scale: 0.8, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.8, opacity: 0 }}
+                  transition={{ duration: 0.12 }}
+                  className="inline-flex items-center justify-center"
+                >
+                  <LangFlag lang={lang} className="w-[22px] h-[15px]" />
+                </motion.span>
+              </AnimatePresence>
+            </motion.button>
+            {!activeWorkspace && (
+              <div className="hidden lg:flex items-center gap-1.5 pl-1.5 border-l border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsSubTab('personal_profile');
+                    setActiveTab('settings');
+                  }}
+                  className={`h-9 pl-1.5 pr-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+                    activeTab === 'settings'
+                      ? 'border-brand/40 bg-sky-50 text-brand'
+                      : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                  }`}
+                  title={lang === 'vi' ? 'Mở Hồ sơ cá nhân & Cài đặt' : 'Open Personal Profile & Settings'}
+                >
+                  {renderUserAvatar('w-6 h-6')}
+                  <span className="max-w-[120px] truncate">{userDisplayName}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="h-9 w-9 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-400 inline-flex items-center justify-center transition-colors"
+                  title={t.signOut}
+                  aria-label={t.signOut}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            {activeWorkspace && (
+              <button
+                type="button"
+                onMouseEnter={() => void loadTransactionComposer()}
+                onFocus={() => void loadTransactionComposer()}
+                onClick={() => {
+                  setComposerParentTx(null);
+                  setComposerEditingTx(null);
+                  setComposerOpen(true);
+                }}
+                className="hidden lg:inline-flex min-h-[40px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover shadow-xs shadow-brand/20 items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t.newTransaction}</span>
+              </button>
+            )}
+          </div>
+          </div>
+        </header>
+
+        {/* Main Workspace Canvas with Lightweight CSS Fade (preserves position:sticky & 120fps) */}
+        <main className="flex-1 p-4 lg:p-6 pb-36 lg:pb-10 max-w-6xl w-full mx-auto">
+          <div
+            key={`${activeWorkspaceId || 'none'}-${activeTab}`}
+            className="animate-view-in"
+          >
+          <Suspense fallback={<ViewChunkSkeleton />}>
+          {activeTab === 'settings' ? (
+            <SettingsProfileView
+              userUid={user.uid}
+              userEmail={user.email || ''}
+              userPhotoUrl={userAvatarUrl}
+              userProfile={userProfile}
+              workspaces={workspaces}
+              workspace={activeWorkspace}
+              cycle={activeCycle}
+              cycles={wsData.cycles}
+              members={wsData.members}
+              funds={wsData.funds}
+              accounts={wsData.accounts}
+              transactions={wsData.transactions}
+              contributionRequests={wsData.contributionRequests}
+              actorMember={actorMember}
+              offlineQueue={offlineQueue}
+              lang={lang}
+              advancedMode={advancedMode}
+              simulatedOffline={simulatedOffline}
+              initialSubTab={settingsSubTab}
+              onChangeLang={handleChangeLang}
+              onUserProfileUpdated={(patch) =>
+                setUserProfile((prev) =>
+                  prev
+                    ? { ...prev, ...patch }
+                    : prev,
+                )
+              }
+              onSelectWorkspace={(id) => {
+                selectWorkspaceSmooth(id);
+                showToast(
+                  lang === 'vi' ? 'Đã chuyển không gian quỹ đang xem.' : 'Switched active workspace.',
+                );
+              }}
+              onOpenPublicRoute={(token) => handleOpenPublicRoute(token)}
+              onOpenOfflineSync={() => navigateTab('offline')}
+              onToggleAdvancedMode={handleToggleAdvancedMode}
+              onToggleSimulatedOffline={() => setSimulatedOffline((v) => !v)}
+              onOpenImportDbModal={() => {
+                void loadDatabaseImportModal();
+                setImportDbModalOpen(true);
+              }}
+              onOpenShareSheet={openShareSheet}
+              onSignOut={handleSignOut}
+              onToast={showToast}
+            />
+          ) : !activeWorkspace ? (
+            <WorkspaceDirectoryView
+              workspaces={workspaces}
+              userUid={user.uid}
+              lang={lang}
+              loading={workspacesLoading}
+              getMemoryCachedData={getMemoryCachedData}
+              onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
+              onQuickAddTransaction={(wsId) => {
+                void loadTransactionComposer();
+                setPendingDirAction({ workspaceId: wsId, action: 'new_tx' });
+                selectWorkspaceSmooth(wsId, true);
+              }}
+              onQuickShareWorkspace={(wsId) => {
+                void loadShareSheetModal();
+                setPendingDirAction({ workspaceId: wsId, action: 'share' });
+                selectWorkspaceSmooth(wsId, true);
+              }}
+              onPrefetchWorkspace={prefetchWorkspaceCache}
+              onCreateWorkspace={() => setNewWsModalOpen(true)}
+              onImportDb={() => {
+                void loadDatabaseImportModal();
+                setImportDbModalOpen(true);
+              }}
+              onOpenSystemBackup={() => {
+                setSettingsSubTab('system_settings');
+                navigateTab('settings');
+              }}
+              onRestoreWorkspace={handleRestoreWorkspace}
+              onToast={showToast}
+            />
+          ) : (
+            <>
+              {activeWorkspace.archived && (
+                <div className="mb-4 rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Archive className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-950 leading-relaxed">
+                      <span className="font-bold">
+                        {lang === 'vi' ? 'Quỹ này đang ở trạng thái Lưu trữ. ' : 'This fund is archived. '}
+                      </span>
+                      <span className="text-amber-900/90">
+                        {lang === 'vi'
+                          ? 'Bạn đang xem lại toàn bộ dữ liệu và lịch sử giao dịch. Khôi phục quỹ để tiếp tục sử dụng thường xuyên.'
+                          : 'You are viewing its full history. Restore the fund to bring it back to your active list.'}
+                      </span>
+                    </div>
+                  </div>
+                  {(activeWorkspace.owner_uid === user.uid ||
+                    activeWorkspace.member_roles?.[user.uid] === 'OWNER' ||
+                    activeWorkspace.member_roles?.[user.uid] === 'ADMIN') && (
+                    <button
+                      type="button"
+                      disabled={restoringWs}
+                      onClick={() => void handleRestoreWorkspace(activeWorkspace)}
+                      className="min-h-[36px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 transition-colors"
+                    >
+                      <RotateCcw className={`w-3.5 h-3.5 ${restoringWs ? 'animate-spin' : ''}`} />
+                      <span>
+                        {restoringWs
+                          ? lang === 'vi'
+                            ? 'Đang khôi phục...'
+                            : 'Restoring...'
+                          : lang === 'vi'
+                            ? 'Khôi phục quỹ'
+                            : 'Restore Fund'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {activeCycle &&
+                activeCycle.status === 'CLOSED' &&
+                openCycle &&
+                openCycle.id !== activeCycle.id &&
+                activeTab !== 'cycles' && (
+                  <div className="mb-4 rounded-2xl bg-slate-100/90 border border-slate-200 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2 min-w-0 text-xs text-slate-700">
+                      <Calendar className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="truncate">
+                        {lang === 'vi' ? 'Bạn đang xem kỳ đã khóa: ' : 'Viewing closed cycle: '}
+                        <strong className="text-slate-900">{activeCycle.name}</strong>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => navigateTab('cycles')}
+                        className="min-h-[34px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
+                      >
+                        {lang === 'vi' ? 'Lịch sử kỳ' : 'All cycles'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveCycleId(openCycle.id);
+                          showToast(
+                            lang === 'vi'
+                              ? `Đã chuyển về kỳ đang mở: ${openCycle.name}`
+                              : `Switched to open cycle: ${openCycle.name}`,
+                          );
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'vi' ? `Về ${openCycle.name}` : `Back to ${openCycle.name}`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              {activeTab === 'overview' && (
+                wsDataLoading && wsData.cycles.length === 0 && wsData.transactions.length === 0 ? (
+                  <WorkspaceOverviewSkeleton />
+                ) : (
+                <OverviewView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  members={wsData.members}
+                  funds={wsData.funds}
+                  accounts={wsData.accounts}
+                  transactions={wsData.transactions}
+                  contributionRequests={wsData.contributionRequests}
+                  actorMember={actorMember}
+                  lang={lang}
+                  privacyVersion={privacyVersion}
+                  onOpenComposer={handleOpenNewComposer}
+                  onNavigate={navigateTab}
+                  onOpenPublicRoute={handleOpenPublicRoute}
+                  onOpenJoinRoute={handleOpenJoinRoute}
+                  onOpenShareSheet={openShareSheet}
+                  onSelectCycle={setActiveCycleId}
+                  onToast={showToast}
+                />
+                )
+              )}
+
+              {activeTab === 'ledger' && (
+                <LedgerView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  members={wsData.members}
+                  funds={wsData.funds}
+                  accounts={wsData.accounts}
+                  transactions={wsData.transactions}
+                  actorMember={actorMember}
+                  lang={lang}
+                  privacyVersion={privacyVersion}
+                  onCreateCounterTx={handleCreateCounterTx}
+                  onEditPendingTx={handleEditPendingTx}
+                  onOpenComposer={handleOpenNewComposer}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'funds' && (
+                <FundsAccountsView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  cycles={wsData.cycles}
+                  funds={wsData.funds}
+                  fundPermissions={wsData.fundPermissions}
+                  accounts={wsData.accounts}
+                  subGroups={wsData.subGroups}
+                  members={wsData.members}
+                  transactions={wsData.transactions}
+                  hasAllHistoryTxs={needsAllHistoryTx}
+                  actorMember={actorMember}
+                  lang={lang}
+                  advancedMode={advancedMode}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'cycles' && (
+                <CycleHistoryView
+                  workspace={activeWorkspace}
+                  cycles={wsData.cycles}
+                  activeCycle={activeCycle}
+                  members={wsData.members}
+                  transactions={wsData.transactions}
+                  actorMember={actorMember}
+                  lang={lang}
+                  onSelectCycle={(cycleId, nextTab) => {
+                    setActiveCycleId(cycleId);
+                    if (nextTab) {
+                      navigateTab(nextTab);
+                    }
+                  }}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'members' && (
+                <MembersSubGroupsView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  members={wsData.members}
+                  subGroups={wsData.subGroups}
+                  transactions={wsData.transactions}
+                  contributionRequests={wsData.contributionRequests}
+                  settlementItems={wsData.settlementItems}
+                  actorMember={actorMember}
+                  lang={lang}
+                  onOpenPublicRoute={handleOpenPublicRoute}
+                  onOpenJoinRoute={handleOpenJoinRoute}
+                  onOpenShareSheet={openShareSheet}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'recurring' && (
+                <RecurringRulesView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  rules={wsData.recurringRules}
+                  members={wsData.members}
+                  funds={wsData.funds}
+                  accounts={wsData.accounts}
+                  actorMember={actorMember}
+                  lang={lang}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'collections' && (
+                <CollectionsBankView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  cycles={wsData.cycles}
+                  members={wsData.members}
+                  funds={wsData.funds}
+                  accounts={wsData.accounts}
+                  transactions={wsData.transactions}
+                  contributionRequests={wsData.contributionRequests}
+                  unmatchedIncoming={wsData.unmatchedIncoming}
+                  actorMember={actorMember}
+                  lang={lang}
+                  advancedMode={advancedMode}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'settlement' && (
+                <SettlementRolloverView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  cycles={wsData.cycles}
+                  members={wsData.members}
+                  funds={wsData.funds}
+                  accounts={wsData.accounts}
+                  transactions={wsData.transactions}
+                  unmatchedIncoming={wsData.unmatchedIncoming}
+                  settlementItems={wsData.settlementItems}
+                  overdueDebts={wsData.overdueDebts}
+                  actorMember={actorMember}
+                  lang={lang}
+                  onNavigate={navigateTab}
+                  onSelectCycle={setActiveCycleId}
+                  onOpenShareSheet={openShareSheet}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'governance' && (
+                <GovernanceAdvancesView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  members={wsData.members}
+                  transactions={wsData.transactions}
+                  actorMember={actorMember}
+                  lang={lang}
+                  onSettleAdvance={(adv) => {
+                    setComposerEditingTx(null);
+                    setComposerParentTx(adv);
+                    setComposerOpen(true);
+                  }}
+                  onEditPendingTx={(pendingTx) => {
+                    setComposerParentTx(null);
+                    setComposerEditingTx(pendingTx);
+                    setComposerOpen(true);
+                  }}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'offline' && (
+                <OfflineSyncView
+                  workspace={activeWorkspace}
+                  cycles={wsData.cycles}
+                  members={wsData.members}
+                  offlineQueue={offlineQueue}
+                  syncQuarantine={wsData.syncQuarantine}
+                  actorMember={actorMember}
+                  simulatedOffline={simulatedOffline}
+                  onToggleSimulatedOffline={() => setSimulatedOffline((v) => !v)}
+                  onRefreshQueue={refreshOfflineQueue}
+                  onOpenComposer={() => {
+                    setComposerParentTx(null);
+                    setComposerEditingTx(null);
+                    setComposerOpen(true);
+                  }}
+                  lang={lang}
+                  advancedMode={advancedMode}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'audit' && (
+                <AuditExportsView
+                  workspace={activeWorkspace}
+                  cycle={activeCycle}
+                  members={wsData.members}
+                  funds={wsData.funds}
+                  accounts={wsData.accounts}
+                  transactions={wsData.transactions}
+                  auditLogs={wsData.auditLogs}
+                  exportBundles={wsData.exportBundles}
+                  workspaceData={wsData}
+                  actorMember={actorMember}
+                  lang={lang}
+                  advancedMode={advancedMode}
+                  onToast={showToast}
+                />
+              )}
+            </>
+          )}
+          </Suspense>
+          </div>
+        </main>
+      </div>
+
+      {/* REDESIGNED MOBILE BOTTOM TAB BAR & GROUPED MENU DRAWER */}
+      <MobileNavAndMenu
+        activeWorkspace={activeWorkspace}
+        cycles={wsData.cycles}
+        activeCycle={activeCycle}
+        activeTab={activeTab}
+        navItems={navItems}
+        menuOpen={mobileMenuOpen}
+        lang={lang}
+        privacyMode={userPrefs.privacyMode}
+        advancedMode={advancedMode}
+        simulatedOffline={simulatedOffline}
+        userDisplayName={
+          userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'FundHub'
+        }
+        userEmail={user.email || ''}
+        userAvatarUrl={userAvatarUrl}
+        onSetMenuOpen={setMobileMenuOpen}
+        onNavigateTab={navigateTab}
+        onPreloadTab={preloadTabChunk}
+        onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
+        onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
+        onOpenCreateWorkspace={() => setNewWsModalOpen(true)}
+        onOpenImportDb={() => {
+          void loadDatabaseImportModal();
+          setImportDbModalOpen(true);
+        }}
+        onOpenShareSheet={() => openShareSheet({ scenario: 'summary' })}
+        onOpenSettings={(subTab) => {
+          setSettingsSubTab(subTab);
+          navigateTab('settings');
+        }}
+        onTogglePrivacyMode={handleTogglePrivacyMode}
+        onToggleLang={handleToggleLang}
+        onExitSimulatedOffline={() => setSimulatedOffline(false)}
+        onSignOut={() => void handleSignOut()}
+      />
+
+      {/* REDESIGNED CREATE WORKSPACE MODAL */}
+      {newWsModalOpen && (
+        <Suspense fallback={null}>
+          <CreateWorkspaceModal
+            open={newWsModalOpen}
+            lang={lang}
+            creating={creatingWs}
+            onClose={() => setNewWsModalOpen(false)}
+            onSubmit={handleCreateWorkspace}
+          />
+        </Suspense>
+      )}
+
+      {/* MOBILE DOCKED QUICK-INPUT BAR & SLIDE-UP SHEET */}
+      {activeWorkspace && (
+        <Suspense fallback={null}>
+          <QuickTransactionSheet
+            key={`quick-${activeWorkspace.id}`}
+            open={quickSheetOpen}
+            hideDockedBar={activeTab !== 'overview' || composerOpen || mobileMenuOpen || importDbModalOpen || shareSheetState.open}
+            onOpenChange={setQuickSheetOpen}
+            onExpandToFull={(draft) => {
+              setQuickSheetOpen(false);
+              setComposerParentTx(null);
+              setComposerEditingTx(null);
+              setComposerDraft(draft);
+              setComposerOpen(true);
+            }}
+            workspace={activeWorkspace}
+            cycle={activeCycle}
+            actorMember={actorMember}
+            members={wsData.members}
+            funds={wsData.funds}
+            accounts={wsData.accounts}
+            recentTransactions={wsData.transactions}
+            lang={lang}
+            simulatedOffline={simulatedOffline}
+            onSuccess={showToast}
+            onOfflineQueued={refreshOfflineQueue}
+          />
+        </Suspense>
+      )}
+
+      {/* TRANSACTION COMPOSER (Desktop Slide-over / Mobile Bottom Sheet) */}
+      {activeWorkspace && composerOpen && (
+        <Suspense fallback={null}>
+          <TransactionComposer
+            key={`${composerEditingTx?.id || composerParentTx?.id || (composerDraft ? 'from-quick' : 'new')}-${composerCounterIntent || ''}`}
+            open={composerOpen}
+            onClose={() => {
+              setComposerOpen(false);
+              setComposerParentTx(null);
+              setComposerCounterIntent(undefined);
+              setComposerEditingTx(null);
+              setComposerDraft(null);
+            }}
+            workspace={activeWorkspace}
+            cycle={activeCycle}
+            actorMember={actorMember}
+            members={wsData.members}
+            subGroups={wsData.subGroups}
+            funds={wsData.funds}
+            accounts={wsData.accounts}
+            lang={lang}
+            simulatedOffline={simulatedOffline}
+            initialDraft={composerDraft}
+            parentTx={composerParentTx}
+            counterIntent={composerCounterIntent}
+            editingTx={composerEditingTx}
+            onSuccess={showToast}
+            onOfflineQueued={refreshOfflineQueue}
+          />
+        </Suspense>
+      )}
+
+      {/* DEDICATED REVERSAL & REFUND CONFIRMATION MODAL */}
+      {activeWorkspace && reverseModalState && (
+        <Suspense fallback={null}>
+          <ReverseTransactionModal
+            key={`${reverseModalState.parentTx.id}-${reverseModalState.intent}`}
+            open={true}
+            onClose={() => setReverseModalState(null)}
+            workspace={activeWorkspace}
+            cycle={activeCycle}
+            actorMember={actorMember}
+            members={wsData.members}
+            funds={wsData.funds}
+            accounts={wsData.accounts}
+            parentTx={reverseModalState.parentTx}
+            intent={reverseModalState.intent}
+            lang={lang}
+            simulatedOffline={simulatedOffline}
+            onSuccess={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* UNIFIED SHARE & COLLECT MODAL */}
+      {activeWorkspace && shareSheetState.open && (
+        <Suspense fallback={null}>
+          <ShareSheetModal
+            open={shareSheetState.open}
+            onClose={() => setShareSheetState((prev) => ({ ...prev, open: false }))}
+            workspace={activeWorkspace}
+            cycle={activeCycle}
+            members={wsData.members}
+            accounts={wsData.accounts}
+            transactions={wsData.transactions}
+            contributionRequests={wsData.contributionRequests}
+            settlementItems={wsData.settlementItems}
+            lang={lang}
+            initialScenario={shareSheetState.scenario}
+            initialMemberId={shareSheetState.memberId}
+            onOpenPublicRoute={handleOpenPublicRoute}
+            onToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* DATABASE IMPORT MODAL */}
+      {user && importDbModalOpen && (
+        <Suspense fallback={null}>
+          <DatabaseImportModal
+            isOpen={importDbModalOpen}
+            userUid={user.uid}
+            userEmail={user.email || ''}
+            userProfile={userProfile}
+            activeWorkspace={activeWorkspace}
+            activeMembers={wsData.members}
+            lang={lang}
+            onClose={() => {
+              setImportDbModalOpen(false);
+              onClearImportRoute();
+            }}
+            onSelectWorkspace={(newWsId) => {
+              confirmedWorkspaceIdsRef.current.add(newWsId);
+              setWorkspacesConfirmedTick((n) => n + 1);
+              selectWorkspaceSmooth(newWsId, true);
+            }}
+            onToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* ISOLATED TOAST HOST */}
+      <ToastHost />
+    </div>
+    </MotionConfig>
+  );
+}

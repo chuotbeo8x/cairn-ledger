@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -174,14 +174,17 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
       ((tx.tx_type === 'CONTRIBUTION' || (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'INTERNAL')) &&
         !reversedParentIds.has(tx.id)));
 
-  const isInflowTx = (tx: LedgerTransaction) => {
-    if (tx.tx_type === 'CONTRIBUTION') return true;
-    if (tx.tx_type === 'REFUND') {
-      const parent = tx.parent_transaction_id ? txById.get(tx.parent_transaction_id) : undefined;
-      return parent?.tx_type !== 'CONTRIBUTION';
-    }
-    return false;
-  };
+  const isInflowTx = useCallback(
+    (tx: LedgerTransaction) => {
+      if (tx.tx_type === 'CONTRIBUTION') return true;
+      if (tx.tx_type === 'REFUND') {
+        const parent = tx.parent_transaction_id ? txById.get(tx.parent_transaction_id) : undefined;
+        return parent?.tx_type !== 'CONTRIBUTION';
+      }
+      return false;
+    },
+    [txById],
+  );
 
   const handleReviewPending = async (tx: LedgerTransaction, decision: 'APPROVED' | 'REJECTED') => {
     if (!actorMember) return;
@@ -209,12 +212,21 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     }
   };
 
-  const memberName = (id: string) =>
-    id === SYSTEM_POOL_ID
-      ? t.common.pool
-      : maskDisplayName(members.find((m) => m.id === id)?.display_name ?? id);
-  const fundName = (id: string) => funds.find((f) => f.id === id)?.name ?? '—';
-  const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
+  const memberName = useCallback(
+    (id: string) =>
+      id === SYSTEM_POOL_ID
+        ? t.common.pool
+        : maskDisplayName(members.find((m) => m.id === id)?.display_name ?? id),
+    [members, t.common.pool],
+  );
+  const fundName = useCallback(
+    (id: string) => funds.find((f) => f.id === id)?.name ?? '—',
+    [funds],
+  );
+  const accountName = useCallback(
+    (id: string) => accounts.find((a) => a.id === id)?.name ?? '—',
+    [accounts],
+  );
   const transferTagLabel = (tag: string) => {
     if (tag === 'INTERNAL') return lang === 'vi' ? 'Chuyển nội bộ' : 'Internal transfer';
     if (tag === 'CARRY_OVER_IN') return lang === 'vi' ? 'Nhận số dư từ kỳ trước' : 'Carried in from previous cycle';
@@ -229,10 +241,13 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     return mode;
   };
 
-  const rawMemberName = (id: string) =>
-    id === SYSTEM_POOL_ID
-      ? t.common.pool
-      : members.find((m) => m.id === id)?.display_name ?? id;
+  const rawMemberName = useCallback(
+    (id: string) =>
+      id === SYSTEM_POOL_ID
+        ? t.common.pool
+        : members.find((m) => m.id === id)?.display_name ?? id,
+    [members, t.common.pool],
+  );
 
   const minAmountBound = parseFilterBound(minAmountInput);
   const maxAmountBound = parseFilterBound(maxAmountInput);
@@ -334,9 +349,10 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     minAmountBound,
     maxAmountBound,
     search,
-    members,
-    funds,
-    accounts,
+    fundName,
+    accountName,
+    memberName,
+    rawMemberName,
   ]);
 
   const filteredTotals = useMemo(() => {
@@ -351,7 +367,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
       }
     }
     return { inflow, outflow };
-  }, [filtered, txById]);
+  }, [filtered, isInflowTx]);
 
   const sortedFiltered = useMemo(
     () => sortTransactionsByDateDesc(filtered),
@@ -366,7 +382,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
 
   const dateGroups = useMemo(
     () => groupTransactionsByDate(visibleTransactions, isInflowTx, lang),
-    [visibleTransactions, txById, lang],
+    [visibleTransactions, isInflowTx, lang],
   );
 
   // Auto-expand all when searching/filtering; on mobile initial load of a workspace/cycle

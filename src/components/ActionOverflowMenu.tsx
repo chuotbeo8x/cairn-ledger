@@ -34,7 +34,7 @@ export const ActionOverflowMenu: React.FC<ActionOverflowMenuProps> = ({
     placement: 'bottom' | 'top';
   } | null>(null);
 
-  const updatePosition = () => {
+  const updatePosition = React.useCallback(() => {
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
@@ -50,12 +50,12 @@ export const ActionOverflowMenu: React.FC<ActionOverflowMenuProps> = ({
     const rawLeft = rect.right - menuWidth;
     const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rawLeft));
     setCoords({ top, left, placement });
-  };
+  }, [items.length]);
 
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-  }, [open, items.length]);
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import {
   Archive,
   CheckCircle2,
@@ -33,6 +34,7 @@ import {
   formatCurrency,
   formatDate,
   formatDateTime,
+  getLocalTodayIso,
 } from '../core/ledgerMath.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import {
@@ -86,6 +88,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   onToast,
 }) => {
   const t = useDict(lang);
+  const [todayIso] = useState(() => getLocalTodayIso());
   const [busyExport, setBusyExport] = useState('');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
@@ -98,6 +101,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
 
   // Vietnamese Accounting Voucher Modal
   const [voucherType, setVoucherType] = useState<'RECEIPT' | 'PAYMENT' | 'CASHBOOK' | null>(null);
+  useBodyScrollLock(Boolean(voucherType));
   const [voucherTxId, setVoucherTxId] = useState('');
   const [visibleAuditCount, setVisibleAuditCount] = useState(20);
 
@@ -791,7 +795,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                       : t.vouchers.cashBookTitle}
                 </h2>
                 <div className="text-xs text-slate-600">
-                  Ngày xuất chứng từ: {formatDate(new Date())}
+                  Ngày xuất chứng từ: {formatDate(todayIso)}
                 </div>
               </div>
 

@@ -31,6 +31,7 @@ import { maskEmailAddress } from '../core/ledgerMath.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { LangFlag } from './LangFlag.tsx';
 import type { SettingsSubTab } from '../views/SettingsProfileView.tsx';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 
 export interface NavItemDescriptor {
   id: ActiveNavTab;
@@ -223,6 +224,7 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = React.memo(({
   onSignOut,
 }) => {
   const dragControls = useDragControls();
+  useBodyScrollLock(menuOpen);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState('');
   const showAvatarImg = Boolean(userAvatarUrl) && failedAvatarUrl !== userAvatarUrl;
   const isPersonal = activeWorkspace?.mode === 'PERSONAL';

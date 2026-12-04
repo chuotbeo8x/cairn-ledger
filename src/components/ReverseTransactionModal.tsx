@@ -33,6 +33,7 @@ import {
   postLedgerTransaction,
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
@@ -69,6 +70,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
   onSuccess,
 }) => {
   const t = useDict(lang);
+  useBodyScrollLock(open);
   const browserOnline = useOnlineStatus();
   const isOffline = !browserOnline || simulatedOffline;
   const userPrefs = useMemo(() => loadUserPreferences(), []);

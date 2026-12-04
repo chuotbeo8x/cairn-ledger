@@ -94,7 +94,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
 
   // Webhook simulator state (Advanced Mode Only)
   const [whProvider, setWhProvider] = useState<WebhookProvider>('SEPAY');
-  const [whExtId, setWhExtId] = useState(`FT${Date.now().toString().slice(-8)}`);
+  const [whExtId, setWhExtId] = useState(() => `FT${Date.now().toString().slice(-8)}`);
   const [whAmount, setWhAmount] = useState<number>(1500000);
   const [whContent, setWhContent] = useState('');
   const [whSender, setWhSender] = useState('NGUYEN VAN B');
@@ -333,7 +333,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         const r = csvRows[i];
         const rawAmt = Number(String(r[colAmount] || '0').replace(/[^\d.-]/g, ''));
         if (!rawAmt || rawAmt <= 0) continue;
-        const extId = String(r[colRef] || `CSV_${Date.now()}_${i}`);
+        const extId = String(r[colRef] || `CSV_${crypto.randomUUID().slice(0, 8)}_${i}`);
         const desc = String(r[colDesc] || '');
         const sender = colSender ? String(r[colSender] || '') : 'Sao kê CSV';
         const res = await ingestBankWebhook({

@@ -125,7 +125,18 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
     setEditing(false);
     setConfirmAnonymize(false);
     setConfirmDelete(false);
-  }, [member.id, member.display_name, member.status]);
+  }, [
+    member.id,
+    member.display_name,
+    member.status,
+    member.base_role,
+    member.default_weight,
+    member.sponsored_by_member_id,
+    member.sub_group_id,
+    member.payment_bank_bin,
+    member.payment_account_no,
+    member.payment_account_name,
+  ]);
   const [bankQrOpen, setBankQrOpen] = useState(false);
 
   useEffect(() => {

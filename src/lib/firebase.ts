@@ -1,5 +1,4 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import { signOut } from 'firebase/auth';
 import {
   clearIndexedDbPersistence,
   doc,
@@ -12,63 +11,49 @@ import {
   persistentSingleTabManager,
   terminate,
 } from 'firebase/firestore';
-import firebaseAppletConfig from '../../firebase-applet-config.json';
+import {
+  auth,
+  firebaseApp,
+  googleProvider,
+  signInWithGoogle,
+  targetFirestoreDatabaseId,
+} from './firebaseAuth.ts';
+import { clearAllOfflineData } from '../core/offlineDb.ts';
+import { reportClientError } from '../core/errorTelemetry.ts';
 
-const hasEnvFirebaseConfig = Boolean(
-  import.meta.env.VITE_FIREBASE_API_KEY && import.meta.env.VITE_FIREBASE_PROJECT_ID,
-);
-
-const firebaseConfig = hasEnvFirebaseConfig
-  ? {
-      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-      appId: import.meta.env.VITE_FIREBASE_APP_ID,
-      measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || undefined,
-    }
-  : firebaseAppletConfig;
-
-const firestoreDatabaseId = hasEnvFirebaseConfig
-  ? import.meta.env.VITE_FIREBASE_DATABASE_ID
-  : firebaseAppletConfig.firestoreDatabaseId;
-
-const app = initializeApp(firebaseConfig);
-const targetDatabaseId =
-  firestoreDatabaseId && firestoreDatabaseId !== '(default)' ? firestoreDatabaseId : undefined;
+export { auth, googleProvider, signInWithGoogle };
 
 function createOptimizedFirestore(): Firestore {
   try {
     return initializeFirestore(
-      app,
+      firebaseApp,
       {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
       },
-      targetDatabaseId,
+      targetFirestoreDatabaseId,
     );
   } catch {
     try {
       return initializeFirestore(
-        app,
+        firebaseApp,
         {
           localCache: persistentLocalCache({
             tabManager: persistentSingleTabManager({ forceOwnership: false }),
           }),
         },
-        targetDatabaseId,
+        targetFirestoreDatabaseId,
       );
     } catch {
-      return targetDatabaseId ? getFirestore(app, targetDatabaseId) : getFirestore(app);
+      return targetFirestoreDatabaseId
+        ? getFirestore(firebaseApp, targetFirestoreDatabaseId)
+        : getFirestore(firebaseApp);
     }
   }
 }
 
 export const db = createOptimizedFirestore();
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {
   CREATE = 'create',
@@ -78,8 +63,6 @@ export enum OperationType {
   GET = 'get',
   WRITE = 'write',
 }
-
-import { clearAllOfflineData } from '../core/offlineDb.ts';
 
 export interface FirestoreErrorInfo {
   error: string;
@@ -97,6 +80,8 @@ export function handleFirestoreError(
   const safeMessage = isPermissionDenied
     ? 'Bạn không có quyền thực hiện thao tác này.'
     : 'Không thể đồng bộ dữ liệu với máy chủ. Vui lòng thử lại.';
+
+  reportClientError('Firestore', error, { operationType });
 
   if (import.meta.env.DEV) {
     console.error('Firestore Error:', { operationType, path, rawMessage });
@@ -118,10 +103,6 @@ export async function testFirestoreConnection(): Promise<void> {
       console.error('Firestore client is offline — please verify Firebase configuration.');
     }
   }
-}
-
-export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
 }
 
 export async function logoutUser() {

@@ -252,61 +252,12 @@
   }
 }
 
-/* Mobile Portrait Mode: Touch-friendly >= 16px minimum for Data Tables & Analytical Charts
- * Prevents iOS Safari auto-zooming on table/chart inputs and guarantees legible 16px display metrics & labels.
- */
+/* Mobile Portrait Mode: Smooth horizontal table scrolling */
 @media (max-width: 767px) and (orientation: portrait) {
-
-  table,
-  table th,
-  table td,
-  [role="table"],
-  [data-table="true"],
-  [data-table="true"] th,
-  [data-table="true"] td,
-  [data-table="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-  [data-table="true"] select,
-  [data-table="true"] textarea,
-  table input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-  table select,
-  table textarea,
-  [data-chart="true"],
-  .analytical-chart,
-  [data-chart="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-  [data-chart="true"] select,
-  [data-chart="true"] textarea,
-  .analytical-chart input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-  .analytical-chart select,
-  .analytical-chart textarea {
-    font-size: 1rem;
-    line-height: 1.45;
-  }
-
-  /* Elevate nested display elements inside tables and analytical charts to >= 16px in portrait */
-  table :is(span, p, div, a, button, label):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
-  [data-table="true"] :is(span, p, div, a, button, label):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
-  [data-chart="true"] :is(h3, h4, span, p, div, a, button, label):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
-  .analytical-chart :is(h3, h4, span, p, div, a, button, label):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl) {
-    font-size: 1rem;
-    line-height: 1.45;
-  }
-
-  table th,
-  table td {
-    padding-top: 0.625rem;
-    padding-bottom: 0.625rem;
-  }
-
   [data-table="true"].overflow-x-auto,
   [data-table="true"] .overflow-x-auto {
     -webkit-overflow-scrolling: touch;
     scroll-padding-inline: 0.75rem;
-  }
-
-  [data-table="true"] button,
-  [data-chart="true"] button,
-  .analytical-chart button {
-    min-height: 44px;
   }
 }
 

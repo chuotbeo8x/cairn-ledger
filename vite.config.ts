@@ -55,15 +55,34 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          // Skip precaching heavy on-demand chunks (ExcelJS, JSZip, QR scanner, DB import) so initial PWA install stays lean
+          // Skip precaching heavy or secondary on-demand chunks so initial PWA install stays lean
           globIgnores: [
             '**/exceljs*.js',
             '**/jszip*.js',
             '**/QrScannerModal*.js',
             '**/DatabaseImportModal*.js',
+            '**/LandingPageView*.js',
+            '**/LegalPageView*.js',
+            '**/PublicCyclePage*.js',
+            '**/QuickJoinPage*.js',
+            '**/AuditExportsView*.js',
           ],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
+            {
+              urlPattern: /\/assets\/.*\.(?:js|css)$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'app-on-demand-chunks',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -143,6 +162,14 @@ export default defineConfig(() => {
         output: {
           codeSplitting: {
             groups: [
+              {
+                name: 'vendor-firebase-auth',
+                test: /node_modules[\\/](?:@firebase[\\/](?:app|auth|component|logger|util)|firebase[\\/](?:app|auth))/,
+              },
+              {
+                name: 'vendor-firebase-firestore',
+                test: /node_modules[\\/](?:@firebase[\\/]firestore|firebase[\\/]firestore)/,
+              },
               { name: 'vendor-firebase', test: /node_modules[\\/]@?firebase/ },
               { name: 'vendor-motion', test: /node_modules[\\/](motion|framer-motion)/ },
               { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)/ },

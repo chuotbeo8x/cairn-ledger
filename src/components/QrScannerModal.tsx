@@ -5,6 +5,7 @@ import { Camera, CheckCircle2, ImagePlus, QrCode, X } from 'lucide-react';
 import { findBankByBin, parseVietQrPayload, ParsedVietQr } from '../core/vietqr.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { Lang } from '../types/ledger.ts';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 
 interface QrScannerModalProps {
   open: boolean;
@@ -103,6 +104,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const [rawInput, setRawInput] = useState('');
   const [decoded, setDecoded] = useState<ParsedVietQr | null>(null);
   const [showPasteBox, setShowPasteBox] = useState(false);
+  useBodyScrollLock(open);
 
   const stopStream = () => {
     activeRef.current = false;
@@ -127,8 +129,6 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setShowPasteBox(false);
       return;
     }
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         stopStream();
@@ -138,7 +138,6 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => {
       stopStream();
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [open, onClose]);

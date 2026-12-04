@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { Lang, WorkspaceMode } from '../types/ledger.ts';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 
 interface CreateWorkspaceModalProps {
   open: boolean;
@@ -130,6 +131,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
   const [mode, setMode] = useState<WorkspaceMode>('GROUP');
   const [currency, setCurrency] = useState('VND');
   const dragControls = useDragControls();
+  useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;

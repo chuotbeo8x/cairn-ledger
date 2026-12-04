@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Cycle, Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
 import { useDict } from '../i18n/translations.ts';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 
 interface WorkspaceCycleSwitcherProps {
   variant: 'sidebar' | 'mobile-header';
@@ -111,6 +112,7 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
   // Mobile unified bottom-sheet state
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [showAllMobileWs, setShowAllMobileWs] = useState(false);
+  useBodyScrollLock(variant === 'mobile-header' && mobileSheetOpen);
 
   const recordWorkspaceUsage = (wsId: string) => {
     try {

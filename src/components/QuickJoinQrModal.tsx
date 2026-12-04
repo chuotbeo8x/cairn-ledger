@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
@@ -24,6 +24,7 @@ import {
 } from '../services/ledgerService.ts';
 import { renderQrDataUrl } from '../core/vietqr.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 
 interface QuickJoinQrModalProps {
   workspace: Workspace;
@@ -51,31 +52,40 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  useBodyScrollLock(true);
 
-  // Close on Escape and prevent background scroll while modal is open
+  // Close on Escape while modal is open
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [onClose]);
+
+  const inviteDepsRef = useRef({ workspace, activeMemberCount, actorMember, lang });
+  useEffect(() => {
+    inviteDepsRef.current = { workspace, activeMemberCount, actorMember, lang };
+  });
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setErrorMsg('');
+    const {
+      workspace: currentWs,
+      activeMemberCount: count,
+      actorMember: currentActor,
+      lang: currentLang,
+    } = inviteDepsRef.current;
 
     const loadInvite = isAdmin
       ? ensureWorkspaceJoinInvite({
-          workspace,
-          activeMemberCount,
-          actor: actorMember,
+          workspace: currentWs,
+          activeMemberCount: count,
+          actor: currentActor,
         })
       : workspace.join_token
         ? fetchWorkspaceInvite(workspace.join_token)
@@ -86,7 +96,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
         if (!active) return;
         if (!res) {
           setErrorMsg(
-            lang === 'vi'
+            currentLang === 'vi'
               ? 'Chủ quỹ hoặc Quản trị viên chưa kích hoạt mã QR mời tham gia cho quỹ này.'
               : 'The fund Owner or Admin has not activated a Quick Join QR code yet.',
           );

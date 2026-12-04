@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import {
   BellRing,
   Check,
@@ -84,6 +85,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   onToast,
 }) => {
   const [scenario, setScenario] = useState<ShareScenario>(initialScenario);
+  useBodyScrollLock(open);
   const [formatTab, setFormatTab] = useState<ShareFormatTab>('message');
   const [selectedMemberId, setSelectedMemberId] = useState<string>(initialMemberId || '');
   const [privacyMasked, setPrivacyMasked] = useState<boolean>(Boolean(cycle?.privacy_masked));
@@ -242,10 +244,16 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     ],
   );
 
+  const activeCycleId = cycle?.id;
+  const syncPublicSnapshotRef = useRef(syncPublicSnapshot);
   useEffect(() => {
-    if (!open || !cycle) return;
-    void syncPublicSnapshot(privacyMasked, true);
-  }, [open, cycle?.id, privacyMasked]);
+    syncPublicSnapshotRef.current = syncPublicSnapshot;
+  });
+
+  useEffect(() => {
+    if (!open || !activeCycleId) return;
+    void syncPublicSnapshotRef.current(privacyMasked, true);
+  }, [open, activeCycleId, privacyMasked]);
 
   const activeShareUrl = useMemo(() => {
     if (!cycle) return '';

@@ -565,7 +565,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.24, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
           data-chart="true"
-          className="analytical-chart lg:col-span-5 min-w-0 app-surface rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4 overflow-hidden"
+          className="analytical-chart lg:col-span-5 min-w-0 app-surface rounded-3xl p-3.5 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4 overflow-hidden"
         >
           {/* Interactive Daily Cashflow Spline & Running Balance Chart */}
           <CashflowPulseChart

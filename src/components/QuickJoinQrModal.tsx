@@ -21,7 +21,7 @@ import {
   fetchWorkspaceInvite,
   rotateWorkspaceJoinToken,
   updateWorkspaceJoinInvite,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/offlineAndSharingService.ts';
 import { renderQrDataUrl } from '../core/vietqr.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';

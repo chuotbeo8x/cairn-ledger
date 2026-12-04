@@ -13,7 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Lang, UserProfile, Workspace, WorkspaceInvite } from '../types/ledger.ts';
-import { fetchWorkspaceInvite, joinWorkspaceViaToken } from '../services/ledgerService.ts';
+import { fetchWorkspaceInvite, joinWorkspaceViaToken } from '../services/ledger/offlineAndSharingService.ts';
 import { signInWithGoogle } from '../lib/firebase.ts';
 import { useDict } from '../i18n/translations.ts';
 import { LangFlag } from '../components/LangFlag.tsx';

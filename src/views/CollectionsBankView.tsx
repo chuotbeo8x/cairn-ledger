@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -23,7 +23,13 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency, formatDate, getLocalTodayIso } from '../core/ledgerMath.ts';
+import {
+  formatCurrency,
+  formatDate,
+  getEffectiveWorkspaceRole,
+  getLocalTodayIso,
+  parseLocalizedAmount,
+} from '../core/ledgerMath.ts';
 import { parseStatementFile } from '../core/exportEngine.ts';
 import {
   allocateUnmatchedIncoming,
@@ -31,7 +37,7 @@ import {
   issueContributionCall,
   markContributionRequestStatus,
   resolveHistoricalContributionRequests,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/recurringAndCollectionService.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
 
@@ -49,6 +55,7 @@ interface CollectionsBankViewProps {
   lang: Lang;
   advancedMode?: boolean;
   onToast: (msg: string) => void;
+  onRequestAllHistory?: (needAll: boolean) => void;
 }
 
 const MAPPING_STORAGE_KEY = 'cairn_csv_column_mapping_v1';
@@ -70,11 +77,13 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   lang,
   advancedMode,
   onToast,
+  onRequestAllHistory,
 }) => {
   const [subTab, setSubTab] = useState<'calls' | 'unmatched' | 'csv' | 'webhook'>('calls');
   const [busy, setBusy] = useState(false);
-  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
-  const canWrite = Boolean(actorMember && actorMember.base_role !== 'VIEWER');
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const isAdmin = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
+  const canWrite = effectiveRole !== 'VIEWER';
 
   // Contribution call creation (collapsed by default for cleaner layout)
   const [showIssueForm, setShowIssueForm] = useState(false);
@@ -126,12 +135,18 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   const [scope, setScope] = useState<'cycle' | 'all'>(() => {
     const inCurrent = contributionRequests.some((r) => cycle && r.cycle_id === cycle.id);
     if (!inCurrent && contributionRequests.length > 0) return 'all';
-    const contribInCurrent = transactions.some(
-      (tx) => tx.tx_type === 'CONTRIBUTION' && cycle && tx.cycle_id === cycle.id,
-    );
-    if (!contribInCurrent && transactions.some((tx) => tx.tx_type === 'CONTRIBUTION')) return 'all';
     return 'cycle';
   });
+
+  useEffect(() => {
+    onRequestAllHistory?.(scope === 'all');
+  }, [scope, onRequestAllHistory]);
+
+  useEffect(() => {
+    return () => {
+      onRequestAllHistory?.(false);
+    };
+  }, [onRequestAllHistory]);
 
   const cycleById = useMemo(() => new Map(cycles.map((c) => [c.id, c])), [cycles]);
 
@@ -199,11 +214,12 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
     accounts.find((a) => a.account_type === 'BANK' && Boolean(a.bank_bin.trim()) && Boolean(a.account_number.trim())) ||
     accounts.find((a) => Boolean(a.bank_bin.trim()) && Boolean(a.account_number.trim()));
   const activeMembers = members.filter((m) => m.status === 'ACTIVE');
-  const memberName = (id: string) => members.find((m) => m.id === id)?.display_name ?? id;
+  const memberById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const memberName = (id: string) => memberById.get(id)?.display_name ?? id;
 
   const handleIssueCall = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !cycle || !callTitle.trim()) return;
+    if (busy || !isAdmin || !actorMember || !cycle || !callTitle.trim()) return;
     setBusy(true);
     try {
       const count = await issueContributionCall({
@@ -234,7 +250,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
 
   const handleSimulateWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !cycle) return;
+    if (busy || !actorMember || !cycle) return;
     setBusy(true);
     setWhResult('');
     try {
@@ -249,6 +265,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         paymentAccountId: whAccountId || accounts[0]?.id || '',
         contributionRequests,
         existingUnmatched: unmatchedIncoming,
+        existingTransactions: transactions,
         actor: actorMember,
       });
       setWhResult(res.message);
@@ -276,7 +293,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   };
 
   const handleCommitAllocation = async () => {
-    if (!allocItem || !actorMember || !cycle) return;
+    if (busy || !isAdmin || !allocItem || !actorMember || !cycle) return;
     setBusy(true);
     try {
       await allocateUnmatchedIncoming({
@@ -322,18 +339,21 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   };
 
   const handleImportCsvRows = async () => {
-    if (!actorMember || !cycle || csvRows.length === 0) return;
+    if (busy || !actorMember || !cycle || csvRows.length === 0) return;
     localStorage.setItem(MAPPING_STORAGE_KEY, JSON.stringify({ colRef, colAmount, colDesc, colSender }));
     setBusy(true);
     let matchedCount = 0;
     let unmatchedCount = 0;
     let dupCount = 0;
+    const workingRequests = contributionRequests.map((r) => ({ ...r }));
+    const workingUnmatched = [...unmatchedIncoming];
+    const seenExternalIds = new Set<string>(workingUnmatched.map((u) => u.external_tx_id));
     try {
-      for (let i = 0; i < Math.min(csvRows.length, 30); i++) {
+      for (let i = 0; i < csvRows.length; i++) {
         const r = csvRows[i];
-        const rawAmt = Number(String(r[colAmount] || '0').replace(/[^\d.-]/g, ''));
+        const rawAmt = parseLocalizedAmount(String(r[colAmount] ?? ''));
         if (!rawAmt || rawAmt <= 0) continue;
-        const extId = String(r[colRef] || `CSV_${crypto.randomUUID().slice(0, 8)}_${i}`);
+        const extId = String(r[colRef] || `CSV_${crypto.randomUUID().slice(0, 8)}_${i}`).trim();
         const desc = String(r[colDesc] || '');
         const sender = colSender ? String(r[colSender] || '') : 'Sao kê CSV';
         const res = await ingestBankWebhook({
@@ -345,13 +365,29 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
           transferContent: desc,
           senderName: sender,
           paymentAccountId: bankAcc?.id || '',
-          contributionRequests,
-          existingUnmatched: unmatchedIncoming,
+          contributionRequests: workingRequests,
+          existingUnmatched: workingUnmatched,
+          existingTransactions: transactions,
+          seenExternalIds,
           actor: actorMember,
         });
-        if (res.duplicate) dupCount++;
-        else if (res.matched) matchedCount++;
-        else unmatchedCount++;
+        if (res.duplicate) {
+          dupCount++;
+        } else {
+          seenExternalIds.add(extId);
+          if (res.matched) {
+            matchedCount++;
+            if (res.updatedRequest) {
+              const reqIdx = workingRequests.findIndex((item) => item.id === res.updatedRequest!.id);
+              if (reqIdx >= 0) workingRequests[reqIdx] = res.updatedRequest;
+            }
+          } else {
+            unmatchedCount++;
+            if (res.createdUnmatched) {
+              workingUnmatched.push(res.createdUnmatched);
+            }
+          }
+        }
       }
       setCsvRows([]);
       setCsvHeaders([]);
@@ -390,13 +426,17 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
           {[
             { id: 'calls', label: lang === 'vi' ? `Đợt thu (${cycleRequests.length})` : `Calls (${cycleRequests.length})` },
-            {
-              id: 'unmatched',
-              label: lang === 'vi' ? `Chưa rõ nguồn (${activeUnmatched.length})` : `Unmatched (${activeUnmatched.length})`,
-            },
-            { id: 'csv', label: lang === 'vi' ? 'Nhập sao kê' : 'Statement' },
-            ...(advancedMode
-              ? [{ id: 'webhook', label: lang === 'vi' ? 'Test Webhook' : 'Test Match' }]
+            ...(isAdmin
+              ? [
+                  {
+                    id: 'unmatched',
+                    label: lang === 'vi' ? `Chưa rõ nguồn (${activeUnmatched.length})` : `Unmatched (${activeUnmatched.length})`,
+                  },
+                  { id: 'csv', label: lang === 'vi' ? 'Nhập sao kê' : 'Statement' },
+                  ...(advancedMode
+                    ? [{ id: 'webhook', label: lang === 'vi' ? 'Test Webhook' : 'Test Match' }]
+                    : []),
+                ]
               : []),
           ].map((tab) => (
             <button
@@ -481,7 +521,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   </button>
                 </div>
 
-                {cycle?.status === 'OPEN' && (
+                {isAdmin && cycle?.status === 'OPEN' && (
                   <button
                     type="button"
                     onClick={() => setShowIssueForm((v) => !v)}
@@ -677,12 +717,12 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                             <QrCode className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {req.status === 'UNPAID' && isReqCycleOpen && canWrite && (
+                        {(req.status === 'UNPAID' || req.status === 'PARTIAL') && isReqCycleOpen && canWrite && (
                           <button
                             type="button"
                             disabled={busy}
                             onClick={async () => {
-                              if (!actorMember || !reqCycle) return;
+                              if (busy || !actorMember || !reqCycle) return;
                               setBusy(true);
                               try {
                                 await markContributionRequestStatus({
@@ -712,7 +752,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                             type="button"
                             disabled={busy}
                             onClick={async () => {
-                              if (!actorMember || !reqCycle) return;
+                              if (busy || !actorMember || !reqCycle) return;
                               setBusy(true);
                               try {
                                 await markContributionRequestStatus({

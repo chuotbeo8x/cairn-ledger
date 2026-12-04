@@ -17,14 +17,14 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency, formatDateTime } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDateTime, getEffectiveWorkspaceRole } from '../core/ledgerMath.ts';
 import { removeOfflineTx } from '../core/offlineDb.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
+import { transitionCycleState } from '../services/ledger/cycleAndSettlementService.ts';
 import {
   flushOfflineQueueToServer,
   resolveQuarantinedItem,
-  transitionCycleState,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
 
 interface OfflineSyncViewProps {
@@ -62,13 +62,15 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [busyId, setBusyId] = useState('');
   const platform = PlatformBridge.getPlatformInfo();
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const isAdminRole = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
 
   const workspaceQueue = offlineQueue.filter((q) => q.workspace_id === workspace.id);
   const activeQuarantine = syncQuarantine.filter((q) => q.status === 'QUARANTINED');
   const openCycles = cycles.filter((c) => c.status === 'OPEN');
 
   const handleFlush = async () => {
-    if (!actorMember || workspaceQueue.length === 0) return;
+    if (syncing || !actorMember || workspaceQueue.length === 0) return;
     if (simulatedOffline) {
       onToast(
         lang === 'vi'
@@ -85,7 +87,6 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
         queue: workspaceQueue,
         actor: actorMember,
       });
-      onRefreshQueue();
       onToast(
         lang === 'vi'
           ? `Đồng bộ xong: ${res.synced} đã lưu · ${res.quarantined} cần xử lý vì kỳ đã khóa.`
@@ -94,6 +95,7 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
     } catch (err) {
       onToast((err as Error).message);
     } finally {
+      onRefreshQueue();
       setSyncing(false);
     }
   };
@@ -264,7 +266,7 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                       type="button"
                       disabled={busyId === q.id}
                       onClick={async () => {
-                        if (!actorMember) return;
+                        if (busyId || !actorMember) return;
                         setBusyId(q.id);
                         try {
                           await resolveQuarantinedItem({
@@ -280,6 +282,8 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                               ? `Đã chuyển giao dịch sang kỳ đang mở: ${openCycles[0].name}`
                               : `Moved to ${openCycles[0].name}.`,
                           );
+                        } catch (err) {
+                          onToast((err as Error).message);
                         } finally {
                           setBusyId('');
                         }
@@ -292,12 +296,12 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                     </button>
                   )}
 
-                  {origCycle && origCycle.status === 'SETTLING' && (
+                  {isAdminRole && origCycle && origCycle.status === 'SETTLING' && (
                     <button
                       type="button"
                       disabled={busyId === q.id}
                       onClick={async () => {
-                        if (!actorMember) return;
+                        if (busyId || !actorMember) return;
                         setBusyId(q.id);
                         try {
                           await transitionCycleState({
@@ -315,6 +319,8 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                             actor: actorMember,
                           });
                           onToast(lang === 'vi' ? 'Đã mở lại kỳ gốc và ghi sổ.' : 'Reopened cycle & posted.');
+                        } catch (err) {
+                          onToast((err as Error).message);
                         } finally {
                           setBusyId('');
                         }
@@ -330,7 +336,7 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                     type="button"
                     disabled={busyId === q.id}
                     onClick={async () => {
-                      if (!actorMember) return;
+                      if (busyId || !actorMember) return;
                       setBusyId(q.id);
                       try {
                         await resolveQuarantinedItem({
@@ -341,6 +347,8 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                           actor: actorMember,
                         });
                         onToast(lang === 'vi' ? 'Đã hủy giao dịch lưu tạm.' : 'Discarded saved entry.');
+                      } catch (err) {
+                        onToast((err as Error).message);
                       } finally {
                         setBusyId('');
                       }

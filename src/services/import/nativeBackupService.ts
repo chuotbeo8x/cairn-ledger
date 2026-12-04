@@ -19,7 +19,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from "../../types/ledger.ts";
-import { generateId, generateToken } from "../../core/ledgerMath.ts";
+import { generateId, generateToken, getLocalTodayIso } from "../../core/ledgerMath.ts";
 import { ImportFundResult, ImportProgress, nowIso, parseIso } from "./shared.ts";
 
 export interface NativeBackupWorkspaceEntry {
@@ -200,16 +200,16 @@ export async function importNativeWorkspaceBundle(
     '';
 
   const maxSeq = srcTxs.reduce((mx, tx) => Math.max(mx, Math.floor(Number(tx.server_seq) || 0)), 0);
-  const nextServerSeq = Math.max(Math.floor(Number(srcWs.next_server_seq) || 0), maxSeq);
+  const nextServerSeq = Math.max(1, Math.floor(Number(srcWs.next_server_seq) || 0), maxSeq + 1);
 
-  // Phase 1: Create workspace initially unlocked (approval_required=false, member_uids=[currentUid], archived=false)
-  // so Firestore rules permit creating historical APPROVED transactions and OPEN cycles cleanly.
+  // Phase 1: Create workspace initially single-user (member_uids=[currentUid], archived=false)
+  // with ORGANIZATION approval_required=true enforced by rules so historical cycles/txs can be restored cleanly.
   const initialWsDoc: Workspace = {
     id: newWsId,
     name: wsName,
     mode: wsMode,
     base_currency: baseCurrency,
-    approval_required: false,
+    approval_required: wsMode === 'ORGANIZATION',
     default_settlement_mode:
       srcWs.default_settlement_mode === 'POOL_ONLY' ||
       srcWs.default_settlement_mode === 'P2P_ONLY' ||
@@ -320,7 +320,14 @@ export async function importNativeWorkspaceBundle(
       const rawAvatar = String(m.avatar_url || '').trim().slice(0, 500);
       const safeAvatar = /^https:\/\//i.test(rawAvatar) ? rawAvatar : '';
 
-      if (nextUid && /^[a-zA-Z0-9_-]+$/.test(nextUid) && finalMemberUids.size < 50) {
+      if (
+        nextUid &&
+        nextUid !== '__proto__' &&
+        nextUid !== 'constructor' &&
+        nextUid !== 'prototype' &&
+        /^[a-zA-Z0-9_-]+$/.test(nextUid) &&
+        finalMemberUids.size < 50
+      ) {
         finalMemberUids.add(nextUid);
         finalMemberRoles[nextUid] = nextRole;
       }
@@ -462,7 +469,7 @@ export async function importNativeWorkspaceBundle(
         privacy_masked: false,
         opening_pool_balance: 0,
         source_cycle_id: '',
-        start_date: now.slice(0, 10),
+        start_date: getLocalTodayIso(),
         end_date: '',
         closed_at: '',
         created_at: now,
@@ -503,7 +510,7 @@ export async function importNativeWorkspaceBundle(
           privacy_masked: Boolean(c.privacy_masked),
           opening_pool_balance: Math.round(Number(c.opening_pool_balance) || 0),
           source_cycle_id: c.source_cycle_id ? cycleIdMap.get(c.source_cycle_id) ?? '' : '',
-          start_date: String(c.start_date || now.slice(0, 10)).slice(0, 32),
+          start_date: String(c.start_date || getLocalTodayIso()).slice(0, 32),
           end_date: String(c.end_date || '').slice(0, 32),
           closed_at: '',
           created_at: parseIso(c.created_at, now),
@@ -516,6 +523,7 @@ export async function importNativeWorkspaceBundle(
 
   // Phase 3: Restore all transactions (all cycles are currently OPEN, so rules allow create)
   const txWrites: Array<{ path: [string, ...string[]]; data: Record<string, unknown> }> = [];
+  const rejectedTxRestores: Array<{ newTxId: string; approvedByMemberId: string }> = [];
   const ownerNewMemberId = memberIdMap.get(ownerMemberOldId) || Array.from(memberIdMap.values())[0] || '';
   let totalExpenseAmount = 0;
   let totalContributionAmount = 0;
@@ -549,6 +557,14 @@ export async function importNativeWorkspaceBundle(
       : [];
 
     const payerId = mapMember(tx.payer_member_id) || SYSTEM_POOL_ID;
+    const rawCurrency = String(tx.original_currency || baseCurrency).trim().toUpperCase().slice(0, 8);
+    const safeOrigCurrency = rawCurrency.length >= 3 ? rawCurrency : baseCurrency;
+    const resolvedApprover =
+      mapMember(tx.approved_by_member_id) || (tx.status === 'APPROVED' || tx.status === 'REJECTED' ? ownerNewMemberId : '');
+    const isRejected = tx.status === 'REJECTED';
+    if (isRejected) {
+      rejectedTxRestores.push({ newTxId, approvedByMemberId: resolvedApprover });
+    }
 
     txWrites.push({
       path: ['workspaces', newWsId, 'transactions', newTxId],
@@ -558,7 +574,7 @@ export async function importNativeWorkspaceBundle(
         cycle_id: mappedCycleId,
         server_seq: Math.max(1, Math.floor(Number(tx.server_seq) || idx + 1)),
         tx_type: txType,
-        status: tx.status === 'PENDING' ? 'PENDING' : 'APPROVED',
+        status: tx.status === 'PENDING' || isRejected ? 'PENDING' : 'APPROVED',
         title: String(tx.title || 'Giao dịch').slice(0, 200),
         notes: String(tx.notes || '').slice(0, 500),
         payer_member_id: payerId,
@@ -567,7 +583,7 @@ export async function importNativeWorkspaceBundle(
         payment_account_id: tx.payment_account_id ? accIdMap.get(tx.payment_account_id) ?? '' : '',
         to_payment_account_id: tx.to_payment_account_id ? accIdMap.get(tx.to_payment_account_id) ?? '' : '',
         original_amount: Math.max(0, Math.round(Number(tx.original_amount ?? baseAmount) || 0)),
-        original_currency: String(tx.original_currency || baseCurrency).slice(0, 8),
+        original_currency: safeOrigCurrency,
         exchange_rate: Number(tx.exchange_rate) > 0 ? Number(tx.exchange_rate) : 1,
         base_amount: baseAmount,
         split_mode:
@@ -592,7 +608,7 @@ export async function importNativeWorkspaceBundle(
         receipt_filename: String(tx.receipt_filename || '').slice(0, 200),
         created_by_uid: currentUid,
         created_by_member_id: mapMember(tx.created_by_member_id) || ownerNewMemberId,
-        approved_by_member_id: mapMember(tx.approved_by_member_id) || (tx.status === 'APPROVED' ? ownerNewMemberId : ''),
+        approved_by_member_id: isRejected ? '' : resolvedApprover,
         occurred_at: parseIso(tx.occurred_at, now),
         created_at: parseIso(tx.created_at, now),
         updated_at: parseIso(tx.updated_at, now),
@@ -773,7 +789,8 @@ export async function importNativeWorkspaceBundle(
 
   await flushWrites(secondaryWrites, 'SETTLEMENTS', 'Đang khôi phục quyết toán & lịch sử', 78, 92);
 
-  // Phase 5: Restore cycle statuses (SETTLING / CLOSED) & final workspace settings (approval_required, archived, rosters)
+  // Phase 5: First restore REJECTED transaction statuses while cycles are still OPEN & workspace is single-user,
+  // then finalize cycle statuses (chunked <= 400 ops) & final workspace settings.
   onProgress({
     phase: 'COMMITTING',
     message: 'Đang hoàn tất trạng thái kỳ quỹ & phân quyền...',
@@ -782,22 +799,43 @@ export async function importNativeWorkspaceBundle(
     totalItems: 100,
   });
 
-  const finalBatch = writeBatch(db);
-  for (const cyc of cyclesToFinalize) {
-    finalBatch.update(doc(db, 'workspaces', newWsId, 'cycles', cyc.newCycleId), {
-      status: cyc.status,
-      closed_at: cyc.closed_at,
-    });
+  const PHASE5_CHUNK = 400;
+  for (let i = 0; i < rejectedTxRestores.length; i += PHASE5_CHUNK) {
+    const slice = rejectedTxRestores.slice(i, i + PHASE5_CHUNK);
+    const rejBatch = writeBatch(db);
+    const ts = nowIso();
+    for (const item of slice) {
+      rejBatch.update(doc(db, 'workspaces', newWsId, 'transactions', item.newTxId), {
+        status: 'REJECTED',
+        approved_by_member_id: item.approvedByMemberId,
+        updated_at: ts,
+      });
+    }
+    await rejBatch.commit();
   }
-  finalBatch.update(doc(db, 'workspaces', newWsId), {
-    approval_required: Boolean(srcWs.approval_required),
+
+  for (let i = 0; i < cyclesToFinalize.length; i += PHASE5_CHUNK) {
+    const slice = cyclesToFinalize.slice(i, i + PHASE5_CHUNK);
+    const cycBatch = writeBatch(db);
+    for (const cyc of slice) {
+      cycBatch.update(doc(db, 'workspaces', newWsId, 'cycles', cyc.newCycleId), {
+        status: cyc.status,
+        closed_at: cyc.closed_at,
+      });
+    }
+    await cycBatch.commit();
+  }
+
+  const finalWsBatch = writeBatch(db);
+  finalWsBatch.update(doc(db, 'workspaces', newWsId), {
+    approval_required: wsMode === 'ORGANIZATION' ? true : Boolean(srcWs.approval_required),
     archived: options.preserveArchived ? Boolean(srcWs.archived) : false,
     member_uids: Array.from(finalMemberUids).slice(0, 50),
     member_emails: Array.from(finalMemberEmails).slice(0, 50),
     member_roles: finalMemberRoles,
     updated_at: nowIso(),
   });
-  await finalBatch.commit();
+  await finalWsBatch.commit();
 
   onProgress({
     phase: 'COMPLETED',

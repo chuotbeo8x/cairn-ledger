@@ -26,6 +26,7 @@ import {
 import {
   generateId,
   generateToken,
+  getLocalTodayIso,
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
@@ -326,6 +327,9 @@ export async function claimWorkspaceByEmail(
     const ws = wsSnap.data() as Workspace;
 
     if (!claimedMember) return;
+    if (ws.member_uids.length >= 50 && !ws.member_uids.includes(uid)) {
+      return;
+    }
 
     const patch: Record<string, unknown> = {
       member_uids: arrayUnion(uid),
@@ -436,7 +440,7 @@ export async function createWorkspace(params: {
     privacy_masked: false,
     opening_pool_balance: 0,
     source_cycle_id: '',
-    start_date: now.slice(0, 10),
+    start_date: getLocalTodayIso(),
     end_date: '',
     closed_at: '',
     created_at: now,
@@ -513,6 +517,9 @@ export async function transferWorkspaceOwnership(params: {
   }
   if (params.targetMember.member_kind !== 'REAL' || !params.targetMember.user_id) {
     throw new Error('Người nhận quyền phải là thành viên đã liên kết tài khoản đăng nhập.');
+  }
+  if (params.targetMember.status !== 'ACTIVE') {
+    throw new Error('Người nhận quyền phải là thành viên đang hoạt động.');
   }
   if (params.targetMember.user_id === uid) {
     throw new Error('Bạn hiện đã là Chủ quỹ của không gian này.');

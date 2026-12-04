@@ -21,7 +21,7 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import {
-  calculateSplits,
+  allocateProportionalExact,
   computeBaseAmount,
   formatCurrency,
   formatDate,
@@ -31,7 +31,7 @@ import {
 import {
   doesTransactionRequireApproval,
   postLedgerTransaction,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/transactionService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
@@ -48,6 +48,7 @@ interface ReverseTransactionModalProps {
   members: WorkspaceMember[];
   funds: Fund[];
   accounts: PaymentAccount[];
+  transactions?: LedgerTransaction[];
   parentTx: LedgerTransaction;
   intent?: 'reverse' | 'refund';
   lang: Lang;
@@ -64,6 +65,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
   members,
   funds,
   accounts,
+  transactions = [],
   parentTx,
   intent = 'reverse',
   lang,
@@ -76,8 +78,27 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
   const isOffline = !browserOnline || simulatedOffline;
   const userPrefs = useMemo(() => loadUserPreferences(), []);
 
+  const { alreadyRefundedOriginal, alreadyRefundedBase } = useMemo(() => {
+    let orig = 0;
+    let base = 0;
+    for (const item of transactions) {
+      if (
+        item.status !== 'REJECTED' &&
+        item.tx_type === 'REFUND' &&
+        item.parent_transaction_id === parentTx.id
+      ) {
+        orig += item.original_amount;
+        base += item.base_amount;
+      }
+    }
+    return { alreadyRefundedOriginal: orig, alreadyRefundedBase: base };
+  }, [transactions, parentTx.id]);
+
+  const remainingOriginalAmount = Math.max(0, parentTx.original_amount - alreadyRefundedOriginal);
+  const remainingBaseAmount = Math.max(0, parentTx.base_amount - alreadyRefundedBase);
+
   const isPartialRefundFlow = intent === 'refund' && parentTx.tx_type === 'EXPENSE';
-  const [refundOriginalAmount, setRefundOriginalAmount] = useState<number>(parentTx.original_amount);
+  const [refundOriginalAmount, setRefundOriginalAmount] = useState<number>(remainingOriginalAmount);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -85,19 +106,24 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
 
   const effectiveOriginalAmount = isPartialRefundFlow
     ? Math.max(0, Math.round(refundOriginalAmount))
-    : parentTx.original_amount;
+    : remainingOriginalAmount;
 
   const effectiveBaseAmount = useMemo(() => {
-    if (!isPartialRefundFlow || effectiveOriginalAmount === parentTx.original_amount) {
+    if (effectiveOriginalAmount === parentTx.original_amount && alreadyRefundedBase === 0) {
       return parentTx.base_amount;
     }
-    return computeBaseAmount(effectiveOriginalAmount, parentTx.exchange_rate || 1);
+    if (effectiveOriginalAmount === remainingOriginalAmount && remainingBaseAmount > 0) {
+      return remainingBaseAmount;
+    }
+    return Math.min(remainingBaseAmount, computeBaseAmount(effectiveOriginalAmount, parentTx.exchange_rate || 1));
   }, [
-    isPartialRefundFlow,
     effectiveOriginalAmount,
     parentTx.original_amount,
     parentTx.base_amount,
     parentTx.exchange_rate,
+    alreadyRefundedBase,
+    remainingOriginalAmount,
+    remainingBaseAmount,
   ]);
 
   const counterTxType = parentTx.tx_type === 'TRANSFER' ? 'TRANSFER' : 'REFUND';
@@ -110,21 +136,12 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
     if (!parentTx.splits || parentTx.splits.length === 0) {
       return [];
     }
-    if (!isPartialRefundFlow || effectiveBaseAmount === parentTx.base_amount) {
+    if (effectiveBaseAmount === parentTx.base_amount) {
       return parentTx.splits.map((s) => ({ ...s }));
     }
     if (effectiveBaseAmount <= 0) return [];
-    const res = calculateSplits({
-      baseAmount: effectiveBaseAmount,
-      mode: 'WEIGHTED',
-      payerMemberId: parentTx.payer_member_id,
-      beneficiaries: parentTx.splits.map((s) => ({
-        member_id: s.member_id,
-        weight: Math.max(1, s.amount),
-      })),
-    });
-    return res.splits;
-  }, [parentTx, isPartialRefundFlow, effectiveBaseAmount]);
+    return allocateProportionalExact(effectiveBaseAmount, parentTx.splits);
+  }, [parentTx, effectiveBaseAmount]);
 
   const willRequireApproval = useMemo(
     () =>
@@ -192,10 +209,19 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setErrorMsg('');
 
     if (!cycle || !actorMember) {
       setErrorMsg(lang === 'vi' ? 'Chưa chọn kỳ quỹ đang hoạt động.' : 'No active cycle selected.');
+      return;
+    }
+    if (parentTx.status !== 'APPROVED') {
+      setErrorMsg(
+        lang === 'vi'
+          ? 'Chỉ có thể hoàn tác hoặc hoàn tiền cho giao dịch đã duyệt.'
+          : 'Only approved entries can be reversed or refunded.',
+      );
       return;
     }
     if (isOffline) {
@@ -206,15 +232,23 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
       );
       return;
     }
+    if (remainingBaseAmount <= 0 || remainingOriginalAmount <= 0) {
+      setErrorMsg(
+        lang === 'vi'
+          ? 'Giao dịch này đã được hoàn tác / hoàn tiền đủ 100%.'
+          : 'This entry has already been 100% reversed/refunded.',
+      );
+      return;
+    }
     if (effectiveOriginalAmount <= 0 || effectiveBaseAmount <= 0) {
       setErrorMsg(lang === 'vi' ? 'Số tiền hoàn phải lớn hơn 0.' : 'Refund amount must be greater than 0.');
       return;
     }
-    if (isPartialRefundFlow && effectiveOriginalAmount > parentTx.original_amount) {
+    if (effectiveOriginalAmount > remainingOriginalAmount || effectiveBaseAmount > remainingBaseAmount) {
       setErrorMsg(
         lang === 'vi'
-          ? `Số tiền hoàn không được vượt quá số tiền gốc (${formatCurrency(parentTx.original_amount, parentTx.original_currency)}).`
-          : `Refund amount cannot exceed original amount (${formatCurrency(parentTx.original_amount, parentTx.original_currency)}).`,
+          ? `Số tiền hoàn không được vượt quá phần còn lại (${formatCurrency(remainingOriginalAmount, parentTx.original_currency)}).`
+          : `Refund amount cannot exceed remaining balance (${formatCurrency(remainingOriginalAmount, parentTx.original_currency)}).`,
       );
       return;
     }
@@ -246,7 +280,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
         baseAmount: effectiveBaseAmount,
         splitMode:
           effectiveSplits.length > 0
-            ? isPartialRefundFlow && effectiveBaseAmount !== parentTx.base_amount
+            ? effectiveBaseAmount !== parentTx.base_amount
               ? 'EXACT_AMOUNT'
               : parentTx.split_mode !== 'NONE'
                 ? parentTx.split_mode
@@ -256,6 +290,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
         parentTransactionId: parentTx.id,
         transferTag: isTransfer ? 'INTERNAL' : '',
         occurredAt: getLocalTodayIso(),
+        existingTransactions: transactions,
       });
 
       const statusText =
@@ -433,14 +468,14 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setRefundOriginalAmount(Math.round(parentTx.original_amount / 2))}
+                    onClick={() => setRefundOriginalAmount(Math.max(1, Math.round(remainingOriginalAmount / 2)))}
                     className="px-2 py-0.5 rounded-lg bg-white border border-emerald-200 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
                   >
                     50%
                   </button>
                   <button
                     type="button"
-                    onClick={() => setRefundOriginalAmount(parentTx.original_amount)}
+                    onClick={() => setRefundOriginalAmount(remainingOriginalAmount)}
                     className="px-2 py-0.5 rounded-lg bg-white border border-emerald-200 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
                   >
                     100%
@@ -450,16 +485,20 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
               <input
                 type="number"
                 min={1}
-                max={parentTx.original_amount}
+                max={remainingOriginalAmount}
                 step="any"
                 value={refundOriginalAmount || ''}
                 onChange={(e) => setRefundOriginalAmount(Number(e.target.value) || 0)}
                 className="w-full h-11 px-3.5 rounded-xl border border-emerald-300 bg-white font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
               />
               <p className="text-[11px] text-emerald-800">
-                {lang === 'vi'
-                  ? `Tối đa ${formatCurrency(parentTx.original_amount, parentTx.original_currency)}. Hệ thống tự chia lại theo đúng tỷ lệ phiếu gốc.`
-                  : `Max ${formatCurrency(parentTx.original_amount, parentTx.original_currency)}. Splits are re-allocated proportionally to the original entry.`}
+                {alreadyRefundedOriginal > 0
+                  ? lang === 'vi'
+                    ? `Đã hoàn ${formatCurrency(alreadyRefundedOriginal, parentTx.original_currency)} · Còn tối đa ${formatCurrency(remainingOriginalAmount, parentTx.original_currency)}.`
+                    : `Already refunded ${formatCurrency(alreadyRefundedOriginal, parentTx.original_currency)} · Max remaining ${formatCurrency(remainingOriginalAmount, parentTx.original_currency)}.`
+                  : lang === 'vi'
+                    ? `Tối đa ${formatCurrency(remainingOriginalAmount, parentTx.original_currency)}. Hệ thống tự chia lại theo đúng tỷ lệ phiếu gốc.`
+                    : `Max ${formatCurrency(remainingOriginalAmount, parentTx.original_currency)}. Splits are re-allocated proportionally to the original entry.`}
               </p>
             </div>
           )}

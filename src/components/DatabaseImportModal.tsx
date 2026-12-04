@@ -131,7 +131,9 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
     reader.onload = (event) => {
       try {
         const text = event.target?.result as string;
-        const data = JSON.parse(text);
+        const data = JSON.parse(text, (key, value) =>
+          key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : value,
+        );
         setRawDbData(data);
 
         if (isFundHubNativeBackup(data)) {
@@ -193,6 +195,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   };
 
   const handleStartImport = async () => {
+    if (step === 'IMPORTING') return;
     if (!rawDbData || !selectedFundId) {
       onToast('Vui lòng chọn quỹ cần khôi phục.');
       return;
@@ -227,6 +230,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
 
   // Bulk restore all funds in the JSON for their original members/emails
   const handleBulkImportAll = async () => {
+    if (step === 'IMPORTING') return;
     if (!rawDbData || !inspection || inspection.funds.length === 0) return;
     setStep('IMPORTING');
     const cleanEmail = (userEmail || '').trim().toLowerCase();
@@ -283,6 +287,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   };
 
   const handleStartNativeImport = async () => {
+    if (step === 'IMPORTING') return;
     if (!nativeInspection || !selectedFundId) return;
     const entry = nativeInspection.workspaces.find((w) => w.id === selectedFundId);
     if (!entry) return;

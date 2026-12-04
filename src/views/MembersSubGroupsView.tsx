@@ -42,7 +42,7 @@ import {
   setMemberLifecycleStatus,
   updateSubGroup,
   updateWorkspaceMember,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/memberAndSubGroupService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { MemberProfilePanel } from '../components/MemberProfilePanel.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';

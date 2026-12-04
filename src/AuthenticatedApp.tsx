@@ -38,31 +38,36 @@ import {
   testFirestoreConnection,
 } from './lib/firebase.ts';
 import {
-  claimWorkspaceByEmail,
-  clearCycleTransactionsCache,
-  createWorkspace,
-  migrateLegacyMemberSecrets,
   OptionalWorkspaceCollectionKey,
-  refreshPublicCycleIfPublished,
+  WorkspaceHydratedData,
+} from './services/ledger/shared.ts';
+import {
+  clearCycleTransactionsCache,
+  migrateLegacyMemberSecrets,
   subscribeAllWorkspaceTransactions,
   subscribeCycleTransactions,
   subscribeOptionalWorkspaceCollection,
-  subscribeUserWorkspaces,
   subscribeWorkspaceData,
   subscribeWorkspaceMemberSecrets,
+} from './services/ledger/subscriptionService.ts';
+import {
+  claimWorkspaceByEmail,
+  createWorkspace,
+  subscribeUserWorkspaces,
   syncUserProfileToWorkspaces,
   updateUserLang,
   updateWorkspaceSettings,
   upsertUserProfile,
-  WorkspaceHydratedData,
-} from './services/ledgerService.ts';
+} from './services/ledger/userAndWorkspaceService.ts';
 import {
+  deleteWorkspaceSnapshotCache,
   flushWorkspaceSnapshotCache,
   listOfflineQueue,
   loadWorkspaceSnapshotCache,
   scheduleWorkspaceSnapshotCache,
 } from './core/offlineDb.ts';
 import {
+  getEffectiveWorkspaceRole,
   maskEmailAddress,
   setGlobalPrivacyDisplayMask,
 } from './core/ledgerMath.ts';
@@ -78,7 +83,11 @@ import { useDict } from './i18n/translations.ts';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { WorkspaceCycleSwitcher } from './components/WorkspaceCycleSwitcher.tsx';
 import type { TransactionDraft } from './components/QuickTransactionSheet.tsx';
-import { ViewChunkSkeleton, WorkspaceOverviewSkeleton } from './components/LoadingSkeletons.tsx';
+import {
+  AppShellSkeleton,
+  ViewChunkSkeleton,
+  WorkspaceOverviewSkeleton,
+} from './components/LoadingSkeletons.tsx';
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
 import { LangFlag } from './components/LangFlag.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
@@ -198,7 +207,15 @@ export function AuthenticatedApp({
   // Workspaces & hydrated active workspace data (with instant in-memory LRU cache)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspacesLoading, setWorkspacesLoading] = useState<boolean>(true);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
+    if (!loadUserPreferences().rememberLastWorkspace) return '';
+    return loadLastWorkspaceId(user.uid) || '';
+  });
+  // Holds workspace skeleton until the remembered last-viewed fund resolves so All Funds never flashes
+  const [isRestoringLastWorkspace, setIsRestoringLastWorkspace] = useState<boolean>(() => {
+    if (!loadUserPreferences().rememberLastWorkspace) return false;
+    return Boolean(loadLastWorkspaceId(user.uid));
+  });
   // True once the last-viewed fund has been restored for the current signed-in session
   const wsRestoreDoneRef = useRef(false);
   const pendingJoinWorkspaceIdRef = useRef('');
@@ -211,10 +228,16 @@ export function AuthenticatedApp({
   const migratedLegacySecretsRef = useRef<Set<string>>(new Set());
   const wsOptionalUnsubsRef = useRef<Map<OptionalWorkspaceCollectionKey, () => void>>(new Map());
   const wsOptionalWsIdRef = useRef<string>('');
+  const attemptedClaimWsIdsRef = useRef<Set<string>>(new Set());
   const signingOutRef = useRef(false);
   const wsMemoryCacheRef = useRef<Map<string, WorkspaceHydratedData>>(new Map());
   const [activeCycleId, setActiveCycleId] = useState<string>('');
+  const [collectionsNeedsAllHistory, setCollectionsNeedsAllHistory] = useState(false);
   const [rawWsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
+
+  useEffect(() => {
+    setCollectionsNeedsAllHistory(false);
+  }, [activeWorkspaceId]);
   const [memberSecrets, setMemberSecrets] = useState<Record<string, string>>({});
   const [wsDataLoading, setWsDataLoading] = useState<boolean>(false);
 
@@ -374,6 +397,8 @@ export function AuthenticatedApp({
   }, []);
 
   const selectWorkspaceSmooth = useCallback((wsId: string, resetToOverview = false) => {
+    wsRestoreDoneRef.current = true;
+    setIsRestoringLastWorkspace(false);
     startTransition(() => {
       setActiveWorkspaceId(wsId);
       if (resetToOverview) setActiveTab('overview');
@@ -409,6 +434,10 @@ export function AuthenticatedApp({
     wsRestoreDoneRef.current = false;
     confirmedWorkspaceIdsRef.current.clear();
     setWorkspacesLoading(true);
+    const savedLastId = loadUserPreferences().rememberLastWorkspace
+      ? loadLastWorkspaceId(user.uid) || ''
+      : '';
+    setIsRestoringLastWorkspace(Boolean(savedLastId));
 
     const applyWorkspaceList = (list: Workspace[], fromCache: boolean) => {
       if (cancelled) return;
@@ -424,17 +453,27 @@ export function AuthenticatedApp({
       if (pendingJoinId && list.some((w) => w.id === pendingJoinId)) {
         pendingJoinWorkspaceIdRef.current = '';
         wsRestoreDoneRef.current = true;
+        setIsRestoringLastWorkspace(false);
         confirmedWorkspaceIdsRef.current.add(pendingJoinId);
         setActiveWorkspaceId(pendingJoinId);
         return;
       }
-      // Only restore last-viewed workspace after live Firestore confirms membership,
-      // preventing unauthorized subcollection listeners on stale/revoked cached workspaces.
-      if (fromCache) return;
+      // On cached hydration, keep the remembered workspace selected (if present & unarchived)
+      // so the UI hydrates straight into the workspace without flashing All Funds,
+      // while live Firestore subcollection listeners remain gated on confirmedWorkspaceIdsRef.
+      if (fromCache) {
+        if (!wsRestoreDoneRef.current && savedLastId && list.some((w) => w.id === savedLastId && !w.archived)) {
+          setActiveWorkspaceId((prev) => prev || savedLastId);
+        }
+        return;
+      }
 
-      let restoreId = '';
-      if (!wsRestoreDoneRef.current && list.length > 0) {
-        wsRestoreDoneRef.current = true;
+      const wasRestorePending = !wsRestoreDoneRef.current;
+      wsRestoreDoneRef.current = true;
+      setIsRestoringLastWorkspace(false);
+
+      if (wasRestorePending) {
+        let restoreId = '';
         if (loadUserPreferences().rememberLastWorkspace) {
           const last = loadLastWorkspaceId(user.uid);
           if (last && list.some((w) => w.id === last && !w.archived)) {
@@ -443,12 +482,18 @@ export function AuthenticatedApp({
             clearLastWorkspaceId(user.uid);
           }
         }
+        setActiveWorkspaceId((prev) => {
+          if (prev && pendingJoinWorkspaceIdRef.current === prev) return prev;
+          if (prev && list.some((w) => w.id === prev && !w.archived)) return prev;
+          return restoreId;
+        });
+      } else {
+        setActiveWorkspaceId((prev) => {
+          if (prev && list.some((w) => w.id === prev)) return prev;
+          if (prev && pendingJoinWorkspaceIdRef.current === prev) return prev;
+          return '';
+        });
       }
-      setActiveWorkspaceId((prev) => {
-        if (prev && list.some((w) => w.id === prev)) return prev;
-        if (prev && pendingJoinWorkspaceIdRef.current === prev) return prev;
-        return restoreId;
-      });
     };
 
     // Hydrate workspace list immediately from local IndexedDB cache
@@ -467,18 +512,24 @@ export function AuthenticatedApp({
         if (user.email) {
           const cleanEmail = user.email.trim().toLowerCase();
           for (const w of list) {
+            if (attemptedClaimWsIdsRef.current.has(w.id)) continue;
+            if (w.member_uids.length >= 50 && !w.member_uids.includes(user.uid)) continue;
             const needsClaim =
               !w.member_uids.includes(user.uid) ||
               !w.member_roles?.[user.uid] ||
               (w.migrated_pending_claim && (w.member_emails || []).includes(cleanEmail));
             if (needsClaim) {
+              attemptedClaimWsIdsRef.current.add(w.id);
               void claimWorkspaceByEmail(w.id, user.uid, user.email);
             }
           }
         }
       },
       (err) => {
-        if (!cancelled) setWorkspacesLoading(false);
+        if (!cancelled) {
+          setWorkspacesLoading(false);
+          setIsRestoringLastWorkspace(false);
+        }
         showToast(err.message);
       },
       user.email || undefined,
@@ -522,10 +573,12 @@ export function AuthenticatedApp({
       confirmedWorkspaceIdsRef.current.delete(deniedWorkspaceId);
       wsMemoryCacheRef.current.delete(deniedWorkspaceId);
       clearCycleTransactionsCache(deniedWorkspaceId);
+      void deleteWorkspaceSnapshotCache(`ws_${deniedWorkspaceId}`);
       if (user) {
         const last = loadLastWorkspaceId(user.uid);
         if (last === deniedWorkspaceId) clearLastWorkspaceId(user.uid);
       }
+      setIsRestoringLastWorkspace(false);
       setActiveWorkspaceId((prev) => (prev === deniedWorkspaceId ? '' : prev));
       setWsData(EMPTY_DATA);
       setWsDataLoading(false);
@@ -551,17 +604,9 @@ export function AuthenticatedApp({
       return;
     }
 
-    // Only attach Firestore subcollection listeners once membership is verified against live Firestore
-    // (or immediately after creating/joining the workspace in this session).
-    const isVerifiedMember =
-      confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
-      pendingJoinWorkspaceIdRef.current === activeWorkspaceId;
-    if (!isVerifiedMember) {
-      return;
-    }
-
     let cancelled = false;
     const cacheKey = `ws_${activeWorkspaceId}`;
+    const liveKeys = new Set<keyof WorkspaceHydratedData>();
 
     // 1. Instant synchronous memory-cache hit (0ms workspace switching, zero 0 ₫ flicker)
     const memCached = wsMemoryCacheRef.current.get(activeWorkspaceId);
@@ -571,21 +616,43 @@ export function AuthenticatedApp({
     } else {
       setWsData(EMPTY_DATA);
       setWsDataLoading(true);
-      // 2. Fast IndexedDB cache fallback while Firestore syncs deltas
+      // 2. Fast local IndexedDB cache hydration (read-only local snapshot; live Firestore listeners wait below)
       void loadWorkspaceSnapshotCache<WorkspaceHydratedData>(cacheKey).then((cached) => {
         if (cancelled) return;
         if (cached?.payload) {
           putMemoryCache(activeWorkspaceId, cached.payload);
-          setWsData((prev) => (prev === EMPTY_DATA ? cached.payload : { ...cached.payload, ...prev }));
+          setWsData((prev) => {
+            if (prev === EMPTY_DATA) return cached.payload;
+            const merged = { ...cached.payload } as Record<string, unknown>;
+            const prevRec = prev as unknown as Record<string, unknown>;
+            for (const key of liveKeys) {
+              merged[key] = prevRec[key];
+            }
+            return merged as unknown as WorkspaceHydratedData;
+          });
           setWsDataLoading(false);
         }
       });
+    }
+
+    // Only attach Firestore subcollection listeners once membership is verified against live Firestore
+    // (or immediately after creating/joining the workspace in this session).
+    const isVerifiedMember =
+      confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
+      pendingJoinWorkspaceIdRef.current === activeWorkspaceId;
+    if (!isVerifiedMember) {
+      return () => {
+        cancelled = true;
+      };
     }
 
     const unsub = subscribeWorkspaceData(
       activeWorkspaceId,
       (partial) => {
         if (cancelled) return;
+        for (const k of Object.keys(partial) as Array<keyof WorkspaceHydratedData>) {
+          liveKeys.add(k);
+        }
         setWsData((prev) => {
           const next = { ...prev, ...partial };
           putMemoryCache(activeWorkspaceId, next);
@@ -726,7 +793,14 @@ export function AuthenticatedApp({
       if (activeTab === 'members' || activeTab === 'funds' || composerOpen) {
         keys.add('subGroups');
       }
-      if (activeTab === 'funds') {
+      if (
+        activeTab === 'overview' ||
+        activeTab === 'ledger' ||
+        activeTab === 'funds' ||
+        activeTab === 'governance' ||
+        composerOpen ||
+        quickSheetOpen
+      ) {
         keys.add('fundPermissions');
       }
     }
@@ -737,7 +811,12 @@ export function AuthenticatedApp({
     if (activeTab === 'audit') {
       keys.add('auditData');
     }
-    if (activeTab === 'offline' || advancedMode) {
+    if (
+      activeTab === 'offline' ||
+      advancedMode ||
+      isActiveWorkspaceAdmin ||
+      !isPersonal
+    ) {
       keys.add('syncQuarantine');
     }
 
@@ -749,7 +828,9 @@ export function AuthenticatedApp({
     hasContributionRequestsSubscribed,
     hasSettlementItemsSubscribed,
     composerOpen,
+    quickSheetOpen,
     advancedMode,
+    isActiveWorkspaceAdmin,
   ]);
 
   // Key-diffed optional collection listener manager:
@@ -773,6 +854,7 @@ export function AuthenticatedApp({
     const needed = new Set<OptionalWorkspaceCollectionKey>(requiredOptionalKeys);
     const activeMap = wsOptionalUnsubsRef.current;
 
+    const unsubscribedKeys: OptionalWorkspaceCollectionKey[] = [];
     for (const [k, unsub] of Array.from(activeMap.entries())) {
       if (!needed.has(k)) {
         try {
@@ -781,7 +863,30 @@ export function AuthenticatedApp({
           // Ignore teardown errors
         }
         activeMap.delete(k);
+        unsubscribedKeys.push(k);
       }
+    }
+
+    if (unsubscribedKeys.length > 0) {
+      setWsData((prev) => {
+        const patch: Partial<WorkspaceHydratedData> = {};
+        for (const k of unsubscribedKeys) {
+          if (k === 'contributionRequests') patch.contributionRequests = [];
+          else if (k === 'unmatchedIncoming') patch.unmatchedIncoming = [];
+          else if (k === 'settlementItems') patch.settlementItems = [];
+          else if (k === 'overdueDebts') patch.overdueDebts = [];
+          else if (k === 'subGroups') patch.subGroups = [];
+          else if (k === 'fundPermissions') patch.fundPermissions = [];
+          else if (k === 'recurringRules') patch.recurringRules = [];
+          else if (k === 'auditData') {
+            patch.auditLogs = [];
+            patch.exportBundles = [];
+          } else if (k === 'syncQuarantine') {
+            patch.syncQuarantine = [];
+          }
+        }
+        return { ...prev, ...patch };
+      });
     }
 
     const cacheKey = `ws_${activeWorkspaceId}`;
@@ -857,8 +962,15 @@ export function AuthenticatedApp({
     );
   }, [wsData.cycles, resolvedTxCycleId]);
 
+  const resolvedTxCycle = useMemo(
+    () => wsData.cycles.find((c) => c.id === resolvedTxCycleId),
+    [wsData.cycles, resolvedTxCycleId],
+  );
+  const resolvedTxCycleStatus = resolvedTxCycle?.status;
+
   const needsAllHistoryTx =
-    activeTab === 'collections' || (activeTab === 'funds' && !canRollupFundsFromSummaries);
+    (activeTab === 'collections' && collectionsNeedsAllHistory) ||
+    (activeTab === 'funds' && !canRollupFundsFromSummaries);
 
   // Cycle-scoped real-time transactions subscription (O(cycle_size) Firestore reads).
   // Depends ONLY on the boolean `needsAllHistoryTx` (not `activeTab`) so switching tabs
@@ -903,7 +1015,10 @@ export function AuthenticatedApp({
           resolvedTxCycleId,
           handleTransactions,
           (err) => showToast(err.message),
-          { onPermissionDenied: onPermDenied },
+          {
+            onPermissionDenied: onPermDenied,
+            isClosed: resolvedTxCycleStatus === 'CLOSED',
+          },
         );
 
     wsTxUnsubRef.current = unsub;
@@ -916,6 +1031,7 @@ export function AuthenticatedApp({
     user,
     activeWorkspaceId,
     resolvedTxCycleId,
+    resolvedTxCycleStatus,
     needsAllHistoryTx,
     workspacesConfirmedTick,
     putMemoryCache,
@@ -1305,7 +1421,10 @@ export function AuthenticatedApp({
       if (e.code === 'KeyN' || keyLower === 'n') {
         e.preventDefault();
         if (activeWorkspace) {
-          handleOpenNewComposer();
+          const role = getEffectiveWorkspaceRole(activeWorkspace, actorMember);
+          if (!activeWorkspace.archived && role !== 'VIEWER' && activeCycle?.status === 'OPEN') {
+            handleOpenNewComposer();
+          }
         } else {
           void loadCreateWorkspaceModal();
           setNewWsModalOpen(true);
@@ -1329,7 +1448,9 @@ export function AuthenticatedApp({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    activeCycle?.status,
     activeWorkspace,
+    actorMember,
     composerOpen,
     handleOpenNewComposer,
     handleTogglePrivacyMode,
@@ -1346,7 +1467,26 @@ export function AuthenticatedApp({
   // Keep already-published public cycle links fresh in the background when Admin updates data
   const publicSyncFingerprint = useMemo(() => {
     if (!activeCycle || !activeWorkspace || activeWorkspace.mode === 'PERSONAL') return '';
-    const latestTx = wsData.transactions[0];
+    let approvedSum = 0;
+    let approvedCount = 0;
+    let pendingCount = 0;
+    let maxTxUpdated = '';
+    for (const tx of wsData.transactions) {
+      if (tx.cycle_id !== activeCycle.id) continue;
+      if (tx.status === 'APPROVED') {
+        approvedCount++;
+        approvedSum += tx.base_amount;
+      } else if (tx.status === 'PENDING') {
+        pendingCount++;
+      }
+      if (tx.updated_at > maxTxUpdated) maxTxUpdated = tx.updated_at;
+    }
+    const membersHash = wsData.members
+      .map((m) => `${m.id}:${m.display_name}:${m.status}:${m.payment_account_no}:${m.claim_token ? 1 : 0}`)
+      .join(',');
+    const accountsHash = wsData.accounts
+      .map((a) => `${a.id}:${a.name}:${a.account_number}:${a.account_holder}`)
+      .join(',');
     return [
       activeWorkspace.id,
       activeWorkspace.name,
@@ -1354,10 +1494,12 @@ export function AuthenticatedApp({
       activeCycle.status,
       activeCycle.privacy_masked ? '1' : '0',
       wsData.transactions.length,
-      latestTx?.id || '',
-      latestTx?.status || '',
-      wsData.members.length,
-      wsData.accounts.length,
+      approvedCount,
+      pendingCount,
+      approvedSum,
+      maxTxUpdated,
+      membersHash,
+      accountsHash,
       wsData.settlementItems.filter((s) => s.status === 'PAID').length,
       wsData.contributionRequests.length,
     ].join('|');
@@ -1365,8 +1507,8 @@ export function AuthenticatedApp({
     activeWorkspace,
     activeCycle,
     wsData.transactions,
-    wsData.members.length,
-    wsData.accounts.length,
+    wsData.members,
+    wsData.accounts,
     wsData.settlementItems,
     wsData.contributionRequests.length,
   ]);
@@ -1388,19 +1530,23 @@ export function AuthenticatedApp({
 
     const timer = setTimeout(() => {
       lastPublicSyncFingerprintRef.current = publicSyncFingerprint;
-      void refreshPublicCycleIfPublished({
-        workspace: activeWorkspace,
-        cycle: activeCycle,
-        members: wsData.members,
-        accounts: wsData.accounts,
-        transactions: wsData.transactions,
-        contributionRequests: hasContributionRequestsSubscribed
-          ? wsData.contributionRequests
-          : undefined,
-        settlementItems: hasSettlementItemsSubscribed ? wsData.settlementItems : undefined,
-      }).catch(() => {
-        // Non-fatal background refresh
-      });
+      void import('./services/ledger/offlineAndSharingService.ts')
+        .then(({ refreshPublicCycleIfPublished }) =>
+          refreshPublicCycleIfPublished({
+            workspace: activeWorkspace,
+            cycle: activeCycle,
+            members: wsData.members,
+            accounts: wsData.accounts,
+            transactions: wsData.transactions,
+            contributionRequests: hasContributionRequestsSubscribed
+              ? wsData.contributionRequests
+              : undefined,
+            settlementItems: hasSettlementItemsSubscribed ? wsData.settlementItems : undefined,
+          }),
+        )
+        .catch(() => {
+          // Non-fatal background refresh
+        });
     }, 1500);
 
     return () => clearTimeout(timer);
@@ -1472,6 +1618,17 @@ export function AuthenticatedApp({
       </div>
     );
 
+  // Hold workspace skeleton seamlessly while restoring the remembered last-viewed fund
+  // so the All Funds directory never flashes before jumping into the workspace.
+  if (!activeWorkspace && isRestoringLastWorkspace && activeTab !== 'settings' && !importDbModalOpen) {
+    return (
+      <>
+        <AppShellSkeleton hasWorkspaceHint />
+        <ToastHost />
+      </>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen flex flex-col lg:flex-row">
@@ -1482,10 +1639,7 @@ export function AuthenticatedApp({
         <div className="h-14 px-4 border-b border-slate-200/80 flex items-center justify-between">
           <button
             type="button"
-            onClick={() => {
-              setActiveWorkspaceId('');
-              setActiveTab('overview');
-            }}
+            onClick={() => selectWorkspaceSmooth('', true)}
             className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-80 active:scale-[0.98] transition-all cursor-pointer"
             title={lang === 'vi' ? 'Về Danh sách các Quỹ' : 'All Funds'}
           >
@@ -1655,10 +1809,7 @@ export function AuthenticatedApp({
           <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-initial">
             <button
               type="button"
-              onClick={() => {
-                setActiveWorkspaceId('');
-                setActiveTab('overview');
-              }}
+              onClick={() => selectWorkspaceSmooth('', true)}
               className={`${activeWorkspace ? 'lg:hidden' : 'flex items-center gap-2'} shrink-0 hover:opacity-80 active:scale-95 transition-all`}
               title={lang === 'vi' ? 'Về Danh sách các Quỹ' : 'All Funds'}
             >
@@ -2054,6 +2205,7 @@ export function AuthenticatedApp({
                   cycle={activeCycle}
                   members={wsData.members}
                   funds={wsData.funds}
+                  fundPermissions={wsData.fundPermissions}
                   accounts={wsData.accounts}
                   transactions={wsData.transactions}
                   actorMember={actorMember}
@@ -2151,6 +2303,7 @@ export function AuthenticatedApp({
                   lang={lang}
                   advancedMode={advancedMode}
                   onToast={showToast}
+                  onRequestAllHistory={setCollectionsNeedsAllHistory}
                 />
               )}
 
@@ -2166,6 +2319,8 @@ export function AuthenticatedApp({
                   unmatchedIncoming={wsData.unmatchedIncoming}
                   settlementItems={wsData.settlementItems}
                   overdueDebts={wsData.overdueDebts}
+                  offlineQueueCount={offlineQueue.filter((q) => q.workspace_id === activeWorkspace.id).length}
+                  quarantineCount={wsData.syncQuarantine.filter((q) => q.status === 'QUARANTINED').length}
                   actorMember={actorMember}
                   lang={lang}
                   onNavigate={navigateTab}
@@ -2181,6 +2336,7 @@ export function AuthenticatedApp({
                   cycle={activeCycle}
                   members={wsData.members}
                   transactions={wsData.transactions}
+                  fundPermissions={wsData.fundPermissions}
                   actorMember={actorMember}
                   lang={lang}
                   onSettleAdvance={(adv) => {
@@ -2314,6 +2470,7 @@ export function AuthenticatedApp({
             actorMember={actorMember}
             members={wsData.members}
             funds={wsData.funds}
+            fundPermissions={wsData.fundPermissions}
             accounts={wsData.accounts}
             recentTransactions={wsData.transactions}
             lang={lang}
@@ -2343,6 +2500,7 @@ export function AuthenticatedApp({
             members={wsData.members}
             subGroups={wsData.subGroups}
             funds={wsData.funds}
+            fundPermissions={wsData.fundPermissions}
             accounts={wsData.accounts}
             lang={lang}
             simulatedOffline={simulatedOffline}
@@ -2369,6 +2527,7 @@ export function AuthenticatedApp({
             members={wsData.members}
             funds={wsData.funds}
             accounts={wsData.accounts}
+            transactions={wsData.transactions}
             parentTx={reverseModalState.parentTx}
             intent={reverseModalState.intent}
             lang={lang}

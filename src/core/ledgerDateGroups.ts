@@ -136,7 +136,7 @@ export function groupTransactionsByDate(
       group.pendingCount += 1;
     }
 
-    if (tx.status !== 'REJECTED') {
+    if (tx.status === 'APPROVED') {
       if (isInflowTx(tx)) {
         group.inflow += tx.base_amount;
       } else if (tx.tx_type !== 'TRANSFER') {

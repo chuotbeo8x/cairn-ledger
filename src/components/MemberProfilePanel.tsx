@@ -49,7 +49,7 @@ import {
   deleteWorkspaceMember,
   setMemberLifecycleStatus,
   updateWorkspaceMember,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/memberAndSubGroupService.ts';
 import { useDict } from '../i18n/translations.ts';
 
 interface MemberProfilePanelProps {

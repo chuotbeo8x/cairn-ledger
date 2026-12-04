@@ -42,6 +42,7 @@ import {
   formatCurrency,
   formatDate,
   generateCycleCodeFromName,
+  getEffectiveWorkspaceRole,
   suggestNextCycleInfo,
 } from '../core/ledgerMath.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
@@ -57,7 +58,7 @@ import {
   syncPaidSettlementToLedger,
   transitionCycleState,
   undoPaidSettlementSync,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/cycleAndSettlementService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { findBankByBin } from '../core/vietqr.ts';
@@ -230,6 +231,8 @@ interface SettlementRolloverViewProps {
   unmatchedIncoming: UnmatchedIncoming[];
   settlementItems: SettlementItem[];
   overdueDebts: OverdueDebt[];
+  offlineQueueCount?: number;
+  quarantineCount?: number;
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
   onNavigate: (tab: ActiveNavTab) => void;
@@ -249,6 +252,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   unmatchedIncoming,
   settlementItems,
   overdueDebts,
+  offlineQueueCount = 0,
+  quarantineCount = 0,
   actorMember,
   lang,
   onNavigate,
@@ -257,6 +262,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   onToast,
 }) => {
   const t = useDict(lang);
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const isAdminRole = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
   const isOrg = workspace.mode === 'ORGANIZATION';
   const [billingMode, setBillingMode] = useState<BillingMode>('SEPARATE');
   const [algorithm, setAlgorithm] = useState<SettlementAlgorithm>(
@@ -299,8 +306,12 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
   const metrics = useMemo(() => computeCycleMetrics(cycle, members, transactions), [cycle, members, transactions]);
   const guards = useMemo(
-    () => evaluateCyclePreFlightGuards(metrics, unmatchedIncoming),
-    [metrics, unmatchedIncoming],
+    () =>
+      evaluateCyclePreFlightGuards(metrics, unmatchedIncoming, {
+        offlineQueueCount,
+        quarantineCount,
+      }),
+    [metrics, unmatchedIncoming, offlineQueueCount, quarantineCount],
   );
   const previewPlan = useMemo(
     () =>
@@ -309,8 +320,9 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         poolBalance: metrics.pool_balance,
         algorithm: effectiveAlgorithm,
         billingMode: effectiveBillingMode,
+        members,
       }),
-    [metrics, effectiveAlgorithm, effectiveBillingMode],
+    [metrics, effectiveAlgorithm, effectiveBillingMode, members],
   );
 
   const cycleSettlements = useMemo(
@@ -532,7 +544,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   };
 
   const handleTransition = async (target: 'OPEN' | 'SETTLING' | 'CLOSED') => {
-    if (!cycle || !actorMember) return;
+    if (busy || !cycle || !actorMember) return;
     if (target === 'SETTLING' && !guards.canTransitionToSettling) {
       onToast(
         lang === 'vi'
@@ -567,7 +579,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
   const handleRollover = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cycle || !actorMember) return;
+    if (busy || !cycle || !actorMember) return;
     if (!guards.canTransitionToSettling) {
       onToast(
         lang === 'vi'
@@ -1243,16 +1255,32 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     </span>
                   </div>
 
-                  {isOpen && (
+                  {isOpen && isAdminRole && (
                     <button
                       type="button"
                       disabled={busy}
                       onClick={async () => {
-                        if (!actorMember) return;
+                        if (busy || !actorMember) return;
                         setBusy(true);
                         try {
-                          await settleOverdueDebt(workspace.id, d, actorMember);
-                          onToast(lang === 'vi' ? 'Đã tất toán công nợ quá hạn.' : 'Overdue debt settled.');
+                          const openCycleTarget = cycles.find((c) => c.status === 'OPEN');
+                          await settleOverdueDebt(workspace.id, d, actorMember, {
+                            workspace,
+                            activeCycle: openCycleTarget,
+                            fundId: funds[0]?.id || '',
+                            paymentAccountId: accounts[0]?.id || '',
+                          });
+                          onToast(
+                            openCycleTarget
+                              ? lang === 'vi'
+                                ? 'Đã tất toán nợ quá hạn và ghi nhận thu quỹ.'
+                                : 'Overdue debt settled and posted to ledger.'
+                              : lang === 'vi'
+                                ? 'Đã tất toán công nợ quá hạn.'
+                                : 'Overdue debt settled.',
+                          );
+                        } catch (err) {
+                          onToast((err as Error).message);
                         } finally {
                           setBusy(false);
                         }

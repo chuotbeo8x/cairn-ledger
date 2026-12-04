@@ -10,17 +10,24 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { ComputedTransfer, CycleLedgerMetrics, formatCurrency } from './ledgerMath.ts';
+import {
+  ComputedTransfer,
+  CycleLedgerMetrics,
+  formatCurrency,
+  getLocalTodayIso,
+  isContributionRefundTx,
+  parseLocalizedAmount,
+} from './ledgerMath.ts';
 import { buildVietQrPayload, renderQrDataUrl } from './vietqr.ts';
 
 /**
  * Neutralize spreadsheet formula injection (CSV / Excel Injection) on user-controlled strings.
- * Prefixes a leading single quote if the value begins with =, +, -, @, tab, or carriage return.
+ * Prefixes a leading single quote if the value begins with =, +, -, @, tab, newline, CR, or whitespace before a formula char.
  */
 export function sanitizeSpreadsheetText(value: string): string {
   const str = String(value ?? '');
   if (!str) return '';
-  if (/^[\t\r=+\-@]/.test(str)) {
+  if (/^[\t\r\n=+\-@]/.test(str) || /^\s+[=+\-@]/.test(str)) {
     return `'${str}`;
   }
   return str;
@@ -63,6 +70,10 @@ export async function buildLedgerWorkbook(params: {
   const fundName = (id: string) => s(funds.find((f) => f.id === id)?.name ?? '');
   const accName = (id: string) => s(accounts.find((a) => a.id === id)?.name ?? '');
 
+  const approvedById = new Map(
+    transactions.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
+  );
+
   const cycleTxs = transactions
     .filter((t) => t.cycle_id === cycle.id)
     .sort((a, b) => a.server_seq - b.server_seq);
@@ -76,12 +87,22 @@ export async function buildLedgerWorkbook(params: {
     ['FUNDHUB — BÁO CÁO TỔNG QUAN KỲ QUỸ (YOUR FUNDS, ONE PLACE)'],
     ['Không gian làm việc', s(workspace.name), 'Chế độ', workspace.mode],
     ['Kỳ quỹ', s(`${cycle.name} (${cycle.code})`), 'Trạng thái', cycle.status],
-    ['Tiền tệ gốc', workspace.base_currency, 'Ngày xuất', new Date().toISOString().slice(0, 19).replace('T', ' ')],
+    ['Tiền tệ gốc', s(workspace.base_currency), 'Ngày xuất', new Date().toISOString().slice(0, 19).replace('T', ' ')],
     [],
     ['CHỈ TIÊU TÀI CHÍNH', 'SỐ TIỀN (SỐ NGUYÊN)'],
     ['Số dư Quỹ đầu kỳ (Opening Pool)', cycle.opening_pool_balance],
-    ['Tổng đóng góp (CONTRIBUTION)', { formula: `SUMIF(2_SoCaiGiaoDich!C2:C${txEndRow},"CONTRIBUTION",2_SoCaiGiaoDich!I2:I${txEndRow})` }],
-    ['Tổng chi tiêu (EXPENSE)', { formula: `SUMIF(2_SoCaiGiaoDich!C2:C${txEndRow},"EXPENSE",2_SoCaiGiaoDich!I2:I${txEndRow})` }],
+    [
+      'Tổng đóng góp (thuần, APPROVED)',
+      {
+        formula: `SUMIFS(2_SoCaiGiaoDich!I2:I${txEndRow},2_SoCaiGiaoDich!D2:D${txEndRow},"APPROVED",2_SoCaiGiaoDich!N2:N${txEndRow},"CONTRIBUTION")-SUMIFS(2_SoCaiGiaoDich!I2:I${txEndRow},2_SoCaiGiaoDich!D2:D${txEndRow},"APPROVED",2_SoCaiGiaoDich!N2:N${txEndRow},"CONTRIBUTION_REFUND")`,
+      },
+    ],
+    [
+      'Tổng chi tiêu (thuần, APPROVED)',
+      {
+        formula: `SUMIFS(2_SoCaiGiaoDich!I2:I${txEndRow},2_SoCaiGiaoDich!D2:D${txEndRow},"APPROVED",2_SoCaiGiaoDich!N2:N${txEndRow},"EXPENSE")+SUMIFS(2_SoCaiGiaoDich!I2:I${txEndRow},2_SoCaiGiaoDich!D2:D${txEndRow},"APPROVED",2_SoCaiGiaoDich!N2:N${txEndRow},"SETTLE_ADVANCE")-SUMIFS(2_SoCaiGiaoDich!I2:I${txEndRow},2_SoCaiGiaoDich!D2:D${txEndRow},"APPROVED",2_SoCaiGiaoDich!N2:N${txEndRow},"EXPENSE_REFUND")`,
+      },
+    ],
     ['Số dư Quỹ chung hiện tại (SYSTEM_POOL)', metrics.pool_balance],
     ['Tổng vị thế ròng thành viên (SUM Net_i)', { formula: `SUM(3_ViTheThanhVien!H2:H${memEndRow})` }],
     ['Kiểm chứng Bất biến kế toán (Phải = 0)', metrics.invariant_diff],
@@ -103,6 +124,7 @@ export async function buildLedgerWorkbook(params: {
     { width: 10 },
     { width: 14 },
     { width: 14 },
+    { width: 22 },
   ];
   ws2.addRow([
     'Seq',
@@ -118,8 +140,15 @@ export async function buildLedgerWorkbook(params: {
     'Tỷ giá',
     'MST HĐĐT',
     'Số HĐĐT',
+    'Nhóm hạch toán',
   ]);
   for (const t of cycleTxs) {
+    const ledgerGroup =
+      t.tx_type === 'REFUND'
+        ? isContributionRefundTx(t, approvedById)
+          ? 'CONTRIBUTION_REFUND'
+          : 'EXPENSE_REFUND'
+        : t.tx_type;
     ws2.addRow([
       t.server_seq,
       s(t.occurred_at.slice(0, 10)),
@@ -134,6 +163,7 @@ export async function buildLedgerWorkbook(params: {
       t.exchange_rate,
       s(t.e_invoice_tax_code),
       s(t.e_invoice_number),
+      ledgerGroup,
     ]);
   }
 
@@ -192,7 +222,7 @@ export async function buildLedgerWorkbook(params: {
   const outBuffer = await wb.xlsx.writeBuffer();
   const uint8 = new Uint8Array(outBuffer);
   const safeCode = cycle.code.replace(/[^a-zA-Z0-9_-]/g, '');
-  const filename = `FundHub_${safeCode}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const filename = `FundHub_${safeCode}_${getLocalTodayIso()}.xlsx`;
   return {
     blob: new Blob([uint8], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
     uint8,
@@ -613,7 +643,7 @@ export function buildWorkspaceCsvExport(params: {
 
   const csvContent = `\uFEFF${headers.join(',')}\n${rows.join('\n')}`;
   const safeName = slugifyWorkspaceFilename(workspace.name);
-  const dateStamp = new Date().toISOString().slice(0, 10);
+  const dateStamp = getLocalTodayIso();
   return {
     blob: new Blob([csvContent], { type: 'text/csv;charset=utf-8' }),
     filename: `FundHub_${safeName}_Transactions_${dateStamp}.csv`,
@@ -903,6 +933,9 @@ export function parseVietnameseEInvoiceXml(xmlText: string): {
   if (xmlText.length > 5 * 1024 * 1024) {
     throw new Error('Tệp XML hóa đơn điện tử vượt quá giới hạn 5 MB.');
   }
+  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(xmlText)) {
+    throw new Error('Tệp XML không hợp lệ: chứa khai báo DOCTYPE hoặc ENTITY không được phép.');
+  }
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlText, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length > 0) {
@@ -931,7 +964,7 @@ export function parseVietnameseEInvoiceXml(xmlText: string): {
   return {
     taxCode,
     invoiceNumber,
-    totalAmount: Math.round(Number(rawTotal.replace(/[^\d.]/g, '')) || 0),
+    totalAmount: Math.round(parseLocalizedAmount(rawTotal)),
     vendorName,
     issueDate,
   };

@@ -16,7 +16,7 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import { calculateSplits, generateId, generateToken } from '../core/ledgerMath.ts';
-import { publishPublicCycleProjection } from './ledgerService.ts';
+import { publishPublicCycleProjection } from './ledger/offlineAndSharingService.ts';
 
 /**
  * Seeds 3 realistic Vietnamese sample workspaces showcasing all 3 tiers:

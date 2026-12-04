@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, FileCheck2, FileCode2, Pencil, ShieldCheck, X } from 'lucide-react';
 import {
   Cycle,
+  FundPermission,
   Lang,
   LedgerTransaction,
   RolloverMode,
@@ -11,7 +12,8 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import { computeCycleMetrics, formatCurrency, formatDate } from '../core/ledgerMath.ts';
-import { reviewPendingTransaction, updateWorkspaceSettings } from '../services/ledgerService.ts';
+import { reviewPendingTransaction } from '../services/ledger/transactionService.ts';
+import { updateWorkspaceSettings } from '../services/ledger/userAndWorkspaceService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 
@@ -20,6 +22,7 @@ interface GovernanceAdvancesViewProps {
   cycle: Cycle | undefined;
   members: WorkspaceMember[];
   transactions: LedgerTransaction[];
+  fundPermissions?: FundPermission[];
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
   onSettleAdvance: (advanceTx: LedgerTransaction) => void;
@@ -32,6 +35,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
   cycle,
   members,
   transactions,
+  fundPermissions = [],
   actorMember,
   lang,
   onSettleAdvance,
@@ -57,9 +61,11 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
     try {
       await reviewPendingTransaction({
         workspaceId: workspace.id,
+        workspace,
         tx,
         decision,
         approver: actorMember,
+        fundPermissions,
       });
       onToast(
         decision === 'APPROVED'
@@ -215,6 +221,15 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
         <div className="divide-y divide-slate-100">
           {metrics.unsettled_advance_txs.map((adv) => {
             const recipient = adv.splits[0]?.member_id || adv.payer_member_id;
+            const settledAmt = transactions
+              .filter(
+                (tx) =>
+                  tx.status === 'APPROVED' &&
+                  tx.parent_transaction_id === adv.id &&
+                  (tx.tx_type === 'SETTLE_ADVANCE' || tx.tx_type === 'REFUND'),
+              )
+              .reduce((sum, tx) => sum + tx.base_amount, 0);
+            const remainingAmt = Math.max(0, adv.base_amount - settledAmt);
             return (
               <div key={adv.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -225,8 +240,15 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                   <div className="text-xs text-slate-500">
                     {lang === 'vi' ? 'Nhân viên tạm ứng' : 'Employee'}: <strong>{memberName(recipient)}</strong> ·{' '}
                     <span className="font-mono font-bold text-slate-900">
-                      {formatCurrency(adv.base_amount, workspace.base_currency)}
+                      {lang === 'vi' ? 'Còn lại' : 'Remaining'}:{' '}
+                      {formatCurrency(remainingAmt, workspace.base_currency)}
                     </span>
+                    {settledAmt > 0 && (
+                      <span className="text-slate-400 font-mono">
+                        {' '}
+                        / {formatCurrency(adv.base_amount, workspace.base_currency)}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <button

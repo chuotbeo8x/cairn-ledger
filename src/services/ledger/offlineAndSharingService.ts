@@ -39,6 +39,7 @@ import {
   computeSettlementPlan,
   generateId,
   generateToken,
+  maskAccountNumber,
   maskMemberName,
 } from "../../core/ledgerMath.ts";
 import { findBankByBin } from "../../core/vietqr.ts";
@@ -74,6 +75,20 @@ export async function flushOfflineQueueToServer(params: {
     if (!targetCycle || targetCycle.status !== 'OPEN') {
       // SYNC_CONFLICT -> Quarantine!
       const qId = generateId('qnt');
+      const rawPayload = JSON.stringify({
+        splits: item.splits,
+        split_mode: item.split_mode,
+        to_fund_id: item.to_fund_id,
+        to_payment_account_id: item.to_payment_account_id,
+        original_amount: item.original_amount,
+        original_currency: item.original_currency,
+        exchange_rate: item.exchange_rate,
+        e_invoice_tax_code: item.e_invoice_tax_code,
+        e_invoice_number: item.e_invoice_number,
+        receipt_filename: item.receipt_filename,
+        occurred_at: item.occurred_at,
+        notes: item.notes,
+      });
       const qDoc: SyncQuarantine = {
         id: qId,
         workspace_id: params.workspace.id,
@@ -89,9 +104,16 @@ export async function flushOfflineQueueToServer(params: {
           ? `Kỳ quỹ đã ${targetCycle.status === 'CLOSED' ? 'khóa sổ' : 'chuyển sang quyết toán'} trong lúc thiết bị mất mạng.`
           : 'Kỳ quỹ không còn tồn tại trong lúc thiết bị mất mạng.',
         status: 'QUARANTINED',
+        ...(rawPayload.length <= 4000 ? { payload_json: rawPayload } : {}),
         created_at: nowIso(),
       };
-      await setDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', qId), qDoc);
+      try {
+        await setDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', qId), qDoc);
+      } catch {
+        // Fallback if deployed Firestore rules omit optional payload_json
+        const { payload_json: _ignored, ...legacyQDoc } = qDoc;
+        await setDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', qId), legacyQDoc);
+      }
       await appendAuditLog({
         workspaceId: params.workspace.id,
         actorMemberId: params.actor.id,
@@ -113,7 +135,9 @@ export async function flushOfflineQueueToServer(params: {
         notes: `${item.notes ? item.notes + ' · ' : ''}Đồng bộ từ giao dịch lưu tạm khi mất mạng`,
         payerMemberId: item.payer_member_id,
         fundId: item.fund_id,
+        toFundId: item.to_fund_id,
         paymentAccountId: item.payment_account_id,
+        toPaymentAccountId: item.to_payment_account_id,
         originalAmount: item.original_amount,
         originalCurrency: item.original_currency,
         exchangeRate: item.exchange_rate,
@@ -141,33 +165,69 @@ export async function resolveQuarantinedItem(params: {
   actor: WorkspaceMember;
 }): Promise<void> {
   if (params.action === 'MOVE_TO_CYCLE' && params.targetOpenCycle) {
-    const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
-    const splitRes =
-      params.quarantined.tx_type === 'EXPENSE'
-        ? calculateSplits({
-            baseAmount: params.quarantined.base_amount,
-            mode: 'EQUAL',
-            payerMemberId: params.quarantined.payer_member_id,
-            beneficiaries: activeMembers.map((m) => ({ member_id: m.id })),
-          })
-        : { splits: [] };
+    const qTxType = (params.quarantined.tx_type as TxType) || 'EXPENSE';
+    let parsedMeta: Partial<OfflineQueuedTx> | null = null;
+    if (params.quarantined.payload_json) {
+      try {
+        parsedMeta = JSON.parse(params.quarantined.payload_json) as Partial<OfflineQueuedTx>;
+      } catch {
+        parsedMeta = null;
+      }
+    }
+
+    let resolvedSplits = Array.isArray(parsedMeta?.splits) ? parsedMeta.splits : [];
+    let resolvedSplitMode = parsedMeta?.split_mode || 'NONE';
+
+    if (!parsedMeta) {
+      const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
+      if (qTxType === 'EXPENSE' && params.workspace.mode !== 'ORGANIZATION') {
+        const splitRes = calculateSplits({
+          baseAmount: params.quarantined.base_amount,
+          mode: 'EQUAL',
+          payerMemberId: params.quarantined.payer_member_id,
+          beneficiaries: activeMembers.map((m) => ({ member_id: m.id })),
+        });
+        resolvedSplits = splitRes.splits;
+        resolvedSplitMode = 'EQUAL';
+      } else if (qTxType === 'ADVANCE') {
+        const advMemberId =
+          params.quarantined.payer_member_id && params.quarantined.payer_member_id !== SYSTEM_POOL_ID
+            ? params.quarantined.payer_member_id
+            : params.actor.id;
+        resolvedSplits = advMemberId
+          ? [{ member_id: advMemberId, weight: 1, amount: params.quarantined.base_amount }]
+          : [];
+        resolvedSplitMode = resolvedSplits.length > 0 ? 'EXACT_AMOUNT' : 'NONE';
+      } else {
+        resolvedSplits = [];
+        resolvedSplitMode = 'NONE';
+      }
+    }
 
     await postLedgerTransaction({
       workspace: params.workspace,
       cycle: params.targetOpenCycle,
       actorMember: params.actor,
-      txType: (params.quarantined.tx_type as TxType) || 'EXPENSE',
+      txType: qTxType,
       title: params.quarantined.title,
-      notes: `Chuyển từ giao dịch lưu tạm khi kỳ cũ đã khóa`,
+      notes: parsedMeta?.notes
+        ? `${parsedMeta.notes} · Chuyển từ giao dịch lưu tạm`
+        : `Chuyển từ giao dịch lưu tạm khi kỳ cũ đã khóa`,
       payerMemberId: params.quarantined.payer_member_id,
       fundId: params.quarantined.fund_id,
+      toFundId: parsedMeta?.to_fund_id,
       paymentAccountId: params.quarantined.payment_account_id,
-      originalAmount: params.quarantined.base_amount,
-      originalCurrency: params.workspace.base_currency,
-      exchangeRate: 1,
+      toPaymentAccountId: parsedMeta?.to_payment_account_id,
+      originalAmount: parsedMeta?.original_amount ?? params.quarantined.base_amount,
+      originalCurrency: parsedMeta?.original_currency || params.workspace.base_currency,
+      exchangeRate: parsedMeta?.exchange_rate && parsedMeta.exchange_rate > 0 ? parsedMeta.exchange_rate : 1,
       baseAmount: params.quarantined.base_amount,
-      splitMode: params.quarantined.tx_type === 'EXPENSE' ? 'EQUAL' : 'NONE',
-      splits: splitRes.splits,
+      splitMode: resolvedSplitMode,
+      splits: resolvedSplits,
+      eInvoiceTaxCode: parsedMeta?.e_invoice_tax_code,
+      eInvoiceNumber: parsedMeta?.e_invoice_number,
+      receiptFilename: parsedMeta?.receipt_filename,
+      occurredAt: parsedMeta?.occurred_at,
     });
     await updateDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', params.quarantined.id), {
       status: 'MOVED',
@@ -244,7 +304,7 @@ export async function publishPublicCycleProjection(
   };
   const redactPublicTitle = (title: string): string => {
     if (!masked || !title) return title;
-    let out = title;
+    let out = title.replace(/\b0\d{8,10}\b/g, '***');
     for (const m of params.members) {
       const name = (m.display_name || '').trim();
       if (name.length >= 3 && out.toLowerCase().includes(name.toLowerCase())) {
@@ -328,7 +388,9 @@ export async function publishPublicCycleProjection(
           positions: metrics.member_positions,
           poolBalance: metrics.pool_balance,
           algorithm:
-            params.cycle.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT',
+            params.workspace.mode === 'ORGANIZATION' || params.cycle.settlement_mode !== 'P2P_ONLY'
+              ? 'POOL_SETTLEMENT'
+              : 'P2P_MIN_TRANSFERS',
           billingMode: 'SEPARATE',
         })
           .slice(0, 40)
@@ -341,6 +403,8 @@ export async function publishPublicCycleProjection(
             status: 'PENDING' as const,
           }));
 
+  const rawFundAccNo = (bankAcc?.account_number || '').trim();
+  const safeFundAccNo = (masked ? maskAccountNumber(rawFundAccNo) : rawFundAccNo).slice(0, 32);
   const rawFundHolder = (bankAcc?.account_holder || '').trim();
   const safeFundHolder = (
     masked && rawFundHolder ? maskMemberName(rawFundHolder) : rawFundHolder
@@ -359,9 +423,9 @@ export async function publishPublicCycleProjection(
     pool_balance: Math.round(metrics.pool_balance),
     total_contributions: Math.max(0, Math.round(metrics.total_contributions)),
     total_expenses: Math.max(0, Math.round(metrics.total_expenses)),
-    bank_bin: (bankAcc?.bank_bin || '').trim().slice(0, 16),
+    bank_bin: masked ? '' : (bankAcc?.bank_bin || '').trim().slice(0, 16),
     bank_name: (bankAcc?.bank_name || bankAcc?.name || '').trim().slice(0, 80),
-    account_number: (bankAcc?.account_number || '').trim().slice(0, 32),
+    account_number: safeFundAccNo,
     account_holder: safeFundHolder,
     members_summary: membersSummary,
     recent_transactions: recentTxs,
@@ -445,11 +509,19 @@ export async function claimVirtualMemberViaMagicLink(params: {
   } catch (err) {
     if (isFirestorePermissionDenied(err)) {
       let alreadyMember = false;
+      let workspaceFull = false;
       try {
         const wsSnap = await getDoc(doc(db, 'workspaces', params.workspaceId));
         alreadyMember = wsSnap.exists();
+        const wsData = wsSnap.data() as Workspace | undefined;
+        workspaceFull = Boolean(
+          wsData && Array.isArray(wsData.member_uids) && wsData.member_uids.length >= 50 && !wsData.member_uids.includes(uid),
+        );
       } catch {
         // Non-member cannot read workspace doc
+      }
+      if (workspaceFull) {
+        throw new Error('Không gian quỹ đã đạt giới hạn tối đa 50 tài khoản Google liên kết.');
       }
       if (alreadyMember) {
         throw new Error(
@@ -690,6 +762,10 @@ export async function joinWorkspaceViaToken(params: {
     );
   }
 
+  if (invite.member_count >= 50) {
+    throw new Error('Không gian quỹ đã đạt giới hạn tối đa 50 tài khoản tham gia.');
+  }
+
   const cleanName = params.displayName.trim().slice(0, 120);
   if (!cleanName) {
     throw new Error('Vui lòng nhập tên hiển thị của bạn trong quỹ.');
@@ -742,9 +818,33 @@ export async function joinWorkspaceViaToken(params: {
   };
 
   const path = `workspaces/${invite.workspace_id}/members/${memberId}`;
+  const memberRef = doc(db, 'workspaces', invite.workspace_id, 'members', memberId);
   try {
+    let existingMemberSnap = null;
+    try {
+      existingMemberSnap = await getDoc(memberRef);
+    } catch {
+      existingMemberSnap = null;
+    }
+    const existingMemberData = existingMemberSnap?.exists()
+      ? (existingMemberSnap.data() as WorkspaceMember)
+      : null;
+
     const batch = writeBatch(db);
-    batch.set(doc(db, 'workspaces', invite.workspace_id, 'members', memberId), newMember);
+    if (existingMemberData && (existingMemberData.status === 'EXITED' || existingMemberData.status === 'ANONYMIZED')) {
+      batch.update(memberRef, {
+        status: 'ACTIVE',
+        base_role: invite.default_role,
+        display_name: cleanName,
+        ...(safeAvatar ? { avatar_url: safeAvatar } : {}),
+        user_id: uid,
+        member_kind: 'REAL',
+        claim_token: '',
+        claimed_with_token: cleanToken,
+      });
+    } else {
+      batch.set(memberRef, newMember);
+    }
     batch.update(doc(db, 'workspaces', invite.workspace_id), {
       member_uids: arrayUnion(uid),
       [`member_roles.${uid}`]: invite.default_role,

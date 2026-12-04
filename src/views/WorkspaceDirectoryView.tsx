@@ -25,12 +25,12 @@ import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { useDict } from '../i18n/translations.ts';
 import { WorkspaceDirectorySkeleton } from '../components/LoadingSkeletons.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
+import { WorkspaceHydratedData } from '../services/ledger/shared.ts';
 import {
   computeWorkspaceDirectorySummary,
   fetchWorkspaceDirectorySummary,
   WorkspaceDirectorySummary,
-  WorkspaceHydratedData,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/offlineAndSharingService.ts';
 import {
   loadWorkspaceSnapshotCache,
   scheduleWorkspaceSnapshotCache,

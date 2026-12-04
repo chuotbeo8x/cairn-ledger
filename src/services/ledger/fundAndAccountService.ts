@@ -17,6 +17,7 @@ import {
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
+  hasMatchingSubDoc,
   nowIso,
 } from "./shared.ts";
 
@@ -101,6 +102,18 @@ export async function deleteFund(params: {
 }): Promise<void> {
   const path = `workspaces/${params.workspaceId}/funds/${params.fund.id}`;
   try {
+    const [inTxFrom, inTxTo, inRule, inReq] = await Promise.all([
+      hasMatchingSubDoc(params.workspaceId, 'transactions', 'fund_id', params.fund.id),
+      hasMatchingSubDoc(params.workspaceId, 'transactions', 'to_fund_id', params.fund.id),
+      hasMatchingSubDoc(params.workspaceId, 'recurring_rules', 'fund_id', params.fund.id),
+      hasMatchingSubDoc(params.workspaceId, 'contribution_requests', 'fund_id', params.fund.id),
+    ]);
+    if (inTxFrom || inTxTo || inRule || inReq) {
+      throw new Error(
+        `Không thể xóa quỹ "${params.fund.name}" vì đang được tham chiếu trong sổ cái, lịch định kỳ hoặc phiếu thu. Hãy tạm ngừng hoạt động thay vì xóa.`,
+      );
+    }
+
     await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'funds', params.fund.id));
     await appendAuditLog({
       workspaceId: params.workspaceId,
@@ -112,6 +125,9 @@ export async function deleteFund(params: {
       oldSummary: `${params.fund.name} [${params.fund.code}]`,
     });
   } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Không thể xóa')) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
@@ -204,6 +220,18 @@ export async function deletePaymentAccount(params: {
 }): Promise<void> {
   const path = `workspaces/${params.workspaceId}/payment_accounts/${params.account.id}`;
   try {
+    const [inTxFrom, inTxTo, inRule, inUnmatched] = await Promise.all([
+      hasMatchingSubDoc(params.workspaceId, 'transactions', 'payment_account_id', params.account.id),
+      hasMatchingSubDoc(params.workspaceId, 'transactions', 'to_payment_account_id', params.account.id),
+      hasMatchingSubDoc(params.workspaceId, 'recurring_rules', 'payment_account_id', params.account.id),
+      hasMatchingSubDoc(params.workspaceId, 'unmatched_incoming', 'payment_account_id', params.account.id),
+    ]);
+    if (inTxFrom || inTxTo || inRule || inUnmatched) {
+      throw new Error(
+        `Không thể xóa tài khoản "${params.account.name}" vì đang được gắn với giao dịch, lịch định kỳ hoặc sao kê ngân hàng.`,
+      );
+    }
+
     await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'payment_accounts', params.account.id));
     await appendAuditLog({
       workspaceId: params.workspaceId,
@@ -215,6 +243,9 @@ export async function deletePaymentAccount(params: {
       oldSummary: `${params.account.name} (${params.account.account_type})`,
     });
   } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Không thể xóa')) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }

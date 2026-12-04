@@ -102,7 +102,7 @@ export function normalizeSpokenVietnameseAmounts(input: string): string {
     return n !== undefined ? `${n}tr5` : _;
   });
   text = text.replace(
-    /\b(một|hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín)\s+(?:triệu|củ)\s+(một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín|\d+)\b/gi,
+    /\b(một|hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín)\s+(?:triệu|củ)\s+(một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín|\d+)\b(?!\s*(?:mươi|chục|trăm|nghìn|ngàn|k)\b)/gi,
     (full, w1, w2) => {
       const n1 = VI_DIGIT_WORDS[w1.toLowerCase()];
       const n2 = /^\d+$/.test(w2) ? w2 : VI_DIGIT_WORDS[w2.toLowerCase()];
@@ -121,6 +121,7 @@ export function normalizeSpokenVietnameseAmounts(input: string): string {
   });
 
   text = text.replace(/\b(\d+)\s*chục\b/gi, (_, d) => `${parseInt(d, 10) * 10}k`);
+  text = text.replace(/\b(\d+)tr\s+(\d+)k\b/gi, (_, m, k) => `${parseInt(m, 10) * 1_000_000 + parseInt(k, 10) * 1_000}`);
 
   return text;
 }
@@ -170,39 +171,50 @@ export function parseQuickEntry(input: string): {
     detectedType = 'EXPENSE';
   }
 
-  const tokenPattern =
-    '(?:\\d+\\s*(?:tr|triệu|m|củ)\\s*\\d+(?:\\s*(?:đồng|vnd|đ))?|\\d+(?:[.,]\\d+)?\\s*(?:k|ng|nghìn|ngàn|tr|triệu|m|củ)(?:\\s*(?:đồng|vnd|đ))?|\\d{1,3}(?:[.,]\\d{3})+(?:\\s*(?:đồng|vnd|đ))?|\\d{4,}(?:\\s*(?:đồng|vnd|đ))?)';
+  const explicitTokenPattern =
+    '(?:\\d+\\s*(?:tr|triệu|m|củ)\\s*\\d+(?:\\s*(?:đồng|vnd|đ))?|\\d+(?:[.,]\\d+)?\\s*(?:k|ng|nghìn|ngàn|tr|triệu|m|củ)(?:\\s*(?:đồng|vnd|đ))?|\\d{1,3}(?:[.,]\\d{3})+(?:\\s*(?:đồng|vnd|đ))?|\\d{4,}\\s*(?:đồng|vnd|đ))';
+  const bareNumberPattern = '\\d{4,}';
 
   const cleanTitle = (raw: string) => raw.replace(/\s+/g, ' ').replace(/^[\s,-]+|[\s,-]+$/g, '').trim();
 
-  const startRegex = new RegExp(`^(${tokenPattern})(?:\\s+(.*))?$`, 'i');
-  const startMatch = normalized.match(startRegex);
-  if (startMatch) {
-    const amt = parseAmountToken(startMatch[1]);
-    if (amt !== null) {
-      return { amount: amt, title: cleanTitle(startMatch[2] || ''), detectedType };
+  const tryExtractWithPattern = (pattern: string) => {
+    const startRegex = new RegExp(`^(${pattern})(?:\\s+(.*))?$`, 'i');
+    const startMatch = normalized.match(startRegex);
+    if (startMatch) {
+      const amt = parseAmountToken(startMatch[1]);
+      if (amt !== null) {
+        return { amount: amt, title: cleanTitle(startMatch[2] || ''), detectedType };
+      }
     }
-  }
 
-  const endRegex = new RegExp(`^(.*?)\\s+(${tokenPattern})$`, 'i');
-  const endMatch = normalized.match(endRegex);
-  if (endMatch) {
-    const amt = parseAmountToken(endMatch[2]);
-    if (amt !== null) {
-      return { amount: amt, title: cleanTitle(endMatch[1] || ''), detectedType };
+    const endRegex = new RegExp(`^(.*?)\\s+(${pattern})$`, 'i');
+    const endMatch = normalized.match(endRegex);
+    if (endMatch) {
+      const amt = parseAmountToken(endMatch[2]);
+      if (amt !== null) {
+        return { amount: amt, title: cleanTitle(endMatch[1] || ''), detectedType };
+      }
     }
-  }
 
-  const midRegex = new RegExp(`(^|\\s)(${tokenPattern})(?=\\s|$)`, 'i');
-  const midMatch = normalized.match(midRegex);
-  if (midMatch && midMatch.index !== undefined) {
-    const amt = parseAmountToken(midMatch[2]);
-    if (amt !== null) {
-      const before = normalized.slice(0, midMatch.index);
-      const after = normalized.slice(midMatch.index + midMatch[0].length);
-      return { amount: amt, title: cleanTitle(`${before} ${after}`), detectedType };
+    const midRegex = new RegExp(`(^|\\s)(${pattern})(?=\\s|$)`, 'i');
+    const midMatch = normalized.match(midRegex);
+    if (midMatch && midMatch.index !== undefined) {
+      const amt = parseAmountToken(midMatch[2]);
+      if (amt !== null) {
+        const before = normalized.slice(0, midMatch.index);
+        const after = normalized.slice(midMatch.index + midMatch[0].length);
+        return { amount: amt, title: cleanTitle(`${before} ${after}`), detectedType };
+      }
     }
-  }
+    return null;
+  };
 
-  return { amount: null, title: cleanTitle(normalized), detectedType };
+  return (
+    tryExtractWithPattern(explicitTokenPattern) ||
+    tryExtractWithPattern(bareNumberPattern) || {
+      amount: null,
+      title: cleanTitle(normalized),
+      detectedType,
+    }
+  );
 }

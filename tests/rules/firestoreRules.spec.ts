@@ -44,7 +44,10 @@ function baseWorkspaceDoc(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function baseCycleDoc(status: 'OPEN' | 'SETTLING' | 'CLOSED' = 'OPEN') {
+function baseCycleDoc(
+  status: 'OPEN' | 'SETTLING' | 'CLOSED' = 'OPEN',
+  overrides: Record<string, unknown> = {},
+) {
   return {
     id: 'cyc_1',
     workspace_id: 'ws_1',
@@ -61,6 +64,7 @@ function baseCycleDoc(status: 'OPEN' | 'SETTLING' | 'CLOSED' = 'OPEN') {
     end_date: '',
     closed_at: status === 'CLOSED' ? NOW : '',
     created_at: NOW,
+    ...overrides,
   };
 }
 
@@ -146,7 +150,6 @@ describe('Firestore Security Rules invariants', () => {
         workspace_id: 'ws_1',
         claim_token: 'secret_claim_token_123456',
         created_at: NOW,
-        updated_at: NOW,
       });
     });
 
@@ -340,5 +343,95 @@ describe('Firestore Security Rules invariants', () => {
 
     // Anonymous viewer can get by exact token
     await assertSucceeds(getDoc(doc(unauthDb, 'public_cycles/pub_tok_123456')));
+  });
+
+  it('enforces SEC-02/SEC-04/SEC-13/BIZ-04 rules for ORGANIZATION approval, splits[1..N], archived workspaces, and CLOSED privacy toggle', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(
+        doc(db, 'workspaces/ws_org'),
+        baseWorkspaceDoc({
+          id: 'ws_org',
+          mode: 'ORGANIZATION',
+          member_uids: ['uid_owner', 'uid_admin', 'uid_member'],
+          member_roles: {
+            uid_owner: 'OWNER',
+            uid_admin: 'ADMIN',
+            uid_member: 'MEMBER',
+          },
+        }),
+      );
+      await setDoc(doc(db, 'workspaces/ws_org/cycles/cyc_open'), baseCycleDoc('OPEN', { id: 'cyc_open', workspace_id: 'ws_org' }));
+      await setDoc(
+        doc(db, 'workspaces/ws_org/cycles/cyc_closed'),
+        baseCycleDoc('CLOSED', { id: 'cyc_closed', workspace_id: 'ws_org', closed_at: NOW }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_arch'),
+        baseWorkspaceDoc({ id: 'ws_arch', archived: true }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_arch/cycles/cyc_arch'),
+        baseCycleDoc('OPEN', { id: 'cyc_arch', workspace_id: 'ws_arch' }),
+      );
+    });
+
+    const adminDb = testEnv
+      .authenticatedContext('uid_admin', { email: 'admin@example.com', email_verified: true })
+      .firestore();
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+
+    // SEC-02: ADMIN cannot disable approval_required in ORGANIZATION workspace
+    await assertFails(
+      updateDoc(doc(adminDb, 'workspaces/ws_org'), {
+        approval_required: false,
+        updated_at: NOW,
+      }),
+    );
+
+    // SEC-04: splits[1].amount < 0 is rejected
+    await assertFails(
+      setDoc(
+        doc(adminDb, 'workspaces/ws_org/transactions/tx_bad_split'),
+        baseTxDoc({
+          id: 'tx_bad_split',
+          workspace_id: 'ws_org',
+          cycle_id: 'cyc_open',
+          created_by_uid: 'uid_admin',
+          created_by_member_id: 'm_admin',
+          approved_by_member_id: 'm_admin',
+          splits: [
+            { member_id: 'm1', weight: 1, amount: 0 },
+            { member_id: 'm2', weight: 1, amount: -50000 },
+          ],
+        }),
+      ),
+    );
+
+    // SEC-13: archived workspace blocks new transaction creation
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'workspaces/ws_arch/transactions/tx_arch_1'),
+        baseTxDoc({
+          id: 'tx_arch_1',
+          workspace_id: 'ws_arch',
+          cycle_id: 'cyc_arch',
+        }),
+      ),
+    );
+
+    // BIZ-04: ADMIN can toggle privacy_masked on CLOSED cycle, but cannot reopen CLOSED cycle
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'workspaces/ws_org/cycles/cyc_closed'), {
+        privacy_masked: true,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, 'workspaces/ws_org/cycles/cyc_closed'), {
+        status: 'OPEN',
+      }),
+    );
   });
 });

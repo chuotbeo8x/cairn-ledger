@@ -1,4 +1,5 @@
 import {
+  BaseRole,
   BillingMode,
   Cycle,
   CycleFundDelta,
@@ -10,9 +11,35 @@ import {
   SplitMode,
   SYSTEM_POOL_ID,
   TransactionSplit,
+  TxType,
   UnmatchedIncoming,
+  Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
+
+/**
+ * Resolves a member's authoritative RBAC role from the workspace document first
+ * (owner_uid -> member_roles[uid]) before falling back to member.base_role.
+ */
+export function getEffectiveWorkspaceRole(
+  workspace?: Workspace | null,
+  actorMember?: WorkspaceMember | null,
+): BaseRole {
+  if (workspace && actorMember?.user_id) {
+    if (workspace.owner_uid === actorMember.user_id) return 'OWNER';
+    const mapped = workspace.member_roles?.[actorMember.user_id];
+    if (
+      mapped === 'OWNER' ||
+      mapped === 'ADMIN' ||
+      mapped === 'APPROVER' ||
+      mapped === 'MEMBER' ||
+      mapped === 'VIEWER'
+    ) {
+      return mapped;
+    }
+  }
+  return actorMember?.base_role ?? 'VIEWER';
+}
 
 let globalPrivacyDisplayMask = false;
 let globalPrivacyNameMask = false;
@@ -37,6 +64,13 @@ export function maskBankAccount(accountNo: string, force?: boolean): string {
   const clean = accountNo.trim();
   if (clean.length <= 4) return '••••••';
   return `•••• ${clean.slice(-4)}`;
+}
+
+export function maskAccountNumber(accountNumber: string): string {
+  const clean = (accountNumber || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 4) return '••••';
+  return `••••${clean.slice(-4)}`;
 }
 
 export function maskEmailAddress(email: string, force?: boolean): string {
@@ -174,7 +208,106 @@ export function formatDateTime(value?: string | Date | null): string {
 }
 
 export function computeBaseAmount(originalAmount: number, exchangeRate: number): number {
-  return Math.round(Math.max(0, Math.round(originalAmount)) * Math.max(0.0001, exchangeRate));
+  const safeOriginal = Number.isFinite(originalAmount) ? Math.max(0, originalAmount) : 0;
+  const safeRate = Number.isFinite(exchangeRate) ? Math.max(0.0001, exchangeRate) : 1;
+  return Math.round(safeOriginal * safeRate);
+}
+
+/**
+ * Parses localized Vietnamese ("1.500.000", "1.500.000,50") and US ("1,500,000.50") currency strings.
+ */
+export function parseLocalizedAmount(raw: string | number | null | undefined): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  }
+  const cleaned = String(raw ?? '').trim().replace(/[^\d.,-]/g, '');
+  if (!cleaned || cleaned.startsWith('-')) return 0;
+
+  const hasDot = cleaned.includes('.');
+  const hasComma = cleaned.includes(',');
+  let normalized = cleaned;
+
+  if (hasDot && hasComma) {
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      normalized = cleaned.replace(/,/g, '');
+    }
+  } else if (hasDot) {
+    const dots = (cleaned.match(/\./g) || []).length;
+    if (dots > 1 || /^\d{1,3}\.\d{3}$/.test(cleaned)) {
+      normalized = cleaned.replace(/\./g, '');
+    }
+  } else if (hasComma) {
+    const commas = (cleaned.match(/,/g) || []).length;
+    if (commas > 1 || /^\d{1,3},\d{3}$/.test(cleaned)) {
+      normalized = cleaned.replace(/,/g, '');
+    } else {
+      normalized = cleaned.replace(',', '.');
+    }
+  }
+
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/**
+ * Allocates an exact integer total proportionally across source splits using Largest Remainder,
+ * guaranteeing `sum(result.amount) === Math.round(totalAmount)` and keeping 0-amount entries at 0.
+ */
+export function allocateProportionalExact(
+  totalAmount: number,
+  sourceSplits: TransactionSplit[],
+): TransactionSplit[] {
+  const target = Math.max(0, Math.round(totalAmount));
+  if (sourceSplits.length === 0 || target <= 0) {
+    return sourceSplits.map((s) => ({
+      member_id: s.member_id,
+      weight: s.weight,
+      amount: 0,
+    }));
+  }
+  const positiveWeights = sourceSplits.map((s) => Math.max(0, Math.round(s.amount)));
+  const totalWeight = positiveWeights.reduce((acc, w) => acc + w, 0);
+  if (totalWeight <= 0) {
+    return sourceSplits.map((s) => ({
+      member_id: s.member_id,
+      weight: s.weight,
+      amount: 0,
+    }));
+  }
+
+  const provisional = sourceSplits.map((s, idx) => {
+    const w = positiveWeights[idx];
+    if (w <= 0) {
+      return { member_id: s.member_id, weight: 0, floorAmt: 0, remainder: -1, idx };
+    }
+    const exact = (target * w) / totalWeight;
+    const floorAmt = Math.floor(exact);
+    return {
+      member_id: s.member_id,
+      weight: w,
+      floorAmt,
+      remainder: exact - floorAmt,
+      idx,
+    };
+  });
+
+  const surplus = target - provisional.reduce((acc, p) => acc + p.floorAmt, 0);
+  const byRemainder = [...provisional]
+    .filter((p) => p.weight > 0)
+    .sort((a, b) => b.remainder - a.remainder || a.member_id.localeCompare(b.member_id) || a.idx - b.idx);
+  const amounts = provisional.map((p) => p.floorAmt);
+  for (let k = 0; k < surplus && byRemainder.length > 0; k++) {
+    const item = byRemainder[k % byRemainder.length];
+    amounts[item.idx] += 1;
+  }
+
+  return provisional.map((p, idx) => ({
+    member_id: p.member_id,
+    weight: p.weight,
+    amount: amounts[idx],
+  }));
 }
 
 export function generateToken(length = 16): string {
@@ -287,7 +420,8 @@ export function calculateSplits(params: {
         amount = Math.floor((total + count - 1) / count);
       } else {
         const exact = (total * weights[idx]) / totalWeight;
-        amount = Math.ceil(exact - 1e-9);
+        const eps = Math.max(1e-9, exact * 1e-12);
+        amount = Math.ceil(exact - eps);
       }
     }
     return {
@@ -336,6 +470,97 @@ export interface CycleLedgerMetrics {
   pending_txs: LedgerTransaction[];
 }
 
+export function getRefundParentType(
+  tx: LedgerTransaction,
+  approvedById: Map<string, LedgerTransaction>,
+): TxType | null {
+  if (tx.tx_type !== 'REFUND') return null;
+  const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
+  if (parentTx) return parentTx.tx_type;
+  if (tx.notes.includes('[PARENT_TYPE:CONTRIBUTION]')) return 'CONTRIBUTION';
+  if (tx.notes.includes('[PARENT_TYPE:ADVANCE]')) return 'ADVANCE';
+  if (tx.notes.includes('[PARENT_TYPE:SETTLE_ADVANCE]')) return 'SETTLE_ADVANCE';
+  if (tx.notes.includes('[PARENT_TYPE:EXPENSE]')) return 'EXPENSE';
+  if (
+    tx.splits.length === 0 &&
+    tx.payer_member_id !== SYSTEM_POOL_ID &&
+    (tx.title.startsWith('Hoàn tác thu quỹ') || tx.title.startsWith('Contribution reversal'))
+  ) {
+    return 'CONTRIBUTION';
+  }
+  return null;
+}
+
+export function isContributionRefundTx(
+  tx: LedgerTransaction,
+  approvedById: Map<string, LedgerTransaction>,
+): boolean {
+  return getRefundParentType(tx, approvedById) === 'CONTRIBUTION';
+}
+
+export function isAdvanceRefundTx(
+  tx: LedgerTransaction,
+  approvedById: Map<string, LedgerTransaction>,
+): boolean {
+  return getRefundParentType(tx, approvedById) === 'ADVANCE';
+}
+
+export function isInterCycleCarryOverInTx(tx: LedgerTransaction): boolean {
+  return (
+    tx.tx_type === 'TRANSFER' &&
+    tx.transfer_tag === 'CARRY_OVER_IN' &&
+    (tx.notes.includes('[ROLLOVER_IN]') ||
+      tx.title.startsWith('Kết chuyển số dư thành viên') ||
+      tx.title.startsWith('Nhận kết chuyển đầu kỳ') ||
+      tx.title.startsWith('Carry-over'))
+  );
+}
+
+export function isSettlementPayoutReversalTx(
+  tx: LedgerTransaction,
+  approvedById: Map<string, LedgerTransaction>,
+): boolean {
+  if (tx.tx_type !== 'TRANSFER' || tx.transfer_tag !== 'CARRY_OVER_OUT' || !tx.parent_transaction_id) {
+    return false;
+  }
+  return Boolean(
+    approvedById.get(tx.parent_transaction_id)?.title.startsWith('Chi quyết toán') ||
+      tx.title.includes('Chi quyết toán') ||
+      tx.notes.includes('[SETTLEMENT_PAYOUT]'),
+  );
+}
+
+/**
+ * Classifies cash movements for TT200 Cash Book / Receipt & Payment Vouchers.
+ * Excludes P2P out-of-pocket expenses, SETTLE_ADVANCE accrual clearances, internal transfers, and non-approved txs.
+ */
+export function classifyCashBookEntry(
+  tx: LedgerTransaction,
+  approvedById: Map<string, LedgerTransaction>,
+): 'IN' | 'OUT' | null {
+  if (tx.status !== 'APPROVED') return null;
+  if (tx.tx_type === 'CONTRIBUTION') return 'IN';
+  if (tx.tx_type === 'EXPENSE') {
+    return tx.payer_member_id === SYSTEM_POOL_ID ? 'OUT' : null;
+  }
+  if (tx.tx_type === 'ADVANCE') return 'OUT';
+  if (tx.tx_type === 'SETTLE_ADVANCE') return null;
+  if (tx.tx_type === 'REFUND') {
+    const parentType = getRefundParentType(tx, approvedById);
+    if (parentType === 'CONTRIBUTION') return 'OUT';
+    if (parentType === 'ADVANCE') return 'IN';
+    if (parentType === 'SETTLE_ADVANCE') return null;
+    return tx.payer_member_id === SYSTEM_POOL_ID ? 'IN' : null;
+  }
+  if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_OUT') {
+    if (tx.parent_transaction_id) {
+      return isSettlementPayoutReversalTx(tx, approvedById) ? 'IN' : null;
+    }
+    return tx.title.startsWith('Chi quyết toán') ? 'OUT' : null;
+  }
+  return null;
+}
+
 /**
  * Compute Canonical Net Positions and Pool Balance for a Cycle.
  * Net_i = (ContributionsPaid_i + P2PExpensesPaid_i) - (ExpenseShares_i + UnsettledAdvances_i)
@@ -381,13 +606,21 @@ export function computeCycleMetrics(
   let totalContributions = 0;
   let totalExpenses = 0;
   let carryOverInMemberNet = 0;
+  let carryOverOutPool = 0;
   let unallocatedInflow = 0;
   let unallocatedOutflow = 0;
 
-  // Track advance settlements linked by parent_transaction_id
+  const approvedById = new Map(
+    transactions.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
+  );
+
+  // Track advance settlements and advance refunds linked by parent_transaction_id
   const settledByAdvanceId = new Map<string, number>();
   for (const tx of approvedTxs) {
-    if (tx.tx_type === 'SETTLE_ADVANCE' && tx.parent_transaction_id) {
+    if (
+      tx.parent_transaction_id &&
+      (tx.tx_type === 'SETTLE_ADVANCE' || isAdvanceRefundTx(tx, approvedById))
+    ) {
       settledByAdvanceId.set(
         tx.parent_transaction_id,
         (settledByAdvanceId.get(tx.parent_transaction_id) ?? 0) + tx.base_amount,
@@ -395,7 +628,6 @@ export function computeCycleMetrics(
     }
   }
 
-  const approvedById = new Map(approvedTxs.map((t) => [t.id, t]));
   const unsettledAdvanceTxs: LedgerTransaction[] = [];
 
   for (const tx of approvedTxs) {
@@ -463,8 +695,8 @@ export function computeCycleMetrics(
       }
       unallocatedOutflow += tx.base_amount - allocatedSplits;
     } else if (tx.tx_type === 'REFUND') {
-      const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
-      if (parentTx?.tx_type === 'CONTRIBUTION') {
+      const parentType = getRefundParentType(tx, approvedById);
+      if (parentType === 'CONTRIBUTION') {
         poolBalance -= tx.base_amount;
         totalContributions -= tx.base_amount;
         const p = posMap.get(payerId);
@@ -473,6 +705,35 @@ export function computeCycleMetrics(
         } else {
           unallocatedInflow -= tx.base_amount;
         }
+      } else if (parentType === 'ADVANCE') {
+        poolBalance += tx.base_amount;
+        const parentAdv = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
+        const beneficiaryId = tx.splits[0]
+          ? resolveMemberId(tx.splits[0].member_id, members)
+          : parentAdv?.splits[0]
+            ? resolveMemberId(parentAdv.splits[0].member_id, members)
+            : payerId;
+        const emp = posMap.get(beneficiaryId);
+        if (emp) {
+          emp.unsettled_advances -= tx.base_amount;
+        }
+      } else if (parentType === 'SETTLE_ADVANCE') {
+        totalExpenses -= tx.base_amount;
+        const empId = resolveMemberId(tx.payer_member_id, members);
+        const emp = posMap.get(empId);
+        if (emp) {
+          emp.unsettled_advances += tx.base_amount;
+        }
+        let allocatedSplits = 0;
+        for (const sp of tx.splits) {
+          const sid = resolveMemberId(sp.member_id, members);
+          const rec = posMap.get(sid);
+          if (rec) {
+            rec.expense_shares -= sp.amount;
+            allocatedSplits += sp.amount;
+          }
+        }
+        unallocatedOutflow -= tx.base_amount - allocatedSplits;
       } else {
         totalExpenses -= tx.base_amount;
         if (payerId === SYSTEM_POOL_ID) {
@@ -496,17 +757,23 @@ export function computeCycleMetrics(
       }
     } else if (tx.tx_type === 'TRANSFER') {
       if (tx.transfer_tag === 'CARRY_OVER_OUT') {
+        const isSettlementPayout = tx.title.startsWith('Chi quyết toán');
+        const isSettlementPayoutReversal = isSettlementPayoutReversalTx(tx, approvedById);
         if (tx.parent_transaction_id) {
-          if (cycle || approvedById.get(tx.parent_transaction_id)?.title.startsWith('Chi quyết toán')) {
+          if (isSettlementPayoutReversal) {
             poolBalance += tx.base_amount;
+          } else if (cycle) {
+            poolBalance += tx.base_amount;
+            carryOverOutPool -= tx.base_amount;
           }
-        } else if (cycle || tx.title.startsWith('Chi quyết toán')) {
+        } else if (isSettlementPayout) {
           poolBalance -= tx.base_amount;
+        } else if (cycle) {
+          poolBalance -= tx.base_amount;
+          carryOverOutPool += tx.base_amount;
         }
       } else if (tx.transfer_tag === 'CARRY_OVER_IN') {
-        const isInterCycleRollover =
-          tx.title.startsWith('Kết chuyển số dư thành viên') ||
-          tx.title.startsWith('Nhận kết chuyển đầu kỳ');
+        const isInterCycleRollover = isInterCycleCarryOverInTx(tx);
         // When viewing all history across cycles (cycle === undefined), skip inter-cycle
         // rollover entries so previous cycles' balances are not double-counted.
         if (cycle || !isInterCycleRollover) {
@@ -545,7 +812,7 @@ export function computeCycleMetrics(
     memberPositions.push(pos);
   }
 
-  const poolOperationalDelta = poolBalance - openingPool;
+  const poolOperationalDelta = (poolBalance + carryOverOutPool) - openingPool;
   const invariantDiff =
     (sumNet - carryOverInMemberNet) + (unallocatedInflow - unallocatedOutflow) - poolOperationalDelta;
 
@@ -585,6 +852,7 @@ export function computeSettlementPlan(params: {
   poolBalance: number;
   algorithm: SettlementAlgorithm;
   billingMode: BillingMode;
+  members?: WorkspaceMember[];
 }): ComputedTransfer[] {
   const effectiveMap = new Map<string, number>();
 
@@ -595,7 +863,9 @@ export function computeSettlementPlan(params: {
       p.member_kind !== 'REAL' &&
       p.sponsored_by_member_id
     ) {
-      targetId = p.sponsored_by_member_id;
+      targetId = params.members
+        ? resolveMemberId(p.sponsored_by_member_id, params.members)
+        : p.sponsored_by_member_id;
     }
     effectiveMap.set(targetId, (effectiveMap.get(targetId) ?? 0) + p.net_position);
   }
@@ -684,13 +954,35 @@ export function computeSettlementPlan(params: {
     i++;
   }
 
+  // Any remaining creditor balance (e.g. unallocated pool outflow) is settled from Shared Pool
+  while (j < creditors.length) {
+    const c = creditors[j];
+    if (c.amount > 0 && c.id !== SYSTEM_POOL_ID) {
+      transfers.push({
+        from_member_id: SYSTEM_POOL_ID,
+        to_member_id: c.id,
+        amount: c.amount,
+        billing_mode: params.billingMode,
+        algorithm: 'P2P_MIN_TRANSFERS',
+        note: 'Chi trả phần chênh lệch từ Quỹ chung',
+      });
+    }
+    j++;
+  }
+
   return transfers;
 }
 
 export interface PreFlightGuardResult {
   canTransitionToSettling: boolean;
   blockers: Array<{
-    code: 'PENDING_APPROVAL' | 'UNSETTLED_ADVANCE' | 'UNMATCHED_INCOMING';
+    code:
+      | 'PENDING_APPROVAL'
+      | 'UNSETTLED_ADVANCE'
+      | 'UNMATCHED_INCOMING'
+      | 'OFFLINE_QUEUE'
+      | 'SYNC_QUARANTINE'
+      | 'INVARIANT_MISMATCH';
     count: number;
     messageVi: string;
     messageEn: string;
@@ -700,6 +992,7 @@ export interface PreFlightGuardResult {
 export function evaluateCyclePreFlightGuards(
   metrics: CycleLedgerMetrics,
   unmatchedIncoming: UnmatchedIncoming[],
+  options?: { offlineQueueCount?: number; quarantineCount?: number },
 ): PreFlightGuardResult {
   const blockers: PreFlightGuardResult['blockers'] = [];
   if (metrics.pending_txs.length > 0) {
@@ -717,6 +1010,13 @@ export function evaluateCyclePreFlightGuards(
       messageVi: `Còn ${metrics.unsettled_advance_txs.length} khoản tạm ứng chưa hoàn ứng.`,
       messageEn: `${metrics.unsettled_advance_txs.length} cash advance(s) not yet settled.`,
     });
+  } else if (metrics.total_advances_outstanding > 0) {
+    blockers.push({
+      code: 'UNSETTLED_ADVANCE',
+      count: 1,
+      messageVi: 'Còn số dư tạm ứng chưa được hoàn ứng đầy đủ.',
+      messageEn: 'There is still an unsettled advance balance.',
+    });
   }
   const activeUnmatched = unmatchedIncoming.filter((u) => u.status === 'UNMATCHED');
   if (activeUnmatched.length > 0) {
@@ -725,6 +1025,32 @@ export function evaluateCyclePreFlightGuards(
       count: activeUnmatched.length,
       messageVi: `Còn ${activeUnmatched.length} khoản chuyển khoản chưa rõ người gửi cần phân loại.`,
       messageEn: `${activeUnmatched.length} unmatched incoming bank transfer(s) need assignment.`,
+    });
+  }
+  const offlineCount = options?.offlineQueueCount ?? 0;
+  if (offlineCount > 0) {
+    blockers.push({
+      code: 'OFFLINE_QUEUE',
+      count: offlineCount,
+      messageVi: `Còn ${offlineCount} giao dịch ngoại tuyến chưa đồng bộ lên máy chủ.`,
+      messageEn: `${offlineCount} offline queued transaction(s) must be synced before settlement.`,
+    });
+  }
+  const quarantineCount = options?.quarantineCount ?? 0;
+  if (quarantineCount > 0) {
+    blockers.push({
+      code: 'SYNC_QUARANTINE',
+      count: quarantineCount,
+      messageVi: `Còn ${quarantineCount} giao dịch cách ly (quarantine) chưa được xử lý.`,
+      messageEn: `${quarantineCount} quarantined sync item(s) must be resolved first.`,
+    });
+  }
+  if (metrics.invariant_diff !== 0) {
+    blockers.push({
+      code: 'INVARIANT_MISMATCH',
+      count: 1,
+      messageVi: `Phát hiện chênh lệch đối soát sổ cái (${metrics.invariant_diff}). Vui lòng kiểm tra lại giao dịch trước khi quyết toán.`,
+      messageEn: `Ledger invariant mismatch detected (${metrics.invariant_diff}).`,
     });
   }
   return {
@@ -740,15 +1066,17 @@ export function computeFundAndAccountBalances(
   funds: Fund[],
   accounts: PaymentAccount[],
   transactions: LedgerTransaction[],
+  allTransactions?: LedgerTransaction[],
 ): {
   fundBalances: Map<string, { inflow: number; outflow: number; balance: number }>;
   accountBalances: Map<string, number>;
 } {
   const totalOpeningBalance = accounts.reduce((sum, a) => sum + a.opening_balance, 0);
   const fundBalances = new Map<string, { inflow: number; outflow: number; balance: number }>();
+  const primaryFundIndex = funds.length > 0 ? Math.max(0, funds.findIndex((f) => f.is_active)) : -1;
   for (let i = 0; i < funds.length; i++) {
     const f = funds[i];
-    const initBal = funds.length === 1 && i === 0 ? totalOpeningBalance : 0;
+    const initBal = i === primaryFundIndex ? totalOpeningBalance : 0;
     fundBalances.set(f.id, { inflow: 0, outflow: 0, balance: initBal });
   }
   const accountBalances = new Map<string, number>();
@@ -756,8 +1084,9 @@ export function computeFundAndAccountBalances(
     accountBalances.set(a.id, a.opening_balance);
   }
 
+  const refTxs = allTransactions ?? transactions;
   const approvedById = new Map(
-    transactions.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
+    refTxs.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
   );
 
   for (const tx of transactions) {
@@ -793,8 +1122,8 @@ export function computeFundAndAccountBalances(
         f.balance -= tx.base_amount;
       }
     } else if (tx.tx_type === 'REFUND') {
-      const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
-      if (parentTx?.tx_type === 'CONTRIBUTION') {
+      const parentType = getRefundParentType(tx, approvedById);
+      if (parentType === 'CONTRIBUTION') {
         if (f) {
           f.inflow -= tx.base_amount;
           f.balance -= tx.base_amount;
@@ -802,9 +1131,18 @@ export function computeFundAndAccountBalances(
         if (tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
           accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) - tx.base_amount);
         }
+      } else if (parentType === 'ADVANCE') {
+        if (tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
+          accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) + tx.base_amount);
+        }
+      } else if (parentType === 'SETTLE_ADVANCE') {
+        if (f) {
+          f.outflow -= tx.base_amount;
+          f.balance += tx.base_amount;
+        }
       } else {
         if (f) {
-          f.inflow += tx.base_amount;
+          f.outflow -= tx.base_amount;
           if (tx.payer_member_id === SYSTEM_POOL_ID) {
             f.balance += tx.base_amount;
           }
@@ -817,14 +1155,14 @@ export function computeFundAndAccountBalances(
       // Settlement payout from the pool to a member (cash actually leaves the fund).
       // Inter-cycle rollover CARRY_OVER_OUT/IN pairs stay neutral in the cumulative view.
       if (tx.transfer_tag === 'CARRY_OVER_OUT') {
-        if (tx.parent_transaction_id) {
+        if (isSettlementPayoutReversalTx(tx, approvedById)) {
           if (f) {
             f.balance += tx.base_amount;
           }
           if (tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
             accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) + tx.base_amount);
           }
-        } else if (tx.title.startsWith('Chi quyết toán')) {
+        } else if (!tx.parent_transaction_id && tx.title.startsWith('Chi quyết toán')) {
           if (f) {
             f.balance -= tx.base_amount;
           }
@@ -865,6 +1203,7 @@ export function computeFundAndAccountBalances(
  */
 export function computeCycleFundAndAccountDeltas(
   cycleTransactions: LedgerTransaction[],
+  allTransactions?: LedgerTransaction[],
 ): {
   fundDeltas: Record<string, CycleFundDelta>;
   accountDeltas: Record<string, number>;
@@ -885,8 +1224,9 @@ export function computeCycleFundAndAccountDeltas(
     accountMap.set(id, (accountMap.get(id) ?? 0) + delta);
   };
 
+  const refTxs = allTransactions ?? cycleTransactions;
   const approvedById = new Map(
-    cycleTransactions.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
+    refTxs.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
   );
 
   for (const tx of cycleTransactions) {
@@ -917,16 +1257,23 @@ export function computeCycleFundAndAccountDeltas(
         f.balance -= tx.base_amount;
       }
     } else if (tx.tx_type === 'REFUND') {
-      const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
-      if (parentTx?.tx_type === 'CONTRIBUTION') {
+      const parentType = getRefundParentType(tx, approvedById);
+      if (parentType === 'CONTRIBUTION') {
         if (f) {
           f.inflow -= tx.base_amount;
           f.balance -= tx.base_amount;
         }
         addAccount(tx.payment_account_id, -tx.base_amount);
+      } else if (parentType === 'ADVANCE') {
+        addAccount(tx.payment_account_id, tx.base_amount);
+      } else if (parentType === 'SETTLE_ADVANCE') {
+        if (f) {
+          f.outflow -= tx.base_amount;
+          f.balance += tx.base_amount;
+        }
       } else {
         if (f) {
-          f.inflow += tx.base_amount;
+          f.outflow -= tx.base_amount;
           if (tx.payer_member_id === SYSTEM_POOL_ID) {
             f.balance += tx.base_amount;
           }
@@ -937,12 +1284,12 @@ export function computeCycleFundAndAccountDeltas(
       }
     } else if (tx.tx_type === 'TRANSFER') {
       if (tx.transfer_tag === 'CARRY_OVER_OUT') {
-        if (tx.parent_transaction_id) {
+        if (isSettlementPayoutReversalTx(tx, approvedById)) {
           if (f) {
             f.balance += tx.base_amount;
           }
           addAccount(tx.payment_account_id, tx.base_amount);
-        } else if (tx.title.startsWith('Chi quyết toán')) {
+        } else if (!tx.parent_transaction_id && tx.title.startsWith('Chi quyết toán')) {
           if (f) {
             f.balance -= tx.base_amount;
           }
@@ -1006,7 +1353,12 @@ export function computeFundAndAccountBalancesWithSummaries(
       ? transactions.filter((tx) => !summarizedCycleIds.has(tx.cycle_id))
       : transactions;
 
-  const { fundBalances, accountBalances } = computeFundAndAccountBalances(funds, accounts, unsummarizedTxs);
+  const { fundBalances, accountBalances } = computeFundAndAccountBalances(
+    funds,
+    accounts,
+    unsummarizedTxs,
+    transactions,
+  );
 
   for (const c of cycles) {
     if (!summarizedCycleIds.has(c.id)) continue;
@@ -1046,21 +1398,33 @@ export function maskMemberName(name: string): string {
   return `${initials} ${last}`;
 }
 
-export function computeNextRunDate(fromIso: string, cadence: 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'PER_CYCLE', dayOfPeriod: number): string {
-  const base = fromIso ? new Date(fromIso) : new Date();
-  const next = new Date(base.getTime());
+export function computeNextRunDate(
+  fromIso: string,
+  cadence: 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'PER_CYCLE',
+  dayOfPeriod: number,
+): string {
+  const localRef = fromIso ? fromIso.slice(0, 10) : getLocalTodayIso();
+  const match = localRef.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const now = new Date();
+  let y = match ? Number(match[1]) : now.getFullYear();
+  let m = match ? Number(match[2]) : now.getMonth() + 1;
+  let d = match ? Number(match[3]) : now.getDate();
+
   if (cadence === 'WEEKLY') {
-    next.setDate(next.getDate() + 7);
-  } else if (cadence === 'MONTHLY') {
-    next.setMonth(next.getMonth() + 1);
-    next.setDate(Math.min(dayOfPeriod, 28));
-  } else if (cadence === 'QUARTERLY') {
-    next.setMonth(next.getMonth() + 3);
-    next.setDate(Math.min(dayOfPeriod, 28));
-  } else {
-    next.setMonth(next.getMonth() + 1);
+    const dt = new Date(y, m - 1, d + 7);
+    return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
   }
-  return next.toISOString().slice(0, 10);
+
+  const monthStep = cadence === 'QUARTERLY' ? 3 : 1;
+  const zeroBasedMonth = m - 1 + monthStep;
+  y += Math.floor(zeroBasedMonth / 12);
+  m = (zeroBasedMonth % 12) + 1;
+
+  const maxDayInMonth = new Date(y, m, 0).getDate();
+  const targetDay = cadence === 'PER_CYCLE' ? d : Math.max(1, Math.round(dayOfPeriod || d));
+  d = Math.min(targetDay, maxDayInMonth);
+
+  return `${y}-${pad2(m)}-${pad2(d)}`;
 }
 
 function stripDiacriticsAscii(input: string): string {

@@ -21,11 +21,11 @@ import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { findBankByBin } from '../core/vietqr.ts';
 import { renderSettlementCardPng } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
+import { hashClaimToken } from '../services/ledger/shared.ts';
 import {
   claimVirtualMemberViaMagicLink,
   fetchPublicCycle,
-  hashClaimToken,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/offlineAndSharingService.ts';
 import { auth, signInWithGoogle } from '../lib/firebaseAuth.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
@@ -263,16 +263,17 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       totalExpenses: computedTotals.totalOut,
       members: data.members_summary.map((m) => ({ name: m.display_name, net: m.net_position })),
       transfers,
-      vietQr: data.account_number
-        ? {
-            bankBin: data.bank_bin,
-            bankName: data.bank_name,
-            accountNumber: data.account_number,
-            accountHolder: data.account_holder,
-            amount: activeMember && activeMember.net_position < 0 ? Math.abs(activeMember.net_position) : undefined,
-            purpose: activeMember?.reference_code || `${data.cycle_code} NOP QUY`,
-          }
-        : undefined,
+      vietQr:
+        !data.privacy_masked && data.bank_bin && data.account_number
+          ? {
+              bankBin: data.bank_bin,
+              bankName: data.bank_name,
+              accountNumber: data.account_number,
+              accountHolder: data.account_holder,
+              amount: activeMember && activeMember.net_position < 0 ? Math.abs(activeMember.net_position) : undefined,
+              purpose: activeMember?.reference_code || `${data.cycle_code} NOP QUY`,
+            }
+          : undefined,
     });
     await PlatformBridge.shareContent({
       title: `${data.workspace_name} · ${data.cycle_name}`,
@@ -459,7 +460,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       }
     }
 
-    const hasPoolBank = Boolean(data.bank_bin && data.account_number);
+    const hasPoolBank = Boolean(!data.privacy_masked && data.bank_bin && data.account_number);
     return {
       mode: 'POOL' as const,
       recipientName: data.account_holder,
@@ -467,9 +468,13 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       amount: amountDue > 0 ? amountDue : undefined,
       missingMessage: hasPoolBank
         ? ''
-        : lang === 'vi'
-          ? 'Chưa cấu hình tài khoản ngân hàng nhận quỹ để tạo mã VietQR.'
-          : 'No fund bank account configured for VietQR generation.',
+        : data.privacy_masked
+          ? lang === 'vi'
+            ? `Trang chia sẻ đang bật chế độ ẩn danh — số tài khoản quỹ (${data.account_number || 'đã che'}) và mã VietQR được ẩn để bảo vệ riêng tư.`
+            : `Privacy mask is enabled — full fund account number (${data.account_number || 'masked'}) and VietQR are hidden.`
+          : lang === 'vi'
+            ? 'Chưa cấu hình tài khoản ngân hàng nhận quỹ để tạo mã VietQR.'
+            : 'No fund bank account configured for VietQR generation.',
       bank: hasPoolBank
         ? {
             bankBin: data.bank_bin,
@@ -1154,7 +1159,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       {/* Fixed Mobile Thumb-Zone Bottom Action Bar (separate STK & Transfer Note copy buttons!) */}
       <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/98 border-t border-slate-200 px-3.5 py-2.5 pb-safe shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)]">
         <div className="max-w-xl mx-auto flex items-center gap-2">
-          {qrConfig.bank?.accountNumber && data.cycle_status !== 'CLOSED' && (
+          {!data.privacy_masked && qrConfig.bank?.accountNumber && data.cycle_status !== 'CLOSED' && (
             <>
               <button
                 type="button"

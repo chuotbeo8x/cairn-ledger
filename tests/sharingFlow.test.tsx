@@ -7,10 +7,13 @@ const publishMock = vi.fn().mockResolvedValue({});
 const fetchPublicCycleMock = vi.fn();
 const claimMock = vi.fn().mockResolvedValue(undefined);
 
-vi.mock('../src/services/ledgerService.ts', () => ({
+vi.mock('../src/services/ledger/offlineAndSharingService.ts', () => ({
   publishPublicCycleProjection: (...args: unknown[]) => publishMock(...args),
   fetchPublicCycle: (...args: unknown[]) => fetchPublicCycleMock(...args),
   claimVirtualMemberViaMagicLink: (...args: unknown[]) => claimMock(...args),
+}));
+
+vi.mock('../src/services/ledger/shared.ts', () => ({
   hashClaimToken: async (token: string) => `hash_${token}`,
 }));
 

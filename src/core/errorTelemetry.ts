@@ -13,8 +13,12 @@ const inMemoryRecords: ClientErrorRecord[] = [];
 
 function sanitizeTelemetryMessage(raw: string): string {
   return raw
-    // Redact emails, Bearer/JWT tokens, and long hex/claim tokens
+    // Redact emails, query/hash secrets, public/join routes, phone/account digits, and tokens
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/([?&#]m=)[^&\s#]+/gi, '$1[redacted]')
+    .replace(/(\/(?:p|public|join)\/)[A-Za-z0-9_-]+/gi, '$1[token]')
+    .replace(/\b\d{9,14}\b/g, '[redacted-digits]')
+    .replace(/\b(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{14,}\b/g, '[redacted-token]')
     .replace(/\b[A-Za-z0-9_-]{24,}\b/g, '[redacted-token]')
     .slice(0, 240);
 }
@@ -23,9 +27,21 @@ function getSafeRoute(): string {
   if (typeof window === 'undefined') return '/';
   const pathname = window.location.pathname || '/';
   // Preserve route category without leaking secret join/public tokens in path
+  if (pathname.startsWith('/p/')) return '/p/[token]';
   if (pathname.startsWith('/public/')) return '/public/[token]';
   if (pathname.startsWith('/join/')) return '/join/[token]';
   return pathname.slice(0, 80);
+}
+
+export function clearClientErrorTelemetry(): void {
+  inMemoryRecords.length = 0;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Non-fatal storage cleanup
+  }
 }
 
 export function reportClientError(

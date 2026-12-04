@@ -22,6 +22,7 @@ import {
 import {
   Cycle,
   Fund,
+  FundPermission,
   Lang,
   LedgerTransaction,
   OfflineQueuedTx,
@@ -31,10 +32,18 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { calculateSplits, formatCurrency, formatDate, generateId, getLocalTodayIso } from '../core/ledgerMath.ts';
+import {
+  calculateSplits,
+  formatCurrency,
+  formatDate,
+  generateId,
+  getEffectiveWorkspaceRole,
+  getLocalTodayIso,
+  parseLocalizedAmount,
+} from '../core/ledgerMath.ts';
 import { parseQuickEntry } from '../core/quickEntryParser.ts';
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
-import { postLedgerTransaction } from '../services/ledgerService.ts';
+import { postLedgerTransaction } from '../services/ledger/transactionService.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 
 export interface TransactionDraft {
@@ -55,6 +64,7 @@ interface QuickTransactionSheetProps {
   actorMember: WorkspaceMember | undefined;
   members: WorkspaceMember[];
   funds: Fund[];
+  fundPermissions?: FundPermission[];
   accounts: PaymentAccount[];
   recentTransactions?: LedgerTransaction[];
   lang: Lang;
@@ -73,6 +83,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   actorMember,
   members,
   funds,
+  fundPermissions = [],
   accounts,
   recentTransactions = [],
   lang,
@@ -522,8 +533,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   };
 
   const numericAmount = useMemo(() => {
-    const digits = amountInput.replace(/[^\d]/g, '');
-    return digits ? parseInt(digits, 10) : 0;
+    return Math.round(parseLocalizedAmount(amountInput));
   }, [amountInput]);
 
   const effectivePayerId =
@@ -561,6 +571,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
 
   const handleQuickSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!cycle) {
       setError(lang === 'vi' ? 'Chưa có chu kỳ mở.' : 'No open cycle.');
       return;
@@ -597,7 +608,16 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
           ? 'Chi tiêu nhanh'
           : 'Quick expense');
 
-    const defaultFundId = funds[0]?.id || '';
+    const role = getEffectiveWorkspaceRole(workspace, actorMember);
+    const isAdminActor = role === 'OWNER' || role === 'ADMIN';
+    const defaultFund =
+      !isAdminActor && actorMember && fundPermissions.length > 0
+        ? funds.find((f) => {
+            const fp = fundPermissions.find((p) => p.fund_id === f.id && p.member_id === actorMember.id);
+            return !fp || fp.role !== 'VIEWER';
+          }) || funds[0]
+        : funds[0];
+    const defaultFundId = defaultFund?.id || '';
     const defaultAccountId = accounts[0]?.id || '';
 
     const ownerId = actorMember?.id || activeMembers[0]?.id;
@@ -638,6 +658,14 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
 
     try {
       if (isOffline) {
+        if (cycle.status !== 'OPEN') {
+          setError(
+            lang === 'vi'
+              ? `Kỳ quỹ "${cycle.name}" không còn ở trạng thái Đang mở nên không thể lưu ngoại tuyến.`
+              : `Cycle "${cycle.name}" is no longer OPEN for offline queueing.`,
+          );
+          return;
+        }
         const queued: OfflineQueuedTx = {
           client_tx_id: generateId('off'),
           owner_uid: actorMember?.user_id || '',
@@ -691,6 +719,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
         splitMode: effectiveSplitMode,
         splits,
         occurredAt: occurredAtIso,
+        fundPermissions,
       });
 
       onSuccess(

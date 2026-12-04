@@ -41,6 +41,10 @@ function openOfflineDb(): Promise<IDBDatabase> {
       cachedDbPromise = null;
       reject(req.error ?? new Error('Failed to open IndexedDB'));
     };
+    req.onblocked = () => {
+      cachedDbPromise = null;
+      reject(new Error('IndexedDB blocked by another tab'));
+    };
   });
   return cachedDbPromise;
 }
@@ -51,7 +55,8 @@ export async function enqueueOfflineTx(item: OfflineQueuedTx): Promise<void> {
     const tx = db.transaction(STORE_QUEUE, 'readwrite');
     tx.objectStore(STORE_QUEUE).put(item);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB enqueue failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 
@@ -65,12 +70,13 @@ export async function listOfflineQueue(workspaceId?: string, ownerUid?: string):
       req.onsuccess = () => {
         let items = (req.result as OfflineQueuedTx[]) || [];
         if (ownerUid) {
-          items = items.filter((item) => !item.owner_uid || item.owner_uid === ownerUid);
+          items = items.filter((item) => item.owner_uid === ownerUid);
         }
         items.sort((a, b) => a.queued_at.localeCompare(b.queued_at));
         resolve(items);
       };
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB read failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     return [];
@@ -83,7 +89,8 @@ export async function removeOfflineTx(clientTxId: string): Promise<void> {
     const tx = db.transaction(STORE_QUEUE, 'readwrite');
     tx.objectStore(STORE_QUEUE).delete(clientTxId);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 
@@ -98,7 +105,8 @@ export async function saveWorkspaceSnapshotCache(key: string, payload: unknown):
         saved_at: new Date().toISOString(),
       });
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB cache write failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     // Non-fatal cache write
@@ -145,9 +153,32 @@ export async function loadWorkspaceSnapshotCache<T>(key: string): Promise<{ payl
       const tx = db.transaction(STORE_CACHE, 'readonly');
       const req = tx.objectStore(STORE_CACHE).get(key);
       req.onsuccess = () => {
-        resolve((req.result as { payload: T; saved_at: string }) || null);
+        const res = req.result as { payload?: unknown; saved_at?: unknown } | undefined;
+        if (
+          !res ||
+          typeof res !== 'object' ||
+          !res.payload ||
+          typeof res.payload !== 'object' ||
+          typeof res.saved_at !== 'string'
+        ) {
+          resolve(null);
+          return;
+        }
+        const payloadObj = res.payload as Record<string, unknown>;
+        // If snapshot looks like a WorkspaceHydratedData object, guard against corrupted array fields
+        if (
+          'cycles' in payloadObj &&
+          (!Array.isArray(payloadObj.cycles) ||
+            !Array.isArray(payloadObj.members) ||
+            !Array.isArray(payloadObj.transactions))
+        ) {
+          resolve(null);
+          return;
+        }
+        resolve(res as { payload: T; saved_at: string });
       };
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB cache read failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     return null;
@@ -168,6 +199,26 @@ export async function countCachedWorkspaces(): Promise<number> {
   }
 }
 
+export async function deleteWorkspaceSnapshotCache(cacheKey: string): Promise<void> {
+  const pending = pendingCacheWrites.get(cacheKey);
+  if (pending) {
+    clearTimeout(pending.timer);
+    pendingCacheWrites.delete(cacheKey);
+  }
+  try {
+    const db = await openOfflineDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_CACHE, 'readwrite');
+      tx.objectStore(STORE_CACHE).delete(cacheKey);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB cache delete failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    });
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
 export async function clearWorkspaceSnapshotCache(): Promise<void> {
   for (const [, entry] of pendingCacheWrites.entries()) clearTimeout(entry.timer);
   pendingCacheWrites.clear();
@@ -176,7 +227,8 @@ export async function clearWorkspaceSnapshotCache(): Promise<void> {
     const tx = db.transaction(STORE_CACHE, 'readwrite');
     tx.objectStore(STORE_CACHE).clear();
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB cache clear failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 
@@ -190,7 +242,8 @@ export async function clearAllOfflineData(): Promise<void> {
       tx.objectStore(STORE_CACHE).clear();
       tx.objectStore(STORE_QUEUE).clear();
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB wipe failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   } catch {
     // Non-fatal cleanup

@@ -19,7 +19,7 @@ import {
   targetFirestoreDatabaseId,
 } from './firebaseAuth.ts';
 import { clearAllOfflineData } from '../core/offlineDb.ts';
-import { reportClientError } from '../core/errorTelemetry.ts';
+import { clearClientErrorTelemetry, reportClientError } from '../core/errorTelemetry.ts';
 
 export { auth, googleProvider, signInWithGoogle };
 
@@ -105,8 +105,9 @@ export async function testFirestoreConnection(): Promise<void> {
   }
 }
 
-export async function logoutUser() {
+export async function purgeClientSessionCaches(): Promise<void> {
   await clearAllOfflineData();
+  clearClientErrorTelemetry();
   try {
     if (typeof localStorage !== 'undefined') {
       const keysToRemove: string[] = [];
@@ -116,6 +117,8 @@ export async function logoutUser() {
           k &&
           (k === 'cairn_ws_usage_v1' ||
             k === 'cairn_csv_column_mapping_v1' ||
+            k === 'cairn_user_prefs_v1' ||
+            k === 'cairn_dir_view_mode_v1' ||
             k.startsWith('cairn_last_ws_v1:') ||
             k.startsWith('cairn_pinned_ws_v1:'))
         ) {
@@ -129,6 +132,10 @@ export async function logoutUser() {
   } catch {
     // Non-fatal storage cleanup
   }
+}
+
+export async function logoutUser() {
+  await purgeClientSessionCaches();
   await signOut(auth);
   // Purge Firestore SDK persistent IndexedDB cache so shared devices retain zero financial data
   try {

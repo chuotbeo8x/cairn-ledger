@@ -12,14 +12,14 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency, formatDate, getLocalTodayIso } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDate, getEffectiveWorkspaceRole, getLocalTodayIso } from '../core/ledgerMath.ts';
 import {
   createRecurringRule,
   deleteRecurringRule,
   executeRecurringRule,
   toggleRecurringRule,
   updateRecurringRule,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/recurringAndCollectionService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 
@@ -50,6 +50,8 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   const isPersonal = workspace.mode === 'PERSONAL';
   const isOrg = workspace.mode === 'ORGANIZATION';
   const isGroup = workspace.mode === 'GROUP';
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const canManageRules = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
 
   const [showCreate, setShowCreate] = useState(false);
   const [ruleKind, setRuleKind] = useState<RecurringRuleKind>(isGroup ? 'CONTRIBUTION_CALL' : 'FIXED_EXPENSE');
@@ -98,7 +100,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   };
 
   const handleSaveEdit = async (r: RecurringRule) => {
-    if (!actorMember || !editTitle.trim() || editAmount <= 0) return;
+    if (busyId || !canManageRules || !actorMember || !editTitle.trim() || editAmount <= 0) return;
     setBusyId(r.id);
     try {
       await updateRecurringRule({
@@ -122,7 +124,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !title.trim() || amount <= 0) return;
+    if (busyId || !canManageRules || !actorMember || !title.trim() || amount <= 0) return;
     setBusyId('create');
     try {
       await createRecurringRule({
@@ -151,6 +153,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   };
 
   const handleRunRule = async (rule: RecurringRule) => {
+    if (busyId || !canManageRules) return;
     if (!actorMember || !cycle) {
       onToast(lang === 'vi' ? 'Vui lòng chọn kỳ quỹ đang mở.' : 'Select an open cycle first.');
       return;
@@ -173,7 +176,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
   };
 
   const handleRunAllDue = async () => {
-    if (!actorMember || !cycle || dueRules.length === 0) return;
+    if (busyId || !canManageRules || !actorMember || !cycle || dueRules.length === 0) return;
     setBusyId('batch');
     try {
       let totalCreated = 0;
@@ -221,37 +224,39 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {dueRules.length > 0 && (
+          {canManageRules && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {dueRules.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleRunAllDue}
+                  disabled={busyId === 'batch' || cycle?.status !== 'OPEN'}
+                  className="h-9 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-40 inline-flex items-center gap-1.5"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'vi' ? `Chạy đến hạn (${dueRules.length})` : `Run Due (${dueRules.length})`}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleRunAllDue}
-                disabled={busyId === 'batch' || cycle?.status !== 'OPEN'}
-                className="h-9 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-40 inline-flex items-center gap-1.5"
+                onClick={() => setShowCreate((v) => !v)}
+                className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  showCreate
+                    ? 'bg-slate-200 text-slate-800'
+                    : 'bg-brand text-white hover:bg-brand-hover'
+                }`}
               >
-                <Zap className="w-3.5 h-3.5" />
-                <span>
-                  {lang === 'vi' ? `Chạy đến hạn (${dueRules.length})` : `Run Due (${dueRules.length})`}
-                </span>
+                {showCreate ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                <span>{showCreate ? (lang === 'vi' ? 'Đóng' : 'Close') : lang === 'vi' ? 'Tạo lịch' : 'New Rule'}</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowCreate((v) => !v)}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                showCreate
-                  ? 'bg-slate-200 text-slate-800'
-                  : 'bg-brand text-white hover:bg-brand-hover'
-              }`}
-            >
-              {showCreate ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              <span>{showCreate ? (lang === 'vi' ? 'Đóng' : 'Close') : lang === 'vi' ? 'Tạo lịch' : 'New Rule'}</span>
-            </button>
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Collapsible Compact Creation Form */}
-        {showCreate && (
+        {canManageRules && showCreate && (
           <form onSubmit={handleCreate} className="p-4 bg-slate-50/80 border-b border-slate-200/80 space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
               <div className="sm:col-span-3">
@@ -512,48 +517,66 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                   <span className="text-xs font-bold font-mono tabular-nums text-slate-900 mr-1">
                     {formatCurrency(r.amount, r.currency)}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleRunRule(r)}
-                    disabled={busyId === r.id || cycle?.status !== 'OPEN'}
-                    title={lang === 'vi' ? 'Chạy ngay vào kỳ đang mở' : 'Run into open cycle'}
-                    className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 text-[11px] font-semibold inline-flex items-center gap-1"
-                  >
-                    <Play className="w-3 h-3" />
-                    <span>{busyId === r.id ? '...' : lang === 'vi' ? 'Chạy' : 'Run'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => startEdit(r)}
-                    className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
-                    title={lang === 'vi' ? 'Sửa lịch' : 'Edit rule'}
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!actorMember) return;
-                      await toggleRecurringRule(workspace.id, r, actorMember);
-                      onToast(lang === 'vi' ? 'Đã cập nhật trạng thái.' : 'Rule status updated.');
-                    }}
-                    className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
-                    title={r.is_active ? (lang === 'vi' ? 'Tạm dừng' : 'Pause') : lang === 'vi' ? 'Kích hoạt' : 'Resume'}
-                  >
-                    {r.is_active ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!actorMember) return;
-                      await deleteRecurringRule(workspace.id, r, actorMember);
-                      onToast(lang === 'vi' ? 'Đã xóa lịch định kỳ.' : 'Rule deleted.');
-                    }}
-                    className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-400 hover:text-red-600 hover:border-red-200"
-                    title={lang === 'vi' ? 'Xóa' : 'Delete'}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {canManageRules && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleRunRule(r)}
+                        disabled={busyId === r.id || cycle?.status !== 'OPEN'}
+                        title={lang === 'vi' ? 'Chạy ngay vào kỳ đang mở' : 'Run into open cycle'}
+                        className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>{busyId === r.id ? '...' : lang === 'vi' ? 'Chạy' : 'Run'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEdit(r)}
+                        className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
+                        title={lang === 'vi' ? 'Sửa lịch' : 'Edit rule'}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (busyId || !actorMember) return;
+                          setBusyId(r.id);
+                          try {
+                            await toggleRecurringRule(workspace.id, r, actorMember);
+                            onToast(lang === 'vi' ? 'Đã cập nhật trạng thái.' : 'Rule status updated.');
+                          } catch (err) {
+                            onToast((err as Error).message);
+                          } finally {
+                            setBusyId('');
+                          }
+                        }}
+                        className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
+                        title={r.is_active ? (lang === 'vi' ? 'Tạm dừng' : 'Pause') : lang === 'vi' ? 'Kích hoạt' : 'Resume'}
+                      >
+                        {r.is_active ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (busyId || !actorMember) return;
+                          setBusyId(r.id);
+                          try {
+                            await deleteRecurringRule(workspace.id, r, actorMember);
+                            onToast(lang === 'vi' ? 'Đã xóa lịch định kỳ.' : 'Rule deleted.');
+                          } catch (err) {
+                            onToast((err as Error).message);
+                          } finally {
+                            setBusyId('');
+                          }
+                        }}
+                        className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-400 hover:text-red-600 hover:border-red-200"
+                        title={lang === 'vi' ? 'Xóa' : 'Delete'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -562,10 +585,15 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
           {rules.length === 0 && (
             <div className="p-6 text-center space-y-3">
               <p className="text-xs text-slate-500">
-                {lang === 'vi'
-                  ? 'Chưa có lịch thu / chi định kỳ nào. Chọn nhanh mẫu bên dưới để tạo:'
-                  : 'No recurring rules yet. Start from a quick preset:'}
+                {canManageRules
+                  ? lang === 'vi'
+                    ? 'Chưa có lịch thu / chi định kỳ nào. Chọn nhanh mẫu bên dưới để tạo:'
+                    : 'No recurring rules yet. Start from a quick preset:'
+                  : lang === 'vi'
+                    ? 'Chưa có lịch thu / chi định kỳ nào.'
+                    : 'No recurring rules yet.'}
               </p>
+              {canManageRules && (
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {isPersonal ? (
                   <>
@@ -668,6 +696,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                   </>
                 )}
               </div>
+              )}
             </div>
           )}
         </div>

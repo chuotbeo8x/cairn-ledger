@@ -49,7 +49,7 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workspace_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "maxLength": 120 },
-        "kind": { "type": "string", "enum": ["DEPARTMENT", "FAMILY_UNIT"] },
+        "kind": { "type": "string", "enum": ["DEPARTMENT", "FAMILY_UNIT", "GROUP"] },
         "leader_member_id": { "type": "string", "maxLength": 128 },
         "budget_cap": { "type": "integer" },
         "created_at": { "type": "string", "maxLength": 64 }
@@ -400,7 +400,7 @@
         "settlement_transfers": { "type": "array", "description": "Bounded list (max 50) of settlement transfers for public display" },
         "updated_at": { "type": "string", "maxLength": 64 }
       },
-      "required": ["public_token", "workspace_id", "owner_uid", "workspace_name", "workspace_mode", "cycle_id", "cycle_name", "cycle_code", "cycle_status", "base_currency", "privacy_masked", "pool_balance", "bank_bin", "bank_name", "account_number", "account_holder", "members_summary", "recent_transactions", "updated_at"]
+      "required": ["public_token", "workspace_id", "workspace_name", "workspace_mode", "cycle_id", "cycle_name", "cycle_code", "cycle_status", "base_currency", "privacy_masked", "pool_balance", "bank_bin", "bank_name", "account_number", "account_holder", "members_summary", "recent_transactions", "updated_at"]
     },
     "PublicBundleHash": {
       "title": "PublicBundleHash",
@@ -417,7 +417,7 @@
         "total_volume": { "type": "integer" },
         "created_at": { "type": "string", "maxLength": 64 }
       },
-      "required": ["sha256_hash", "workspace_id", "owner_uid", "workspace_name", "cycle_name", "filename", "tx_count", "total_volume", "created_at"]
+      "required": ["sha256_hash", "workspace_id", "workspace_name", "cycle_name", "filename", "tx_count", "total_volume", "created_at"]
     },
     "WorkspaceInvite": {
       "title": "WorkspaceInvite",

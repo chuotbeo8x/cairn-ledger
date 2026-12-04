@@ -48,19 +48,23 @@ import {
   USER_PREFS_EVENT,
 } from '../core/userPreferences.ts';
 import { buildSystemFullJsonExport } from '../core/exportEngine.ts';
+import { updateCycleDetails } from '../services/ledger/cycleAndSettlementService.ts';
+import { updateFundProfile } from '../services/ledger/fundAndAccountService.ts';
 import {
   anonymizeMemberAccount,
   buildAnonymizedMemberLabel,
+  updateMemberProfile,
+} from '../services/ledger/memberAndSubGroupService.ts';
+import {
   fetchAllWorkspacesFullSnapshot,
   publishPublicCycleProjection,
+} from '../services/ledger/offlineAndSharingService.ts';
+import {
   syncUserProfileToWorkspaces,
   transferWorkspaceOwnership,
-  updateCycleDetails,
-  updateFundProfile,
-  updateMemberProfile,
   updateUserProfileDetails,
   updateWorkspaceSettings,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/userAndWorkspaceService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';

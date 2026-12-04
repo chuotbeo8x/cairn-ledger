@@ -42,10 +42,8 @@ import {
   maskDisplayName,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
-import {
-  createNewCycle,
-  publishPublicCycleProjection,
-} from '../services/ledgerService.ts';
+import { createNewCycle } from '../services/ledger/cycleAndSettlementService.ts';
+import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
 import { CashflowDayPoint, CashflowPulseChart } from '../components/CashflowPulseChart.tsx';

@@ -39,6 +39,8 @@ export interface LedgerCardViewProps {
   accountName: (id: string) => string;
   isInflowTx: (tx: LedgerTransaction) => boolean;
   canReverseTx: (tx: LedgerTransaction) => boolean;
+  canApprovePendingTx: (tx: LedgerTransaction) => boolean;
+  canEditPendingTx: (tx: LedgerTransaction) => boolean;
   onToggleExpand: (id: string) => void;
   onReviewPending: (tx: LedgerTransaction, decision: 'APPROVED' | 'REJECTED') => void;
   onEditPendingTx?: (tx: LedgerTransaction) => void;
@@ -64,6 +66,8 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
   accountName,
   isInflowTx,
   canReverseTx,
+  canApprovePendingTx,
+  canEditPendingTx,
   onToggleExpand,
   onReviewPending,
   onEditPendingTx,
@@ -242,7 +246,9 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                           ? 'bg-emerald-50 border-emerald-200/90 text-emerald-700'
                           : 'bg-slate-100/90 border-slate-200/90 text-slate-700';
 
-                  const showPendingActions = tx.status === 'PENDING' && cycle?.status === 'OPEN' && !!actorMember;
+                  const showApproveActions = canApprovePendingTx(tx);
+                  const showEditPending = Boolean(onEditPendingTx) && canEditPendingTx(tx);
+                  const showPendingActions = showApproveActions || showEditPending;
                   const showReverseActions = canReverseTx(tx);
                   const showSettleAdvance = tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE';
                   const hasActions = showPendingActions || showReverseActions || showSettleAdvance;
@@ -481,25 +487,29 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                   <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-2">
                     {showPendingActions && (
                       <>
-                        <button
-                          type="button"
-                          disabled={reviewingId === tx.id}
-                          onClick={() => onReviewPending(tx, 'APPROVED')}
-                          className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{lang === 'vi' ? 'Duyệt' : 'Approve'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={reviewingId === tx.id}
-                          onClick={() => onReviewPending(tx, 'REJECTED')}
-                          className="min-h-[38px] px-3.5 rounded-xl bg-white border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          <span>{lang === 'vi' ? 'Từ chối' : 'Reject'}</span>
-                        </button>
-                        {onEditPendingTx && (
+                        {showApproveActions && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={reviewingId === tx.id}
+                              onClick={() => onReviewPending(tx, 'APPROVED')}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{lang === 'vi' ? 'Duyệt' : 'Approve'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reviewingId === tx.id}
+                              onClick={() => onReviewPending(tx, 'REJECTED')}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-white border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>{lang === 'vi' ? 'Từ chối' : 'Reject'}</span>
+                            </button>
+                          </>
+                        )}
+                        {showEditPending && onEditPendingTx && (
                           <button
                             type="button"
                             disabled={reviewingId === tx.id}

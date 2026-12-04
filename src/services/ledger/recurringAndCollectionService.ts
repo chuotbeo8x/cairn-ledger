@@ -1,6 +1,7 @@
 import {
   deleteDoc,
   doc,
+  getDoc,
   setDoc,
   updateDoc,
   writeBatch,
@@ -10,6 +11,7 @@ import {
   ContributionKind,
   ContributionRequest,
   Cycle,
+  LedgerTransaction,
   RecurringCadence,
   RecurringRule,
   RecurringRuleKind,
@@ -25,9 +27,13 @@ import {
   calculateSplits,
   computeNextRunDate,
   generateId,
+  getEffectiveWorkspaceRole,
+  getLocalTodayIso,
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
+  BatchOp,
+  commitBatchOperations,
   nowIso,
 } from "./shared.ts";
 import { postLedgerTransaction } from "./transactionService.ts";
@@ -66,7 +72,7 @@ export async function createRecurringRule(params: {
     split_mode: params.splitMode,
     cadence: params.cadence,
     day_of_period: Math.min(31, Math.max(1, Math.round(params.dayOfPeriod))),
-    next_run_at: params.nextRunAt || nowIso().slice(0, 10),
+    next_run_at: params.nextRunAt || getLocalTodayIso(),
     last_run_at: '',
     is_active: true,
     created_by_member_id: params.actor.id,
@@ -180,7 +186,7 @@ export async function executeRecurringRule(params: {
     throw new Error('Chỉ có thể kích hoạt lịch định kỳ vào kỳ quỹ đang mở.');
   }
   const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
-  const today = nowIso().slice(0, 10);
+  const today = getLocalTodayIso();
   const nextRun = computeNextRunDate(today, params.rule.cadence, params.rule.day_of_period);
 
   if (params.rule.rule_kind === 'CONTRIBUTION_CALL') {
@@ -227,7 +233,7 @@ export async function executeRecurringRule(params: {
       };
     }
 
-    const batch = writeBatch(db);
+    const ops: BatchOp[] = [];
     let idx = 1;
     for (const m of activeMembers) {
       const reqId = generateId('creq');
@@ -252,13 +258,21 @@ export async function executeRecurringRule(params: {
         due_date: nextRun,
         created_at: nowIso(),
       };
-      batch.set(doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId), req);
+      ops.push({
+        type: 'set',
+        ref: doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId),
+        data: req as unknown as Record<string, unknown>,
+      });
     }
-    batch.update(doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id), {
-      last_run_at: today,
-      next_run_at: nextRun,
+    ops.push({
+      type: 'update',
+      ref: doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id),
+      data: {
+        last_run_at: today,
+        next_run_at: nextRun,
+      },
     });
-    await batch.commit();
+    await commitBatchOperations(ops, 400);
 
     await appendAuditLog({
       workspaceId: params.workspace.id,
@@ -350,8 +364,9 @@ export async function issueContributionCall(params: {
   actor: WorkspaceMember;
 }): Promise<number> {
   const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
-  const batch = writeBatch(db);
+  const ops: BatchOp[] = [];
   const now = nowIso();
+  const todayLocal = getLocalTodayIso();
   let idx = 1;
   for (const m of activeMembers) {
     const reqId = generateId('creq');
@@ -374,12 +389,16 @@ export async function issueContributionCall(params: {
       prepaid_credit_applied: 0,
       opening_debt_added: 0,
       status: 'UNPAID',
-      due_date: params.dueDate || now.slice(0, 10),
+      due_date: params.dueDate || todayLocal,
       created_at: now,
     };
-    batch.set(doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId), req);
+    ops.push({
+      type: 'set',
+      ref: doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId),
+      data: req as unknown as Record<string, unknown>,
+    });
   }
-  await batch.commit();
+  await commitBatchOperations(ops, 400);
   await appendAuditLog({
     workspaceId: params.workspace.id,
     actorMemberId: params.actor.id,
@@ -400,11 +419,12 @@ export async function markContributionRequestStatus(params: {
   paidDelta?: number;
   paymentAccountId: string;
   actor: WorkspaceMember;
-}): Promise<void> {
+  extraNote?: string;
+}): Promise<ContributionRequest | undefined> {
   const reqRef = doc(db, 'workspaces', params.workspace.id, 'contribution_requests', params.req.id);
   if (params.newStatus === 'VERIFYING') {
     await updateDoc(reqRef, { status: 'VERIFYING' });
-    return;
+    return { ...params.req, status: 'VERIFYING' };
   }
 
   const remaining = Math.max(0, params.req.expected_amount - params.req.paid_amount);
@@ -413,13 +433,15 @@ export async function markContributionRequestStatus(params: {
   const finalStatus = newPaid >= params.req.expected_amount ? 'PAID' : 'PARTIAL';
 
   if (delta > 0) {
+    const baseNote = `Xác nhận thu từ yêu cầu ${params.req.id}`;
+    const fullNote = params.extraNote ? `${baseNote} ${params.extraNote}` : baseNote;
     await postLedgerTransaction({
       workspace: params.workspace,
       cycle: params.cycle,
       actorMember: params.actor,
       txType: 'CONTRIBUTION',
       title: `Thu quỹ: ${params.req.title} [${params.req.reference_code}]`,
-      notes: `Xác nhận thu từ yêu cầu ${params.req.id}`,
+      notes: fullNote,
       payerMemberId: params.req.member_id,
       fundId: params.req.fund_id,
       paymentAccountId: params.paymentAccountId,
@@ -437,6 +459,7 @@ export async function markContributionRequestStatus(params: {
     paid_amount: newPaid,
     status: finalStatus,
   });
+  return { ...params.req, paid_amount: newPaid, status: finalStatus };
 }
 
 /**
@@ -464,10 +487,28 @@ export async function resolveHistoricalContributionRequests(
   return updated;
 }
 
+function toSafeExtTxKey(extId: string): string {
+  const cleaned = extId.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '').slice(0, 100);
+  if (cleaned) return `ext_${cleaned}`.slice(0, 120);
+  let hash = 0;
+  for (let i = 0; i < extId.length; i++) {
+    hash = ((hash << 5) - hash + extId.charCodeAt(i)) | 0;
+  }
+  return `ext_${Math.abs(hash)}`;
+}
+
+function matchesReferenceCodeToken(normalizedContent: string, rawRefCode: string): boolean {
+  const code = rawRefCode.trim().toUpperCase();
+  if (!code) return false;
+  const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(^|[^A-Z0-9])${escaped}(?=$|[^A-Z0-9])`);
+  return pattern.test(normalizedContent);
+}
+
 /**
  * Bank Webhook Ingestion Simulator (SePay / Casso / payOS / CSV):
- * - Enforces external_tx_id idempotency
- * - Auto-matches reference code (e.g. "DN26 M02") against unpaid ContributionRequests
+ * - Enforces 3-layer external_tx_id idempotency (in-memory, unmatched_incoming/txs, Firestore processed_bank_txs)
+ * - Auto-matches reference code (e.g. "DN26 M02") with word boundaries against unpaid ContributionRequests
  * - Unrecognized transfers go to UNMATCHED_INCOMING for 1-to-Many manual allocation
  */
 export async function ingestBankWebhook(params: {
@@ -481,24 +522,46 @@ export async function ingestBankWebhook(params: {
   paymentAccountId: string;
   contributionRequests: ContributionRequest[];
   existingUnmatched: UnmatchedIncoming[];
+  existingTransactions?: LedgerTransaction[];
+  seenExternalIds?: Set<string>;
   actor: WorkspaceMember;
-}): Promise<{ matched: boolean; duplicate?: boolean; message: string }> {
+}): Promise<{
+  matched: boolean;
+  duplicate?: boolean;
+  message: string;
+  updatedRequest?: ContributionRequest;
+  createdUnmatched?: UnmatchedIncoming;
+}> {
   const cleanExtId = params.externalTxId.trim().slice(0, 128);
-  if (params.existingUnmatched.some((u) => u.external_tx_id === cleanExtId)) {
+  const extTag = `[BANK_EXT:${cleanExtId}]`;
+  if (
+    !cleanExtId ||
+    params.seenExternalIds?.has(cleanExtId) ||
+    params.existingUnmatched.some((u) => u.external_tx_id === cleanExtId) ||
+    params.existingTransactions?.some((t) => t.status !== 'REJECTED' && t.notes.includes(extTag))
+  ) {
     return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
   }
 
+  const extKey = toSafeExtTxKey(cleanExtId);
+  const processedRef = doc(db, 'workspaces', params.workspace.id, 'processed_bank_txs', extKey);
+  try {
+    const existingProcessed = await getDoc(processedRef);
+    if (existingProcessed.exists()) {
+      return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
+    }
+  } catch {
+    // Graceful fallback if deployed Firestore rules do not yet include processed_bank_txs
+  }
+
   const normalizedContent = params.transferContent.toUpperCase();
-  const matchedReq = params.contributionRequests.find(
-    (r) =>
-      r.cycle_id === params.cycle.id &&
-      r.status !== 'PAID' &&
-      r.reference_code &&
-      normalizedContent.includes(r.reference_code.toUpperCase()),
-  );
+  const candidates = params.contributionRequests
+    .filter((r) => r.cycle_id === params.cycle.id && r.status !== 'PAID' && Boolean(r.reference_code))
+    .sort((a, b) => b.reference_code.length - a.reference_code.length);
+  const matchedReq = candidates.find((r) => matchesReferenceCodeToken(normalizedContent, r.reference_code));
 
   if (matchedReq && params.cycle.status === 'OPEN') {
-    await markContributionRequestStatus({
+    const updatedRequest = await markContributionRequestStatus({
       workspace: params.workspace,
       cycle: params.cycle,
       req: matchedReq,
@@ -506,9 +569,23 @@ export async function ingestBankWebhook(params: {
       paidDelta: Math.round(params.amount),
       paymentAccountId: params.paymentAccountId,
       actor: params.actor,
+      extraNote: extTag,
     });
+    try {
+      await setDoc(processedRef, {
+        id: extKey,
+        workspace_id: params.workspace.id,
+        external_tx_id: cleanExtId,
+        provider: params.provider,
+        matched_request_id: matchedReq.id,
+        created_at: nowIso(),
+      });
+    } catch {
+      // Ignore if rules are pending deploy; BANK_EXT note still deduplicates in transactions
+    }
     return {
       matched: true,
+      updatedRequest,
       message: `Đã tự động khớp mã [${matchedReq.reference_code}] và ghi nhận đóng quỹ.`,
     };
   }
@@ -529,6 +606,18 @@ export async function ingestBankWebhook(params: {
     created_at: nowIso(),
   };
   await setDoc(doc(db, 'workspaces', params.workspace.id, 'unmatched_incoming', id), item);
+  try {
+    await setDoc(processedRef, {
+      id: extKey,
+      workspace_id: params.workspace.id,
+      external_tx_id: cleanExtId,
+      provider: params.provider,
+      matched_request_id: '',
+      created_at: nowIso(),
+    });
+  } catch {
+    // Ignore if rules are pending deploy
+  }
   await appendAuditLog({
     workspaceId: params.workspace.id,
     actorMemberId: params.actor.id,
@@ -540,6 +629,7 @@ export async function ingestBankWebhook(params: {
   });
   return {
     matched: false,
+    createdUnmatched: item,
     message: `Chưa nhận diện được người gửi — đã chuyển sang mục Chờ phân loại để thủ quỹ chia cho thành viên.`,
   };
 }
@@ -556,12 +646,24 @@ export async function allocateUnmatchedIncoming(params: {
   contributionRequests: ContributionRequest[];
   actor: WorkspaceMember;
 }): Promise<void> {
+  const actorRole = getEffectiveWorkspaceRole(params.workspace, params.actor);
+  if (actorRole !== 'OWNER' && actorRole !== 'ADMIN') {
+    throw new Error('Chỉ Chủ quỹ hoặc Quản trị viên mới có quyền phân bổ sao kê chưa khớp.');
+  }
+  if (params.cycle.status !== 'OPEN') {
+    throw new Error(`Kỳ quỹ "${params.cycle.name}" không ở trạng thái Đang mở để ghi nhận phân bổ.`);
+  }
   const sum = params.allocations.reduce((s, a) => s + Math.round(a.amount), 0);
   if (sum !== params.item.amount) {
     throw new Error(`Tổng phân bổ (${sum}) phải bằng đúng số tiền giao dịch ngân hàng (${params.item.amount}).`);
   }
+  const paidByRequestId = new Map<string, number>();
+  for (const r of params.contributionRequests) {
+    paidByRequestId.set(r.id, r.paid_amount);
+  }
   for (const alloc of params.allocations) {
-    if (alloc.amount <= 0) continue;
+    const cleanAmt = Math.round(alloc.amount);
+    if (cleanAmt <= 0) continue;
     await postLedgerTransaction({
       workspace: params.workspace,
       cycle: params.cycle,
@@ -572,10 +674,10 @@ export async function allocateUnmatchedIncoming(params: {
       payerMemberId: alloc.member_id,
       fundId: params.fundId,
       paymentAccountId: params.item.payment_account_id,
-      originalAmount: alloc.amount,
+      originalAmount: cleanAmt,
       originalCurrency: params.workspace.base_currency,
       exchangeRate: 1,
-      baseAmount: alloc.amount,
+      baseAmount: cleanAmt,
       splitMode: 'NONE',
       splits: [],
       forceApproved: true,
@@ -583,7 +685,9 @@ export async function allocateUnmatchedIncoming(params: {
     if (alloc.request_id) {
       const req = params.contributionRequests.find((r) => r.id === alloc.request_id);
       if (req) {
-        const newPaid = req.paid_amount + alloc.amount;
+        const currentPaid = paidByRequestId.get(req.id) ?? req.paid_amount;
+        const newPaid = currentPaid + cleanAmt;
+        paidByRequestId.set(req.id, newPaid);
         await updateDoc(doc(db, 'workspaces', params.workspace.id, 'contribution_requests', req.id), {
           paid_amount: newPaid,
           status: newPaid >= req.expected_amount ? 'PAID' : 'PARTIAL',

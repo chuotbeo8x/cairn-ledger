@@ -27,13 +27,13 @@ import {
   formatDate,
   generateCycleCodeFromName,
 } from '../core/ledgerMath.ts';
+import { createNewCycle } from '../services/ledger/cycleAndSettlementService.ts';
 import {
   backfillCycleClosedSummary,
   buildCycleSummarySnapshot,
-  createNewCycle,
   fetchCycleTransactionsOnce,
   getCachedCycleTransactions,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/subscriptionService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';

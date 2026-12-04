@@ -1,0 +1,137 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const getDocsMock = vi.fn();
+const onSnapshotMock = vi.fn();
+const limitMock = vi.fn((n: number) => ({ type: 'limit', n }));
+const whereMock = vi.fn((field: string, op: string, value: unknown) => ({
+  type: 'where',
+  field,
+  op,
+  value,
+}));
+
+vi.mock('firebase/firestore', () => ({
+  collection: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
+  doc: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
+  getDocs: (...args: unknown[]) => getDocsMock(...args),
+  limit: (n: number) => limitMock(n),
+  onSnapshot: (...args: unknown[]) => onSnapshotMock(...args),
+  orderBy: (field: string, dir: string) => ({ type: 'orderBy', field, dir }),
+  query: (ref: unknown, ...constraints: unknown[]) => ({ ref, constraints }),
+  setDoc: vi.fn(),
+  updateDoc: vi.fn(),
+  where: (field: string, op: string, value: unknown) => whereMock(field, op, value),
+  writeBatch: vi.fn(),
+}));
+
+vi.mock('../src/lib/firebase.ts', () => ({
+  auth: { currentUser: { uid: 'uid_test' } },
+  db: {},
+  OperationType: {
+    CREATE: 'create',
+    UPDATE: 'update',
+    DELETE: 'delete',
+    LIST: 'list',
+    GET: 'get',
+    WRITE: 'write',
+  },
+  handleFirestoreError: (err: unknown) => {
+    throw err instanceof Error ? err : new Error(String(err));
+  },
+}));
+
+import {
+  hasMatchingSubDoc,
+  isFirestoreIndexPrecondition,
+} from '../src/services/ledger/shared.ts';
+import {
+  clearCycleTransactionsCache,
+  subscribeCycleTransactions,
+} from '../src/services/ledger/subscriptionService.ts';
+
+describe('Firestore read-cost & performance optimizations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearCycleTransactionsCache();
+  });
+
+  it('detects missing composite index errors reliably without catching permission-denied', () => {
+    expect(isFirestoreIndexPrecondition({ code: 'failed-precondition', message: 'err' })).toBe(true);
+    expect(
+      isFirestoreIndexPrecondition(new Error('The query requires an index. You can create it here.')),
+    ).toBe(true);
+    expect(isFirestoreIndexPrecondition({ code: 'permission-denied', message: 'Denied' })).toBe(
+      false,
+    );
+  });
+
+  it('hasMatchingSubDoc checks limit(1) fast path and falls back seamlessly on missing index', async () => {
+    getDocsMock.mockResolvedValueOnce({ empty: false, docs: [{ data: () => ({ fund_id: 'f1' }) }] });
+
+    const matched = await hasMatchingSubDoc('ws_1', 'transactions', 'fund_id', 'f1');
+    expect(matched).toBe(true);
+    expect(limitMock).toHaveBeenCalledWith(1);
+    expect(getDocsMock).toHaveBeenCalledTimes(1);
+
+    // Simulate missing index on first call, then fallback workspace scan finds matching doc
+    getDocsMock
+      .mockRejectedValueOnce({ code: 'failed-precondition', message: 'requires an index' })
+      .mockResolvedValueOnce({
+        empty: false,
+        docs: [
+          { data: () => ({ fund_id: 'f_other' }) },
+          { data: () => ({ fund_id: 'f2' }) },
+        ],
+      });
+
+    const fallbackMatched = await hasMatchingSubDoc('ws_1', 'transactions', 'fund_id', 'f2');
+    expect(fallbackMatched).toBe(true);
+    expect(getDocsMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('subscribeCycleTransactions avoids live onSnapshot on CLOSED cycles and caches immutably across re-mounts', async () => {
+    getDocsMock.mockResolvedValueOnce({
+      empty: false,
+      docs: [
+        {
+          data: () => ({
+            id: 'tx_1',
+            workspace_id: 'ws_perf',
+            cycle_id: 'cyc_closed',
+            server_seq: 1,
+          }),
+        },
+      ],
+    });
+
+    const received: unknown[] = [];
+    const unsub1 = subscribeCycleTransactions(
+      'ws_perf',
+      'cyc_closed',
+      (txs) => received.push(txs),
+      () => {},
+      { isClosed: true },
+    );
+
+    await vi.waitFor(() => {
+      expect(received).toHaveLength(1);
+    });
+    expect(onSnapshotMock).not.toHaveBeenCalled();
+    expect(getDocsMock).toHaveBeenCalledTimes(1);
+    unsub1();
+
+    // Second subscription to the same closed cycle serves straight from immutable cache (0 reads)
+    const cachedReceived: unknown[] = [];
+    const unsub2 = subscribeCycleTransactions(
+      'ws_perf',
+      'cyc_closed',
+      (txs) => cachedReceived.push(txs),
+      () => {},
+      { isClosed: true },
+    );
+    expect(cachedReceived).toHaveLength(1);
+    expect(onSnapshotMock).not.toHaveBeenCalled();
+    expect(getDocsMock).toHaveBeenCalledTimes(1);
+    unsub2();
+  });
+});

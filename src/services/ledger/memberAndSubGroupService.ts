@@ -1,18 +1,23 @@
 import {
   arrayRemove,
   arrayUnion,
-  deleteDoc,
+  collection,
   deleteField,
   doc,
   getDoc,
+  getDocs,
+  query,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from "firebase/firestore";
 import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
 import {
   BaseRole,
   ContributionRequest,
+  Fund,
+  LedgerTransaction,
   MemberKind,
   SettlementItem,
   SubGroup,
@@ -26,6 +31,9 @@ import {
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
+  BatchOp,
+  commitBatchOperations,
+  hasMatchingSubDoc,
   nowIso,
 } from "./shared.ts";
 
@@ -108,29 +116,45 @@ export async function mergeVirtualMemberIntoReal(params: {
   }
   const path = `workspaces/${params.workspaceId}/members/${params.sourceMember.id}`;
   try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.sourceMember.id), {
-      status: 'MERGED',
-      merged_into_member_id: params.targetMember.id,
-      claim_token: '',
-    });
-    batch.delete(doc(db, 'workspaces', params.workspaceId, 'member_secrets', params.sourceMember.id));
+    const ops: BatchOp[] = [
+      {
+        type: 'update',
+        ref: doc(db, 'workspaces', params.workspaceId, 'members', params.sourceMember.id),
+        data: {
+          status: 'MERGED',
+          merged_into_member_id: params.targetMember.id,
+          claim_token: '',
+        },
+      },
+      {
+        type: 'delete',
+        ref: doc(db, 'workspaces', params.workspaceId, 'member_secrets', params.sourceMember.id),
+      },
+    ];
     for (const req of params.contributionRequests) {
       if (req.member_id === params.sourceMember.id) {
-        batch.update(doc(db, 'workspaces', params.workspaceId, 'contribution_requests', req.id), {
-          member_id: params.targetMember.id,
+        ops.push({
+          type: 'update',
+          ref: doc(db, 'workspaces', params.workspaceId, 'contribution_requests', req.id),
+          data: {
+            member_id: params.targetMember.id,
+          },
         });
       }
     }
     for (const st of params.settlementItems) {
       if (st.from_member_id === params.sourceMember.id || st.to_member_id === params.sourceMember.id) {
-        batch.update(doc(db, 'workspaces', params.workspaceId, 'settlement_items', st.id), {
-          from_member_id: st.from_member_id === params.sourceMember.id ? params.targetMember.id : st.from_member_id,
-          to_member_id: st.to_member_id === params.sourceMember.id ? params.targetMember.id : st.to_member_id,
+        ops.push({
+          type: 'update',
+          ref: doc(db, 'workspaces', params.workspaceId, 'settlement_items', st.id),
+          data: {
+            from_member_id: st.from_member_id === params.sourceMember.id ? params.targetMember.id : st.from_member_id,
+            to_member_id: st.to_member_id === params.sourceMember.id ? params.targetMember.id : st.to_member_id,
+          },
         });
       }
     }
-    await batch.commit();
+    await commitBatchOperations(ops, 400);
 
     await appendAuditLog({
       workspaceId: params.workspaceId,
@@ -373,6 +397,42 @@ export async function deleteWorkspaceMember(params: {
   if (params.member.base_role === 'OWNER') {
     throw new Error('Không thể xóa Chủ quỹ. Hãy chuyển quyền Chủ quỹ trước.');
   }
+  const memberId = params.member.id;
+  const [asPayer, asCreator, asApprover, hasOverdueDebt, isSubGroupLeader] = await Promise.all([
+    hasMatchingSubDoc(params.workspaceId, 'transactions', 'payer_member_id', memberId),
+    hasMatchingSubDoc(params.workspaceId, 'transactions', 'created_by_member_id', memberId),
+    hasMatchingSubDoc(params.workspaceId, 'transactions', 'approved_by_member_id', memberId),
+    hasMatchingSubDoc(params.workspaceId, 'overdue_debts', 'member_id', memberId),
+    hasMatchingSubDoc(params.workspaceId, 'sub_groups', 'leader_member_id', memberId),
+  ]);
+  if (asPayer || asCreator || asApprover) {
+    throw new Error(
+      'Thành viên này đã phát sinh giao dịch trong sổ cái (bao gồm các kỳ đã đóng). Hãy dùng "Đánh dấu rời nhóm" hoặc "Ẩn danh" để giữ nguyên bất biến kế toán.',
+    );
+  }
+  if (hasOverdueDebt) {
+    throw new Error(
+      'Thành viên này còn bản ghi công nợ quá hạn liên kỳ. Hãy đánh dấu rời nhóm hoặc tất toán công nợ trước.',
+    );
+  }
+  if (isSubGroupLeader) {
+    throw new Error('Thành viên đang làm trưởng nhóm phụ. Hãy đổi trưởng nhóm trước khi xóa.');
+  }
+
+  // Fallback check: member only present inside `splits` array without payer/creator/approver fields
+  const txSnap = await getDocs(
+    query(collection(db, 'workspaces', params.workspaceId, 'transactions'), where('workspace_id', '==', params.workspaceId)),
+  );
+  const inSplits = txSnap.docs.some((d) => {
+    const tx = d.data() as LedgerTransaction;
+    return Array.isArray(tx.splits) && tx.splits.some((sp) => sp.member_id === memberId);
+  });
+  if (inSplits) {
+    throw new Error(
+      'Thành viên này đã phát sinh giao dịch trong sổ cái (bao gồm các kỳ đã đóng). Hãy dùng "Đánh dấu rời nhóm" hoặc "Ẩn danh" để giữ nguyên bất biến kế toán.',
+    );
+  }
+
   const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
   try {
     const batch = writeBatch(db);
@@ -563,7 +623,27 @@ export async function deleteSubGroup(params: {
 }): Promise<void> {
   const path = `workspaces/${params.workspaceId}/sub_groups/${params.subGroup.id}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'sub_groups', params.subGroup.id));
+    const [memSnap, fundSnap] = await Promise.all([
+      getDocs(query(collection(db, 'workspaces', params.workspaceId, 'members'), where('workspace_id', '==', params.workspaceId))),
+      getDocs(query(collection(db, 'workspaces', params.workspaceId, 'funds'), where('workspace_id', '==', params.workspaceId))),
+    ]);
+    const ops: BatchOp[] = [
+      {
+        type: 'delete',
+        ref: doc(db, 'workspaces', params.workspaceId, 'sub_groups', params.subGroup.id),
+      },
+    ];
+    for (const d of memSnap.docs) {
+      if ((d.data() as WorkspaceMember).sub_group_id === params.subGroup.id) {
+        ops.push({ type: 'update', ref: d.ref, data: { sub_group_id: '' } });
+      }
+    }
+    for (const d of fundSnap.docs) {
+      if ((d.data() as Fund).sub_group_id === params.subGroup.id) {
+        ops.push({ type: 'update', ref: d.ref, data: { sub_group_id: '' } });
+      }
+    }
+    await commitBatchOperations(ops, 400);
     await appendAuditLog({
       workspaceId: params.workspaceId,
       actorMemberId: params.actor.id,

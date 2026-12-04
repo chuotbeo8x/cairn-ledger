@@ -5,6 +5,7 @@ import { MemberSplitGrid } from './composer/MemberSplitGrid.tsx';
 import {
   Cycle,
   Fund,
+  FundPermission,
   Lang,
   LedgerTransaction,
   OfflineQueuedTx,
@@ -30,7 +31,7 @@ import {
   doesTransactionRequireApproval,
   postLedgerTransaction,
   updatePendingTransaction,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/transactionService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
@@ -50,6 +51,7 @@ interface TransactionComposerProps {
   members: WorkspaceMember[];
   subGroups?: SubGroup[];
   funds: Fund[];
+  fundPermissions?: FundPermission[];
   accounts: PaymentAccount[];
   lang: Lang;
   simulatedOffline: boolean;
@@ -73,6 +75,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   members,
   subGroups = [],
   funds,
+  fundPermissions = [],
   accounts,
   lang,
   simulatedOffline,
@@ -177,13 +180,22 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         ? parentTx.splits[0]?.member_id || actorMember?.id || SYSTEM_POOL_ID
         : parentTx?.payer_member_id || initialDraft?.payerMemberId || SYSTEM_POOL_ID,
   );
-  const [fundId, setFundId] = useState<string>(
-    editingTx
-      ? editingTx.fund_id
-      : parentTx?.tx_type === 'TRANSFER'
-        ? parentTx.to_fund_id || parentTx.fund_id || funds[0]?.id || ''
-        : parentTx?.fund_id || funds[0]?.id || '',
-  );
+  const [fundId, setFundId] = useState<string>(() => {
+    if (editingTx) return editingTx.fund_id;
+    if (parentTx?.tx_type === 'TRANSFER') {
+      return parentTx.to_fund_id || parentTx.fund_id || funds[0]?.id || '';
+    }
+    if (parentTx?.fund_id) return parentTx.fund_id;
+    const isAdminActor = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+    if (!isAdminActor && actorMember && fundPermissions.length > 0) {
+      const firstWritable = funds.find((f) => {
+        const fp = fundPermissions.find((p) => p.fund_id === f.id && p.member_id === actorMember.id);
+        return !fp || fp.role !== 'VIEWER';
+      });
+      if (firstWritable) return firstWritable.id;
+    }
+    return funds[0]?.id || '';
+  });
   const [toFundId, setToFundId] = useState<string>(
     editingTx
       ? editingTx.to_fund_id || funds[1]?.id || funds[0]?.id || ''
@@ -266,6 +278,22 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         (editingTx?.occurred_at && toLocalDateKey(editingTx.occurred_at) !== getLocalTodayIso()),
     ),
   );
+
+  const activeFundPermission = useMemo(() => {
+    if (!actorMember || actorMember.base_role === 'OWNER' || actorMember.base_role === 'ADMIN') return undefined;
+    return fundPermissions.find((fp) => fp.fund_id === fundId && fp.member_id === actorMember.id);
+  }, [actorMember, fundId, fundPermissions]);
+
+  const selectableFunds = useMemo(() => {
+    if (!actorMember || actorMember.base_role === 'OWNER' || actorMember.base_role === 'ADMIN') {
+      return funds;
+    }
+    const filtered = funds.filter((f) => {
+      const fp = fundPermissions.find((p) => p.fund_id === f.id && p.member_id === actorMember.id);
+      return !fp || fp.role !== 'VIEWER';
+    });
+    return filtered.length > 0 ? filtered : funds;
+  }, [actorMember, funds, fundPermissions]);
 
   const baseAmount = useMemo(
     () => computeBaseAmount(originalAmount, exchangeRate),
@@ -436,6 +464,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setErrorMsg('');
     if (!cycle || !actorMember) {
       setErrorMsg(lang === 'vi' ? 'Chưa chọn kỳ quỹ đang hoạt động.' : 'No active cycle selected.');
@@ -443,6 +472,10 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     }
     if (!title.trim()) {
       setErrorMsg(lang === 'vi' ? 'Vui lòng nhập diễn giải giao dịch.' : 'Please enter a title.');
+      return;
+    }
+    if (originalCurrency !== workspace.base_currency && (!Number.isFinite(exchangeRate) || exchangeRate <= 0)) {
+      setErrorMsg(lang === 'vi' ? 'Tỷ giá quy đổi phải lớn hơn 0.' : 'Exchange rate must be greater than 0.');
       return;
     }
     if (baseAmount <= 0) {
@@ -519,6 +552,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           eInvoiceNumber: invoiceNo.trim(),
           receiptFilename: receiptFile,
           occurredAt,
+          fundPermissions,
         });
         onSuccess(
           lang === 'vi'
@@ -531,6 +565,14 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
 
       // If offline or simulated offline: persist directly into real IndexedDB queue!
       if (isOffline) {
+        if (cycle.status !== 'OPEN') {
+          setErrorMsg(
+            lang === 'vi'
+              ? `Kỳ quỹ "${cycle.name}" không còn ở trạng thái Đang mở nên không thể lưu ngoại tuyến.`
+              : `Cycle "${cycle.name}" is no longer OPEN for offline queueing.`,
+          );
+          return;
+        }
         const queued: OfflineQueuedTx = {
           client_tx_id: generateId('off'),
           owner_uid: actorMember.user_id || '',
@@ -541,7 +583,9 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           notes: notes.trim(),
           payer_member_id: effectivePayer,
           fund_id: fundId,
+          ...(txType === 'TRANSFER' && toFundId ? { to_fund_id: toFundId } : {}),
           payment_account_id: accountId,
+          ...(txType === 'TRANSFER' && toAccountId ? { to_payment_account_id: toAccountId } : {}),
           original_amount: Math.round(originalAmount),
           original_currency: originalCurrency,
           exchange_rate: exchangeRate,
@@ -589,6 +633,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         eInvoiceNumber: invoiceNo.trim(),
         receiptFilename: receiptFile,
         occurredAt,
+        fundPermissions,
       });
 
       onSuccess(
@@ -1112,8 +1157,15 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                       value={fundId}
                       onChange={setFundId}
                       className="w-full h-10 text-sm"
-                      options={funds.map((f) => ({ value: f.id, label: f.name }))}
+                      options={selectableFunds.map((f) => ({ value: f.id, label: f.name }))}
                     />
+                    {activeFundPermission?.role === 'VIEWER' && (
+                      <p className="text-[11px] text-red-600 font-medium">
+                        {lang === 'vi'
+                          ? 'Bạn chỉ có quyền Xem trên quỹ này.'
+                          : 'You only have Viewer access on this fund.'}
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-slate-600">{t.common.account}</label>

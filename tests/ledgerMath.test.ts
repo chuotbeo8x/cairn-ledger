@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allocateProportionalExact,
   calculateSplits,
+  classifyCashBookEntry,
   computeCycleMetrics,
+  computeFundAndAccountBalances,
   computeSettlementPlan,
   evaluateCyclePreFlightGuards,
   generateCycleCodeFromName,
+  maskAccountNumber,
+  parseLocalizedAmount,
   suggestNextCycleInfo,
 } from '../src/core/ledgerMath.ts';
 import {
   Cycle,
+  Fund,
   LedgerTransaction,
+  PaymentAccount,
   SYSTEM_POOL_ID,
   WorkspaceMember,
 } from '../src/types/ledger.ts';
@@ -318,5 +325,167 @@ describe('cycle code & next-cycle helpers', () => {
       name: 'Chu kỳ Tháng 01/2027',
       code: 'CK-202701',
     });
+  });
+});
+
+describe('Wave 1 P0 accounting & helper regressions', () => {
+  it('ACC-01: keeps invariant_diff === 0 in single-cycle view when inter-cycle CARRY_OVER_OUT rolls pool out', () => {
+    const members = [makeMember('m1', 'An')];
+    const cyc1 = makeCycle('cyc_1');
+    const txs: LedgerTransaction[] = [
+      makeTx('c1', {
+        tx_type: 'CONTRIBUTION',
+        payer_member_id: 'm1',
+        base_amount: 500_000,
+        original_amount: 500_000,
+        split_mode: 'NONE',
+      }),
+      makeTx('roll_out', {
+        tx_type: 'TRANSFER',
+        transfer_tag: 'CARRY_OVER_OUT',
+        title: 'Chuyển số dư quỹ sang Kỳ 2',
+        payer_member_id: SYSTEM_POOL_ID,
+        base_amount: 500_000,
+        original_amount: 500_000,
+        split_mode: 'NONE',
+      }),
+    ];
+
+    const metrics = computeCycleMetrics(cyc1, members, txs);
+    expect(metrics.pool_balance).toBe(0);
+    expect(metrics.sum_net_positions).toBe(500_000);
+    expect(metrics.invariant_diff).toBe(0);
+  });
+
+  it('ACC-02: classifies cross-cycle CONTRIBUTION refunds properly without turning total_expenses negative', () => {
+    const members = [makeMember('m1', 'An')];
+    const cyc2 = makeCycle('cyc_2');
+    const contribInCyc1 = makeTx('c1_contrib', {
+      cycle_id: 'cyc_1',
+      tx_type: 'CONTRIBUTION',
+      payer_member_id: 'm1',
+      base_amount: 300_000,
+      original_amount: 300_000,
+      split_mode: 'NONE',
+    });
+    const refundInCyc2 = makeTx('c2_refund', {
+      cycle_id: 'cyc_2',
+      tx_type: 'REFUND',
+      title: 'Hoàn tác thu quỹ: Đóng góp T1',
+      payer_member_id: 'm1',
+      parent_transaction_id: 'c1_contrib',
+      base_amount: 300_000,
+      original_amount: 300_000,
+      split_mode: 'NONE',
+      splits: [],
+    });
+
+    // Even when only Cycle 2 txs are available, fallback detects contribution reversal cleanly
+    const mFallback = computeCycleMetrics(cyc2, members, [refundInCyc2]);
+    expect(mFallback.total_expenses).toBe(0);
+    expect(mFallback.total_contributions).toBe(-300_000);
+    expect(mFallback.pool_balance).toBe(-300_000);
+
+    // When all workspace txs are provided, approvedById resolves cross-cycle parent directly
+    const mFull = computeCycleMetrics(cyc2, members, [contribInCyc1, refundInCyc2]);
+    expect(mFull.total_expenses).toBe(0);
+    expect(mFull.total_contributions).toBe(-300_000);
+    expect(mFull.pool_balance).toBe(-300_000);
+  });
+
+  it('ACC-03: allocateProportionalExact hits exact target sum and preserves 0-weight members', () => {
+    const splits = allocateProportionalExact(50_000, [
+      { member_id: 'm1', weight: 1, amount: 33_334 },
+      { member_id: 'm2', weight: 1, amount: 33_334 },
+      { member_id: 'm3', weight: 1, amount: 33_334 },
+      { member_id: 'm4', weight: 0, amount: 0 },
+    ]);
+    const total = splits.reduce((acc, s) => acc + s.amount, 0);
+    expect(total).toBe(50_000);
+    expect(splits.find((s) => s.member_id === 'm4')?.amount).toBe(0);
+  });
+
+  it('ACC-05 & ACC-06: preserves opening_balance with >= 2 funds and decrements fund.outflow on EXPENSE refund', () => {
+    const funds: Fund[] = [
+      { id: 'f1', workspace_id: 'ws_1', name: 'Quỹ chính', code: 'MAIN', budget_cap: 5_000_000, sub_group_id: '', is_active: true, created_at: '' },
+      { id: 'f2', workspace_id: 'ws_1', name: 'Quỹ dự phòng', code: 'RES', budget_cap: 0, sub_group_id: '', is_active: false, created_at: '' },
+    ];
+    const accounts: PaymentAccount[] = [
+      { id: 'acc_1', workspace_id: 'ws_1', name: 'Bank', account_type: 'BANK', bank_bin: '970436', bank_name: 'VCB', account_number: '1234', account_holder: 'AN', opening_balance: 1_000_000, currency: 'VND', created_at: '' },
+    ];
+    const expense = makeTx('exp_1', {
+      tx_type: 'EXPENSE',
+      fund_id: 'f1',
+      payment_account_id: 'acc_1',
+      base_amount: 500_000,
+    });
+    const refund = makeTx('ref_1', {
+      tx_type: 'REFUND',
+      fund_id: 'f1',
+      payment_account_id: 'acc_1',
+      parent_transaction_id: 'exp_1',
+      base_amount: 500_000,
+    });
+
+    const { fundBalances, accountBalances } = computeFundAndAccountBalances(funds, accounts, [expense, refund]);
+    expect(fundBalances.get('f1')).toEqual({ inflow: 0, outflow: 0, balance: 1_000_000 });
+    expect(accountBalances.get('acc_1')).toBe(1_000_000);
+  });
+
+  it('ACC-07: P2P_MIN_TRANSFERS does not drop creditors when poolCash < sumNet', () => {
+    const transfers = computeSettlementPlan({
+      positions: [
+        {
+          member_id: 'm1',
+          display_name: 'An',
+          member_kind: 'REAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          contributions_paid: 200_000,
+          p2p_expenses_paid: 0,
+          expense_shares: 0,
+          unsettled_advances: 0,
+          net_position: 200_000,
+        },
+      ],
+      poolBalance: 50_000,
+      algorithm: 'P2P_MIN_TRANSFERS',
+      billingMode: 'SEPARATE',
+    });
+    const totalCredited = transfers.reduce((s, tr) => s + tr.amount, 0);
+    expect(totalCredited).toBe(200_000);
+  });
+
+  it('ACC-09: classifyCashBookEntry filters P2P, SETTLE_ADVANCE, INTERNAL transfer, and non-approved txs', () => {
+    const contrib = makeTx('c1', { tx_type: 'CONTRIBUTION', payer_member_id: 'm1', base_amount: 100_000 });
+    const contribRefund = makeTx('cr1', { tx_type: 'REFUND', payer_member_id: 'm1', parent_transaction_id: 'c1', title: 'Hoàn tác thu quỹ: A', base_amount: 100_000 });
+    const poolExpense = makeTx('e1', { tx_type: 'EXPENSE', payer_member_id: SYSTEM_POOL_ID, base_amount: 50_000 });
+    const p2pExpense = makeTx('e2', { tx_type: 'EXPENSE', payer_member_id: 'm1', base_amount: 50_000 });
+    const adv = makeTx('a1', { tx_type: 'ADVANCE', payer_member_id: SYSTEM_POOL_ID, base_amount: 100_000 });
+    const settleAdv = makeTx('sa1', { tx_type: 'SETTLE_ADVANCE', payer_member_id: 'm1', parent_transaction_id: 'a1', base_amount: 100_000 });
+    const internalTransfer = makeTx('t1', { tx_type: 'TRANSFER', transfer_tag: 'INTERNAL', base_amount: 40_000 });
+    const pending = makeTx('p1', { status: 'PENDING', tx_type: 'CONTRIBUTION', base_amount: 90_000 });
+
+    const approvedById = new Map(
+      [contrib, poolExpense, p2pExpense, adv, settleAdv, internalTransfer].map((t) => [t.id, t]),
+    );
+    expect(classifyCashBookEntry(contrib, approvedById)).toBe('IN');
+    expect(classifyCashBookEntry(contribRefund, approvedById)).toBe('OUT');
+    expect(classifyCashBookEntry(poolExpense, approvedById)).toBe('OUT');
+    expect(classifyCashBookEntry(p2pExpense, approvedById)).toBeNull();
+    expect(classifyCashBookEntry(adv, approvedById)).toBe('OUT');
+    expect(classifyCashBookEntry(settleAdv, approvedById)).toBeNull();
+    expect(classifyCashBookEntry(internalTransfer, approvedById)).toBeNull();
+    expect(classifyCashBookEntry(pending, approvedById)).toBeNull();
+  });
+
+  it('BIZ-02 & SEC-03: parseLocalizedAmount and maskAccountNumber handle VN/US numbers & masking', () => {
+    expect(parseLocalizedAmount('1.500.000')).toBe(1_500_000);
+    expect(parseLocalizedAmount('1,500,000')).toBe(1_500_000);
+    expect(parseLocalizedAmount('1.500.000,50')).toBe(1_500_000.5);
+    expect(parseLocalizedAmount('500.000')).toBe(500_000);
+    expect(maskAccountNumber('9988776655')).toBe('••••6655');
+    expect(maskAccountNumber('123')).toBe('••••');
+    expect(maskAccountNumber('')).toBe('');
   });
 });

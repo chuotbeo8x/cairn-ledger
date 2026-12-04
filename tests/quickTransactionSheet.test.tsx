@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const postLedgerMock = vi.fn().mockResolvedValue({ id: 'tx_created', status: 'APPROVED' });
 const enqueueOfflineMock = vi.fn().mockResolvedValue(undefined);
 
-vi.mock('../src/services/ledgerService.ts', () => ({
+vi.mock('../src/services/ledger/transactionService.ts', () => ({
   postLedgerTransaction: (...args: unknown[]) => postLedgerMock(...args),
 }));
 

@@ -1,4 +1,14 @@
-import { collection, doc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  DocumentReference,
+  getDocs,
+  limit,
+  query,
+  setDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../../lib/firebase.ts';
 import {
   AuditLog,
@@ -46,6 +56,45 @@ export function isFirestorePermissionDenied(error: unknown): boolean {
     code === 'permission-denied' ||
     /permission[-_ ]denied|missing or insufficient permissions/i.test(msg)
   );
+}
+
+export function isFirestoreIndexPrecondition(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code || '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return code === 'failed-precondition' || /requires an index|failed[-_ ]precondition/i.test(msg);
+}
+
+/**
+ * Checks whether at least one document in a workspace subcollection has `field == value`
+ * using a 1-read indexed query, gracefully falling back to a workspace scan if the composite
+ * index has not been deployed yet.
+ */
+export async function hasMatchingSubDoc(
+  workspaceId: string,
+  subName: string,
+  field: string,
+  value: string,
+): Promise<boolean> {
+  if (!value) return false;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'workspaces', workspaceId, subName),
+        where('workspace_id', '==', workspaceId),
+        where(field, '==', value),
+        limit(1),
+      ),
+    );
+    return !snap.empty;
+  } catch (err) {
+    if (isFirestoreIndexPrecondition(err)) {
+      const fallbackSnap = await getDocs(
+        query(collection(db, 'workspaces', workspaceId, subName), where('workspace_id', '==', workspaceId)),
+      );
+      return fallbackSnap.docs.some((d) => (d.data() as Record<string, unknown>)[field] === value);
+    }
+    throw err;
+  }
 }
 
 export interface WorkspaceHydratedData {
@@ -130,4 +179,31 @@ export async function fetchWorkspaceSubCollectionOnce<T>(
   );
   const snap = await getDocs(q);
   return snap.docs.map((d) => d.data() as T);
+}
+
+export type BatchOp =
+  | { type: 'set'; ref: DocumentReference; data: Record<string, unknown> }
+  | { type: 'update'; ref: DocumentReference; data: Record<string, unknown> }
+  | { type: 'delete'; ref: DocumentReference };
+
+/**
+ * Commits an arbitrary number of Firestore write operations safely under the 500-op batch cap.
+ */
+export async function commitBatchOperations(ops: BatchOp[], chunkSize = 400): Promise<void> {
+  if (ops.length === 0) return;
+  const safeChunk = Math.max(1, Math.min(450, Math.floor(chunkSize)));
+  for (let i = 0; i < ops.length; i += safeChunk) {
+    const slice = ops.slice(i, i + safeChunk);
+    const batch = writeBatch(db);
+    for (const op of slice) {
+      if (op.type === 'set') {
+        batch.set(op.ref, op.data);
+      } else if (op.type === 'update') {
+        batch.update(op.ref, op.data);
+      } else {
+        batch.delete(op.ref);
+      }
+    }
+    await batch.commit();
+  }
 }

@@ -4,6 +4,7 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   updateDoc,
   where,
@@ -33,6 +34,7 @@ import {
   computeCycleMetrics,
 } from "../../core/ledgerMath.ts";
 import {
+  isFirestoreIndexPrecondition,
   isFirestorePermissionDenied,
   nowIso,
   OptionalWorkspaceCollectionKey,
@@ -313,34 +315,81 @@ export function subscribeOptionalWorkspaceCollection(
 
   const cfg = configMap[key];
   let disposed = false;
+  let activeUnsub: (() => void) | null = null;
   const path = `workspaces/${workspaceId}/${cfg.subName}`;
-  const q = query(collection(db, 'workspaces', workspaceId, cfg.subName), where('workspace_id', '==', workspaceId));
-  const unsub = onSnapshot(
-    q,
-    (snap) => {
-      if (disposed) return;
-      const items = snap.docs.map((d) => d.data());
-      items.sort(cfg.sortFn);
-      onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
-    },
-    (error) => {
-      if (disposed || !auth.currentUser) return;
-      if (isFirestorePermissionDenied(error) && onPermissionDenied) {
-        disposed = true;
-        unsub();
-        onPermissionDenied();
-        return;
-      }
+
+  const attach = (useOptimizedQuery: boolean) => {
+    if (disposed) return;
+    if (activeUnsub) {
       try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped as Error);
+        activeUnsub();
+      } catch {
+        // Ignore teardown errors
       }
-    },
-  );
+      activeUnsub = null;
+    }
+
+    const colRef = collection(db, 'workspaces', workspaceId, cfg.subName);
+    let q = query(colRef, where('workspace_id', '==', workspaceId));
+    if (useOptimizedQuery) {
+      if (key === 'syncQuarantine') {
+        q = query(colRef, where('workspace_id', '==', workspaceId), where('status', '==', 'QUARANTINED'));
+      } else if (key === 'unmatchedIncoming') {
+        q = query(colRef, where('workspace_id', '==', workspaceId), orderBy('created_at', 'desc'), limit(200));
+      } else if (key === 'contributionRequests' || key === 'settlementItems') {
+        q = query(colRef, where('workspace_id', '==', workspaceId), orderBy('created_at', 'desc'), limit(500));
+      }
+    }
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        if (disposed) return;
+        let items = snap.docs.map((d) => d.data());
+        if (!useOptimizedQuery && key === 'syncQuarantine') {
+          items = items.filter((d) => (d as SyncQuarantine).status === 'QUARANTINED');
+        }
+        items.sort(cfg.sortFn);
+        onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
+      },
+      (error) => {
+        if (disposed || !auth.currentUser) return;
+        if (useOptimizedQuery && isFirestoreIndexPrecondition(error)) {
+          attach(false);
+          return;
+        }
+        if (isFirestorePermissionDenied(error) && onPermissionDenied) {
+          disposed = true;
+          if (activeUnsub) activeUnsub();
+          onPermissionDenied();
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped as Error);
+        }
+      },
+    );
+    if (disposed) {
+      unsub();
+    } else {
+      activeUnsub = unsub;
+    }
+  };
+
+  attach(true);
+
   return () => {
     disposed = true;
-    unsub();
+    if (activeUnsub) {
+      try {
+        activeUnsub();
+      } catch {
+        // Ignore teardown errors
+      }
+      activeUnsub = null;
+    }
   };
 }
 
@@ -370,23 +419,12 @@ export function clearCycleTransactionsCache(workspaceId?: string): void {
   }
 }
 
-function isFirestoreIndexPrecondition(error: unknown): boolean {
-  const code = (error as { code?: string } | null)?.code || '';
-  const msg = error instanceof Error ? error.message : String(error || '');
-  return code === 'failed-precondition' || /requires an index|failed[-_ ]precondition/i.test(msg);
-}
-
-/**
- * Subscribe ONLY to transactions belonging to the active cycle.
- * Keeps Firestore reads O(cycle_size) instead of O(all_history).
- * Includes automatic fallback if a custom Firestore instance requires an index.
- */
 export function subscribeCycleTransactions(
   workspaceId: string,
   cycleId: string,
   onUpdate: (transactions: LedgerTransaction[]) => void,
   onError: (err: Error) => void,
-  options?: { onPermissionDenied?: () => void },
+  options?: { onPermissionDenied?: () => void; isClosed?: boolean },
 ): () => void {
   let disposed = false;
   let activeUnsub: (() => void) | null = null;
@@ -396,6 +434,30 @@ export function subscribeCycleTransactions(
   const cached = getCachedCycleTransactions(workspaceId, cycleId);
   if (cached) {
     onUpdate(cached);
+    if (options?.isClosed) {
+      return () => {
+        disposed = true;
+      };
+    }
+  }
+
+  // CLOSED cycles are immutable; serve via single one-shot fetch instead of holding a live listener
+  if (options?.isClosed) {
+    void fetchCycleTransactionsOnce(workspaceId, cycleId, true)
+      .then((items) => {
+        if (!disposed) onUpdate(items);
+      })
+      .catch((err) => {
+        if (disposed || !auth.currentUser) return;
+        if (isFirestorePermissionDenied(err) && options.onPermissionDenied) {
+          options.onPermissionDenied();
+          return;
+        }
+        onError(err instanceof Error ? err : new Error(String(err)));
+      });
+    return () => {
+      disposed = true;
+    };
   }
 
   const attach = (useCycleWhere: boolean) => {
@@ -676,42 +738,66 @@ export function subscribeWorkspaceAuditData(
   ) => {
     if (disposed) return;
     const path = `workspaces/${workspaceId}/${subName}`;
-    const q = query(
-      collection(db, 'workspaces', workspaceId, subName),
-      where('workspace_id', '==', workspaceId),
-      limit(maxDocs),
-    );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        if (disposed) return;
-        const items = snap.docs
-          .map((d) => d.data() as T)
-          .sort((a, b) => b.created_at.localeCompare(a.created_at));
-        onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
-      },
-      (error) => {
-        if (disposed || !auth.currentUser) return;
-        if (isFirestorePermissionDenied(error) && onPermissionDenied) {
-          disposeAll();
-          if (!permHandled) {
-            permHandled = true;
-            onPermissionDenied();
-          }
-          return;
-        }
+    let slotUnsub: (() => void) | null = null;
+
+    const attach = (useOrdered: boolean) => {
+      if (disposed) return;
+      if (slotUnsub) {
+        const idx = unsubs.indexOf(slotUnsub);
+        if (idx >= 0) unsubs.splice(idx, 1);
         try {
-          handleFirestoreError(error, OperationType.LIST, path);
-        } catch (wrapped) {
-          onError(wrapped as Error);
+          slotUnsub();
+        } catch {
+          // Ignore teardown errors
         }
-      },
-    );
-    if (disposed) {
-      unsub();
-    } else {
-      unsubs.push(unsub);
-    }
+        slotUnsub = null;
+      }
+
+      const colRef = collection(db, 'workspaces', workspaceId, subName);
+      const q = useOrdered
+        ? query(colRef, where('workspace_id', '==', workspaceId), orderBy('created_at', 'desc'), limit(maxDocs))
+        : query(colRef, where('workspace_id', '==', workspaceId));
+
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          if (disposed) return;
+          const items = snap.docs
+            .map((d) => d.data() as T)
+            .sort((a, b) => b.created_at.localeCompare(a.created_at))
+            .slice(0, maxDocs);
+          onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
+        },
+        (error) => {
+          if (disposed || !auth.currentUser) return;
+          if (useOrdered && isFirestoreIndexPrecondition(error)) {
+            attach(false);
+            return;
+          }
+          if (isFirestorePermissionDenied(error) && onPermissionDenied) {
+            disposeAll();
+            if (!permHandled) {
+              permHandled = true;
+              onPermissionDenied();
+            }
+            return;
+          }
+          try {
+            handleFirestoreError(error, OperationType.LIST, path);
+          } catch (wrapped) {
+            onError(wrapped as Error);
+          }
+        },
+      );
+      if (disposed) {
+        unsub();
+      } else {
+        slotUnsub = unsub;
+        unsubs.push(unsub);
+      }
+    };
+
+    attach(true);
   };
 
   subLimited<AuditLog>('audit_logs', 'auditLogs', 100);

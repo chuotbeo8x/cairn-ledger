@@ -47,7 +47,7 @@ import {
   buildReminderMessage,
   ShareMemberItem,
 } from '../core/shareTemplates.ts';
-import { publishPublicCycleProjection } from '../services/ledgerService.ts';
+import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
 
 export type ShareScenario = 'summary' | 'reminder' | 'member';
 type ShareFormatTab = 'message' | 'image' | 'link';

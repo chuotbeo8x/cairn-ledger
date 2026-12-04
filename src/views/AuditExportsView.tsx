@@ -30,6 +30,7 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import {
+  classifyCashBookEntry,
   computeCycleMetrics,
   computeSettlementPlan,
   formatCurrency,
@@ -47,14 +48,14 @@ import {
   renderSettlementCardPng,
 } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
+import { WorkspaceHydratedData } from '../services/ledger/shared.ts';
 import {
   fetchFullWorkspaceSnapshot,
   ImmutabilityProbeResult,
   registerExportBundle,
   runLiveDatabaseImmutabilityProbe,
   verifyPublicBundleHash,
-  WorkspaceHydratedData,
-} from '../services/ledgerService.ts';
+} from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
 
 interface AuditExportsViewProps {
@@ -131,10 +132,14 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       computeSettlementPlan({
         positions: metrics.member_positions,
         poolBalance: metrics.pool_balance,
-        algorithm: cycle?.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT',
+        algorithm:
+          workspace.mode === 'ORGANIZATION' || cycle?.settlement_mode !== 'P2P_ONLY'
+            ? 'POOL_SETTLEMENT'
+            : 'P2P_MIN_TRANSFERS',
         billingMode: 'SEPARATE',
+        members,
       }),
-    [metrics, cycle],
+    [metrics, cycle, workspace.mode, members],
   );
 
   const cycleTxs = useMemo(
@@ -237,14 +242,15 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       });
       const hash = await computeSha256Hex(wb.uint8);
       PlatformBridge.triggerBlobDownload(wb.blob, wb.filename);
+      const approvedCycleTxs = cycleTxs.filter((tx) => tx.status === 'APPROVED');
       await registerExportBundle({
         workspace,
         cycle,
         bundleType: 'XLSX',
         filename: wb.filename,
         sha256Hash: hash,
-        txCount: cycleTxs.length,
-        totalVolume: metrics.total_expenses + metrics.total_contributions,
+        txCount: approvedCycleTxs.length,
+        totalVolume: approvedCycleTxs.reduce((sum, tx) => sum + tx.base_amount, 0),
         actor: actorMember,
       });
       setHashInput(hash);
@@ -414,10 +420,41 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
     setVerifiedBundle(found ?? 'NOT_FOUND');
   };
 
+  const { cashBookEntries, receiptTxs, paymentTxs, totalCashIn, totalCashOut } = useMemo(() => {
+    const approvedById = new Map(
+      transactions.filter((x) => x.status === 'APPROVED').map((x) => [x.id, x]),
+    );
+    const entries: Array<{ tx: LedgerTransaction; dir: 'IN' | 'OUT' }> = [];
+    const receipts: LedgerTransaction[] = [];
+    const payments: LedgerTransaction[] = [];
+    let totalIn = 0;
+    let totalOut = 0;
+
+    for (const tx of cycleTxs) {
+      const dir = classifyCashBookEntry(tx, approvedById);
+      if (!dir) continue;
+      entries.push({ tx, dir });
+      if (dir === 'IN') {
+        receipts.push(tx);
+        totalIn += tx.base_amount;
+      } else {
+        payments.push(tx);
+        totalOut += tx.base_amount;
+      }
+    }
+
+    return {
+      cashBookEntries: entries,
+      receiptTxs: receipts,
+      paymentTxs: payments,
+      totalCashIn: totalIn,
+      totalCashOut: totalOut,
+    };
+  }, [cycleTxs, transactions]);
+
+  const voucherOptions = voucherType === 'RECEIPT' ? receiptTxs : paymentTxs;
   const selectedVoucherTx =
-    cycleTxs.find((x) => x.id === voucherTxId) ||
-    cycleTxs.find((x) => (voucherType === 'RECEIPT' ? x.tx_type === 'CONTRIBUTION' : x.tx_type === 'EXPENSE')) ||
-    cycleTxs[0];
+    voucherOptions.find((x) => x.id === voucherTxId) || voucherOptions[0];
 
   return (
     <div className="space-y-6">
@@ -744,12 +781,12 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                 ))}
               </div>
               <div className="flex items-center gap-2">
-                {voucherType !== 'CASHBOOK' && (
+                {voucherType !== 'CASHBOOK' && voucherOptions.length > 0 && (
                   <AppSelect
-                    value={voucherTxId || selectedVoucherTx?.id || ''}
+                    value={selectedVoucherTx?.id || ''}
                     onChange={setVoucherTxId}
                     className="h-9 rounded-lg max-w-[220px]"
-                    options={cycleTxs.map((tx) => ({
+                    options={voucherOptions.map((tx) => ({
                       value: tx.id,
                       label: `#${tx.server_seq} · ${tx.title}`,
                     }))}
@@ -801,35 +838,47 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                 </div>
               </div>
 
-              {voucherType !== 'CASHBOOK' && selectedVoucherTx ? (
-                <div className="space-y-3 text-sm border border-slate-200 rounded-xl p-5">
-                  <div className="grid grid-cols-3 gap-2">
-                    <span className="text-slate-500">Số phiếu:</span>
-                    <span className="col-span-2 font-mono font-bold">#{selectedVoucherTx.server_seq}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <span className="text-slate-500">{t.vouchers.payerReceiver}:</span>
-                    <span className="col-span-2 font-semibold">{memberName(selectedVoucherTx.payer_member_id)}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <span className="text-slate-500">Lý do thu / chi:</span>
-                    <span className="col-span-2">{selectedVoucherTx.title}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <span className="text-slate-500">Số tiền gốc:</span>
-                    <span className="col-span-2 font-mono font-bold text-base">
-                      {formatCurrency(selectedVoucherTx.base_amount, workspace.base_currency)}
-                    </span>
-                  </div>
-                  {selectedVoucherTx.e_invoice_number && (
+              {voucherType !== 'CASHBOOK' ? (
+                selectedVoucherTx ? (
+                  <div className="space-y-3 text-sm border border-slate-200 rounded-xl p-5">
                     <div className="grid grid-cols-3 gap-2">
-                      <span className="text-slate-500">Kèm theo hóa đơn:</span>
-                      <span className="col-span-2 font-mono">
-                        MST {selectedVoucherTx.e_invoice_tax_code} · Số {selectedVoucherTx.e_invoice_number}
+                      <span className="text-slate-500">Số phiếu:</span>
+                      <span className="col-span-2 font-mono font-bold">#{selectedVoucherTx.server_seq}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <span className="text-slate-500">{t.vouchers.payerReceiver}:</span>
+                      <span className="col-span-2 font-semibold">{memberName(selectedVoucherTx.payer_member_id)}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <span className="text-slate-500">Lý do thu / chi:</span>
+                      <span className="col-span-2">{selectedVoucherTx.title}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <span className="text-slate-500">Số tiền gốc:</span>
+                      <span className="col-span-2 font-mono font-bold text-base">
+                        {formatCurrency(selectedVoucherTx.base_amount, workspace.base_currency)}
                       </span>
                     </div>
-                  )}
-                </div>
+                    {selectedVoucherTx.e_invoice_number && (
+                      <div className="grid grid-cols-3 gap-2">
+                        <span className="text-slate-500">Kèm theo hóa đơn:</span>
+                        <span className="col-span-2 font-mono">
+                          MST {selectedVoucherTx.e_invoice_tax_code} · Số {selectedVoucherTx.e_invoice_number}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="border border-slate-200 rounded-xl p-6 text-center text-xs text-slate-500">
+                    {voucherType === 'RECEIPT'
+                      ? lang === 'vi'
+                        ? 'Chưa có giao dịch Thu quỹ đã duyệt hợp lệ để lập Phiếu Thu.'
+                        : 'No approved cash receipt entries available.'
+                      : lang === 'vi'
+                        ? 'Chưa có giao dịch Chi quỹ đã duyệt hợp lệ để lập Phiếu Chi.'
+                        : 'No approved cash payment entries available.'}
+                  </div>
+                )
               ) : (
                 <div
                   data-table="true"
@@ -846,24 +895,40 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                       </tr>
                     </thead>
                     <tbody>
-                      {cycleTxs
-                        .filter((x) => x.status === 'APPROVED')
-                        .map((tx) => {
-                          const isIn = tx.tx_type === 'CONTRIBUTION' || tx.tx_type === 'REFUND';
-                          return (
-                            <tr key={tx.id}>
-                              <td className="border border-slate-300 p-2 font-mono snap-start whitespace-nowrap">#{tx.server_seq}</td>
-                              <td className="border border-slate-300 p-2 font-mono tabular-nums snap-start whitespace-nowrap">{formatDate(tx.occurred_at)}</td>
-                              <td className="border border-slate-300 p-2 snap-start">{tx.title}</td>
-                              <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
-                                {isIn ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
-                              </td>
-                              <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
-                                {!isIn ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
-                              </td>
-                            </tr>
-                          );
-                        })}
+                      {cashBookEntries.map(({ tx, dir }) => (
+                        <tr key={tx.id}>
+                          <td className="border border-slate-300 p-2 font-mono snap-start whitespace-nowrap">#{tx.server_seq}</td>
+                          <td className="border border-slate-300 p-2 font-mono tabular-nums snap-start whitespace-nowrap">{formatDate(tx.occurred_at)}</td>
+                          <td className="border border-slate-300 p-2 snap-start">{tx.title}</td>
+                          <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
+                            {dir === 'IN' ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
+                          </td>
+                          <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
+                            {dir === 'OUT' ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
+                          </td>
+                        </tr>
+                      ))}
+                      {cashBookEntries.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="border border-slate-300 p-4 text-center text-slate-500">
+                            {lang === 'vi'
+                              ? 'Chưa có phát sinh tiền mặt / ngân hàng đã duyệt trong kỳ.'
+                              : 'No approved cash movements in this cycle.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        <tr className="bg-slate-50 font-bold">
+                          <td colSpan={3} className="border border-slate-300 p-2 text-right">
+                            {lang === 'vi' ? 'Tổng cộng phát sinh Thu / Chi:' : 'Total Inflow / Outflow:'}
+                          </td>
+                          <td className="border border-slate-300 p-2 text-right font-mono whitespace-nowrap">
+                            {formatCurrency(totalCashIn, workspace.base_currency)}
+                          </td>
+                          <td className="border border-slate-300 p-2 text-right font-mono whitespace-nowrap">
+                            {formatCurrency(totalCashOut, workspace.base_currency)}
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>

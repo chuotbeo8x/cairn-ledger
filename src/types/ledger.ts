@@ -319,6 +319,7 @@ export interface SyncQuarantine {
   payment_account_id: string;
   reason: string;
   status: 'QUARANTINED' | 'MOVED' | 'DISCARDED';
+  payload_json?: string;
   created_at: string;
 }
 
@@ -441,7 +442,9 @@ export interface OfflineQueuedTx {
   notes: string;
   payer_member_id: string;
   fund_id: string;
+  to_fund_id?: string;
   payment_account_id: string;
+  to_payment_account_id?: string;
   original_amount: number;
   original_currency: string;
   exchange_rate: number;

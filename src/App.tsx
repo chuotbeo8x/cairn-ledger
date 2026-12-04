@@ -130,7 +130,7 @@ export default function App() {
         hadUser = true;
       } else if (hadUser) {
         hadUser = false;
-        void import('./core/offlineDb.ts').then((m) => m.clearAllOfflineData());
+        void import('./lib/firebase.ts').then((m) => m.purgeClientSessionCaches());
       }
     });
     return () => unsub();

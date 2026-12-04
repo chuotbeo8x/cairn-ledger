@@ -22,6 +22,7 @@ import {
 import {
   Cycle,
   Fund,
+  FundPermission,
   Lang,
   LedgerTransaction,
   PaymentAccount,
@@ -31,12 +32,12 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency, formatDate, maskDisplayName } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDate, getEffectiveWorkspaceRole, maskDisplayName } from '../core/ledgerMath.ts';
 import {
   groupTransactionsByDate,
   sortTransactionsByDateDesc,
 } from '../core/ledgerDateGroups.ts';
-import { reviewPendingTransaction } from '../services/ledgerService.ts';
+import { reviewPendingTransaction } from '../services/ledger/transactionService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { LedgerCardView } from '../components/LedgerCardView.tsx';
@@ -95,6 +96,7 @@ interface LedgerViewProps {
   cycle: Cycle | undefined;
   members: WorkspaceMember[];
   funds: Fund[];
+  fundPermissions?: FundPermission[];
   accounts: PaymentAccount[];
   transactions: LedgerTransaction[];
   actorMember?: WorkspaceMember;
@@ -111,6 +113,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   cycle,
   members,
   funds,
+  fundPermissions = [],
   accounts,
   transactions,
   actorMember,
@@ -153,8 +156,9 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     [transactions],
   );
 
-  const reversedParentIds = useMemo(() => {
+  const { reversedParentIds, refundedBaseByParentId } = useMemo(() => {
     const set = new Set<string>();
+    const totals = new Map<string, number>();
     for (const item of transactions) {
       if (
         item.status !== 'REJECTED' &&
@@ -162,15 +166,22 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
         (item.tx_type === 'REFUND' || item.tx_type === 'TRANSFER')
       ) {
         set.add(item.parent_transaction_id);
+        if (item.tx_type === 'REFUND') {
+          totals.set(
+            item.parent_transaction_id,
+            (totals.get(item.parent_transaction_id) ?? 0) + item.base_amount,
+          );
+        }
       }
     }
-    return set;
+    return { reversedParentIds: set, refundedBaseByParentId: totals };
   }, [transactions]);
 
   const canReverseTx = (tx: LedgerTransaction) =>
     tx.status === 'APPROVED' &&
     cycle?.status === 'OPEN' &&
-    (tx.tx_type === 'EXPENSE' ||
+    !tx.parent_transaction_id &&
+    ((tx.tx_type === 'EXPENSE' && (refundedBaseByParentId.get(tx.id) ?? 0) < tx.base_amount) ||
       ((tx.tx_type === 'CONTRIBUTION' || (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'INTERNAL')) &&
         !reversedParentIds.has(tx.id)));
 
@@ -186,15 +197,53 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     [txById],
   );
 
+  const canApprovePendingTx = useCallback(
+    (tx: LedgerTransaction): boolean => {
+      if (tx.status !== 'PENDING' || !cycle || cycle.status === 'CLOSED' || !actorMember) return false;
+      const role = getEffectiveWorkspaceRole(workspace, actorMember);
+      if (workspace.mode === 'ORGANIZATION' && workspace.member_uids.length > 1 && tx.created_by_uid === actorMember.user_id) {
+        return false;
+      }
+      if (role === 'OWNER' || role === 'ADMIN') return true;
+      if (!tx.fund_id) return role === 'APPROVER';
+      const matched = fundPermissions.find(
+        (fp) => fp.fund_id === tx.fund_id && fp.member_id === actorMember.id,
+      );
+      if (role === 'APPROVER') {
+        return !matched || matched.role === 'APPROVER' || matched.role === 'TREASURER';
+      }
+      if (role === 'MEMBER') {
+        return matched?.role === 'APPROVER';
+      }
+      return false;
+    },
+    [workspace, cycle, actorMember, fundPermissions],
+  );
+
+  const canEditPendingTx = useCallback(
+    (tx: LedgerTransaction): boolean => {
+      if (tx.status !== 'PENDING' || !cycle || cycle.status === 'CLOSED' || !actorMember) return false;
+      const role = getEffectiveWorkspaceRole(workspace, actorMember);
+      if (role === 'OWNER' || role === 'ADMIN') return true;
+      if (role === 'APPROVER' || role === 'MEMBER') {
+        return tx.created_by_uid === actorMember.user_id;
+      }
+      return false;
+    },
+    [workspace, cycle, actorMember],
+  );
+
   const handleReviewPending = async (tx: LedgerTransaction, decision: 'APPROVED' | 'REJECTED') => {
-    if (!actorMember) return;
+    if (reviewingId || !actorMember) return;
     setReviewingId(tx.id);
     try {
       await reviewPendingTransaction({
         workspaceId: workspace.id,
+        workspace,
         tx,
         decision,
         approver: actorMember,
+        fundPermissions,
       });
       onToast?.(
         decision === 'APPROVED'
@@ -212,20 +261,24 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     }
   };
 
+  const memberById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const fundById = useMemo(() => new Map(funds.map((f) => [f.id, f])), [funds]);
+  const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+
   const memberName = useCallback(
     (id: string) =>
       id === SYSTEM_POOL_ID
         ? t.common.pool
-        : maskDisplayName(members.find((m) => m.id === id)?.display_name ?? id),
-    [members, t.common.pool],
+        : maskDisplayName(memberById.get(id)?.display_name ?? id),
+    [memberById, t.common.pool],
   );
   const fundName = useCallback(
-    (id: string) => funds.find((f) => f.id === id)?.name ?? '—',
-    [funds],
+    (id: string) => fundById.get(id)?.name ?? '—',
+    [fundById],
   );
   const accountName = useCallback(
-    (id: string) => accounts.find((a) => a.id === id)?.name ?? '—',
-    [accounts],
+    (id: string) => accountById.get(id)?.name ?? '—',
+    [accountById],
   );
   const transferTagLabel = (tag: string) => {
     if (tag === 'INTERNAL') return lang === 'vi' ? 'Chuyển nội bộ' : 'Internal transfer';
@@ -245,8 +298,8 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     (id: string) =>
       id === SYSTEM_POOL_ID
         ? t.common.pool
-        : members.find((m) => m.id === id)?.display_name ?? id,
-    [members, t.common.pool],
+        : memberById.get(id)?.display_name ?? id,
+    [memberById, t.common.pool],
   );
 
   const minAmountBound = parseFilterBound(minAmountInput);
@@ -359,7 +412,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     let inflow = 0;
     let outflow = 0;
     for (const tx of filtered) {
-      if (tx.status === 'REJECTED') continue;
+      if (tx.status !== 'APPROVED') continue;
       if (isInflowTx(tx)) {
         inflow += tx.base_amount;
       } else if (tx.tx_type !== 'TRANSFER') {
@@ -1024,9 +1077,9 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                     </td>
                     <td className="py-2 sm:py-3 px-3 sm:px-4 text-right align-top whitespace-nowrap snap-start">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        {tx.status === 'PENDING' && cycle?.status === 'OPEN' && actorMember && (
+                        {tx.status === 'PENDING' && actorMember && (
                           <>
-                            {onEditPendingTx && (
+                            {onEditPendingTx && canEditPendingTx(tx) && (
                               <ActionIconButton
                                 icon={<Pencil className="w-3.5 h-3.5" />}
                                 tooltip={lang === 'vi' ? 'Sửa phiếu chờ duyệt' : 'Edit pending entry'}
@@ -1034,20 +1087,24 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                                 onClick={() => onEditPendingTx(tx)}
                               />
                             )}
-                            <ActionIconButton
-                              icon={<Check className="w-3.5 h-3.5" />}
-                              tooltip={lang === 'vi' ? 'Duyệt giao dịch' : 'Approve transaction'}
-                              tone="solid-emerald"
-                              disabled={reviewingId === tx.id}
-                              onClick={() => handleReviewPending(tx, 'APPROVED')}
-                            />
-                            <ActionIconButton
-                              icon={<X className="w-3.5 h-3.5" />}
-                              tooltip={lang === 'vi' ? 'Từ chối giao dịch' : 'Reject transaction'}
-                              tone="rose"
-                              disabled={reviewingId === tx.id}
-                              onClick={() => handleReviewPending(tx, 'REJECTED')}
-                            />
+                            {canApprovePendingTx(tx) && (
+                              <>
+                                <ActionIconButton
+                                  icon={<Check className="w-3.5 h-3.5" />}
+                                  tooltip={lang === 'vi' ? 'Duyệt giao dịch' : 'Approve transaction'}
+                                  tone="solid-emerald"
+                                  disabled={reviewingId === tx.id}
+                                  onClick={() => handleReviewPending(tx, 'APPROVED')}
+                                />
+                                <ActionIconButton
+                                  icon={<X className="w-3.5 h-3.5" />}
+                                  tooltip={lang === 'vi' ? 'Từ chối giao dịch' : 'Reject transaction'}
+                                  tone="rose"
+                                  disabled={reviewingId === tx.id}
+                                  onClick={() => handleReviewPending(tx, 'REJECTED')}
+                                />
+                              </>
+                            )}
                           </>
                         )}
 
@@ -1196,6 +1253,8 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           accountName={accountName}
           isInflowTx={isInflowTx}
           canReverseTx={canReverseTx}
+          canApprovePendingTx={canApprovePendingTx}
+          canEditPendingTx={canEditPendingTx}
           onToggleExpand={(id) => setExpandedId((prev) => (prev === id ? null : id))}
           onReviewPending={handleReviewPending}
           onEditPendingTx={onEditPendingTx}

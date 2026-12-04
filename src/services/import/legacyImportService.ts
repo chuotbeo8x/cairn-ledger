@@ -1,5 +1,6 @@
-import { collection, doc, getDocs, setDoc, writeBatch } from "firebase/firestore";
+import { collection, doc, getDocs, query, setDoc, where, writeBatch } from "firebase/firestore";
 import { auth, db } from "../../lib/firebase.ts";
+import { BatchOp, commitBatchOperations } from "../ledger/shared.ts";
 import {
   AuditLog,
   ContributionRequest,
@@ -119,7 +120,9 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
 
   const root = options.database;
   const fundsObj = (root.funds || {}) as Record<string, Record<string, unknown>>;
-  const fundData = fundsObj[options.fundId];
+  const fundData = Object.prototype.hasOwnProperty.call(fundsObj, options.fundId)
+    ? fundsObj[options.fundId]
+    : undefined;
   if (!fundData) {
     throw new Error(`Không tìm thấy Quỹ ID [${options.fundId}] trong dữ liệu cũ.`);
   }
@@ -163,7 +166,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
     name: wsName,
     mode: wsMode,
     base_currency: (String(fundData.currency || 'VND')).toUpperCase().slice(0, 8),
-    approval_required: false,
+    approval_required: wsMode === 'ORGANIZATION',
     default_settlement_mode: 'HYBRID',
     default_rollover_mode: 'FULL_ROLLOVER',
     owner_uid: currentUid,
@@ -233,7 +236,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
     const memberDoc: WorkspaceMember = {
       id: memId,
       workspace_id: wsId,
-      user_id: isOwner ? currentUid : (String(m.userId || '').slice(0, 128)),
+      user_id: isOwner ? currentUid : isMigratorMode ? '' : (String(m.userId || '').slice(0, 128)),
       display_name: displayName,
       member_kind: isLinkedGoogle ? 'REAL' : 'VIRTUAL_INDIVIDUAL',
       base_role: baseRole,
@@ -289,13 +292,19 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
   }
 
   // Include all existing Google UIDs & emails from old members so they can access immediately (even on a new Firebase project)
+  const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const memberUidSet = new Set<string>([currentUid]);
   const memberEmailSet = new Set<string>();
   const memberRoles: Record<string, WorkspaceMember['base_role']> = {
     [currentUid]: 'OWNER',
   };
   for (const m of createdMembers) {
-    if (m.user_id && /^[a-zA-Z0-9_-]+$/.test(m.user_id) && m.user_id.length <= 128) {
+    if (
+      m.user_id &&
+      !FORBIDDEN_PROTO_KEYS.has(m.user_id) &&
+      /^[a-zA-Z0-9_-]+$/.test(m.user_id) &&
+      m.user_id.length <= 128
+    ) {
       memberUidSet.add(m.user_id);
       if (m.user_id !== currentUid && Object.keys(memberRoles).length < 50) {
         memberRoles[m.user_id] = m.base_role;
@@ -1093,12 +1102,16 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
     if (key) oldByName.set(key, m);
   }
 
-  const batch = writeBatch(db);
+  const FORBIDDEN_SYNC_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const ops: BatchOp[] = [];
   let updatedMembers = 0;
   const nextMemberUids = new Set<string>(params.targetWorkspace.member_uids || []);
   const beforeUidCount = nextMemberUids.size;
   const nextMemberEmails = new Set<string>(params.targetWorkspace.member_emails || []);
   const beforeEmailCount = nextMemberEmails.size;
+  const nextMemberRoles: Record<string, WorkspaceMember['base_role']> = {
+    ...params.targetWorkspace.member_roles,
+  };
 
   for (const curMem of params.targetMembers) {
     const oldMem = oldByName.get(curMem.display_name.trim().toLowerCase());
@@ -1116,11 +1129,14 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
     const avatarUrl = /^https:\/\//i.test(rawAvatarUrl) ? rawAvatarUrl : '';
     const memberEmail = String(oldMem.email || curMem.email || '').trim().toLowerCase().slice(0, 200);
 
-    const nextUserId = (oldUid && /^[a-zA-Z0-9_-]+$/.test(oldUid) ? oldUid : curMem.user_id).slice(0, 128);
+    const nextUserId = (oldUid && !FORBIDDEN_SYNC_KEYS.has(oldUid) && /^[a-zA-Z0-9_-]+$/.test(oldUid) ? oldUid : curMem.user_id).slice(0, 128);
     const nextKind = nextUserId ? 'REAL' : curMem.member_kind;
 
-    if (nextUserId && /^[a-zA-Z0-9_-]+$/.test(nextUserId)) {
+    if (nextUserId && !FORBIDDEN_SYNC_KEYS.has(nextUserId) && /^[a-zA-Z0-9_-]+$/.test(nextUserId)) {
       nextMemberUids.add(nextUserId);
+      if (nextUserId !== params.targetWorkspace.owner_uid && Object.keys(nextMemberRoles).length < 50) {
+        nextMemberRoles[nextUserId] = curMem.base_role === 'OWNER' ? 'ADMIN' : curMem.base_role;
+      }
     }
     if (memberEmail && memberEmail.includes('@')) {
       nextMemberEmails.add(memberEmail);
@@ -1136,14 +1152,18 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
       (avatarUrl && avatarUrl !== (curMem.avatar_url || ''));
 
     if (changed) {
-      batch.update(doc(db, 'workspaces', params.targetWorkspace.id, 'members', curMem.id), {
-        user_id: nextUserId,
-        member_kind: nextKind,
-        payment_bank_bin: bankBin.slice(0, 16),
-        payment_account_no: accNo,
-        payment_account_name: accName,
-        ...(memberEmail ? { email: memberEmail } : {}),
-        ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
+      ops.push({
+        type: 'update',
+        ref: doc(db, 'workspaces', params.targetWorkspace.id, 'members', curMem.id),
+        data: {
+          user_id: nextUserId,
+          member_kind: nextKind,
+          payment_bank_bin: bankBin.slice(0, 16),
+          payment_account_no: accNo,
+          payment_account_name: accName,
+          ...(memberEmail ? { email: memberEmail } : {}),
+          ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
+        },
       });
       updatedMembers++;
     }
@@ -1154,10 +1174,15 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
   const emailArray = Array.from(nextMemberEmails).slice(0, 50);
   const addedEmails = emailArray.length - beforeEmailCount;
   if (addedUids > 0 || addedEmails > 0) {
-    batch.update(doc(db, 'workspaces', params.targetWorkspace.id), {
-      member_uids: uidArray,
-      ...(emailArray.length > 0 ? { member_emails: emailArray } : {}),
-      updated_at: nowIso(),
+    ops.push({
+      type: 'update',
+      ref: doc(db, 'workspaces', params.targetWorkspace.id),
+      data: {
+        member_uids: uidArray,
+        member_roles: nextMemberRoles,
+        ...(emailArray.length > 0 ? { member_emails: emailArray } : {}),
+        updated_at: nowIso(),
+      },
     });
   }
 
@@ -1170,28 +1195,34 @@ export async function syncLegacyGoogleMembersToWorkspace(params: {
   const fundBankBin = findBankBinByName(String(fundBankCfg.bankName || fundBankCfg.bankId || ''));
 
   if (fundAccNo && fundBankBin) {
-    const accSnap = await getDocs(collection(db, 'workspaces', params.targetWorkspace.id, 'payment_accounts'));
+    const accSnap = await getDocs(
+      query(
+        collection(db, 'workspaces', params.targetWorkspace.id, 'payment_accounts'),
+        where('workspace_id', '==', params.targetWorkspace.id),
+      ),
+    );
     const existingAccs = accSnap.docs.map((d) => d.data() as PaymentAccount);
     const alreadyHasSameAcc = existingAccs.some(
       (a) => a.account_number === fundAccNo && a.bank_bin === fundBankBin,
     );
     if (!alreadyHasSameAcc && existingAccs.length > 0) {
       const targetAcc = existingAccs.find((a) => !a.account_number) || existingAccs[0];
-      batch.update(doc(db, 'workspaces', params.targetWorkspace.id, 'payment_accounts', targetAcc.id), {
-        name: `${fundBankName || 'Bank'} (${fundAccNo.slice(-4)})`,
-        account_type: 'BANK',
-        bank_bin: fundBankBin,
-        bank_name: fundBankName,
-        account_number: fundAccNo,
-        account_holder: fundAccHolder,
+      ops.push({
+        type: 'update',
+        ref: doc(db, 'workspaces', params.targetWorkspace.id, 'payment_accounts', targetAcc.id),
+        data: {
+          name: `${fundBankName || 'Bank'} (${fundAccNo.slice(-4)})`,
+          bank_bin: fundBankBin,
+          bank_name: fundBankName,
+          account_number: fundAccNo,
+          account_holder: fundAccHolder,
+        },
       });
       updatedAccounts++;
     }
   }
 
-  if (updatedMembers > 0 || addedUids > 0 || addedEmails > 0 || updatedAccounts > 0) {
-    await batch.commit();
-  }
+  await commitBatchOperations(ops, 400);
 
   return { updatedMembers, addedUids: Math.max(0, addedUids), updatedAccounts };
 }

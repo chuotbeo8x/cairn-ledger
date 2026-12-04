@@ -19,7 +19,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
+import { formatCurrency } from '../core/ledgerMath.ts';
 import { LedgerDateGroup } from '../core/ledgerDateGroups.ts';
 import { useDict } from '../i18n/translations.ts';
 
@@ -265,11 +265,18 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                       }`}
                     >
                       {/* Primary Card Summary (Click to Expand) */}
-                      <button
-                        type="button"
+                      <div
+                        role="button"
+                        tabIndex={0}
                         onClick={() => onToggleExpand(tx.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onToggleExpand(tx.id);
+                          }
+                        }}
                         aria-expanded={isExpanded}
-                        className={`group w-full text-left px-3.5 py-3 sm:p-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/40 ${
+                        className={`group w-full text-left px-3.5 py-3 sm:p-3.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/40 ${
                           isLast && !isExpanded ? 'rounded-b-2xl md:rounded-xl' : 'md:rounded-xl'
                         }`}
                       >
@@ -346,9 +353,43 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                           </div>
 
                           <div className="inline-flex items-center gap-1.5 shrink-0">
-                            <span className={`font-semibold whitespace-nowrap ${statusTextClass}`}>
-                              {statusLabel}
-                            </span>
+                            {showApproveActions && (
+                              <span
+                                className="inline-flex items-center gap-1 mr-0.5"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={reviewingId === tx.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onReviewPending(tx, 'APPROVED');
+                                  }}
+                                  aria-label={lang === 'vi' ? 'Duyệt giao dịch' : 'Approve transaction'}
+                                  className="min-h-[36px] px-2.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>{lang === 'vi' ? 'Duyệt' : 'Approve'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={reviewingId === tx.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onReviewPending(tx, 'REJECTED');
+                                  }}
+                                  aria-label={lang === 'vi' ? 'Từ chối giao dịch' : 'Reject transaction'}
+                                  className="min-h-[36px] min-w-[36px] px-2 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 disabled:opacity-50 inline-flex items-center justify-center"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </span>
+                            )}
+                            {!showApproveActions && (
+                              <span className={`font-semibold whitespace-nowrap ${statusTextClass}`}>
+                                {statusLabel}
+                              </span>
+                            )}
                             {isExpanded ? (
                               <ChevronUp className="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-colors" />
                             ) : (
@@ -356,7 +397,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                             )}
                           </div>
                         </div>
-                      </button>
+                      </div>
 
                       {/* Expanded Detail Section */}
                       {isExpanded && (
@@ -365,36 +406,18 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                             isLast ? 'rounded-b-2xl' : ''
                           }`}
                         >
-                          {/* Compact Key-Value Details */}
+                          {/* Compact Incremental Key-Value Details */}
                           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
-                            <div>
-                              <dt className="text-[11px] text-slate-500">
-                                {lang === 'vi' ? 'Ngày giao dịch' : 'Date'}
-                              </dt>
-                              <dd className="font-mono font-medium text-slate-800 mt-0.5 tabular-nums">
-                                {formatDate(tx.occurred_at)}
-                              </dd>
-                            </div>
-
-                            <div>
-                              <dt className="text-[11px] text-slate-500">
-                                {lang === 'vi' ? 'Quỹ & Tài khoản' : 'Fund & Account'}
-                              </dt>
-                              <dd className="font-medium text-slate-800 mt-0.5 break-words">
-                                {fundName(tx.fund_id)} · {accountName(tx.payment_account_id)}
-                              </dd>
-                            </div>
-
-                  {workspace.mode !== 'PERSONAL' && (
-                    <div>
-                      <dt className="text-[11px] text-slate-500">
-                        {lang === 'vi' ? 'Người chi / Nguồn tiền' : 'Payer / Source'}
-                      </dt>
-                      <dd className="font-medium text-slate-800 mt-0.5 break-words">
-                        {memberName(tx.payer_member_id)}
-                      </dd>
-                    </div>
-                  )}
+                            {workspace.mode !== 'PERSONAL' && (
+                              <div>
+                                <dt className="text-[11px] text-slate-500">
+                                  {lang === 'vi' ? 'Tài khoản' : 'Account'}
+                                </dt>
+                                <dd className="font-medium text-slate-800 mt-0.5 break-words">
+                                  {accountName(tx.payment_account_id)}
+                                </dd>
+                              </div>
+                            )}
 
                   {tx.transfer_tag && (
                     <div>

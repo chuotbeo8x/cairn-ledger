@@ -17,6 +17,7 @@ import {
 import {
   computeFundAndAccountBalancesWithSummaries,
   formatCurrency,
+  getEffectiveWorkspaceRole,
   maskBankAccount,
 } from '../core/ledgerMath.ts';
 import { findBankByBin, VIETNAM_BANKS } from '../core/vietqr.ts';
@@ -79,7 +80,9 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   // One-time silent Admin backfill of fund_deltas & account_deltas onto legacy CLOSED cycles
   // whenever all-history transactions are loaded, making subsequent visits O(active_cycle).
   const backfilledDeltaIdsRef = useRef<Set<string>>(new Set());
-  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const isAdmin = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
+  const canManage = isAdmin && !workspace.archived;
   useEffect(() => {
     if (!hasAllHistoryTxs || !isAdmin || workspace.archived || transactions.length === 0) return;
     const candidates = cycles.filter(
@@ -140,9 +143,25 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   const [permMemberId, setPermMemberId] = useState(members[0]?.id || '');
   const [permRole, setPermRole] = useState<FundRole>('TREASURER');
 
+  const [showAddFund, setShowAddFund] = useState(false);
+  const [showAddAccount, setShowAddAccount] = useState(false);
   const [qrPreviewAcc, setQrPreviewAcc] = useState<PaymentAccount | null>(null);
   const [bankQrTarget, setBankQrTarget] = useState<'add' | 'edit' | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
+
+  useEffect(() => {
+    if (funds.length > 0 && (!permFundId || !funds.some((f) => f.id === permFundId))) {
+      setPermFundId(funds[0].id);
+    }
+  }, [funds, permFundId]);
+
+  useEffect(() => {
+    if (activeMembers.length > 0 && (!permMemberId || !activeMembers.some((m) => m.id === permMemberId))) {
+      setPermMemberId(activeMembers[0].id);
+    }
+  }, [activeMembers, permMemberId]);
 
   const isFundUsed = (fundId: string) =>
     transactions.some((tx) => tx.fund_id === fundId || tx.to_fund_id === fundId) ||
@@ -168,6 +187,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
       setFundName('');
       setFundCode('');
       setBudgetCap(0);
+      setShowAddFund(false);
       onToast(lang === 'vi' ? 'Đã tạo quỹ con mới.' : 'Sub-fund created.');
     } catch (err) {
       onToast((err as Error).message);
@@ -254,6 +274,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
       setAccNo('');
       setAccHolder('');
       setOpeningBal(0);
+      setShowAddAccount(false);
       onToast(lang === 'vi' ? 'Đã thêm tài khoản / ví tiền mới.' : 'Payment account added.');
     } catch (err) {
       onToast((err as Error).message);
@@ -359,18 +380,41 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         {/* Logical Purpose Funds */}
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-                <Wallet className="w-4 h-4 text-emerald-600" />
+                <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>{lang === 'vi' ? 'Quỹ con theo mục đích' : 'Purpose Sub-Funds'}</span>
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 mt-0.5">
                 {lang === 'vi'
                   ? 'Chia ngân sách bên trong quỹ này thành các hũ quỹ con và theo dõi hạn mức chi tiêu.'
                   : 'Organize internal budgets into sub-funds and track spending caps.'}
               </p>
             </div>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setShowAddFund((v) => !v)}
+                className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                  showAddFund
+                    ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'bg-brand text-white hover:bg-brand-hover'
+                }`}
+              >
+                {showAddFund ? (
+                  <>
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>{lang === 'vi' ? 'Hủy' : 'Cancel'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>{lang === 'vi' ? 'Thêm quỹ con' : 'Add Sub-Fund'}</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
 
           <div className="divide-y divide-slate-100">
@@ -435,7 +479,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setEditingFundId(null)}
-                          className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 inline-flex items-center gap-1"
+                          className="min-h-[40px] sm:min-h-[36px] px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 inline-flex items-center gap-1"
                         >
                           <X className="w-3.5 h-3.5" />
                           <span>{lang === 'vi' ? 'Hủy' : 'Cancel'}</span>
@@ -444,7 +488,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => handleSaveFund(f)}
-                          className="min-h-[34px] px-3 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1"
+                          className="min-h-[40px] sm:min-h-[36px] px-3 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1"
                         >
                           <Check className="w-3.5 h-3.5" />
                           <span>{lang === 'vi' ? 'Lưu' : 'Save'}</span>
@@ -484,41 +528,45 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                       >
                         {formatCurrency(stat.balance, workspace.base_currency)}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => startEditFund(f)}
-                        className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
-                        title={lang === 'vi' ? 'Sửa quỹ' : 'Edit fund'}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      {!isConfirmingDelete ? (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteFundId(f.id)}
-                          className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-red-600 hover:border-red-200"
-                          title={lang === 'vi' ? 'Xóa quỹ' : 'Delete fund'}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      ) : (
-                        <div className="flex items-center gap-1">
+                      {canManage && (
+                        <>
                           <button
                             type="button"
-                            disabled={busy}
-                            onClick={() => handleDeleteFund(f)}
-                            className="min-h-[34px] px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold"
+                            onClick={() => startEditFund(f)}
+                            className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
+                            title={lang === 'vi' ? 'Sửa quỹ' : 'Edit fund'}
                           >
-                            {lang === 'vi' ? 'Xóa' : 'Delete'}
+                            <Pencil className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteFundId(null)}
-                            className="min-h-[34px] px-2 rounded-lg border border-slate-200 text-[11px] text-slate-600"
-                          >
-                            {lang === 'vi' ? 'Hủy' : 'Cancel'}
-                          </button>
-                        </div>
+                          {!isConfirmingDelete ? (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteFundId(f.id)}
+                              className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-red-600 hover:border-red-200"
+                              title={lang === 'vi' ? 'Xóa quỹ' : 'Delete fund'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleDeleteFund(f)}
+                                className="min-h-[40px] sm:min-h-[36px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold"
+                              >
+                                {lang === 'vi' ? 'Xóa' : 'Delete'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteFundId(null)}
+                                className="min-h-[40px] sm:min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs text-slate-600"
+                              >
+                                {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                              </button>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -544,70 +592,97 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
             })}
           </div>
 
-          <form onSubmit={handleAddFund} className="pt-3 border-t border-slate-200 space-y-2.5">
-            <div className="text-xs font-semibold text-slate-700">
-              {lang === 'vi' ? 'Thêm quỹ con mới' : 'Create Sub-Fund'}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-              <input
-                type="text"
-                required
-                value={fundName}
-                onChange={(e) => setFundName(e.target.value)}
-                placeholder={lang === 'vi' ? 'Tên quỹ con (VD: Quỹ Ăn uống)' : 'Sub-fund name'}
-                className="sm:col-span-5 h-10 rounded-xl border border-slate-200 px-3 text-xs"
-              />
-              <input
-                type="text"
-                value={fundCode}
-                onChange={(e) => setFundCode(e.target.value)}
-                placeholder="FOOD"
-                className="sm:col-span-3 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono uppercase"
-              />
-              <input
-                type="number"
-                min={0}
-                value={budgetCap || ''}
-                onChange={(e) => setBudgetCap(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                placeholder={lang === 'vi' ? 'Hạn mức (0 = không)' : 'Cap'}
-                className="sm:col-span-4 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              {subGroups.length > 0 && (
-                <AppSelect
-                  value={fundSubGroupId}
-                  onChange={setFundSubGroupId}
-                  options={[
-                    { value: '', label: lang === 'vi' ? 'Không gắn nhóm con' : 'No sub-group' },
-                    ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
-                  ]}
+          {canManage && showAddFund && (
+            <form onSubmit={handleAddFund} className="pt-3 border-t border-slate-200 space-y-2.5 bg-sky-50/40 -mx-5 px-5 py-4">
+              <div className="text-xs font-semibold text-slate-700">
+                {lang === 'vi' ? 'Thêm quỹ con mới' : 'Create Sub-Fund'}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={fundName}
+                  onChange={(e) => setFundName(e.target.value)}
+                  placeholder={lang === 'vi' ? 'Tên quỹ con (VD: Quỹ Ăn uống)' : 'Sub-fund name'}
+                  className="sm:col-span-5 h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs"
                 />
-              )}
-              <button
-                type="submit"
-                disabled={busy}
-                className="min-h-[40px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{lang === 'vi' ? 'Tạo quỹ con' : 'Add Sub-Fund'}</span>
-              </button>
-            </div>
-          </form>
+                <input
+                  type="text"
+                  value={fundCode}
+                  onChange={(e) => setFundCode(e.target.value)}
+                  placeholder="FOOD"
+                  className="sm:col-span-3 h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono uppercase"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={budgetCap || ''}
+                  onChange={(e) => setBudgetCap(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+                  placeholder={lang === 'vi' ? 'Hạn mức (0 = không)' : 'Cap'}
+                  className="sm:col-span-4 h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {subGroups.length > 0 && (
+                  <AppSelect
+                    value={fundSubGroupId}
+                    onChange={setFundSubGroupId}
+                    options={[
+                      { value: '', label: lang === 'vi' ? 'Không gắn nhóm con' : 'No sub-group' },
+                      ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
+                    ]}
+                  />
+                )}
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="min-h-[40px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{lang === 'vi' ? 'Tạo quỹ con' : 'Add Sub-Fund'}</span>
+                </button>
+              </div>
+            </form>
+          )}
         </section>
 
         {/* Physical Payment Accounts */}
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-          <div>
-            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-              <Landmark className="w-4 h-4 text-slate-700" />
-              <span>{lang === 'vi' ? 'Tài khoản & Ví tiền' : 'Bank & Cash Accounts'}</span>
-            </h3>
-            <p className="text-xs text-slate-500">
-              {lang === 'vi'
-                ? 'Tài khoản ngân hàng, tiền mặt hoặc ví điện tử dùng nhận chuyển khoản VietQR và theo dõi thu chi.'
-                : 'Bank, cash, or e-wallet accounts for VietQR and tracking.'}
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                <Landmark className="w-4 h-4 text-slate-700 shrink-0" />
+                <span>{lang === 'vi' ? 'Tài khoản & Ví tiền' : 'Bank & Cash Accounts'}</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {lang === 'vi'
+                  ? 'Tài khoản ngân hàng, tiền mặt hoặc ví điện tử dùng nhận chuyển khoản VietQR và theo dõi thu chi.'
+                  : 'Bank, cash, or e-wallet accounts for VietQR and tracking.'}
+              </p>
+            </div>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setShowAddAccount((v) => !v)}
+                className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                  showAddAccount
+                    ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    : 'bg-brand text-white hover:bg-brand-hover'
+                }`}
+              >
+                {showAddAccount ? (
+                  <>
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>{lang === 'vi' ? 'Hủy' : 'Cancel'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>{lang === 'vi' ? 'Thêm tài khoản' : 'Add Account'}</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
 
           <div className="divide-y divide-slate-100">
@@ -644,7 +719,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setBankQrTarget('edit')}
-                            className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                            className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
                           >
                             <QrCode className="w-3.5 h-3.5 text-emerald-600" />
                             <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
@@ -658,7 +733,10 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                             className="h-9 rounded-lg"
                             options={VIETNAM_BANKS.map((b) => ({
                               value: b.bin,
-                              label: `${b.shortName} (${b.bin})`,
+                              label:
+                                b.shortName.toLowerCase() === b.name.toLowerCase()
+                                  ? b.shortName
+                                  : `${b.shortName} · ${b.name}`,
                             }))}
                           />
                           <input
@@ -682,7 +760,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setEditingAccId(null)}
-                        className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 inline-flex items-center gap-1"
+                        className="min-h-[40px] sm:min-h-[36px] px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 inline-flex items-center gap-1"
                       >
                         <X className="w-3.5 h-3.5" />
                         <span>{lang === 'vi' ? 'Hủy' : 'Cancel'}</span>
@@ -691,7 +769,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                         type="button"
                         disabled={busy}
                         onClick={() => handleSaveAccount(a)}
-                        className="min-h-[34px] px-3 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1"
+                        className="min-h-[40px] sm:min-h-[36px] px-3 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>{lang === 'vi' ? 'Lưu' : 'Save'}</span>
@@ -702,202 +780,219 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
               }
 
               return (
-                <div key={a.id} className="py-3.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                        a.account_type === 'BANK'
-                          ? 'bg-indigo-50 border-indigo-200/80 text-indigo-700'
-                          : a.account_type === 'EWALLET'
-                            ? 'bg-sky-50 border-sky-200/80 text-sky-700'
-                            : 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
-                      }`}
-                    >
-                      {a.account_type === 'BANK' ? (
-                        <Landmark className="w-4 h-4" />
-                      ) : a.account_type === 'EWALLET' ? (
-                        <Smartphone className="w-4 h-4" />
-                      ) : (
-                        <Banknote className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 truncate">{a.name}</div>
-                      <div className="text-xs text-slate-500 font-mono truncate">
-                        {a.account_type === 'BANK'
-                          ? lang === 'vi'
-                            ? 'Ngân hàng'
-                            : 'Bank'
-                          : a.account_type === 'EWALLET'
+                <div key={a.id} className="py-3.5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                          a.account_type === 'BANK'
+                            ? 'bg-indigo-50 border-indigo-200/80 text-indigo-700'
+                            : a.account_type === 'EWALLET'
+                              ? 'bg-sky-50 border-sky-200/80 text-sky-700'
+                              : 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
+                        }`}
+                      >
+                        {a.account_type === 'BANK' ? (
+                          <Landmark className="w-4 h-4" />
+                        ) : a.account_type === 'EWALLET' ? (
+                          <Smartphone className="w-4 h-4" />
+                        ) : (
+                          <Banknote className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 truncate">{a.name}</div>
+                        <div className="text-xs text-slate-500 font-mono truncate">
+                          {a.account_type === 'BANK'
                             ? lang === 'vi'
-                              ? 'Ví điện tử'
-                              : 'E-Wallet'
-                            : lang === 'vi'
-                              ? 'Tiền mặt'
-                              : 'Cash'}
-                        {a.bank_name && a.bank_name !== a.account_type ? ` · ${a.bank_name}` : ''}
-                        {a.account_number ? ` · ${maskBankAccount(a.account_number)}` : ''}
+                              ? 'Ngân hàng'
+                              : 'Bank'
+                            : a.account_type === 'EWALLET'
+                              ? lang === 'vi'
+                                ? 'Ví điện tử'
+                                : 'E-Wallet'
+                              : lang === 'vi'
+                                ? 'Tiền mặt'
+                                : 'Cash'}
+                          {a.bank_name && a.bank_name !== a.account_type ? ` · ${a.bank_name}` : ''}
+                          {a.account_number ? ` · ${maskBankAccount(a.account_number)}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 pl-13 sm:pl-0">
+                      <div className="sm:text-right sm:mr-1">
+                        <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                          {formatCurrency(bal, a.currency)}
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono">
+                          {lang === 'vi' ? 'Đầu' : 'Init'}: {formatCurrency(a.opening_balance, a.currency)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {a.account_type === 'BANK' && a.account_number && (
+                          <button
+                            type="button"
+                            onClick={() => setQrPreviewAcc(qrPreviewAcc?.id === a.id ? null : a)}
+                            className={`min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg border flex items-center justify-center transition-colors ${
+                              qrPreviewAcc?.id === a.id
+                                ? 'border-brand bg-sky-50 text-brand'
+                                : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                            }`}
+                            title="VietQR"
+                          >
+                            <QrCode className="w-4 h-4 text-emerald-600" />
+                          </button>
+                        )}
+                        {canManage && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEditAccount(a)}
+                              className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
+                              title={lang === 'vi' ? 'Sửa tài khoản' : 'Edit account'}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            {!isConfirmingDelete ? (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteAccId(a.id)}
+                                className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-red-600 hover:border-red-200"
+                                title={lang === 'vi' ? 'Xóa tài khoản' : 'Delete account'}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleDeleteAccount(a)}
+                                  className="min-h-[40px] sm:min-h-[36px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold"
+                                >
+                                  {lang === 'vi' ? 'Xóa' : 'Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteAccId(null)}
+                                  className="min-h-[40px] sm:min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs text-slate-600"
+                                >
+                                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <div className="text-right mr-1">
-                      <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                        {formatCurrency(bal, a.currency)}
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-mono">
-                        {lang === 'vi' ? 'Đầu' : 'Init'}: {formatCurrency(a.opening_balance, a.currency)}
-                      </div>
-                    </div>
-                    {a.account_type === 'BANK' && a.account_number && (
-                      <button
-                        type="button"
-                        onClick={() => setQrPreviewAcc(qrPreviewAcc?.id === a.id ? null : a)}
-                        className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-700 hover:bg-slate-50"
-                        title="VietQR"
-                      >
-                        <QrCode className="w-3.5 h-3.5 text-emerald-600" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => startEditAccount(a)}
-                      className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50"
-                      title={lang === 'vi' ? 'Sửa tài khoản' : 'Edit account'}
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    {!isConfirmingDelete ? (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteAccId(a.id)}
-                        className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-red-600 hover:border-red-200"
-                        title={lang === 'vi' ? 'Xóa tài khoản' : 'Delete account'}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    ) : (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleDeleteAccount(a)}
-                          className="min-h-[34px] px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold"
-                        >
-                          {lang === 'vi' ? 'Xóa' : 'Delete'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteAccId(null)}
-                          className="min-h-[34px] px-2 rounded-lg border border-slate-200 text-[11px] text-slate-600"
-                        >
-                          {lang === 'vi' ? 'Hủy' : 'Cancel'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                  {qrPreviewAcc?.id === a.id && (
+                    <VietQrCard
+                      bankBin={a.bank_bin}
+                      bankName={a.bank_name}
+                      accountNumber={a.account_number}
+                      accountHolder={a.account_holder}
+                      purpose={`${cycle?.code || 'QUY'} NOP QUY`}
+                      cycleStatus={cycle?.status || 'OPEN'}
+                      lang={lang}
+                      compact
+                      onClose={() => setQrPreviewAcc(null)}
+                    />
+                  )}
                 </div>
               );
             })}
           </div>
 
-          {qrPreviewAcc && (
-            <VietQrCard
-              bankBin={qrPreviewAcc.bank_bin}
-              bankName={qrPreviewAcc.bank_name}
-              accountNumber={qrPreviewAcc.account_number}
-              accountHolder={qrPreviewAcc.account_holder}
-              purpose={`${cycle?.code || 'QUY'} NOP QUY`}
-              cycleStatus={cycle?.status || 'OPEN'}
-              lang={lang}
-              compact
-            />
-          )}
-
-          <form onSubmit={handleAddAccount} className="pt-3 border-t border-slate-200 space-y-2.5">
-            <div className="text-xs font-semibold text-slate-700">
-              {lang === 'vi' ? 'Thêm Tài khoản thanh toán' : 'Add Payment Account'}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-              <input
-                type="text"
-                required
-                value={accName}
-                onChange={(e) => setAccName(e.target.value)}
-                placeholder={lang === 'vi' ? 'Tên tài khoản (VD: TK Techcombank)' : 'Account name'}
-                className="sm:col-span-6 h-10 rounded-xl border border-slate-200 px-3 text-xs"
-              />
-              <AppSelect
-                value={accType}
-                onChange={(val) => setAccType(val as AccountType)}
-                className="sm:col-span-3"
-                options={[
-                  { value: 'BANK', label: lang === 'vi' ? 'Ngân hàng' : 'Bank' },
-                  { value: 'CASH', label: lang === 'vi' ? 'Tiền mặt' : 'Cash' },
-                  { value: 'EWALLET', label: lang === 'vi' ? 'Ví điện tử' : 'E-Wallet' },
-                ]}
-              />
-              <input
-                type="number"
-                value={openingBal || ''}
-                onChange={(e) => setOpeningBal(Math.round(Number(e.target.value) || 0))}
-                placeholder={lang === 'vi' ? 'Số dư đầu' : 'Opening'}
-                className="sm:col-span-3 h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
-              />
-            </div>
-
-            {accType === 'BANK' && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-slate-500">
-                    {lang === 'vi' ? 'Ngân hàng & Số tài khoản (tạo mã VietQR)' : 'Bank & Account Number (for VietQR)'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setBankQrTarget('add')}
-                    className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
-                  >
-                    <QrCode className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <AppSelect
-                    value={bankBin}
-                    onChange={setBankBin}
-                    searchable
-                    options={VIETNAM_BANKS.map((b) => ({
-                      value: b.bin,
-                      label: `${b.shortName} (${b.bin})`,
-                    }))}
-                  />
-                  <input
-                    type="text"
-                    value={accNo}
-                    onChange={(e) => setAccNo(e.target.value)}
-                    placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account Number'}
-                    className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono"
-                  />
-                  <input
-                    type="text"
-                    value={accHolder}
-                    onChange={(e) => setAccHolder(e.target.value)}
-                    placeholder={lang === 'vi' ? 'Chủ tài khoản' : 'Holder Name'}
-                    className="h-10 rounded-xl border border-slate-200 px-3 text-xs uppercase"
-                  />
-                </div>
+          {canManage && showAddAccount && (
+            <form onSubmit={handleAddAccount} className="pt-4 border-t border-slate-200 space-y-2.5 bg-sky-50/40 -mx-5 px-5 py-4">
+              <div className="text-xs font-semibold text-slate-700">
+                {lang === 'vi' ? 'Thêm Tài khoản thanh toán' : 'Add Payment Account'}
               </div>
-            )}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={accName}
+                  onChange={(e) => setAccName(e.target.value)}
+                  placeholder={lang === 'vi' ? 'Tên tài khoản (VD: TK Techcombank)' : 'Account name'}
+                  className="sm:col-span-6 h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                />
+                <AppSelect
+                  value={accType}
+                  onChange={(val) => setAccType(val as AccountType)}
+                  className="sm:col-span-3"
+                  options={[
+                    { value: 'BANK', label: lang === 'vi' ? 'Ngân hàng' : 'Bank' },
+                    { value: 'CASH', label: lang === 'vi' ? 'Tiền mặt' : 'Cash' },
+                    { value: 'EWALLET', label: lang === 'vi' ? 'Ví điện tử' : 'E-Wallet' },
+                  ]}
+                />
+                <input
+                  type="number"
+                  value={openingBal || ''}
+                  onChange={(e) => setOpeningBal(Math.round(Number(e.target.value) || 0))}
+                  placeholder={lang === 'vi' ? 'Số dư đầu' : 'Opening'}
+                  className="sm:col-span-3 h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono"
+                />
+              </div>
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="min-h-[40px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{lang === 'vi' ? 'Lưu tài khoản' : 'Add Account'}</span>
-            </button>
-          </form>
+              {accType === 'BANK' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-500">
+                      {lang === 'vi' ? 'Ngân hàng & Số tài khoản (tạo mã VietQR)' : 'Bank & Account Number (for VietQR)'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setBankQrTarget('add')}
+                      className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                    >
+                      <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <AppSelect
+                      value={bankBin}
+                      onChange={setBankBin}
+                      searchable
+                      options={VIETNAM_BANKS.map((b) => ({
+                        value: b.bin,
+                        label:
+                          b.shortName.toLowerCase() === b.name.toLowerCase()
+                            ? b.shortName
+                            : `${b.shortName} · ${b.name}`,
+                      }))}
+                    />
+                    <input
+                      type="text"
+                      value={accNo}
+                      onChange={(e) => setAccNo(e.target.value)}
+                      placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account Number'}
+                      className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={accHolder}
+                      onChange={(e) => setAccHolder(e.target.value)}
+                      placeholder={lang === 'vi' ? 'Chủ tài khoản' : 'Holder Name'}
+                      className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs uppercase"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[40px] px-4 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Lưu tài khoản' : 'Add Account'}</span>
+              </button>
+            </form>
+          )}
         </section>
       </div>
 
@@ -911,37 +1006,37 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
             </h3>
           </div>
 
-          <form onSubmit={handleAssignPermission} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <AppSelect
-              value={permFundId}
-              onChange={setPermFundId}
-              options={funds.map((f) => ({ value: f.id, label: f.name }))}
-            />
-            <AppSelect
-              value={permMemberId}
-              onChange={setPermMemberId}
-              options={members
-                .filter((m) => m.status === 'ACTIVE')
-                .map((m) => ({ value: m.id, label: m.display_name }))}
-            />
-            <AppSelect
-              value={permRole}
-              onChange={(val) => setPermRole(val as FundRole)}
-              options={[
-                { value: 'TREASURER', label: lang === 'vi' ? 'Thủ quỹ' : 'Treasurer' },
-                { value: 'APPROVER', label: lang === 'vi' ? 'Người duyệt chi' : 'Approver' },
-                { value: 'CONTRIBUTOR', label: lang === 'vi' ? 'Người đóng góp' : 'Contributor' },
-                { value: 'VIEWER', label: lang === 'vi' ? 'Chỉ xem' : 'Viewer' },
-              ]}
-            />
-            <button
-              type="submit"
-              disabled={busy}
-              className="h-10 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold"
-            >
-              {lang === 'vi' ? 'Gán quyền quỹ' : 'Assign Role'}
-            </button>
-          </form>
+          {canManage && (
+            <form onSubmit={handleAssignPermission} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <AppSelect
+                value={permFundId}
+                onChange={setPermFundId}
+                options={funds.map((f) => ({ value: f.id, label: f.name }))}
+              />
+              <AppSelect
+                value={permMemberId}
+                onChange={setPermMemberId}
+                options={activeMembers.map((m) => ({ value: m.id, label: m.display_name }))}
+              />
+              <AppSelect
+                value={permRole}
+                onChange={(val) => setPermRole(val as FundRole)}
+                options={[
+                  { value: 'TREASURER', label: lang === 'vi' ? 'Thủ quỹ' : 'Treasurer' },
+                  { value: 'APPROVER', label: lang === 'vi' ? 'Người duyệt chi' : 'Approver' },
+                  { value: 'CONTRIBUTOR', label: lang === 'vi' ? 'Người đóng góp' : 'Contributor' },
+                  { value: 'VIEWER', label: lang === 'vi' ? 'Chỉ xem' : 'Viewer' },
+                ]}
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="h-10 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold"
+              >
+                {lang === 'vi' ? 'Gán quyền quỹ' : 'Assign Role'}
+              </button>
+            </form>
+          )}
 
           {fundPermissions.length > 0 && (
             <div className="divide-y divide-slate-100 text-xs">
@@ -969,15 +1064,17 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                               ? 'Chỉ xem'
                               : 'Viewer'}
                     </span>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleDeletePermission(fp)}
-                      className="min-h-[30px] min-w-[30px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-400 hover:text-red-600 hover:border-red-200"
-                      title={lang === 'vi' ? 'Gỡ quyền' : 'Remove permission'}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {canManage && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleDeletePermission(fp)}
+                        className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-400 hover:text-red-600 hover:border-red-200"
+                        title={lang === 'vi' ? 'Gỡ quyền' : 'Remove permission'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

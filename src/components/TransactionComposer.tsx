@@ -154,7 +154,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
               ? `Hoàn tác chuyển quỹ: ${parentTx.title}`
               : initialDraft?.title || '',
   );
-  const [notes, setNotes] = useState(editingTx?.notes || '');
+  const [notes, setNotes] = useState(editingTx?.notes || initialDraft?.notes || '');
   const [quickText, setQuickText] = useState('');
   const userPrefs = useMemo(() => loadUserPreferences(), []);
   const [originalAmount, setOriginalAmount] = useState<number>(
@@ -173,15 +173,21 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     if (startCurr === 'JPY') return 168;
     return 1;
   });
-  const [payerMemberId, setPayerMemberId] = useState<string>(
-    editingTx
-      ? editingTx.payer_member_id
-      : parentTx?.tx_type === 'ADVANCE'
-        ? parentTx.splits[0]?.member_id || actorMember?.id || SYSTEM_POOL_ID
-        : parentTx?.payer_member_id || initialDraft?.payerMemberId || SYSTEM_POOL_ID,
-  );
+  const [payerMemberId, setPayerMemberId] = useState<string>(() => {
+    if (editingTx) return editingTx.payer_member_id;
+    if (parentTx?.tx_type === 'ADVANCE') {
+      return parentTx.splits[0]?.member_id || actorMember?.id || SYSTEM_POOL_ID;
+    }
+    if (parentTx?.payer_member_id) return parentTx.payer_member_id;
+    if (initialDraft?.payerMemberId) return initialDraft.payerMemberId;
+    if (initialDraft?.txType === 'CONTRIBUTION' && !isOrg) {
+      return actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID;
+    }
+    return SYSTEM_POOL_ID;
+  });
   const [fundId, setFundId] = useState<string>(() => {
     if (editingTx) return editingTx.fund_id;
+    if (initialDraft?.fundId) return initialDraft.fundId;
     if (parentTx?.tx_type === 'TRANSFER') {
       return parentTx.to_fund_id || parentTx.fund_id || funds[0]?.id || '';
     }
@@ -206,9 +212,11 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const [accountId, setAccountId] = useState<string>(
     editingTx
       ? editingTx.payment_account_id
-      : parentTx?.tx_type === 'TRANSFER'
-        ? parentTx.to_payment_account_id || parentTx.payment_account_id || accounts[0]?.id || ''
-        : parentTx?.payment_account_id || accounts[0]?.id || '',
+      : initialDraft?.accountId
+        ? initialDraft.accountId
+        : parentTx?.tx_type === 'TRANSFER'
+          ? parentTx.to_payment_account_id || parentTx.payment_account_id || accounts[0]?.id || ''
+          : parentTx?.payment_account_id || accounts[0]?.id || '',
   );
   const [toAccountId, setToAccountId] = useState<string>(
     editingTx
@@ -265,16 +273,20 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const [invoiceNo, setInvoiceNo] = useState(editingTx?.e_invoice_number || '');
   const [receiptFile, setReceiptFile] = useState(editingTx?.receipt_filename || '');
   const [occurredAt, setOccurredAt] = useState(() =>
-    editingTx?.occurred_at ? toLocalDateKey(editingTx.occurred_at) : getLocalTodayIso(),
+    editingTx?.occurred_at
+      ? toLocalDateKey(editingTx.occurred_at)
+      : initialDraft?.occurredAt || getLocalTodayIso(),
   );
   const [errorMsg, setErrorMsg] = useState('');
   const [showMoreFields, setShowMoreFields] = useState<boolean>(() =>
     Boolean(
       editingTx?.notes ||
+        initialDraft?.notes ||
         editingTx?.e_invoice_number ||
         editingTx?.e_invoice_tax_code ||
         parentTx ||
         (editingTx && editingTx.original_currency !== workspace.base_currency) ||
+        (initialDraft?.occurredAt && initialDraft.occurredAt !== getLocalTodayIso()) ||
         (editingTx?.occurred_at && toLocalDateKey(editingTx.occurred_at) !== getLocalTodayIso()),
     ),
   );
@@ -770,6 +782,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                 (type === 'EXPENSE' || type === 'CONTRIBUTION' || type === 'ADVANCE' || type === 'TRANSFER')
               ) {
                 setPayerMemberId(SYSTEM_POOL_ID);
+              } else if (type === 'CONTRIBUTION' && !isOrg && !isPersonal && payerMemberId === SYSTEM_POOL_ID) {
+                setPayerMemberId(actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID);
               } else if (isOrg && type === 'SETTLE_ADVANCE' && payerMemberId === SYSTEM_POOL_ID) {
                 setPayerMemberId(actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID);
               }
@@ -830,7 +844,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           })()}
 
           {/* Quick Natural-Language Entry */}
-          {!editingTx && !parentTx && (
+          {!editingTx && !parentTx && !initialDraft && (
             <div className="relative flex items-center">
               <input
                 type="text"
@@ -1056,6 +1070,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
               txType={txType}
               lang={lang}
               baseCurrency={workspace.base_currency}
+              baseAmount={baseAmount}
               activeMembers={activeMembers}
               splitMode={splitMode}
               onChangeSplitMode={setSplitMode}

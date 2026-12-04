@@ -303,6 +303,21 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   const [qrSettlement, setQrSettlement] = useState<SettlementItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [showAllHistory, setShowAllHistory] = useState(false);
+  const [showHistorySection, setShowHistorySection] = useState(false);
+  const [confirmCloseCycle, setConfirmCloseCycle] = useState(false);
+  const [confirmRollover, setConfirmRollover] = useState(false);
+  const [confirmDeleteSettlementId, setConfirmDeleteSettlementId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConfirmCloseCycle(false);
+    setConfirmRollover(false);
+    setConfirmDeleteSettlementId(null);
+  }, [cycle?.id]);
+
+  const hasSponsoredMembers = useMemo(
+    () => members.some((m) => Boolean(m.sponsored_by_member_id)),
+    [members],
+  );
 
   const metrics = useMemo(() => computeCycleMetrics(cycle, members, transactions), [cycle, members, transactions]);
   const guards = useMemo(
@@ -369,7 +384,6 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       accountHolder: (recipient.payment_account_name || '').trim() || recipient.display_name,
     };
   };
-  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
   const defaultFundId = funds[0]?.id || '';
   const defaultAccountId = accounts[0]?.id || '';
 
@@ -390,7 +404,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   }, [cycle, cycles, members, transactions]);
 
   const renderPaidItemMaintenance = (st: SettlementItem) => {
-    if (st.status !== 'PAID' || !isAdmin || !actorMember) return null;
+    if (st.status !== 'PAID' || !isAdminRole || workspace.archived || !actorMember) return null;
     const activeSyncedTxs = findActiveSettlementSyncTransactions(st, transactions);
     const isJournaled = settlementItemHasLedgerEntry(st, transactions);
     const wasUndoSynced = hasReversedSettlementSync(st, transactions);
@@ -449,7 +463,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 ? 'Tạo bút toán đối trừ để hủy tác động của thao tác Ghi vào sổ vừa bấm nhầm'
                 : 'Reverse synced ledger entries for this settlement'
           }
-          className="h-7 px-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold whitespace-nowrap inline-flex items-center gap-1 disabled:opacity-45"
+          className="min-h-[38px] px-2.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1 disabled:opacity-45"
         >
           <RotateCcw className="w-3 h-3 shrink-0" />
           <span>{lang === 'vi' ? 'Hoàn tác ghi sổ' : 'Undo Sync'}</span>
@@ -499,52 +513,74 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 ? 'Lệnh này được bấm Đã trả trước đây nhưng chưa trừ vào sổ cái'
                 : 'Sync this paid settlement into the ledger'
             }
-            className="h-7 px-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold whitespace-nowrap"
+            className="min-h-[38px] px-2.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold whitespace-nowrap"
           >
             {lang === 'vi' ? 'Ghi vào sổ' : 'Sync Ledger'}
           </button>
         )}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await deleteSettlementItem(workspace.id, st.id);
-              onToast(
-                wasUndoSynced
-                  ? lang === 'vi'
-                    ? 'Đã xóa lệnh quyết toán sau khi hoàn tác ghi sổ.'
-                    : 'Deleted settlement after reversing sync.'
-                  : lang === 'vi'
-                    ? 'Đã xóa lệnh quyết toán trùng.'
-                    : 'Deleted duplicate settlement.',
-              );
-            } catch (err) {
-              onToast((err as Error).message);
-            } finally {
-              setBusy(false);
+        {confirmDeleteSettlementId === st.id ? (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await deleteSettlementItem(workspace.id, st.id);
+                  setConfirmDeleteSettlementId(null);
+                  onToast(
+                    wasUndoSynced
+                      ? lang === 'vi'
+                        ? 'Đã xóa lệnh quyết toán sau khi hoàn tác ghi sổ.'
+                        : 'Deleted settlement after reversing sync.'
+                      : lang === 'vi'
+                        ? 'Đã xóa lệnh quyết toán trùng.'
+                        : 'Deleted duplicate settlement.',
+                  );
+                } catch (err) {
+                  onToast((err as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="min-h-[38px] px-2.5 rounded-lg bg-rose-600 text-white hover:bg-rose-700 text-xs font-semibold"
+            >
+              {lang === 'vi' ? 'Xóa' : 'Delete'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteSettlementId(null)}
+              className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50"
+            >
+              {t.common.cancel}
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setConfirmDeleteSettlementId(st.id)}
+            title={
+              wasUndoSynced
+                ? lang === 'vi'
+                  ? 'Xóa lệnh quyết toán này (đã hoàn tác ghi sổ)'
+                  : 'Delete settlement (sync already reversed)'
+                : lang === 'vi'
+                  ? 'Xóa lệnh trùng (chưa ghi sổ)'
+                  : 'Delete duplicate'
             }
-          }}
-          title={
-            wasUndoSynced
-              ? lang === 'vi'
-                ? 'Xóa lệnh quyết toán này (đã hoàn tác ghi sổ)'
-                : 'Delete settlement (sync already reversed)'
-              : lang === 'vi'
-                ? 'Xóa lệnh trùng (chưa ghi sổ)'
-                : 'Delete duplicate'
-          }
-          className="w-7 h-7 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 inline-flex items-center justify-center"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
+            aria-label={lang === 'vi' ? 'Xóa lệnh quyết toán' : 'Delete settlement'}
+            className="min-w-[38px] min-h-[38px] rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 inline-flex items-center justify-center"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        )}
       </>
     );
   };
 
   const handleTransition = async (target: 'OPEN' | 'SETTLING' | 'CLOSED') => {
-    if (busy || !cycle || !actorMember) return;
+    if (busy || !cycle || !actorMember || !isAdminRole || workspace.archived) return;
     if (target === 'SETTLING' && !guards.canTransitionToSettling) {
       onToast(
         lang === 'vi'
@@ -565,6 +601,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         transactions,
         actor: actorMember,
       });
+      setConfirmCloseCycle(false);
       onToast(
         lang === 'vi'
           ? `Đã chuyển kỳ ${cycle.name} sang trạng thái ${t.cycleStatuses[target]}.`
@@ -579,13 +616,17 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
   const handleRollover = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy || !cycle || !actorMember) return;
+    if (busy || !cycle || !actorMember || !isAdminRole || workspace.archived) return;
     if (!guards.canTransitionToSettling) {
       onToast(
         lang === 'vi'
           ? 'Hãy xử lý hết các mục đang chờ trước khi chuyển sang kỳ mới.'
           : 'Please resolve pending items before rolling over.',
       );
+      return;
+    }
+    if (!confirmRollover) {
+      setConfirmRollover(true);
       return;
     }
     setBusy(true);
@@ -604,6 +645,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         defaultAccountId: accounts[0]?.id || '',
         actor: actorMember,
       });
+      setConfirmRollover(false);
       onSelectCycle(next.id);
       onToast(
         lang === 'vi'
@@ -649,48 +691,74 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenShareSheet({ scenario: 'summary' })}
-                className="h-10 px-3 rounded-xl border border-sky-200 bg-sky-50 text-xs font-semibold text-brand hover:bg-sky-100 inline-flex items-center gap-1.5"
+                className="min-h-[40px] px-3 rounded-xl border border-sky-200 bg-sky-50 text-xs font-semibold text-brand hover:bg-sky-100 inline-flex items-center gap-1.5"
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>{lang === 'vi' ? 'Chia sẻ' : 'Share'}</span>
               </button>
             )}
-            {cycle.status === 'OPEN' && (
+            {isAdminRole && !workspace.archived && cycle.status === 'OPEN' && (
               <button
                 type="button"
                 disabled={busy || !guards.canTransitionToSettling}
                 onClick={() => handleTransition('SETTLING')}
-                className="h-10 px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
+                className="min-h-[40px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
               >
                 {lang === 'vi' ? 'Bắt đầu quyết toán' : 'Start Settlement'}
               </button>
             )}
-            {cycle.status === 'SETTLING' && (
+            {isAdminRole && !workspace.archived && cycle.status === 'SETTLING' && (
               <>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => handleTransition('OPEN')}
-                  className="h-10 px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                  onClick={() => {
+                    setConfirmCloseCycle(false);
+                    void handleTransition('OPEN');
+                  }}
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5"
                 >
                   <RefreshCcw className="w-3.5 h-3.5" />
                   <span>{lang === 'vi' ? 'Mở lại' : 'Reopen'}</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleTransition('CLOSED')}
-                  className="h-10 px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 inline-flex items-center gap-1.5"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Chốt & khóa sổ' : 'Close Cycle'}</span>
-                </button>
+                {confirmCloseCycle ? (
+                  <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1">
+                    <span className="text-xs font-semibold text-rose-800">
+                      {lang === 'vi' ? 'Khóa sổ kỳ này?' : 'Lock this cycle?'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleTransition('CLOSED')}
+                      className="min-h-[36px] px-3 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                    >
+                      {lang === 'vi' ? 'Khóa sổ' : 'Lock'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCloseCycle(false)}
+                      className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600"
+                    >
+                      {t.common.cancel}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmCloseCycle(true)}
+                    className="min-h-[40px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 inline-flex items-center gap-1.5"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Chốt & khóa sổ' : 'Close Cycle'}</span>
+                  </button>
+                )}
               </>
             )}
           </div>
         </div>
 
-        {uncarriedPrevCycle && isAdmin && (
+        {uncarriedPrevCycle && isAdminRole && !workspace.archived && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-sky-50 border border-sky-200 rounded-xl px-3 py-2.5 text-sky-950">
             <span>
               {lang === 'vi'
@@ -725,7 +793,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   setBusy(false);
                 }
               }}
-              className="h-8 px-3 rounded-lg bg-brand text-white hover:bg-brand-hover font-semibold shrink-0 disabled:opacity-50"
+              className="min-h-[38px] px-3 rounded-lg bg-brand text-white hover:bg-brand-hover font-semibold shrink-0 disabled:opacity-50"
             >
               {lang === 'vi' ? 'Đồng bộ Đầu kỳ' : 'Sync Opening Balance'}
             </button>
@@ -778,6 +846,16 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl">
               {lang === 'vi' ? 'Quyết toán tập trung qua Quỹ chung' : 'Via Organization Pool Only'}
             </span>
+          ) : cycleSettlements.length > 0 || cycle.status !== 'OPEN' ? (
+            <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl">
+              {cycle.settlement_mode === 'P2P_ONLY'
+                ? lang === 'vi'
+                  ? 'Chuyển trực tiếp (đã chốt)'
+                  : 'Minimal Direct (locked)'
+                : lang === 'vi'
+                  ? 'Qua Quỹ chung (đã chốt)'
+                  : 'Via Shared Pool (locked)'}
+            </span>
           ) : (
             <div className="flex flex-wrap gap-2">
               <AppSelect
@@ -789,15 +867,17 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   { value: 'P2P_MIN_TRANSFERS', label: lang === 'vi' ? 'Chuyển trực tiếp (ít lệnh nhất)' : 'Minimal Direct Transfers' },
                 ]}
               />
-              <AppSelect
-                value={billingMode}
-                onChange={(val) => setBillingMode(val as BillingMode)}
-                className="max-w-full font-semibold h-9"
-                options={[
-                  { value: 'SEPARATE', label: lang === 'vi' ? 'Tính riêng từng khách' : 'Separate Billing' },
-                  { value: 'ROLLUP', label: lang === 'vi' ? 'Gộp vào người bảo lãnh' : 'Roll-up to Sponsor' },
-                ]}
-              />
+              {hasSponsoredMembers && (
+                <AppSelect
+                  value={billingMode}
+                  onChange={(val) => setBillingMode(val as BillingMode)}
+                  className="max-w-full font-semibold h-9"
+                  options={[
+                    { value: 'SEPARATE', label: lang === 'vi' ? 'Tính riêng từng khách' : 'Separate Billing' },
+                    { value: 'ROLLUP', label: lang === 'vi' ? 'Gộp vào người bảo lãnh' : 'Roll-up to Sponsor' },
+                  ]}
+                />
+              )}
             </div>
           )}
         </div>
@@ -834,7 +914,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                             type="button"
                             onClick={() => setQrSettlement(isQrOpen ? null : st)}
                             title={lang === 'vi' ? 'Mã QR thanh toán' : 'Payment QR'}
-                            className={`w-9 h-9 rounded-lg border inline-flex items-center justify-center transition-colors ${
+                            aria-label={lang === 'vi' ? 'Mã QR thanh toán' : 'Payment QR'}
+                            className={`min-w-[38px] min-h-[38px] rounded-lg border inline-flex items-center justify-center transition-colors ${
                               isQrOpen
                                 ? 'border-brand bg-sky-50 text-brand'
                                 : 'border-slate-200 bg-white text-emerald-700 hover:bg-slate-50'
@@ -842,7 +923,18 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                           >
                             <QrCode className="w-4 h-4" />
                           </button>
-                          {isAdmin && (
+                          {onOpenShareSheet && st.from_member_id !== SYSTEM_POOL_ID && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenShareSheet({ scenario: 'member', memberId: st.from_member_id })}
+                              title={lang === 'vi' ? 'Nhắc thanh toán qua Zalo / VietQR' : 'Remind payer'}
+                              className="min-h-[38px] px-2.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-brand text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                              <span>{lang === 'vi' ? 'Nhắc' : 'Remind'}</span>
+                            </button>
+                          )}
+                          {isAdminRole && !workspace.archived && (
                             <button
                               type="button"
                               disabled={busy}
@@ -870,7 +962,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                                   setBusy(false);
                                 }
                               }}
-                              className="h-9 px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                              className="min-h-[38px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
                             >
                               {lang === 'vi' ? 'Đã trả' : 'Paid'}
                             </button>
@@ -884,7 +976,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   {isQrOpen && (() => {
                     const qrTarget = resolveQrTarget(st);
                     const isPoolTarget = st.to_member_id === SYSTEM_POOL_ID;
-                    const canOpenMemberProfile = st.to_member_id === actorMember?.id || isAdmin;
+                    const canOpenMemberProfile = st.to_member_id === actorMember?.id || isAdminRole;
                     return (
                       <div className="px-3 pb-3 bg-slate-50/60">
                         {qrTarget ? (
@@ -974,62 +1066,78 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         )}
       </section>
 
-      {/* Historical Settlements Across Previous Cycles (compact, grouped by cycle) */}
+      {/* Historical Settlements Across Previous Cycles (collapsible accordion) */}
       {pastSettlements.length > 0 && (
-        <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowHistorySection((v) => !v)}
+            aria-expanded={showHistorySection}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50/70 transition-colors"
+          >
             <h3 className="text-sm sm:text-base font-bold text-slate-900">
               {lang === 'vi' ? 'Lịch sử quyết toán' : 'Settlement History'}
               <span className="ml-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono">
                 {pastSettlements.length}
               </span>
             </h3>
-            {pastSettlements.length > HISTORY_PREVIEW && (
-              <button
-                type="button"
-                onClick={() => setShowAllHistory((v) => !v)}
-                className="text-xs font-semibold text-brand hover:underline"
-              >
-                {showAllHistory
-                  ? lang === 'vi'
-                    ? 'Thu gọn'
-                    : 'Collapse'
-                  : lang === 'vi'
-                    ? `Xem tất cả`
-                    : 'View all'}
-              </button>
-            )}
-          </div>
-          <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
-            {(showAllHistory ? pastSettlements : pastSettlements.slice(0, HISTORY_PREVIEW)).map((st) => (
-              <SettlementRow
-                key={st.id}
-                from={memberName(st.from_member_id)}
-                to={memberName(st.to_member_id)}
-                direction={
-                  st.to_member_id === SYSTEM_POOL_ID
-                    ? 'TO_POOL'
-                    : st.from_member_id === SYSTEM_POOL_ID
-                      ? 'FROM_POOL'
-                      : 'P2P'
-                }
-                amount={st.amount}
-                currency={workspace.base_currency}
-                paid={st.status === 'PAID'}
-                rolledOver={st.status === 'ROLLED_OVER'}
-                lang={lang}
-                meta={[st.reference_code, cycleNameById.get(st.cycle_id), st.paid_at ? formatDate(st.paid_at) : '']
-                  .filter(Boolean)
-                  .join(' · ')}
-                actions={renderPaidItemMaintenance(st)}
-              />
-            ))}
-          </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                showHistorySection ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {showHistorySection && (
+            <div className="px-4 pb-4 space-y-2.5 border-t border-slate-100 pt-3">
+              <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
+                {(showAllHistory ? pastSettlements : pastSettlements.slice(0, HISTORY_PREVIEW)).map((st) => (
+                  <SettlementRow
+                    key={st.id}
+                    from={memberName(st.from_member_id)}
+                    to={memberName(st.to_member_id)}
+                    direction={
+                      st.to_member_id === SYSTEM_POOL_ID
+                        ? 'TO_POOL'
+                        : st.from_member_id === SYSTEM_POOL_ID
+                          ? 'FROM_POOL'
+                          : 'P2P'
+                    }
+                    amount={st.amount}
+                    currency={workspace.base_currency}
+                    paid={st.status === 'PAID'}
+                    rolledOver={st.status === 'ROLLED_OVER'}
+                    lang={lang}
+                    meta={[st.reference_code, cycleNameById.get(st.cycle_id), st.paid_at ? formatDate(st.paid_at) : '']
+                      .filter(Boolean)
+                      .join(' · ')}
+                    actions={renderPaidItemMaintenance(st)}
+                  />
+                ))}
+              </div>
+              {pastSettlements.length > HISTORY_PREVIEW && (
+                <div className="text-right">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllHistory((v) => !v)}
+                    className="min-h-[38px] px-3 rounded-lg text-xs font-semibold text-brand hover:bg-sky-50"
+                  >
+                    {showAllHistory
+                      ? lang === 'vi'
+                        ? 'Thu gọn'
+                        : 'Collapse'
+                      : lang === 'vi'
+                        ? `Xem tất cả (${pastSettlements.length})`
+                        : `View all (${pastSettlements.length})`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
 
       {/* Inter-Cycle Rollover Wizard */}
-      {cycle.status !== 'CLOSED' && (
+      {isAdminRole && !workspace.archived && cycle.status !== 'CLOSED' && (
         <form onSubmit={handleRollover} className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Repeat className="w-4 h-4 text-emerald-700" />
@@ -1199,13 +1307,40 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={busy || !guards.canTransitionToSettling}
-            className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
-          >
-            {busy ? '...' : lang === 'vi' ? 'Chốt kỳ & Mở kỳ tiếp theo' : 'Close & Start Next Cycle'}
-          </button>
+          {confirmRollover ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="text-xs text-amber-950 font-medium">
+                {lang === 'vi'
+                  ? `Xác nhận khóa kỳ "${cycle.name}" và chuyển số dư sang kỳ "${nextCycleName.trim() || initialNextCycle.name}"?`
+                  : `Confirm locking "${cycle.name}" and rolling balances to "${nextCycleName.trim() || initialNextCycle.name}"?`}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmRollover(false)}
+                  className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+                >
+                  {t.common.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || !guards.canTransitionToSettling}
+                  className="min-h-[38px] px-4 rounded-lg bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
+                >
+                  {busy ? '...' : lang === 'vi' ? 'Xác nhận chuyển kỳ' : 'Confirm Rollover'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="submit"
+              disabled={busy || !guards.canTransitionToSettling}
+              className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
+            >
+              {busy ? '...' : lang === 'vi' ? 'Chốt kỳ & Mở kỳ tiếp theo' : 'Close & Start Next Cycle'}
+            </button>
+          )}
         </form>
       )}
 

@@ -9,9 +9,9 @@ import {
   ChevronUp,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   FileCheck2,
   LayoutGrid,
-  Lock,
   Pencil,
   RotateCcw,
   Search,
@@ -32,7 +32,14 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency, formatDate, getEffectiveWorkspaceRole, maskDisplayName } from '../core/ledgerMath.ts';
+import {
+  formatCurrency,
+  formatDate,
+  getEffectiveWorkspaceRole,
+  getLocalTodayIso,
+  maskDisplayName,
+  toLocalDateKey,
+} from '../core/ledgerMath.ts';
 import {
   groupTransactionsByDate,
   sortTransactionsByDateDesc,
@@ -106,6 +113,7 @@ interface LedgerViewProps {
   onOpenComposer: () => void;
   onToast?: (msg: string) => void;
   privacyVersion?: string;
+  presetFocus?: { memberId?: string; expandedTxId?: string; nonce: number } | null;
 }
 
 export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
@@ -122,6 +130,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   onEditPendingTx,
   onOpenComposer,
   onToast,
+  presetFocus,
 }) => {
   const t = useDict(lang);
   const [search, setSearch] = useState('');
@@ -131,6 +140,9 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   const [fundFilter, setFundFilter] = useState<string>('ALL');
   const [minAmountInput, setMinAmountInput] = useState('');
   const [maxAmountInput, setMaxAmountInput] = useState('');
+  const [datePreset, setDatePreset] = useState<'ALL' | 'TODAY' | '7D' | 'MONTH' | 'CUSTOM'>('ALL');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -144,12 +156,59 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [cycle?.id, typeFilter, statusFilter, memberFilter, fundFilter, minAmountInput, maxAmountInput, search]);
+  }, [
+    cycle?.id,
+    typeFilter,
+    statusFilter,
+    memberFilter,
+    fundFilter,
+    minAmountInput,
+    maxAmountInput,
+    datePreset,
+    dateFrom,
+    dateTo,
+    search,
+  ]);
 
   useEffect(() => {
     setMemberFilter('ALL');
     setFundFilter('ALL');
+    setDatePreset('ALL');
+    setDateFrom('');
+    setDateTo('');
   }, [workspace.id]);
+
+  useEffect(() => {
+    if (!presetFocus) return;
+    if (presetFocus.memberId) {
+      setMemberFilter(presetFocus.memberId);
+      setExpandedId(null);
+    }
+    if (presetFocus.expandedTxId) {
+      setSearch('');
+      setTypeFilter('ALL');
+      setStatusFilter('ALL');
+      setMemberFilter('ALL');
+      setFundFilter('ALL');
+      setMinAmountInput('');
+      setMaxAmountInput('');
+      setDatePreset('ALL');
+      setDateFrom('');
+      setDateTo('');
+      setExpandedId(presetFocus.expandedTxId);
+      const targetTx = transactions.find((tx) => tx.id === presetFocus.expandedTxId);
+      const targetDateKey = targetTx ? toLocalDateKey(targetTx.occurred_at) : '';
+      if (targetDateKey) {
+        setCollapsedDates((prev) => {
+          if (!prev.has(targetDateKey)) return prev;
+          const next = new Set(prev);
+          next.delete(targetDateKey);
+          return next;
+        });
+      }
+      setVisibleCount((prev) => Math.max(prev, transactions.length));
+    }
+  }, [presetFocus, transactions]);
 
   const txById = useMemo(
     () => new Map(transactions.map((item) => [item.id, item])),
@@ -305,13 +364,30 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   const minAmountBound = parseFilterBound(minAmountInput);
   const maxAmountBound = parseFilterBound(maxAmountInput);
   const hasAmountFilter = minAmountBound !== null || maxAmountBound !== null;
+  const hasDateFilter = datePreset !== 'ALL';
+  const resolvedDateRange = useMemo(() => {
+    if (datePreset === 'ALL') return { from: '', to: '' };
+    const today = getLocalTodayIso();
+    if (datePreset === 'TODAY') return { from: today, to: today };
+    if (datePreset === '7D') return { from: getLocalTodayIso(-6), to: today };
+    if (datePreset === 'MONTH') return { from: `${today.slice(0, 7)}-01`, to: today };
+    return { from: dateFrom, to: dateTo };
+  }, [datePreset, dateFrom, dateTo]);
+  const advancedFilterCount =
+    (hasAmountFilter ? 1 : 0) + (fundFilter !== 'ALL' ? 1 : 0) + (hasDateFilter ? 1 : 0);
+  const mobileExtraFilterCount =
+    advancedFilterCount +
+    (memberFilter !== 'ALL' ? 1 : 0) +
+    (statusFilter !== 'ALL' ? 1 : 0) +
+    (typeFilter !== 'ALL' ? 1 : 0);
   const hasActiveFilters =
     Boolean(search.trim()) ||
     typeFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
     memberFilter !== 'ALL' ||
     fundFilter !== 'ALL' ||
-    hasAmountFilter;
+    hasAmountFilter ||
+    hasDateFilter;
 
   const handleResetFilters = () => {
     setSearch('');
@@ -321,12 +397,21 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     setFundFilter('ALL');
     setMinAmountInput('');
     setMaxAmountInput('');
+    setDatePreset('ALL');
+    setDateFrom('');
+    setDateTo('');
   };
 
-  const cycleTotalCount = useMemo(
-    () => transactions.filter((tx) => !cycle || tx.cycle_id === cycle.id).length,
-    [transactions, cycle],
-  );
+  const { cycleTotalCount, cyclePendingCount } = useMemo(() => {
+    let total = 0;
+    let pending = 0;
+    for (const tx of transactions) {
+      if (cycle && tx.cycle_id !== cycle.id) continue;
+      total++;
+      if (tx.status === 'PENDING') pending++;
+    }
+    return { cycleTotalCount: total, cyclePendingCount: pending };
+  }, [transactions, cycle]);
 
   const filtered = useMemo(() => {
     const rawQuery = search.trim();
@@ -346,6 +431,11 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
       }
       if (minAmountBound !== null && tx.base_amount < minAmountBound) return false;
       if (maxAmountBound !== null && tx.base_amount > maxAmountBound) return false;
+      if (resolvedDateRange.from || resolvedDateRange.to) {
+        const txDate = toLocalDateKey(tx.occurred_at);
+        if (resolvedDateRange.from && (!txDate || txDate < resolvedDateRange.from)) return false;
+        if (resolvedDateRange.to && (!txDate || txDate > resolvedDateRange.to)) return false;
+      }
 
       if (!rawQuery) return true;
 
@@ -406,6 +496,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     accountName,
     memberName,
     rawMemberName,
+    resolvedDateRange,
   ]);
 
   const filteredTotals = useMemo(() => {
@@ -534,58 +625,66 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
 
   return (
     <div className="space-y-4">
-      {/* Append-Only Notice & Filters */}
-      <div className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
-          <div className="inline-flex items-center gap-1.5">
-            <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-            <span>
-              {lang === 'vi'
-                ? 'Phiếu chờ duyệt có thể sửa trực tiếp · Giao dịch đã xác nhận được giữ nguyên và điều chỉnh bằng nút Hoàn tác.'
-                : 'Pending entries can be edited · Confirmed entries stay locked and adjust via 1-click Reversal.'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-            <span className="font-mono font-semibold text-slate-600">
+      {/* Compact Search, Filter & View Controls */}
+      <div className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-3.5 sm:p-4 space-y-2.5 sm:space-y-3">
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            <span className="font-mono font-semibold text-slate-700">
               {filtered.length} {lang === 'vi' ? 'giao dịch' : 'entries'}
             </span>
-            <div
-              role="group"
-              aria-label={lang === 'vi' ? 'Chế độ hiển thị sổ thu chi' : 'Transaction view mode'}
-              className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200"
+            {cyclePendingCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter((prev) => (prev === 'PENDING' ? 'ALL' : 'PENDING'))}
+                className={`min-h-[32px] px-2.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                  statusFilter === 'PENDING'
+                    ? 'border-amber-500 bg-amber-500 text-white'
+                    : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                <Clock className="w-3 h-3" />
+                <span>
+                  {lang === 'vi' ? `Chờ duyệt (${cyclePendingCount})` : `Pending (${cyclePendingCount})`}
+                </span>
+              </button>
+            )}
+          </div>
+          <div
+            role="group"
+            aria-label={lang === 'vi' ? 'Chế độ hiển thị sổ thu chi' : 'Transaction view mode'}
+            className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('card')}
+              aria-pressed={viewMode === 'card'}
+              className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'card'
+                  ? 'bg-brand text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-950'
+              }`}
             >
-              <button
-                type="button"
-                onClick={() => setViewMode('card')}
-                aria-pressed={viewMode === 'card'}
-                className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                  viewMode === 'card'
-                    ? 'bg-brand text-white shadow-xs'
-                    : 'text-slate-700 hover:text-slate-950'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span>{lang === 'vi' ? 'Thẻ' : 'Cards'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('table')}
-                aria-pressed={viewMode === 'table'}
-                className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                  viewMode === 'table'
-                    ? 'bg-brand text-white shadow-xs'
-                    : 'text-slate-700 hover:text-slate-950'
-                }`}
-              >
-                <Table2 className="w-3.5 h-3.5" />
-                <span>{lang === 'vi' ? 'Bảng' : 'Table'}</span>
-              </button>
-            </div>
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>{lang === 'vi' ? 'Thẻ' : 'Cards'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              aria-pressed={viewMode === 'table'}
+              className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'table'
+                  ? 'bg-brand text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-950'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              <span>{lang === 'vi' ? 'Bảng' : 'Table'}</span>
+            </button>
           </div>
         </div>
 
-        {/* Primary Search & Dropdown Filter Row */}
-        <div className="flex flex-col lg:flex-row gap-2.5">
+        {/* Single-Row Mobile Search + Filter Trigger (Desktop shows inline Member/Status selects) */}
+        <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -601,19 +700,19 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                 type="button"
                 onClick={() => setSearch('')}
                 aria-label={lang === 'vi' ? 'Xóa từ khóa tìm kiếm' : 'Clear search'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center transition-colors"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center gap-2 shrink-0">
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
             {workspace.mode !== 'PERSONAL' && members.length > 0 && (
               <AppSelect
                 value={memberFilter}
                 onChange={(val) => setMemberFilter(val)}
-                className="h-11 min-w-0 sm:min-w-[156px] font-semibold text-slate-700 w-full sm:w-auto"
+                className="h-11 min-w-[156px] font-semibold text-slate-700"
                 options={[
                   { value: 'ALL', label: lang === 'vi' ? 'Mọi thành viên' : 'All Members' },
                   { value: SYSTEM_POOL_ID, label: t.common.pool },
@@ -628,7 +727,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
             <AppSelect
               value={statusFilter}
               onChange={(val) => setStatusFilter(val as 'ALL' | TxStatus)}
-              className="h-11 min-w-0 sm:min-w-[144px] font-semibold text-slate-700 w-full sm:w-auto"
+              className="h-11 min-w-[144px] font-semibold text-slate-700"
               options={[
                 { value: 'ALL', label: lang === 'vi' ? 'Mọi trạng thái' : 'All Status' },
                 { value: 'APPROVED', label: t.common.approved },
@@ -636,44 +735,34 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                 { value: 'REJECTED', label: t.common.rejected },
               ]}
             />
-
-            <div className="sm:hidden min-w-0">
-              <AppSelect
-                value={typeFilter}
-                onChange={(val) => setTypeFilter(val as 'ALL' | TxType)}
-                ariaLabel={lang === 'vi' ? 'Lọc loại giao dịch' : 'Filter by transaction type'}
-                className="h-11 min-w-0 w-full font-semibold text-slate-700"
-                options={txTypeOptions.map((opt) => ({
-                  value: opt,
-                  label: getTxTypeLabel(opt, lang === 'vi' ? 'Tất cả loại' : 'All Types'),
-                }))}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowAdvancedFilters((v) => !v)}
-              aria-expanded={showAdvancedFilters}
-              className={`h-11 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors w-full sm:w-auto ${
-                workspace.mode === 'PERSONAL' || members.length === 0 ? 'col-span-2 sm:col-span-1' : ''
-              } ${
-                showAdvancedFilters || hasAmountFilter || fundFilter !== 'ALL'
-                  ? 'border-brand/40 bg-brand/8 text-brand'
-                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-              <span>{lang === 'vi' ? 'Lọc số tiền' : 'Amount'}</span>
-              {(hasAmountFilter || fundFilter !== 'ALL') && (
-                <span className="font-mono text-[11px] font-semibold">
-                  ({(hasAmountFilter ? 1 : 0) + (fundFilter !== 'ALL' ? 1 : 0)})
-                </span>
-              )}
-            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAdvancedFilters((v) => !v)}
+            aria-expanded={showAdvancedFilters}
+            className={`h-11 px-3 sm:px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              showAdvancedFilters || mobileExtraFilterCount > 0
+                ? 'border-brand/40 bg-brand/8 text-brand'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span>{lang === 'vi' ? 'Bộ lọc' : 'Filters'}</span>
+            {mobileExtraFilterCount > 0 && (
+              <span className="font-mono text-[11px] font-semibold sm:hidden">
+                ({mobileExtraFilterCount})
+              </span>
+            )}
+            {advancedFilterCount > 0 && (
+              <span className="hidden sm:inline font-mono text-[11px] font-semibold">
+                ({advancedFilterCount})
+              </span>
+            )}
+          </button>
         </div>
 
-        {/* Desktop/Tablet Transaction Type Segmented Chips (Mobile uses custom AppSelect above) */}
+        {/* Desktop/Tablet Transaction Type Segmented Chips */}
         <div className="hidden sm:flex items-center gap-1.5 overflow-x-auto pb-0.5">
           {txTypeOptions.map((opt) => (
             <button
@@ -691,84 +780,180 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           ))}
         </div>
 
-        {/* Collapsible Amount Range & Fund Filter Sub-Row */}
+        {/* Collapsible Filters Sheet (Mobile Member/Status/Type + Date Range + Amount + Purpose Fund) */}
         {showAdvancedFilters && (
-          <div className="pt-3 border-t border-slate-100 flex flex-col md:flex-row md:items-end justify-between gap-3">
-            <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 flex-1">
-              <div className="grid grid-cols-2 gap-2 flex-1 max-w-md">
-                <label className="space-y-1 block">
-                  <span className="text-[11px] font-semibold text-slate-600 block">
-                    {lang === 'vi' ? `Số tiền từ (${workspace.base_currency})` : `Min Amount (${workspace.base_currency})`}
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={minAmountInput}
-                    onChange={(e) => setMinAmountInput(e.target.value)}
-                    placeholder={workspace.base_currency === 'VND' ? 'vd: 100k' : 'e.g. 50'}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
-                  />
-                </label>
-                <label className="space-y-1 block">
-                  <span className="text-[11px] font-semibold text-slate-600 block">
-                    {lang === 'vi' ? `Đến (${workspace.base_currency})` : `Max Amount (${workspace.base_currency})`}
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={maxAmountInput}
-                    onChange={(e) => setMaxAmountInput(e.target.value)}
-                    placeholder={workspace.base_currency === 'VND' ? 'vd: 2tr' : 'e.g. 500'}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
-                  />
-                </label>
-              </div>
-
-              {funds.length > 1 && (
-                <div className="space-y-1 min-w-[170px]">
-                  <span className="text-[11px] font-semibold text-slate-600 block">
-                    {lang === 'vi' ? 'Quỹ mục đích' : 'Purpose Fund'}
-                  </span>
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            {/* Mobile-only compact selects */}
+            <div className="grid grid-cols-1 gap-2 sm:hidden">
+              <div className="grid grid-cols-2 gap-2">
+                {workspace.mode !== 'PERSONAL' && members.length > 0 && (
                   <AppSelect
-                    value={fundFilter}
-                    onChange={(val) => setFundFilter(val)}
+                    value={memberFilter}
+                    onChange={(val) => setMemberFilter(val)}
                     className="h-10 font-semibold text-slate-700"
                     options={[
-                      { value: 'ALL', label: lang === 'vi' ? 'Mọi quỹ mục đích' : 'All Funds' },
-                      ...funds.map((f) => ({ value: f.id, label: f.name })),
+                      { value: 'ALL', label: lang === 'vi' ? 'Mọi thành viên' : 'All Members' },
+                      { value: SYSTEM_POOL_ID, label: t.common.pool },
+                      ...members.map((m) => ({
+                        value: m.id,
+                        label: maskDisplayName(m.display_name),
+                      })),
                     ]}
+                  />
+                )}
+                <AppSelect
+                  value={statusFilter}
+                  onChange={(val) => setStatusFilter(val as 'ALL' | TxStatus)}
+                  className={`h-10 font-semibold text-slate-700 ${
+                    workspace.mode === 'PERSONAL' || members.length === 0 ? 'col-span-2' : ''
+                  }`}
+                  options={[
+                    { value: 'ALL', label: lang === 'vi' ? 'Mọi trạng thái' : 'All Status' },
+                    { value: 'APPROVED', label: t.common.approved },
+                    { value: 'PENDING', label: t.common.pendingApproval },
+                    { value: 'REJECTED', label: t.common.rejected },
+                  ]}
+                />
+              </div>
+              <AppSelect
+                value={typeFilter}
+                onChange={(val) => setTypeFilter(val as 'ALL' | TxType)}
+                ariaLabel={lang === 'vi' ? 'Lọc loại giao dịch' : 'Filter by transaction type'}
+                className="h-10 font-semibold text-slate-700"
+                options={txTypeOptions.map((opt) => ({
+                  value: opt,
+                  label: getTxTypeLabel(opt, lang === 'vi' ? 'Tất cả loại giao dịch' : 'All Types'),
+                }))}
+              />
+            </div>
+
+            {/* Date Range Filter Row */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-600 mr-1">
+                  {lang === 'vi' ? 'Thời gian:' : 'Date:'}
+                </span>
+                {(
+                  [
+                    ['ALL', lang === 'vi' ? 'Tất cả' : 'All'],
+                    ['TODAY', lang === 'vi' ? 'Hôm nay' : 'Today'],
+                    ['7D', lang === 'vi' ? '7 ngày' : '7 days'],
+                    ['MONTH', lang === 'vi' ? 'Tháng này' : 'This month'],
+                    ['CUSTOM', lang === 'vi' ? 'Tùy chọn' : 'Custom'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setDatePreset(key)}
+                    className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      datePreset === key
+                        ? 'bg-brand text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {datePreset === 'CUSTOM' && (
+                <div className="grid grid-cols-2 gap-2 max-w-sm">
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(e) => setDateFrom(e.target.value)}
+                    aria-label={lang === 'vi' ? 'Từ ngày' : 'From date'}
+                    className="h-10 px-2.5 rounded-xl border border-slate-300 text-xs font-mono text-slate-800"
+                  />
+                  <input
+                    type="date"
+                    value={dateTo}
+                    onChange={(e) => setDateTo(e.target.value)}
+                    aria-label={lang === 'vi' ? 'Đến ngày' : 'To date'}
+                    className="h-10 px-2.5 rounded-xl border border-slate-300 text-xs font-mono text-slate-800"
                   />
                 </div>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              {amountPresets.map((preset) => {
-                const isActive =
-                  minAmountInput === preset.min && maxAmountInput === preset.max;
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      if (isActive) {
-                        setMinAmountInput('');
-                        setMaxAmountInput('');
-                      } else {
-                        setMinAmountInput(preset.min);
-                        setMaxAmountInput(preset.max);
-                      }
-                    }}
-                    className={`min-h-[34px] px-2.5 rounded-lg text-xs font-mono font-semibold transition-colors whitespace-nowrap ${
-                      isActive
-                        ? 'bg-brand text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 flex-1">
+                <div className="grid grid-cols-2 gap-2 flex-1 max-w-md">
+                  <label className="space-y-1 block">
+                    <span className="text-[11px] font-semibold text-slate-600 block">
+                      {lang === 'vi' ? `Số tiền từ (${workspace.base_currency})` : `Min Amount (${workspace.base_currency})`}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={minAmountInput}
+                      onChange={(e) => setMinAmountInput(e.target.value)}
+                      placeholder={workspace.base_currency === 'VND' ? 'vd: 100k' : 'e.g. 50'}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="text-[11px] font-semibold text-slate-600 block">
+                      {lang === 'vi' ? `Đến (${workspace.base_currency})` : `Max Amount (${workspace.base_currency})`}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={maxAmountInput}
+                      onChange={(e) => setMaxAmountInput(e.target.value)}
+                      placeholder={workspace.base_currency === 'VND' ? 'vd: 2tr' : 'e.g. 500'}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-brand"
+                    />
+                  </label>
+                </div>
+
+                {funds.length > 1 && (
+                  <div className="space-y-1 min-w-[170px]">
+                    <span className="text-[11px] font-semibold text-slate-600 block">
+                      {lang === 'vi' ? 'Quỹ mục đích' : 'Purpose Fund'}
+                    </span>
+                    <AppSelect
+                      value={fundFilter}
+                      onChange={(val) => setFundFilter(val)}
+                      className="h-10 font-semibold text-slate-700"
+                      options={[
+                        { value: 'ALL', label: lang === 'vi' ? 'Mọi quỹ mục đích' : 'All Funds' },
+                        ...funds.map((f) => ({ value: f.id, label: f.name })),
+                      ]}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {amountPresets.map((preset) => {
+                  const isActive =
+                    minAmountInput === preset.min && maxAmountInput === preset.max;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        if (isActive) {
+                          setMinAmountInput('');
+                          setMaxAmountInput('');
+                        } else {
+                          setMinAmountInput(preset.min);
+                          setMaxAmountInput(preset.max);
+                        }
+                      }}
+                      className={`min-h-[34px] px-2.5 rounded-lg text-xs font-mono font-semibold transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'bg-brand text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}

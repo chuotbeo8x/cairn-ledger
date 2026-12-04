@@ -23,7 +23,9 @@ vi.mock('../src/lib/firebaseAuth.ts', () => ({
 }));
 
 import { ShareSheetModal } from '../src/components/ShareSheetModal.tsx';
+import { VietQrCard } from '../src/components/VietQrCard.tsx';
 import { PublicCyclePage } from '../src/views/PublicCyclePage.tsx';
+import { PlatformBridge } from '../src/core/platformBridge.ts';
 import {
   Cycle,
   PaymentAccount,
@@ -249,5 +251,98 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
       expect(screen.getByText('Nhóm Du Lịch')).toBeTruthy();
     });
     expect(screen.getByRole('button', { name: 'Tải lại số liệu mới nhất' })).toBeTruthy();
+  });
+
+  it('switches to compact searchable member picker when > 8 members, avoids hardcoded VND/0 ₫, and exposes Copy Amount', async () => {
+    const copySpy = vi.spyOn(PlatformBridge, 'copyText').mockResolvedValue(true);
+    const largeMembers = Array.from({ length: 10 }, (_, idx) => ({
+      member_id: `m_${idx + 1}`,
+      display_name: `Member ${idx + 1}`,
+      member_kind: 'VIRTUAL_INDIVIDUAL' as const,
+      default_weight: 1,
+      sponsored_by_member_id: '',
+      contributions_paid: idx === 0 ? 50 : 100,
+      p2p_paid: 0,
+      expense_shares: 100,
+      unsettled_advances: 0,
+      net_position: idx === 0 ? -50 : 0,
+      reference_code: `T12 M${idx + 1}`,
+      claim_token_hash: '',
+      claim_role: 'MEMBER' as const,
+    }));
+
+    const usdProjection: PublicCycleProjection = {
+      public_token: 'pub_usd_123',
+      workspace_id: 'ws_usd',
+      workspace_name: 'Team Trip USD',
+      workspace_mode: 'GROUP',
+      cycle_id: 'cyc_usd',
+      cycle_name: 'Q4',
+      cycle_code: 'Q4',
+      cycle_status: 'OPEN',
+      base_currency: 'USD',
+      privacy_masked: false,
+      pool_balance: 950,
+      total_contributions: 950,
+      total_expenses: 0,
+      bank_bin: '970436',
+      bank_name: 'Vietcombank',
+      account_number: '9988776655',
+      account_holder: 'NGUYEN VAN AN',
+      members_summary: largeMembers,
+      recent_transactions: [],
+      settlement_transfers: [],
+      updated_at: '2026-12-04T06:00:00.000Z',
+    };
+
+    fetchPublicCycleMock.mockResolvedValueOnce(usdProjection);
+
+    render(
+      <PublicCyclePage
+        publicToken="pub_usd_123"
+        initialMemberId="m_1"
+        lang="vi"
+        onExitToApp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Team Trip USD')).toBeTruthy();
+    });
+
+    // Searchable dropdown trigger replaces 10-chip grid (> 8 members)
+    expect(screen.getByText(/Member 1 \(Đóng 50 USD\)/i)).toBeTruthy();
+
+    // Never renders hardcoded '0 ₫' when currency is USD
+    expect(screen.queryByText('0 ₫')).toBeNull();
+
+    // 1-tap Copy Amount works in Personal Summary Card & VietQrCard
+    const copyAmtButtons = screen.getAllByRole('button', { name: /Chép số tiền/i });
+    expect(copyAmtButtons.length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(copyAmtButtons[0]);
+    expect(copySpy).toHaveBeenCalledWith('50');
+  });
+});
+
+describe('VietQrCard currency & copy amount', () => {
+  it('formats amount with provided currency prop and copies exact amount on click', () => {
+    const copySpy = vi.spyOn(PlatformBridge, 'copyText').mockResolvedValue(true);
+    render(
+      <VietQrCard
+        bankBin="970436"
+        bankName="Vietcombank"
+        accountNumber="1234567890"
+        accountHolder="NGUYEN VAN AN"
+        amount={125}
+        currency="USD"
+        purpose="T12 M1"
+        cycleStatus="OPEN"
+        lang="en"
+      />,
+    );
+
+    expect(screen.getByText('125 USD')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy amount' }));
+    expect(copySpy).toHaveBeenCalledWith('125');
   });
 });

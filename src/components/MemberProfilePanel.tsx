@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -34,6 +34,7 @@ import {
   computeCycleMetrics,
   formatCurrency,
   formatDate,
+  getEffectiveWorkspaceRole,
   isGlobalPrivacyDisplayMaskEnabled,
   maskBankAccount,
   maskDisplayName,
@@ -108,6 +109,13 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   const [qrUrl, setQrUrl] = useState('');
   const [revealQr, setRevealQr] = useState(false);
   const privacyActive = isGlobalPrivacyDisplayMaskEnabled();
+  const editFormRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    if (editing && typeof editFormRef.current?.scrollIntoView === 'function') {
+      editFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [editing]);
 
   useEffect(() => {
     if (!privacyActive) setRevealQr(false);
@@ -244,7 +252,9 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   const mergedTarget = member.merged_into_member_id
     ? members.find((x) => x.id === member.merged_into_member_id)
     : undefined;
-  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const isAdmin = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
+  const canManage = isAdmin && !workspace.archived;
   const bankInfo = findBankByBin(member.payment_bank_bin);
   const magicUrl =
     isAdmin && cycle && member.claim_token
@@ -505,7 +515,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenShareSheet({ scenario: 'member', memberId: member.id })}
-                    className="min-h-[38px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
+                    className="min-h-[40px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
                   >
                     <Share2 className="w-3.5 h-3.5" />
                     <span>{lang === 'vi' ? 'Gửi riêng & QR' : 'Share Personal'}</span>
@@ -522,7 +532,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                             : 'Copied share link.',
                         );
                       }}
-                      className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       <span>{lang === 'vi' ? 'Chép link' : 'Copy Link'}</span>
@@ -533,7 +543,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenPublicRoute(cycle.public_token, member.claim_token)}
-                    className="min-h-[38px] px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className="min-h-[40px] px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>{lang === 'vi' ? 'Xem & Nhận' : 'Open & Claim'}</span>
@@ -542,23 +552,23 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
               </>
             )}
 
-            {(member.status === 'ACTIVE' || member.status === 'EXITED') && (
+            {canManage && (member.status === 'ACTIVE' || member.status === 'EXITED') && (
               <button
                 type="button"
                 onClick={() => setEditing((v) => !v)}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Pencil className="w-3.5 h-3.5" />
                 <span>{editing ? t.common.cancel : lang === 'vi' ? 'Sửa hồ sơ' : 'Edit Profile'}</span>
               </button>
             )}
 
-            {member.status === 'EXITED' && (
+            {canManage && member.status === 'EXITED' && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => handleToggleExit('ACTIVE')}
-                className="min-h-[38px] px-3.5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="min-h-[40px] px-3.5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>{lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}</span>
@@ -651,7 +661,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                       key={opt}
                       type="button"
                       onClick={() => setTxFilter(opt)}
-                      className={`min-h-[32px] px-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                      className={`min-h-[38px] sm:min-h-[34px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${
                         txFilter === opt
                           ? 'bg-white text-slate-900 shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -848,11 +858,12 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
         </div>
 
         {/* RIGHT COLUMN: Edit Form / Payout VietQR + Lifecycle & Privacy Controls */}
-        <div className="lg:col-span-4 space-y-5">
+        <div className={`lg:col-span-4 space-y-5 ${editing ? 'order-first lg:order-none' : ''}`}>
           {editing ? (
             <form
+              ref={editFormRef}
               onSubmit={handleSaveProfile}
-              className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5"
+              className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5 scroll-mt-16"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900">
@@ -956,7 +967,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setBankQrOpen(true)}
-                    className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                    className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
                   >
                     <QrCode className="w-3.5 h-3.5 text-emerald-600" />
                     <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
@@ -1069,7 +1080,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
           )}
 
           {/* Lifecycle & Privacy Management Card */}
-          {member.base_role !== 'OWNER' && member.status !== 'MERGED' && (
+          {canManage && member.base_role !== 'OWNER' && member.status !== 'MERGED' && (
             <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-amber-600" />

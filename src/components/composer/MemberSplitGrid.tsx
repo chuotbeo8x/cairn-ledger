@@ -1,5 +1,5 @@
-import React from 'react';
-import { Check } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
 import {
   Lang,
   SplitMode,
@@ -14,6 +14,7 @@ export interface MemberSplitGridProps {
   txType: TxType;
   lang: Lang;
   baseCurrency: string;
+  baseAmount?: number;
   activeMembers: WorkspaceMember[];
   splitMode: SplitMode;
   onChangeSplitMode: (mode: SplitMode) => void;
@@ -42,6 +43,7 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
   txType,
   lang,
   baseCurrency,
+  baseAmount = 0,
   activeMembers,
   splitMode,
   onChangeSplitMode,
@@ -62,6 +64,39 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
 }) => {
   const isAllSelected =
     activeMembers.length > 0 && selectedBeneficiaries.length === activeMembers.length;
+  const shouldCollapseLargeEqual =
+    activeMembers.length > 6 && splitMode === 'EQUAL' && isAllSelected && txType !== 'ADVANCE';
+  const [largeEqualExpanded, setLargeEqualExpanded] = useState(false);
+
+  const exactAssignedSum = selectedBeneficiaries.reduce(
+    (sum, id) => sum + Math.max(0, Math.round(exactMap[id] ?? 0)),
+    0,
+  );
+  const exactRemaining = Math.round(baseAmount) - exactAssignedSum;
+
+  const pctAssignedSum =
+    Math.round(
+      selectedBeneficiaries.reduce((sum, id) => sum + Math.max(0, Number(pctMap[id] ?? 0)), 0) * 100,
+    ) / 100;
+  const pctRemaining = Math.round((100 - pctAssignedSum) * 100) / 100;
+
+  const handleAutoFillExactRemainder = () => {
+    if (selectedBeneficiaries.length === 0 || baseAmount <= 0 || exactRemaining === 0) return;
+    const targetId =
+      selectedBeneficiaries.find((id) => (exactMap[id] ?? 0) === 0) ||
+      selectedBeneficiaries[selectedBeneficiaries.length - 1];
+    const nextVal = Math.max(0, Math.round((exactMap[targetId] ?? 0) + exactRemaining));
+    onChangeExactMap((prev) => ({ ...prev, [targetId]: nextVal }));
+  };
+
+  const handleAutoFillPctRemainder = () => {
+    if (selectedBeneficiaries.length === 0 || pctRemaining === 0) return;
+    const targetId =
+      selectedBeneficiaries.find((id) => (pctMap[id] ?? 0) === 0) ||
+      selectedBeneficiaries[selectedBeneficiaries.length - 1];
+    const nextVal = Math.max(0, Math.round(((pctMap[targetId] ?? 0) + pctRemaining) * 100) / 100);
+    onChangePctMap((prev) => ({ ...prev, [targetId]: nextVal }));
+  };
 
   return (
     <div className="border border-slate-200 rounded-xl p-3.5 space-y-3">
@@ -180,6 +215,23 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
         </div>
       )}
 
+      {shouldCollapseLargeEqual && !largeEqualExpanded ? (
+        <button
+          type="button"
+          onClick={() => setLargeEqualExpanded(true)}
+          className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-sky-50/70 border border-brand/25 text-xs font-semibold text-slate-800 flex items-center justify-between gap-2 hover:bg-sky-50 transition-colors"
+        >
+          <span>
+            {lang === 'vi'
+              ? `Đang chia đều cho tất cả ${activeMembers.length} thành viên`
+              : `Splitting equally among all ${activeMembers.length} members`}
+          </span>
+          <span className="inline-flex items-center gap-1 text-brand shrink-0">
+            <span>{lang === 'vi' ? 'Tùy chỉnh' : 'Customize'}</span>
+            <ChevronDown className="w-3.5 h-3.5" />
+          </span>
+        </button>
+      ) : (
       <div className="grid grid-cols-2 md:grid-cols-3 gap-1.5">
         {activeMembers.map((m) => {
           const checked = selectedBeneficiaries.includes(m.id);
@@ -299,7 +351,7 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
                           ? `Số suất của ${m.display_name}`
                           : `Shares for ${m.display_name}`
                       }
-                      className="w-11 sm:w-14 h-7 rounded-lg border border-slate-200 bg-white px-1.5 text-center text-xs font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
+                      className="w-11 sm:w-14 h-9 rounded-lg border border-slate-200 bg-white px-1.5 text-center text-xs font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
                     />
                   </div>
                   <span className="font-mono tabular-nums text-[10px] sm:text-[11px] font-semibold text-slate-900 truncate text-right">
@@ -326,7 +378,7 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
                       ? `Số tiền của ${m.display_name}`
                       : `Amount for ${m.display_name}`
                   }
-                  className="w-full h-7 rounded-lg border border-slate-200 bg-white px-2 text-right text-xs font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
+                  className="w-full h-9 rounded-lg border border-slate-200 bg-white px-2 text-right text-xs font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
                 />
               ) : (
                 <div className="flex items-center justify-between gap-1 min-w-0">
@@ -349,7 +401,7 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
                           ? `Phần trăm của ${m.display_name}`
                           : `Percentage for ${m.display_name}`
                       }
-                      className="w-12 sm:w-14 h-7 rounded-lg border border-slate-200 bg-white px-1.5 text-right text-xs font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
+                      className="w-12 sm:w-14 h-9 rounded-lg border border-slate-200 bg-white px-1.5 text-right text-xs font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
                     />
                     <span className="text-[11px] text-slate-500">%</span>
                   </div>
@@ -364,6 +416,61 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
           );
         })}
       </div>
+      )}
+
+      {splitMode === 'EXACT_AMOUNT' && txType !== 'ADVANCE' && baseAmount > 0 && (
+        <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+          <span
+            className={`font-mono tabular-nums font-semibold ${
+              exactRemaining === 0 ? 'text-emerald-700' : 'text-amber-700'
+            }`}
+          >
+            {exactRemaining === 0
+              ? lang === 'vi'
+                ? 'Khớp 100% số tiền'
+                : 'Exact match'
+              : exactRemaining > 0
+                ? `${lang === 'vi' ? 'Còn thiếu:' : 'Remaining:'} ${formatCurrency(exactRemaining, baseCurrency, false, { bypassPrivacy: true })}`
+                : `${lang === 'vi' ? 'Vượt:' : 'Excess:'} ${formatCurrency(Math.abs(exactRemaining), baseCurrency, false, { bypassPrivacy: true })}`}
+          </span>
+          {exactRemaining !== 0 && selectedBeneficiaries.length > 0 && (
+            <button
+              type="button"
+              onClick={handleAutoFillExactRemainder}
+              className="text-brand hover:underline font-semibold"
+            >
+              {lang === 'vi' ? 'Điền phần dư' : 'Auto-fill remainder'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {splitMode === 'PERCENTAGE' && txType !== 'ADVANCE' && (
+        <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+          <span
+            className={`font-mono tabular-nums font-semibold ${
+              Math.abs(pctRemaining) <= 0.01 ? 'text-emerald-700' : 'text-amber-700'
+            }`}
+          >
+            {Math.abs(pctRemaining) <= 0.01
+              ? lang === 'vi'
+                ? 'Tổng khớp 100%'
+                : 'Total 100%'
+              : pctRemaining > 0
+                ? `${lang === 'vi' ? 'Còn thiếu:' : 'Remaining:'} ${pctRemaining}%`
+                : `${lang === 'vi' ? 'Vượt:' : 'Excess:'} ${Math.abs(pctRemaining)}%`}
+          </span>
+          {Math.abs(pctRemaining) > 0.01 && selectedBeneficiaries.length > 0 && (
+            <button
+              type="button"
+              onClick={handleAutoFillPctRemainder}
+              className="text-brand hover:underline font-semibold"
+            >
+              {lang === 'vi' ? 'Điền phần dư' : 'Auto-fill remainder'}
+            </button>
+          )}
+        </div>
+      )}
 
       {splitMode === 'WEIGHTED' && txType !== 'ADVANCE' && (
         <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">

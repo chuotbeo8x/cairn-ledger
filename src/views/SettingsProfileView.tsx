@@ -32,7 +32,6 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import {
-  formatCurrency,
   formatDate,
   isGlobalPrivacyDisplayMaskEnabled,
   maskBankAccount,
@@ -49,7 +48,6 @@ import {
 } from '../core/userPreferences.ts';
 import { buildSystemFullJsonExport } from '../core/exportEngine.ts';
 import { updateCycleDetails } from '../services/ledger/cycleAndSettlementService.ts';
-import { updateFundProfile } from '../services/ledger/fundAndAccountService.ts';
 import {
   anonymizeMemberAccount,
   buildAnonymizedMemberLabel,
@@ -124,6 +122,7 @@ interface SettingsProfileViewProps {
   onSelectWorkspace: (workspaceId: string) => void;
   onOpenPublicRoute: (publicToken: string) => void;
   onOpenOfflineSync?: () => void;
+  onNavigateFunds?: () => void;
   onToggleAdvancedMode: () => void;
   onToggleSimulatedOffline: () => void;
   onOpenImportDbModal?: () => void;
@@ -160,6 +159,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   onSelectWorkspace,
   onOpenPublicRoute,
   onOpenOfflineSync,
+  onNavigateFunds,
   onToggleAdvancedMode,
   onToggleSimulatedOffline,
   onOpenImportDbModal,
@@ -251,15 +251,9 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
     };
   }, [bankBin, bankAccountNo, displayName]);
 
-  // --- 2. Workspace, Cycle & Purpose Funds ---
+  // --- 2. Workspace & Cycle ---
   const [wsName, setWsName] = useState(workspace?.name || '');
   const [savingWsProfile, setSavingWsProfile] = useState(false);
-  const [editingFundId, setEditingFundId] = useState<string | null>(null);
-  const [fundEditName, setFundEditName] = useState('');
-  const [fundEditCode, setFundEditCode] = useState('');
-  const [fundEditCap, setFundEditCap] = useState<number>(0);
-  const [fundEditActive, setFundEditActive] = useState(true);
-  const [savingFund, setSavingFund] = useState(false);
 
   const [cycleName, setCycleName] = useState(cycle?.name || '');
   const [cycleEndDate, setCycleEndDate] = useState(cycle?.end_date?.slice(0, 10) || '');
@@ -313,6 +307,11 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   const [savingWsSettings, setSavingWsSettings] = useState(false);
   const [transferTargetId, setTransferTargetId] = useState('');
   const [confirmTransferStep, setConfirmTransferStep] = useState(false);
+  const [confirmArchiveStep, setConfirmArchiveStep] = useState(false);
+
+  useEffect(() => {
+    setConfirmArchiveStep(false);
+  }, [workspace?.id, workspace?.archived]);
   const [transferring, setTransferring] = useState(false);
   const [archiving, setArchiving] = useState(false);
 
@@ -508,37 +507,6 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
     }
   };
 
-  const startEditFund = (f: Fund) => {
-    if (!canEditWorkspace) return;
-    setEditingFundId(f.id);
-    setFundEditName(f.name);
-    setFundEditCode(f.code);
-    setFundEditCap(f.budget_cap);
-    setFundEditActive(f.is_active);
-  };
-
-  const handleSaveFund = async (fund: Fund) => {
-    if (!workspace || !actorMember || !canEditWorkspace) return;
-    setSavingFund(true);
-    try {
-      await updateFundProfile({
-        workspaceId: workspace.id,
-        fund,
-        name: fundEditName,
-        code: fundEditCode,
-        budgetCap: fundEditCap,
-        isActive: fundEditActive,
-        actor: actorMember,
-      });
-      setEditingFundId(null);
-      onToast(lang === 'vi' ? `Đã cập nhật quỹ "${fundEditName}".` : `Updated fund "${fundEditName}".`);
-    } catch (err) {
-      onToast((err as Error).message);
-    } finally {
-      setSavingFund(false);
-    }
-  };
-
   const handleSaveCycle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!workspace || !cycle || !actorMember || !canEditWorkspace || cycle.status === 'CLOSED') return;
@@ -650,6 +618,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
         { archived: !workspace.archived },
         { id: actorMember.id, name: actorMember.display_name },
       );
+      setConfirmArchiveStep(false);
       onToast(
         !workspace.archived
           ? lang === 'vi'
@@ -900,7 +869,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setBankQrOpen(true)}
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <QrCode className="w-3.5 h-3.5 text-emerald-600" />
                     <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
@@ -934,13 +903,61 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                     className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs uppercase focus:outline-none focus:ring-2 focus:ring-brand/30"
                   />
                 </div>
+                {personalQrUrl && (
+                  <div className="lg:hidden rounded-xl border border-slate-200 bg-slate-50/70 p-3 flex items-center gap-3">
+                    <div className="relative rounded-lg border border-slate-200 p-1 bg-white overflow-hidden shrink-0">
+                      <img
+                        src={personalQrUrl}
+                        alt="VietQR cá nhân"
+                        className={`w-20 h-20 transition-all duration-200 ${
+                          privacyActive && !revealPersonalQr ? 'blur-md opacity-40 select-none' : ''
+                        }`}
+                      />
+                      {privacyActive && !revealPersonalQr && (
+                        <button
+                          type="button"
+                          onClick={() => setRevealPersonalQr(true)}
+                          className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 bg-white/75 text-slate-900 text-[11px] font-semibold"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{lang === 'vi' ? 'Hiện QR' : 'Reveal'}</span>
+                        </button>
+                      )}
+                      {privacyActive && revealPersonalQr && (
+                        <button
+                          type="button"
+                          onClick={() => setRevealPersonalQr(false)}
+                          className="absolute top-1 right-1 h-5 px-1 rounded bg-slate-900/80 text-white text-[11px]"
+                        >
+                          <EyeOff className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="min-w-0 text-xs space-y-0.5">
+                      <div className="text-[11px] font-semibold text-slate-500">
+                        {lang === 'vi' ? 'Xem trước mã VietQR cá nhân' : 'Personal VietQR Preview'}
+                      </div>
+                      <div className="font-semibold text-slate-900 truncate">
+                        {activeBank?.name || bankBin}
+                      </div>
+                      <div className="font-mono font-bold text-slate-800 break-all">
+                        {maskBankAccount(bankAccountNo)}
+                      </div>
+                      {bankAccountName && (
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {maskDisplayName(bankAccountName)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end">
                 <button
                   type="submit"
                   disabled={savingProfile}
-                  className="h-9 px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-50 inline-flex items-center gap-1.5"
+                  className="min-h-[40px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{savingProfile ? '...' : lang === 'vi' ? 'Lưu hồ sơ' : 'Save Profile'}</span>
@@ -958,7 +975,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangeLang('vi')}
-                    className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
+                    className={`min-h-[36px] px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
                       lang === 'vi' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                     }`}
                   >
@@ -968,7 +985,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangeLang('en')}
-                    className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
+                    className={`min-h-[36px] px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 ${
                       lang === 'en' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                     }`}
                   >
@@ -1061,8 +1078,8 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
 
           {/* Right Column */}
           <div className="lg:col-span-5 space-y-4">
-            {/* Personal VietQR Preview */}
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
+            {/* Personal VietQR Preview (Desktop sidebar; on mobile rendered inside Personal Profile right under bank inputs) */}
+            <div className="hidden lg:block bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900">
                   {lang === 'vi' ? 'Mã VietQR cá nhân' : 'Personal VietQR'}
@@ -1157,7 +1174,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                         type="button"
                         onClick={() => onSelectWorkspace(ws.id)}
                         disabled={ws.id === workspace?.id}
-                        className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0 ${
+                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold shrink-0 ${
                           ws.id === workspace?.id
                             ? 'text-emerald-700 bg-emerald-50 cursor-default'
                             : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -1429,11 +1446,18 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 onSubmit={handleSaveCycle}
                 className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900">
-                    {lang === 'vi' ? 'Kỳ quỹ hiện tại' : 'Active Cycle'}
-                  </h3>
-                  <span className="text-[11px] font-semibold text-emerald-700">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {lang === 'vi' ? 'Kỳ quỹ hiện tại' : 'Active Cycle'}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {lang === 'vi'
+                        ? `Chỉ áp dụng cho kỳ "${cycle.name}" đang mở`
+                        : `Applies only to active cycle "${cycle.name}"`}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
                     {t.cycleStatuses[cycle.status]}
                   </span>
                 </div>
@@ -1539,8 +1563,15 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 onSubmit={handleSaveWorkspaceSettings}
                 className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs"
               >
-                <div className="text-xs font-semibold text-slate-900">
-                  {lang === 'vi' ? 'Quy tắc mặc định cho kỳ mới' : 'Default Workspace Rules'}
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">
+                    {lang === 'vi' ? 'Quy tắc mặc định cho kỳ mới' : 'Default Workspace Rules'}
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {lang === 'vi'
+                      ? 'Tự động áp dụng sẵn khi bạn tạo các kỳ quỹ tiếp theo'
+                      : 'Pre-filled automatically when creating future cycles'}
+                  </p>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 py-1">
@@ -1562,7 +1593,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                     type="button"
                     disabled={!isGroupWorkspace || !canEditWorkspace}
                     onClick={() => setApprovalRequired((v) => !v)}
-                    className={`h-8 px-3 rounded-lg border text-xs font-semibold shrink-0 disabled:opacity-60 ${
+                    className={`min-h-[38px] px-3 rounded-lg border text-xs font-semibold shrink-0 disabled:opacity-60 ${
                       isOrgWorkspace || approvalRequired
                         ? 'border-brand bg-brand text-white'
                         : 'border-slate-200 bg-white text-slate-700'
@@ -1646,115 +1677,40 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
 
           {/* Right Column */}
           <div className="lg:col-span-5 space-y-4">
-            {/* Purpose Funds */}
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
-              <h3 className="text-sm font-bold text-slate-900">
-                {lang === 'vi' ? `Quỹ mục đích (${funds.length})` : `Purpose Funds (${funds.length})`}
-              </h3>
+            {/* Purpose Funds Summary -> deep-link to Funds & Accounts */}
+            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {lang === 'vi' ? `Quỹ mục đích (${funds.length})` : `Purpose Funds (${funds.length})`}
+                </h3>
+                {onNavigateFunds && (
+                  <button
+                    type="button"
+                    onClick={onNavigateFunds}
+                    className="min-h-[38px] px-3 rounded-lg border border-brand/30 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Quản lý Quỹ & Tài khoản' : 'Manage Funds & Accounts'}</span>
+                  </button>
+                )}
+              </div>
               {funds.length === 0 ? (
                 <p className="text-xs text-slate-500">{lang === 'vi' ? 'Chưa có quỹ mục đích.' : 'No funds.'}</p>
               ) : (
-                <div className="divide-y divide-slate-100">
-                  {funds.map((f) =>
-                    editingFundId === f.id && canEditWorkspace ? (
-                      <div key={f.id} className="py-2.5 space-y-2">
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className="col-span-2 space-y-0.5 block">
-                            <span className="text-[11px] font-medium text-slate-500">
-                              {lang === 'vi' ? 'Tên quỹ mục đích' : 'Fund Name'}
-                            </span>
-                            <input
-                              type="text"
-                              maxLength={120}
-                              value={fundEditName}
-                              onChange={(e) => setFundEditName(e.target.value)}
-                              placeholder={lang === 'vi' ? 'vd: Sinh hoạt chung' : 'e.g. Living'}
-                              className="w-full h-8 rounded-lg border border-slate-200 px-2.5 text-xs"
-                            />
-                          </label>
-                          <label className="space-y-0.5 block">
-                            <span className="text-[11px] font-medium text-slate-500">
-                              {lang === 'vi' ? 'Mã quỹ' : 'Code'}
-                            </span>
-                            <input
-                              type="text"
-                              maxLength={24}
-                              value={fundEditCode}
-                              onChange={(e) => setFundEditCode(e.target.value)}
-                              placeholder="MAIN"
-                              className="w-full h-8 rounded-lg border border-slate-200 px-2.5 text-xs font-mono uppercase"
-                            />
-                          </label>
-                          <label className="space-y-0.5 block">
-                            <span className="text-[11px] font-medium text-slate-500">
-                              {lang === 'vi' ? `Hạn mức (${workspace.base_currency})` : `Budget Cap (${workspace.base_currency})`}
-                            </span>
-                            <input
-                              type="number"
-                              min={0}
-                              value={fundEditCap}
-                              onChange={(e) => setFundEditCap(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                              placeholder="0"
-                              className="w-full h-8 rounded-lg border border-slate-200 px-2.5 text-xs font-mono tabular-nums"
-                            />
-                          </label>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 pt-0.5">
-                          <AppSelect
-                            value={fundEditActive ? 'active' : 'paused'}
-                            onChange={(val) => setFundEditActive(val === 'active')}
-                            className="h-8 rounded-lg text-xs"
-                            options={[
-                              { value: 'active', label: lang === 'vi' ? 'Đang dùng' : 'Active' },
-                              { value: 'paused', label: lang === 'vi' ? 'Tạm ngưng' : 'Paused' },
-                            ]}
-                          />
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setEditingFundId(null)}
-                              className="h-7 px-2.5 rounded-lg border border-slate-200 text-xs text-slate-600"
-                            >
-                              {t.common.cancel}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={savingFund}
-                              onClick={() => handleSaveFund(f)}
-                              className="h-7 px-3 rounded-lg bg-brand text-white text-xs font-semibold"
-                            >
-                              {lang === 'vi' ? 'Lưu' : 'Save'}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div key={f.id} className="py-2 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900 truncate">
-                            {f.name}
-                            {!f.is_active && (
-                              <span className="ml-1.5 text-[11px] font-medium text-slate-400">
-                                ({lang === 'vi' ? 'Tạm ngưng' : 'Paused'})
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-mono">
-                            {f.code} · {f.budget_cap > 0 ? formatCurrency(f.budget_cap, workspace.base_currency) : lang === 'vi' ? 'Không hạn mức' : 'No cap'}
-                          </div>
-                        </div>
-                        {canEditWorkspace && (
-                          <button
-                            type="button"
-                            onClick={() => startEditFund(f)}
-                            className="h-7 px-2.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 shrink-0"
-                          >
-                            {lang === 'vi' ? 'Sửa' : 'Edit'}
-                          </button>
-                        )}
-                      </div>
-                    ),
-                  )}
+                <div className="flex flex-wrap gap-1.5">
+                  {funds.map((f) => (
+                    <span
+                      key={f.id}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs ${
+                        f.is_active
+                          ? 'bg-slate-50 border-slate-200 text-slate-800'
+                          : 'bg-slate-50/50 border-slate-200/70 text-slate-400'
+                      }`}
+                    >
+                      <span className="font-semibold">{f.name}</span>
+                      <span className="font-mono text-[11px] text-slate-400">[{f.code}]</span>
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
@@ -1799,7 +1755,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmTransferStep(true)}
-                        className="w-full h-8 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100"
+                        className="w-full min-h-[38px] rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100"
                       >
                         {lang === 'vi' ? 'Tiếp tục chuyển quyền' : 'Proceed to Transfer'}
                       </button>
@@ -1816,14 +1772,14 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                             type="button"
                             disabled={transferring}
                             onClick={handleTransferOwnership}
-                            className="flex-1 h-8 rounded-lg bg-rose-600 text-white text-xs font-semibold"
+                            className="flex-1 min-h-[38px] rounded-lg bg-rose-600 text-white text-xs font-semibold"
                           >
                             {transferring ? '...' : lang === 'vi' ? 'Xác nhận' : 'Confirm'}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmTransferStep(false)}
-                            className="h-8 px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                            className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
                           >
                             {t.common.cancel}
                           </button>
@@ -1835,37 +1791,75 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
               </div>
             )}
 
-            {/* Archive */}
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 flex items-center justify-between gap-3 shadow-xs">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                  <Archive className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span>
-                    {workspace.archived
-                      ? lang === 'vi'
-                        ? 'Khôi phục quỹ'
-                        : 'Restore'
-                      : lang === 'vi'
-                        ? 'Lưu trữ quỹ'
-                        : 'Archive'}
-                  </span>
+            {/* Archive with 2-step confirmation */}
+            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                    <Archive className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span>
+                      {workspace.archived
+                        ? lang === 'vi'
+                          ? 'Khôi phục quỹ'
+                          : 'Restore'
+                        : lang === 'vi'
+                          ? 'Lưu trữ quỹ'
+                          : 'Archive'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {lang === 'vi' ? 'Giữ lịch sử để xem lại.' : 'Keep history read-only.'}
+                  </p>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  {lang === 'vi' ? 'Giữ lịch sử để xem lại.' : 'Keep history read-only.'}
-                </p>
+                {workspace.archived ? (
+                  <button
+                    type="button"
+                    disabled={!canManageWorkspace || archiving}
+                    onClick={handleToggleArchive}
+                    className="min-h-[38px] px-3 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold shrink-0 disabled:opacity-50"
+                  >
+                    {archiving ? '...' : lang === 'vi' ? 'Khôi phục' : 'Restore'}
+                  </button>
+                ) : (
+                  !confirmArchiveStep && (
+                    <button
+                      type="button"
+                      disabled={!canManageWorkspace || archiving}
+                      onClick={() => setConfirmArchiveStep(true)}
+                      className="min-h-[38px] px-3 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold shrink-0 disabled:opacity-50"
+                    >
+                      {lang === 'vi' ? 'Lưu trữ' : 'Archive'}
+                    </button>
+                  )
+                )}
               </div>
-              <button
-                type="button"
-                disabled={!canManageWorkspace || archiving}
-                onClick={handleToggleArchive}
-                className={`h-8 px-3 rounded-lg border text-xs font-semibold shrink-0 disabled:opacity-50 ${
-                  workspace.archived
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {archiving ? '...' : workspace.archived ? (lang === 'vi' ? 'Khôi phục' : 'Restore') : lang === 'vi' ? 'Lưu trữ' : 'Archive'}
-              </button>
+              {!workspace.archived && confirmArchiveStep && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+                  <p className="text-[11px] font-medium text-amber-900">
+                    {lang === 'vi'
+                      ? `Lưu trữ quỹ "${workspace.name}"? Quỹ sẽ chuyển sang chế độ chỉ xem.`
+                      : `Archive "${workspace.name}"? The workspace will become read-only.`}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={archiving}
+                      onClick={handleToggleArchive}
+                      className="flex-1 min-h-[38px] rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                    >
+                      {archiving ? '...' : lang === 'vi' ? 'Xác nhận lưu trữ' : 'Confirm Archive'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={archiving}
+                      onClick={() => setConfirmArchiveStep(false)}
+                      className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                    >
+                      {t.common.cancel}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

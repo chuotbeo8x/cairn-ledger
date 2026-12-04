@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -12,11 +12,9 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  Plus,
   QrCode,
   RotateCcw,
   Share2,
-  ShieldCheck,
   Wallet,
 } from 'lucide-react';
 import {
@@ -37,12 +35,10 @@ import {
   computeFundAndAccountBalances,
   formatCurrency,
   formatDate,
-  generateCycleCodeFromName,
   getLocalTodayIso,
   maskDisplayName,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
-import { createNewCycle } from '../services/ledger/cycleAndSettlementService.ts';
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
@@ -65,6 +61,8 @@ interface OverviewViewProps {
   onOpenJoinRoute?: (joinToken: string) => void;
   onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
   onSelectCycle: (cycleId: string) => void;
+  onInspectMember?: (memberId: string) => void;
+  onInspectTransaction?: (txId: string) => void;
   onToast: (msg: string) => void;
   privacyVersion?: string;
 }
@@ -110,19 +108,14 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   onOpenPublicRoute,
   onOpenJoinRoute,
   onOpenShareSheet,
-  onSelectCycle,
+  onSelectCycle: _onSelectCycle,
+  onInspectMember,
+  onInspectTransaction,
   onToast,
 }) => {
   const t = useDict(lang);
   const [syncingPublic, setSyncingPublic] = useState(false);
   const [showQuickJoinModal, setShowQuickJoinModal] = useState(false);
-  const [showNewCycle, setShowNewCycle] = useState(false);
-  const [newCycleName, setNewCycleName] = useState('');
-  const [creatingCycle, setCreatingCycle] = useState(false);
-  const autoNewCycleCode = useMemo(
-    () => generateCycleCodeFromName(newCycleName, cycle ? [cycle.code] : []),
-    [newCycleName, cycle],
-  );
   const [activeBarDay, setActiveBarDay] = useState<string | null>(null);
   const todayIso = getLocalTodayIso();
 
@@ -268,10 +261,6 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     [metrics.member_positions],
   );
 
-  const totalFlow = metrics.total_contributions + metrics.total_expenses;
-  const inflowSharePct =
-    totalFlow > 0 ? Math.round((metrics.total_contributions / totalFlow) * 100) : 50;
-
   const memberName = (id: string) =>
     id === SYSTEM_POOL_ID
       ? t.common.pool
@@ -308,30 +297,6 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       onToast((err as Error).message);
     } finally {
       setSyncingPublic(false);
-    }
-  };
-
-  const handleCreateCycle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!actorMember || !newCycleName.trim()) return;
-    setCreatingCycle(true);
-    try {
-      const created = await createNewCycle({
-        workspace,
-        name: newCycleName.trim(),
-        code: autoNewCycleCode,
-        settlementMode: workspace.default_settlement_mode,
-        rolloverMode: workspace.default_rollover_mode,
-        actor: actorMember,
-      });
-      onSelectCycle(created.id);
-      setNewCycleName('');
-      setShowNewCycle(false);
-      onToast(lang === 'vi' ? `Đã tạo kỳ mới: ${created.name}` : `Created cycle: ${created.name}`);
-    } catch (err) {
-      onToast((err as Error).message);
-    } finally {
-      setCreatingCycle(false);
     }
   };
 
@@ -404,35 +369,20 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap shrink-0">
-                <div
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold shrink-0 ${
-                    isOrg && invariantOk
-                      ? 'bg-[#607938]/90 border-[#EEDFC7]/35'
-                      : 'bg-white/14 border-white/25'
-                  }`}
-                >
-                  {invariantOk ? (
-                    <>
-                      <ShieldCheck className={`w-3.5 h-3.5 ${isOrg ? 'text-[#EEDFC7]' : 'text-emerald-300'}`} />
-                      <span className="text-white">
-                        {lang === 'vi' ? 'Số liệu khớp 100%' : 'Balanced 100%'}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
-                      <span className="text-amber-100 font-mono">
-                        {lang === 'vi' ? 'Lệch' : 'Diff'} {formatCurrency(metrics.invariant_diff, workspace.base_currency)}
-                      </span>
-                    </>
-                  )}
-                </div>
+                {!invariantOk && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-300/60 bg-amber-500/20 text-xs font-semibold shrink-0">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+                    <span className="text-amber-100 font-mono">
+                      {lang === 'vi' ? 'Lệch' : 'Diff'} {formatCurrency(metrics.invariant_diff, workspace.base_currency)}
+                    </span>
+                  </div>
+                )}
 
                 {canOpenQuickJoin && (
                   <button
                     type="button"
                     onClick={() => setShowQuickJoinModal(true)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors ${
+                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-full border text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors ${
                       isOrg
                         ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
                         : 'bg-white/18 hover:bg-white/28 border-white/30'
@@ -468,104 +418,79 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 </span>
               </div>
             </div>
-
-            {/* Inflow vs Outflow Proportion Meter */}
-            <div className="space-y-1.5 pt-1">
-              <div className={`flex items-center justify-between text-[11px] ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-200'}`}>
-                <span>
-                  {lang === 'vi' ? 'Tỷ trọng Thu / Chi kỳ này' : 'Cycle Inflow / Outflow Ratio'}
-                </span>
-                <span className="font-mono tabular-nums">
-                  <span className={`font-bold ${isOrg ? 'text-[#CFE69A]' : 'text-emerald-300'}`}>{inflowSharePct}%</span>
-                  <span className={`mx-1 ${isOrg ? 'text-[#EEDFC7]/60' : 'text-slate-400'}`}>/</span>
-                  <span className="text-white font-semibold">{100 - inflowSharePct}%</span>
-                </span>
-              </div>
-              <div className={`h-2.5 w-full rounded-full overflow-hidden flex ${isOrg ? 'bg-[#3A220D]/80 border border-[#EEDFC7]/25' : 'bg-slate-950/35'}`}>
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${inflowSharePct}%` }}
-                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                  className={`h-full rounded-l-full ${isOrg ? 'bg-gradient-to-r from-[#7EA345] to-[#A7CC64]' : 'bg-emerald-400'}`}
-                />
-                <div className={`h-full flex-1 ${isOrg ? 'bg-[#3A220D]/40' : 'bg-sky-300/35'}`} />
-              </div>
-            </div>
           </div>
 
-          {/* Action Row inside Hero */}
-          <div className={`grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 pt-3 border-t ${isOrg ? 'border-[#EEDFC7]/20' : 'border-white/20'}`}>
-            {cycle && workspace.mode !== 'PERSONAL' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onOpenShareSheet?.({ scenario: 'summary' })}
-                  className={`min-h-[40px] px-3.5 rounded-xl bg-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
-                    isOrg
-                      ? 'text-[#533416] hover:bg-[#EEDFC7]'
-                      : 'text-brand hover:bg-sky-50'
-                  }`}
-                >
-                  <Share2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{lang === 'vi' ? 'Chia sẻ & Thu quỹ' : 'Share & Collect'}</span>
-                </button>
-                {debtorsCount > 0 && (
+          {/* Streamlined Action Row inside Hero */}
+          {(!cycle || workspace.mode !== 'PERSONAL') && (
+            <div className={`flex flex-wrap items-center gap-2 pt-3 border-t ${isOrg ? 'border-[#EEDFC7]/20' : 'border-white/20'}`}>
+              {cycle && workspace.mode !== 'PERSONAL' && (
+                <>
                   <button
                     type="button"
-                    onClick={() => onOpenShareSheet?.({ scenario: 'reminder' })}
+                    onClick={() => onOpenShareSheet?.({ scenario: 'summary' })}
+                    className={`flex-1 sm:flex-initial min-h-[40px] px-3.5 rounded-xl bg-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors ${
+                      isOrg
+                        ? 'text-[#533416] hover:bg-[#EEDFC7]'
+                        : 'text-brand hover:bg-sky-50'
+                    }`}
+                  >
+                    <Share2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'vi' ? 'Chia sẻ & Thu quỹ' : 'Share & Collect'}</span>
+                  </button>
+                  {debtorsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenShareSheet?.({ scenario: 'reminder' })}
+                      className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                        isOrg
+                          ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
+                          : 'bg-white/16 hover:bg-white/26 border-white/25'
+                      }`}
+                    >
+                      <BellRing className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-amber-300'}`} />
+                      <span>
+                        {lang === 'vi' ? `Nhắc đóng (${debtorsCount})` : `Remind (${debtorsCount})`}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={syncingPublic}
+                    onClick={async () => {
+                      if (isAdmin) {
+                        await handlePublishPublic(false);
+                      }
+                      onOpenPublicRoute(cycle.public_token);
+                    }}
+                    title={t.common.publicLink}
+                    aria-label={t.common.publicLink}
                     className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                       isOrg
                         ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
-                        : 'bg-white/16 hover:bg-white/26 border-white/25'
+                        : 'bg-white/14 hover:bg-white/24 border-white/22'
                     }`}
                   >
-                    <BellRing className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-amber-300'}`} />
-                    <span>
-                      {lang === 'vi' ? `Nhắc đóng (${debtorsCount})` : `Remind (${debtorsCount})`}
-                    </span>
+                    <ExternalLink className={`w-4 h-4 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-sky-200'}`} />
+                    <span className="hidden sm:inline">{t.common.publicLink}</span>
                   </button>
-                )}
+                </>
+              )}
+
+              {!cycle && (
                 <button
                   type="button"
-                  onClick={async () => {
-                    if (isAdmin) {
-                      await handlePublishPublic(false);
-                    }
-                    onOpenPublicRoute(cycle.public_token);
-                  }}
-                  disabled={syncingPublic}
-                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                    isOrg
-                      ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
-                      : 'bg-white/14 hover:bg-white/24 border-white/22'
-                  }`}
+                  onClick={() => onNavigate('cycles')}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-white text-brand hover:bg-sky-50 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
-                  <ExternalLink className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-sky-200'}`} />
-                  <span className="truncate">{t.common.publicLink}</span>
+                  <span>{lang === 'vi' ? 'Mở kỳ quỹ đầu tiên' : 'Open first cycle'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowNewCycle((v) => !v)}
-              className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto transition-colors ${
-                isOrg
-                  ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
-                  : 'bg-white/14 hover:bg-white/24 border-white/22'
-              } ${
-                !cycle || workspace.mode === 'PERSONAL'
-                  ? 'col-span-2 sm:col-span-1'
-                  : ''
-              }`}
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>{lang === 'vi' ? 'Kỳ mới' : 'New Cycle'}</span>
-            </button>
-          </div>
+              )}
+            </div>
+          )}
         </motion.div>
 
-        {/* Right: Cashflow Pulse Chart & Fund Budget Health */}
+        {/* Right: Cashflow Pulse Chart & (for Group/Org) Fund Budget Health */}
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -584,8 +509,9 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
             onSelectDay={setActiveBarDay}
           />
 
-          {/* Top Funds Utilization Snapshot */}
-          <div className="pt-3.5 border-t border-slate-200/80 space-y-2.5 min-w-0">
+          {/* Top Funds Utilization Snapshot (shown in Group/Org; Personal has dedicated card below) */}
+          {!isPersonal && (
+            <div className="pt-3.5 border-t border-slate-200/80 space-y-2.5 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 min-w-0">
                 <Wallet className="w-3.5 h-3.5 text-slate-600 shrink-0" />
@@ -640,49 +566,10 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 {lang === 'vi' ? 'Chưa có quỹ mục đích.' : 'No funds configured.'}
               </p>
             )}
-          </div>
+            </div>
+          )}
         </motion.div>
       </section>
-
-      {/* Collapsible New Cycle Form */}
-      <AnimatePresence>
-        {showNewCycle && (
-          <motion.form
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16 }}
-            onSubmit={handleCreateCycle}
-            className="app-surface rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
-          >
-            <div className="flex-1 space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-medium text-slate-600">
-                  {lang === 'vi' ? 'Tên kỳ quỹ mới' : 'New Cycle Name'}
-                </label>
-                <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">
-                  {lang === 'vi' ? 'Mã tự động' : 'Auto code'}: {autoNewCycleCode}
-                </span>
-              </div>
-              <input
-                type="text"
-                required
-                value={newCycleName}
-                onChange={(e) => setNewCycleName(e.target.value)}
-                placeholder={lang === 'vi' ? 'Ví dụ: Chu kỳ Tháng 12/2026' : 'e.g. Cycle Dec 2026'}
-                className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand/25"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={creatingCycle}
-              className="h-11 px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover whitespace-nowrap"
-            >
-              {creatingCycle ? '...' : lang === 'vi' ? 'Tạo kỳ mới' : 'Create Cycle'}
-            </button>
-          </motion.form>
-        )}
-      </AnimatePresence>
 
       {/* Mobile Compact KPI Strip (2-col Thu/Chi + Action Alert only when items need attention) */}
       <section className="sm:hidden space-y-2.5">
@@ -1118,7 +1005,6 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               const memberObj = members.find((m) => m.id === pos.member_id);
               const rawAvatarUrl = memberObj?.avatar_url;
               const avatarUrl = rawAvatarUrl && /^https:\/\//i.test(rawAvatarUrl) ? rawAvatarUrl : '';
-              const barPct = Math.min(100, Math.round((Math.abs(pos.net_position) / maxAbsNet) * 100));
               const paid = pos.contributions_paid + pos.p2p_expenses_paid;
               const share = pos.expense_shares + pos.unsettled_advances;
               const isPositive = pos.net_position > 0;
@@ -1145,38 +1031,43 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               return (
                 <li
                   key={pos.member_id}
-                  onClick={() => onNavigate('members')}
-                  className="px-4 py-3 active:bg-slate-50 transition-colors cursor-pointer space-y-2"
+                  onClick={() => (onInspectMember ? onInspectMember(pos.member_id) : onNavigate('members'))}
+                  className="px-4 py-2.5 active:bg-slate-50 transition-colors cursor-pointer space-y-1"
                 >
-                  <div className="flex items-start gap-2.5">
+                  <div className="flex items-center gap-2.5">
                     {avatarUrl ? (
                       <img
                         src={avatarUrl}
                         alt={displayName}
                         referrerPolicy="no-referrer"
-                        className="w-9 h-9 rounded-xl border border-slate-200 object-cover shrink-0 mt-0.5"
+                        className="w-8 h-8 rounded-xl border border-slate-200 object-cover shrink-0"
                       />
                     ) : (
                       <div
-                        className={`w-9 h-9 rounded-xl border text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 ${getAvatarTone(pos.member_id)}`}
+                        className={`w-8 h-8 rounded-xl border text-xs font-semibold flex items-center justify-center shrink-0 ${getAvatarTone(pos.member_id)}`}
                       >
                         {getInitials(displayName)}
                       </div>
                     )}
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-sm font-bold text-slate-950 break-words leading-tight">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-slate-950 truncate leading-tight">
                         {displayName}
                       </div>
-                      <div className="text-xs text-slate-500 leading-snug">
-                        {t.memberKinds[pos.member_kind]}
-                        {!isOrg && pos.default_weight !== 1 && ` · ${pos.default_weight} ${lang === 'vi' ? 'suất' : 'shares'}`}
-                        {pos.sponsored_by_member_id &&
-                          ` · ${lang === 'vi' ? 'Bảo lãnh' : 'Sponsored'}: ${memberName(pos.sponsored_by_member_id)}`}
+                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                        {isOrg ? (lang === 'vi' ? 'Ứng/Chi hộ' : 'Paid') : lang === 'vi' ? 'Đã đóng' : 'Paid'}:{' '}
+                        <span className="font-mono tabular-nums font-medium text-slate-700">
+                          {formatCurrency(paid, workspace.base_currency)}
+                        </span>
+                        <span aria-hidden="true" className="mx-1 text-slate-300">·</span>
+                        {isOrg ? (lang === 'vi' ? 'Tạm ứng' : 'Adv') : lang === 'vi' ? 'Phần chi' : 'Share'}:{' '}
+                        <span className="font-mono tabular-nums font-medium text-slate-700">
+                          {formatCurrency(share, workspace.base_currency)}
+                        </span>
                       </div>
                     </div>
-                    <div className="text-right shrink-0 space-y-0.5">
+                    <div className="text-right shrink-0">
                       <div
-                        className={`font-mono tabular-nums font-bold text-base whitespace-nowrap leading-tight ${
+                        className={`font-mono tabular-nums font-bold text-sm whitespace-nowrap leading-tight ${
                           isPositive ? 'text-emerald-700' : isNegative ? 'text-rose-700' : 'text-slate-700'
                         }`}
                       >
@@ -1191,45 +1082,6 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                       </div>
                     </div>
                   </div>
-
-                  <div className="rounded-xl bg-slate-100/75 border border-slate-200/70 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                    <div className="inline-flex items-baseline gap-1.5">
-                      <span className="text-[11px] text-slate-500 font-medium">
-                        {isOrg
-                          ? lang === 'vi'
-                            ? 'Chi hộ / Nộp:'
-                            : 'Paid / Claim:'
-                          : lang === 'vi'
-                            ? 'Đã đóng / Ứng:'
-                            : 'Paid:'}
-                      </span>
-                      <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                        {formatCurrency(paid, workspace.base_currency)}
-                      </span>
-                    </div>
-                    <div className="inline-flex items-baseline gap-1.5">
-                      <span className="text-[11px] text-slate-500 font-medium">
-                        {isOrg
-                          ? lang === 'vi'
-                            ? 'Tạm ứng:'
-                            : 'Advances:'
-                          : lang === 'vi'
-                            ? 'Phần chi:'
-                            : 'Share:'}
-                      </span>
-                      <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                        {formatCurrency(share, workspace.base_currency)}
-                      </span>
-                    </div>
-                  </div>
-                  {pos.net_position !== 0 && (
-                    <div className="h-1 rounded-full bg-slate-200/85 overflow-hidden">
-                      <div
-                        style={{ width: `${Math.max(8, barPct)}%` }}
-                        className={`h-full rounded-full ${isPositive ? 'bg-emerald-600' : 'bg-rose-600'}`}
-                      />
-                    </div>
-                  )}
                 </li>
               );
             })}
@@ -1268,7 +1120,10 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                   return (
                     <tr
                       key={pos.member_id}
-                      onClick={() => workspace.mode !== 'PERSONAL' && onNavigate('members')}
+                      onClick={() =>
+                        workspace.mode !== 'PERSONAL' &&
+                        (onInspectMember ? onInspectMember(pos.member_id) : onNavigate('members'))
+                      }
                       className={`hover:bg-slate-50/80 transition-colors ${
                         workspace.mode !== 'PERSONAL' ? 'cursor-pointer' : ''
                       }`}
@@ -1381,7 +1236,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               return (
                 <div
                   key={tx.id}
-                  onClick={() => onNavigate('ledger')}
+                  onClick={() => (onInspectTransaction ? onInspectTransaction(tx.id) : onNavigate('ledger'))}
                   className="px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-start gap-2.5 sm:gap-3 hover:bg-slate-50/90 active:bg-slate-50 transition-colors cursor-pointer"
                 >
                   <div

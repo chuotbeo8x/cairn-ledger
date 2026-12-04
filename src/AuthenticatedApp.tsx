@@ -234,10 +234,6 @@ export function AuthenticatedApp({
   const [activeCycleId, setActiveCycleId] = useState<string>('');
   const [collectionsNeedsAllHistory, setCollectionsNeedsAllHistory] = useState(false);
   const [rawWsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
-
-  useEffect(() => {
-    setCollectionsNeedsAllHistory(false);
-  }, [activeWorkspaceId]);
   const [memberSecrets, setMemberSecrets] = useState<Record<string, string>>({});
   const [wsDataLoading, setWsDataLoading] = useState<boolean>(false);
 
@@ -262,6 +258,16 @@ export function AuthenticatedApp({
     intent: 'reverse' | 'refund';
   } | null>(null);
   const [composerEditingTx, setComposerEditingTx] = useState<LedgerTransaction | null>(null);
+  const [ledgerPresetFilter, setLedgerPresetFilter] = useState<{
+    memberId?: string;
+    expandedTxId?: string;
+    nonce: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setCollectionsNeedsAllHistory(false);
+    setLedgerPresetFilter(null);
+  }, [activeWorkspaceId]);
   const [pendingDirAction, setPendingDirAction] = useState<{
     workspaceId: string;
     action: 'new_tx' | 'share';
@@ -2050,6 +2056,7 @@ export function AuthenticatedApp({
               }}
               onOpenPublicRoute={(token) => handleOpenPublicRoute(token)}
               onOpenOfflineSync={() => navigateTab('offline')}
+              onNavigateFunds={() => navigateTab('funds')}
               onToggleAdvancedMode={handleToggleAdvancedMode}
               onToggleSimulatedOffline={() => setSimulatedOffline((v) => !v)}
               onOpenImportDbModal={() => {
@@ -2194,6 +2201,14 @@ export function AuthenticatedApp({
                   onOpenJoinRoute={handleOpenJoinRoute}
                   onOpenShareSheet={openShareSheet}
                   onSelectCycle={setActiveCycleId}
+                  onInspectMember={(memberId) => {
+                    setLedgerPresetFilter({ memberId, nonce: Date.now() });
+                    navigateTab('ledger');
+                  }}
+                  onInspectTransaction={(txId) => {
+                    setLedgerPresetFilter({ expandedTxId: txId, nonce: Date.now() });
+                    navigateTab('ledger');
+                  }}
                   onToast={showToast}
                 />
                 )
@@ -2211,6 +2226,7 @@ export function AuthenticatedApp({
                   actorMember={actorMember}
                   lang={lang}
                   privacyVersion={privacyVersion}
+                  presetFocus={ledgerPresetFilter}
                   onCreateCounterTx={handleCreateCounterTx}
                   onEditPendingTx={handleEditPendingTx}
                   onOpenComposer={handleOpenNewComposer}
@@ -2303,6 +2319,7 @@ export function AuthenticatedApp({
                   lang={lang}
                   advancedMode={advancedMode}
                   onToast={showToast}
+                  onOpenShareSheet={openShareSheet}
                   onRequestAllHistory={setCollectionsNeedsAllHistory}
                 />
               )}
@@ -2451,12 +2468,22 @@ export function AuthenticatedApp({
       )}
 
       {/* MOBILE DOCKED QUICK-INPUT BAR & SLIDE-UP SHEET */}
-      {activeWorkspace && (
+      {activeWorkspace &&
+        !activeWorkspace.archived &&
+        getEffectiveWorkspaceRole(activeWorkspace, actorMember) !== 'VIEWER' &&
+        activeCycle?.status === 'OPEN' && (
         <Suspense fallback={null}>
           <QuickTransactionSheet
             key={`quick-${activeWorkspace.id}`}
             open={quickSheetOpen}
-            hideDockedBar={activeTab !== 'overview' || composerOpen || mobileMenuOpen || importDbModalOpen || shareSheetState.open}
+            hideDockedBar={
+              ['settings', 'audit', 'offline'].includes(activeTab) ||
+              composerOpen ||
+              mobileMenuOpen ||
+              importDbModalOpen ||
+              shareSheetState.open ||
+              Boolean(reverseModalState)
+            }
             onOpenChange={setQuickSheetOpen}
             onExpandToFull={(draft) => {
               setQuickSheetOpen(false);

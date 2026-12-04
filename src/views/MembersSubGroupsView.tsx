@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Copy,
   ExternalLink,
   GitMerge,
@@ -30,7 +31,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency, maskDisplayName } from '../core/ledgerMath.ts';
+import { computeCycleMetrics, formatCurrency, getEffectiveWorkspaceRole, maskDisplayName } from '../core/ledgerMath.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import {
   addSubGroup,
@@ -123,7 +124,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'INACTIVE' | 'ALL'>('ACTIVE');
+  const [memberQuery, setMemberQuery] = useState('');
   const [showAddMember, setShowAddMember] = useState(false);
+  const [showAddAdvanced, setShowAddAdvanced] = useState(false);
   const [showQuickJoinModal, setShowQuickJoinModal] = useState(false);
   const [failedAvatarIds, setFailedAvatarIds] = useState<Record<string, boolean>>({});
 
@@ -132,7 +135,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const isAdmin = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
+  const canManage = isAdmin && !workspace.archived;
   const canOpenQuickJoin = Boolean(
     workspace.mode !== 'PERSONAL' &&
       actorMember &&
@@ -144,11 +149,24 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const activeVirtualMembers = members.filter((m) => m.status === 'ACTIVE' && m.member_kind !== 'REAL');
   const inactiveCount = members.filter((m) => m.status !== 'ACTIVE').length;
 
+  const cycleMetrics = useMemo(
+    () => computeCycleMetrics(cycle, members, transactions),
+    [cycle, members, transactions],
+  );
+  const netByMemberId = useMemo(
+    () => new Map(cycleMetrics.member_positions.map((pos) => [pos.member_id, pos.net_position])),
+    [cycleMetrics.member_positions],
+  );
+
   const filteredMembers = useMemo(() => {
-    if (statusFilter === 'ACTIVE') return members.filter((m) => m.status === 'ACTIVE');
-    if (statusFilter === 'INACTIVE') return members.filter((m) => m.status !== 'ACTIVE');
-    return members;
-  }, [members, statusFilter]);
+    const q = memberQuery.trim().toLowerCase();
+    return members.filter((m) => {
+      if (statusFilter === 'ACTIVE' && m.status !== 'ACTIVE') return false;
+      if (statusFilter === 'INACTIVE' && m.status === 'ACTIVE') return false;
+      if (q && !m.display_name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [members, statusFilter, memberQuery]);
 
   const selectedMember = useMemo(
     () => (selectedMemberId ? members.find((m) => m.id === selectedMemberId) ?? null : null),
@@ -164,7 +182,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !displayName.trim()) return;
+    if (!actorMember || !canManage || !displayName.trim()) return;
     setBusy(true);
     try {
       await addWorkspaceMember({
@@ -179,6 +197,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
       });
       setDisplayName('');
       setWeight(1);
+      setShowAddAdvanced(false);
       setShowAddMember(false);
       onToast(lang === 'vi' ? 'Đã thêm thành viên vào sổ quỹ.' : 'Member added.');
     } catch (err) {
@@ -440,33 +459,35 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowQuickJoinModal(true)}
-                      className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
+                      className="min-h-[40px] px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
                     >
                       <QrCode className="w-3.5 h-3.5 text-brand shrink-0" />
                       <span>QR</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setShowAddMember((v) => !v)}
-                    className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
-                      showAddMember
-                        ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        : 'bg-brand text-white hover:bg-brand-hover'
-                    }`}
-                  >
-                    {showAddMember ? (
-                      <>
-                        <X className="w-3.5 h-3.5 shrink-0" />
-                        <span>{t.common.cancel}</span>
-                      </>
-                    ) : (
-                      <>
-                        <UserPlus className="w-3.5 h-3.5 shrink-0" />
-                        <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
-                      </>
-                    )}
-                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMember((v) => !v)}
+                      className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                        showAddMember
+                          ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          : 'bg-brand text-white hover:bg-brand-hover'
+                      }`}
+                    >
+                      {showAddMember ? (
+                        <>
+                          <X className="w-3.5 h-3.5 shrink-0" />
+                          <span>{t.common.cancel}</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
               </div>
               <p className="text-xs text-slate-500 leading-relaxed">
@@ -486,152 +507,188 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   <span>{lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setShowAddMember((v) => !v)}
-                className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-                  showAddMember
-                    ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    : 'bg-brand text-white hover:bg-brand-hover'
-                }`}
-              >
-                {showAddMember ? (
-                  <>
-                    <X className="w-4 h-4 shrink-0" />
-                    <span>{t.common.cancel}</span>
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-4 h-4 shrink-0" />
-                    <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
-                  </>
-                )}
-              </button>
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddMember((v) => !v)}
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                    showAddMember
+                      ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'bg-brand text-white hover:bg-brand-hover'
+                  }`}
+                >
+                  {showAddMember ? (
+                    <>
+                      <X className="w-4 h-4 shrink-0" />
+                      <span>{t.common.cancel}</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-4 h-4 shrink-0" />
+                      <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Overflow-free segmented status filter */}
-          <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={() => setStatusFilter('ACTIVE')}
-              className={`min-h-[36px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
-                statusFilter === 'ACTIVE'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span className="sm:hidden">{lang === 'vi' ? 'Hoạt động' : 'Active'}</span>
-              <span className="hidden sm:inline">{lang === 'vi' ? 'Đang hoạt động' : 'Active'}</span>{' '}
-              <span className="font-mono">({members.length - inactiveCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('INACTIVE')}
-              className={`min-h-[36px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
-                statusFilter === 'INACTIVE'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span className="sm:hidden">{lang === 'vi' ? 'Đã rời' : 'Former'}</span>
-              <span className="hidden sm:inline">{lang === 'vi' ? 'Đã rời / Ẩn danh' : 'Former'}</span>{' '}
-              <span className="font-mono">({inactiveCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('ALL')}
-              className={`min-h-[36px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
-                statusFilter === 'ALL'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t.common.all} <span className="font-mono">({members.length})</span>
-            </button>
+          {/* Overflow-free segmented status filter + Search */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ACTIVE')}
+                className={`min-h-[38px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+                  statusFilter === 'ACTIVE'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span className="sm:hidden">{lang === 'vi' ? 'Hoạt động' : 'Active'}</span>
+                <span className="hidden sm:inline">{lang === 'vi' ? 'Đang hoạt động' : 'Active'}</span>{' '}
+                <span className="font-mono">({members.length - inactiveCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('INACTIVE')}
+                className={`min-h-[38px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+                  statusFilter === 'INACTIVE'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span className="sm:hidden">{lang === 'vi' ? 'Đã rời' : 'Former'}</span>
+                <span className="hidden sm:inline">{lang === 'vi' ? 'Đã rời / Ẩn danh' : 'Former'}</span>{' '}
+                <span className="font-mono">({inactiveCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                className={`min-h-[38px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+                  statusFilter === 'ALL'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.common.all} <span className="font-mono">({members.length})</span>
+              </button>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={memberQuery}
+                onChange={(e) => setMemberQuery(e.target.value)}
+                placeholder={lang === 'vi' ? 'Tìm thành viên...' : 'Search member...'}
+                className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25"
+              />
+              {memberQuery && (
+                <button
+                  type="button"
+                  onClick={() => setMemberQuery('')}
+                  aria-label={lang === 'vi' ? 'Xóa tìm kiếm' : 'Clear search'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Collapsible Add Member Form (accessible right at top on mobile) */}
-        {showAddMember && (
+        {/* Collapsible Add Member Form (1-field quick add + optional advanced fields) */}
+        {canManage && showAddMember && (
           <form onSubmit={handleAddMember} className="p-4 sm:p-5 border-b border-slate-200 bg-sky-50/40 space-y-3">
-            <div className="text-xs font-semibold text-slate-800">
-              {lang === 'vi' ? 'Thêm Thành viên / Khách không dùng app / Hộ gia đình' : 'Add Member / Guest'}
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-800">
+                {lang === 'vi' ? 'Thêm Thành viên / Khách không dùng app' : 'Add Member / Guest'}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddAdvanced((v) => !v)}
+                className="min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold text-brand hover:bg-white/70 inline-flex items-center gap-1"
+              >
+                <span>{lang === 'vi' ? 'Tùy chọn nâng cao' : 'Advanced options'}</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAddAdvanced ? 'rotate-180' : ''}`} />
+              </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+            <div className="flex flex-col sm:flex-row gap-2.5">
               <input
                 type="text"
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder={lang === 'vi' ? 'Tên hiển thị...' : 'Display name...'}
-                className="lg:col-span-2 h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                className="flex-1 h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"
               />
-              <AppSelect
-                value={memberKind}
-                onChange={(val) => setMemberKind(val as MemberKind)}
-                className="h-11 rounded-xl"
-                options={[
-                  { value: 'VIRTUAL_INDIVIDUAL', label: t.memberKinds.VIRTUAL_INDIVIDUAL },
-                  { value: 'VIRTUAL_GROUP', label: t.memberKinds.VIRTUAL_GROUP },
-                  { value: 'REAL', label: t.memberKinds.REAL },
-                ]}
-              />
-              <AppSelect
-                value={baseRole}
-                onChange={(val) => setBaseRole(val as BaseRole)}
-                className="h-11 rounded-xl"
-                options={[
-                  { value: 'MEMBER', label: t.roles.MEMBER },
-                  { value: 'ADMIN', label: t.roles.ADMIN },
-                  { value: 'APPROVER', label: t.roles.APPROVER },
-                  { value: 'VIEWER', label: t.roles.VIEWER },
-                ]}
-              />
-              <input
-                type="number"
-                step="0.5"
-                min="0.5"
-                value={weight}
-                onChange={(e) => setWeight(Number(e.target.value) || 1)}
-                placeholder={lang === 'vi' ? 'Số suất chia (VD: 1)' : 'Shares'}
-                title={lang === 'vi' ? 'Số suất chia mặc định (VD: 2.5 cho gia đình)' : 'Default shares'}
-                className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-mono"
-              />
-              <AppSelect
-                value={sponsorId}
-                onChange={setSponsorId}
-                className="h-11 rounded-xl"
-                options={[
-                  { value: '', label: lang === 'vi' ? 'Không người bảo lãnh' : 'No sponsor' },
-                  ...activeRealMembers.map((r) => ({
-                    value: r.id,
-                    label: `${lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: ${r.display_name}`,
-                  })),
-                ]}
-              />
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-              {subGroups.length > 0 && (
-                <AppSelect
-                  value={subGroupId}
-                  onChange={setSubGroupId}
-                  className="h-11 rounded-xl w-full sm:w-auto"
-                  options={[
-                    { value: '', label: lang === 'vi' ? 'Không thuộc nhóm con' : 'No sub-group' },
-                    ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
-                  ]}
-                />
-              )}
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-brand text-white hover:bg-brand-hover text-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-brand text-white hover:bg-brand-hover text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>{lang === 'vi' ? 'Lưu thành viên mới' : 'Save New Member'}</span>
               </button>
             </div>
+            {showAddAdvanced && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1">
+                <AppSelect
+                  value={memberKind}
+                  onChange={(val) => setMemberKind(val as MemberKind)}
+                  className="h-11 rounded-xl"
+                  options={[
+                    { value: 'VIRTUAL_INDIVIDUAL', label: t.memberKinds.VIRTUAL_INDIVIDUAL },
+                    { value: 'VIRTUAL_GROUP', label: t.memberKinds.VIRTUAL_GROUP },
+                    { value: 'REAL', label: t.memberKinds.REAL },
+                  ]}
+                />
+                <AppSelect
+                  value={baseRole}
+                  onChange={(val) => setBaseRole(val as BaseRole)}
+                  className="h-11 rounded-xl"
+                  options={[
+                    { value: 'MEMBER', label: t.roles.MEMBER },
+                    { value: 'ADMIN', label: t.roles.ADMIN },
+                    { value: 'APPROVER', label: t.roles.APPROVER },
+                    { value: 'VIEWER', label: t.roles.VIEWER },
+                  ]}
+                />
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  value={weight}
+                  onChange={(e) => setWeight(Number(e.target.value) || 1)}
+                  placeholder={lang === 'vi' ? 'Số suất chia (VD: 1)' : 'Shares'}
+                  title={lang === 'vi' ? 'Số suất chia mặc định (VD: 2.5 cho gia đình)' : 'Default shares'}
+                  className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-mono"
+                />
+                <AppSelect
+                  value={sponsorId}
+                  onChange={setSponsorId}
+                  className="h-11 rounded-xl"
+                  options={[
+                    { value: '', label: lang === 'vi' ? 'Không người bảo lãnh' : 'No sponsor' },
+                    ...activeRealMembers.map((r) => ({
+                      value: r.id,
+                      label: `${lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: ${r.display_name}`,
+                    })),
+                  ]}
+                />
+                {subGroups.length > 0 && (
+                  <AppSelect
+                    value={subGroupId}
+                    onChange={setSubGroupId}
+                    className="h-11 rounded-xl"
+                    options={[
+                      { value: '', label: lang === 'vi' ? 'Không thuộc nhóm con' : 'No sub-group' },
+                      ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
+                    ]}
+                  />
+                )}
+              </div>
+            )}
           </form>
         )}
 
@@ -768,6 +825,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               rawAvatarUrl && /^https:\/\//i.test(rawAvatarUrl) && !failedAvatarIds[m.id]
                 ? rawAvatarUrl
                 : '';
+            const cycleNet = cycle ? (netByMemberId.get(m.id) ?? 0) : null;
 
             return (
               <article
@@ -815,6 +873,19 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                           }`}
                         >
                           {renderStatusLabel(m.status)}
+                        </span>
+                      )}
+                      {cycleNet !== null && m.status === 'ACTIVE' && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                            cycleNet > 0
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                              : cycleNet < 0
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200/80'
+                                : 'bg-slate-100 text-slate-500 border border-slate-200/80'
+                          }`}
+                        >
+                          {formatCurrency(cycleNet, workspace.base_currency, true)}
                         </span>
                       )}
                     </div>
@@ -924,7 +995,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       });
                     }
                   }
-                  if (m.status === 'ACTIVE' || m.status === 'EXITED') {
+                  if (canManage && (m.status === 'ACTIVE' || m.status === 'EXITED')) {
                     overflowItems.push({
                       id: 'edit',
                       label: lang === 'vi' ? 'Sửa thông tin thành viên' : 'Edit member',
@@ -932,7 +1003,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       onClick: () => startEditMember(m),
                     });
                   }
-                  if (m.status === 'ACTIVE' && m.base_role !== 'OWNER') {
+                  if (canManage && m.status === 'ACTIVE' && m.base_role !== 'OWNER') {
                     overflowItems.push({
                       id: 'exit',
                       label: lang === 'vi' ? 'Đánh dấu rời nhóm' : 'Mark as exited',
@@ -989,7 +1060,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               onClick={() => onOpenShareSheet({ scenario: 'member', memberId: m.id })}
                               aria-label={lang === 'vi' ? 'Gửi riêng' : 'Share'}
                               title={lang === 'vi' ? 'Gửi riêng' : 'Share'}
-                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 md:w-9 md:h-9 md:px-0 xl:w-auto xl:min-h-[34px] xl:px-3 rounded-xl sm:rounded-lg border border-brand/25 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-10 h-10 sm:w-auto sm:min-h-[36px] sm:px-3 md:w-10 md:h-10 md:px-0 xl:w-auto xl:min-h-[36px] xl:px-3 rounded-xl sm:rounded-lg border border-brand/25 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <Share2 className="w-3.5 h-3.5 shrink-0" />
                               <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Gửi riêng' : 'Share'}</span>
@@ -1008,20 +1079,20 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               }}
                               aria-label={lang === 'vi' ? 'Chép link' : 'Copy link'}
                               title={lang === 'vi' ? 'Chép link' : 'Copy link'}
-                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 md:w-9 md:h-9 md:px-0 xl:w-auto xl:min-h-[34px] xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-10 h-10 sm:w-auto sm:min-h-[36px] sm:px-3 md:w-10 md:h-10 md:px-0 xl:w-auto xl:min-h-[36px] xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <Copy className="w-3.5 h-3.5 shrink-0" />
                               <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Chép link' : 'Copy link'}</span>
                             </button>
                           )}
-                          {primaryKind === 'reactivate' && (
+                          {primaryKind === 'reactivate' && canManage && (
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => handleToggleExit(m, 'ACTIVE')}
                               aria-label={lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}
                               title={lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}
-                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 md:w-9 md:h-9 md:px-0 xl:w-auto xl:min-h-[34px] xl:px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-45"
+                              className="w-10 h-10 sm:w-auto sm:min-h-[36px] sm:px-3 md:w-10 md:h-10 md:px-0 xl:w-auto xl:min-h-[36px] xl:px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-45"
                             >
                               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                               <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}</span>
@@ -1033,7 +1104,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               onClick={() => setSelectedMemberId(m.id)}
                               aria-label={lang === 'vi' ? 'Hồ sơ' : 'Profile'}
                               title={lang === 'vi' ? 'Hồ sơ' : 'Profile'}
-                              className="w-9 h-9 sm:w-auto sm:min-h-[34px] sm:px-3 md:w-9 md:h-9 md:px-0 xl:w-auto xl:min-h-[34px] xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-10 h-10 sm:w-auto sm:min-h-[36px] sm:px-3 md:w-10 md:h-10 md:px-0 xl:w-auto xl:min-h-[36px] xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <UserCircle className="w-3.5 h-3.5 shrink-0" />
                               <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Hồ sơ' : 'Profile'}</span>
@@ -1057,14 +1128,14 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             );
           })}
           {filteredMembers.length === 0 && (
-            <div className="p-8 text-center text-xs text-slate-500">
+            <div className="md:col-span-2 p-8 text-center text-xs text-slate-500">
               {lang === 'vi'
                 ? 'Không có thành viên nào trong bộ lọc này.'
                 : 'No members match this filter.'}
             </div>
           )}
           {filteredMembers.length > visibleMemberCount && (
-            <div className="pt-1 sm:p-3 text-center sm:bg-slate-50/50">
+            <div className="md:col-span-2 pt-1 sm:p-3 text-center sm:bg-slate-50/50">
               <button
                 type="button"
                 onClick={() => setVisibleMemberCount((c) => c + 20)}
@@ -1221,35 +1292,37 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                     : 'Group members into departments, family units, or sub-teams for clearer tracking and budget caps.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowAddSubGroup((v) => !v);
-                  setEditingSgId(null);
-                  setConfirmDeleteSgId(null);
-                }}
-                className={`w-full sm:w-auto min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
-                  showAddSubGroup
-                    ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    : 'bg-brand text-white hover:bg-brand-hover'
-                }`}
-              >
-                {showAddSubGroup ? (
-                  <>
-                    <X className="w-4 h-4 shrink-0" />
-                    <span>{t.common.cancel}</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-4 h-4 shrink-0" />
-                    <span>{lang === 'vi' ? 'Tạo nhóm' : 'New Group'}</span>
-                  </>
-                )}
-              </button>
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddSubGroup((v) => !v);
+                    setEditingSgId(null);
+                    setConfirmDeleteSgId(null);
+                  }}
+                  className={`w-full sm:w-auto min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                    showAddSubGroup
+                      ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'bg-brand text-white hover:bg-brand-hover'
+                  }`}
+                >
+                  {showAddSubGroup ? (
+                    <>
+                      <X className="w-4 h-4 shrink-0" />
+                      <span>{t.common.cancel}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>{lang === 'vi' ? 'Tạo nhóm' : 'New Group'}</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
 
             {/* Collapsible Create Sub-Group Form */}
-            {showAddSubGroup && (
+            {canManage && showAddSubGroup && (
               <form
                 onSubmit={handleAddSubGroup}
                 className="p-4 sm:p-5 border-b border-slate-200 bg-sky-50/40 space-y-3"
@@ -1480,45 +1553,47 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {!isConfirmingDelete ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => startEditSubGroup(sg)}
-                                  className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors"
-                                >
-                                  <Pencil className="w-3.5 h-3.5 text-slate-500" />
-                                  <span>{lang === 'vi' ? 'Sửa' : 'Edit'}</span>
-                                </button>
-                                <ActionIconButton
-                                  icon={<Trash2 className="w-3.5 h-3.5" />}
-                                  tooltip={lang === 'vi' ? 'Xóa nhóm' : 'Delete sub-group'}
-                                  tone="rose"
-                                  onClick={() => setConfirmDeleteSgId(sg.id)}
-                                  className="h-[32px] w-[32px] text-slate-500 border-slate-200 hover:text-red-600 hover:border-red-200"
-                                />
-                              </>
-                            ) : (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleDeleteSubGroup(sg)}
-                                  className="min-h-[32px] px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-                                >
-                                  {lang === 'vi' ? 'Xóa' : 'Delete'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteSgId(null)}
-                                  className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600"
-                                >
-                                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                          {canManage && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {!isConfirmingDelete ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditSubGroup(sg)}
+                                    className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5 text-slate-500" />
+                                    <span>{lang === 'vi' ? 'Sửa' : 'Edit'}</span>
+                                  </button>
+                                  <ActionIconButton
+                                    icon={<Trash2 className="w-3.5 h-3.5" />}
+                                    tooltip={lang === 'vi' ? 'Xóa nhóm' : 'Delete sub-group'}
+                                    tone="rose"
+                                    onClick={() => setConfirmDeleteSgId(sg.id)}
+                                    className="h-[38px] w-[38px] text-slate-500 border-slate-200 hover:text-red-600 hover:border-red-200"
+                                  />
+                                </>
+                              ) : (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleDeleteSubGroup(sg)}
+                                    className="min-h-[38px] px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                                  >
+                                    {lang === 'vi' ? 'Xóa' : 'Delete'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteSgId(null)}
+                                    className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600"
+                                  >
+                                    {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {sgMembers.length > 0 ? (
@@ -1540,13 +1615,15 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                         ) : (
                           <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2 text-[11px] text-slate-500">
                             <span>{lang === 'vi' ? 'Chưa có thành viên nào.' : 'No members assigned yet.'}</span>
-                            <button
-                              type="button"
-                              onClick={() => startEditSubGroup(sg)}
-                              className="font-semibold text-brand hover:underline"
-                            >
-                              {lang === 'vi' ? '+ Thêm thành viên' : '+ Add members'}
-                            </button>
+                            {canManage && (
+                              <button
+                                type="button"
+                                onClick={() => startEditSubGroup(sg)}
+                                className="font-semibold text-brand hover:underline"
+                              >
+                                {lang === 'vi' ? '+ Thêm thành viên' : '+ Add members'}
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1561,14 +1638,16 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                         ? 'Chưa có phòng ban hay nhóm nhỏ nào. Bạn có thể tạo nhóm và chọn hàng loạt thành viên cùng lúc.'
                         : 'No sub-groups yet. Create a group and assign multiple members at once.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setShowAddSubGroup(true)}
-                      className="min-h-[38px] px-4 rounded-xl border border-brand/30 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{lang === 'vi' ? 'Tạo nhóm đầu tiên' : 'Create First Group'}</span>
-                    </button>
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddSubGroup(true)}
+                        className="min-h-[40px] px-4 rounded-xl border border-brand/30 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{lang === 'vi' ? 'Tạo nhóm đầu tiên' : 'Create First Group'}</span>
+                      </button>
+                    )}
                   </div>
                 )
               )}
@@ -1577,8 +1656,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         );
       })()}
 
-      {/* Compact Utility Bar: Atomic Deduplication Merge */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
+      {/* Compact Utility Bar: Atomic Deduplication Merge (only when virtual guests exist) */}
+      {canManage && activeVirtualMembers.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
           <div className="flex items-center gap-2">
             <GitMerge className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1637,6 +1717,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
           </button>
         </form>
       </section>
+      )}
 
       {showQuickJoinModal && canOpenQuickJoin && actorMember && (
         <QuickJoinQrModal

@@ -52,6 +52,10 @@ export interface TransactionDraft {
   originalAmount?: number;
   payerMemberId?: string;
   selectedSplitMemberIds?: string[];
+  occurredAt?: string;
+  notes?: string;
+  fundId?: string;
+  accountId?: string;
 }
 
 interface QuickTransactionSheetProps {
@@ -135,8 +139,28 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   }, [workspace.id, workspace.mode, actorMember?.id]);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+  const [showBucketPicker, setShowBucketPicker] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalTodayIso());
-  const [category, setCategory] = useState<string>('Ăn uống');
+  const [category, setCategory] = useState<string>('');
+  const roleForDefaults = getEffectiveWorkspaceRole(workspace, actorMember);
+  const isAdminActorForDefaults = roleForDefaults === 'OWNER' || roleForDefaults === 'ADMIN';
+  const writableFunds = useMemo(() => {
+    if (isAdminActorForDefaults || !actorMember || fundPermissions.length === 0) return funds;
+    const filtered = funds.filter((f) => {
+      const fp = fundPermissions.find((p) => p.fund_id === f.id && p.member_id === actorMember.id);
+      return !fp || fp.role !== 'VIEWER';
+    });
+    return filtered.length > 0 ? filtered : funds;
+  }, [funds, fundPermissions, actorMember, isAdminActorForDefaults]);
+  const [selectedFundId, setSelectedFundId] = useState<string>(() => writableFunds[0]?.id || '');
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(() => accounts[0]?.id || '');
+  const effectiveFundId = writableFunds.some((f) => f.id === selectedFundId)
+    ? selectedFundId
+    : writableFunds[0]?.id || '';
+  const effectiveAccountId = accounts.some((a) => a.id === selectedAccountId)
+    ? selectedAccountId
+    : accounts[0]?.id || '';
+  const showBucketChip = writableFunds.length > 1 || accounts.length > 1;
   const [reusedTxId, setReusedTxId] = useState<string>('');
   const [voiceState, setVoiceState] = useState<'idle' | 'starting' | 'listening'>('idle');
   const [voiceInterim, setVoiceInterim] = useState<string>('');
@@ -485,13 +509,18 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const handleSmartInputChange = (val: string, fromVoice = false) => {
     setSmartInput(val);
     setReusedTxId('');
-    const parsed = parseQuickEntry(val);
-    if (fromVoice && parsed.detectedType) {
+    const trimmed = val.trim();
+    const hasContribPrefix = trimmed.startsWith('+');
+    const cleanForParse = hasContribPrefix ? trimmed.slice(1).trim() : val;
+    const parsed = parseQuickEntry(cleanForParse);
+    if (hasContribPrefix) {
+      setTxType('CONTRIBUTION');
+    } else if (parsed.detectedType) {
       setTxType(parsed.detectedType);
     }
     if (parsed.amount !== null) {
       setAmountInput(String(parsed.amount));
-    } else if (!val.trim()) {
+    } else if (!trimmed) {
       setAmountInput('');
     }
     setTitle(parsed.title);
@@ -566,6 +595,10 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
       originalAmount: numericAmount,
       payerMemberId: effectivePayerId,
       selectedSplitMemberIds: txType === 'EXPENSE' ? selectedSplitIds : undefined,
+      occurredAt: selectedDate,
+      notes: txType === 'EXPENSE' && category ? `[${category}]` : '',
+      fundId: effectiveFundId,
+      accountId: effectiveAccountId,
     });
   };
 
@@ -608,17 +641,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
           ? 'Chi tiêu nhanh'
           : 'Quick expense');
 
-    const role = getEffectiveWorkspaceRole(workspace, actorMember);
-    const isAdminActor = role === 'OWNER' || role === 'ADMIN';
-    const defaultFund =
-      !isAdminActor && actorMember && fundPermissions.length > 0
-        ? funds.find((f) => {
-            const fp = fundPermissions.find((p) => p.fund_id === f.id && p.member_id === actorMember.id);
-            return !fp || fp.role !== 'VIEWER';
-          }) || funds[0]
-        : funds[0];
-    const defaultFundId = defaultFund?.id || '';
-    const defaultAccountId = accounts[0]?.id || '';
+    const defaultFundId = effectiveFundId;
+    const defaultAccountId = effectiveAccountId;
 
     const ownerId = actorMember?.id || activeMembers[0]?.id;
     const splitResult =
@@ -756,6 +780,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     setShowSplitPicker(false);
     setShowDatePicker(false);
     setShowCategoryPicker(false);
+    setShowBucketPicker(false);
     onOpenChange(false);
   }
 
@@ -910,7 +935,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenChange(false)}
-                      className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700"
+                      aria-label={lang === 'vi' ? 'Đóng' : 'Close'}
+                      className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -1095,8 +1121,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     </>
                   )}
 
-                  {/* Compact Pill Row: [Quỹ trả v] [Hôm nay v] [Ăn uống v] */}
-                  <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  {/* Compact Pill Row: [Quỹ trả v] [Hôm nay v] [Danh mục v] */}
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
                     {workspace.mode !== 'PERSONAL' && (
                       <button
                         type="button"
@@ -1104,17 +1130,18 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                           setShowSplitPicker(false);
                           setShowDatePicker(false);
                           setShowCategoryPicker(false);
+                          setShowBucketPicker(false);
                           setShowPayerPicker((v) => !v);
                         }}
-                        className={`min-w-0 h-8 sm:h-9 px-2 sm:px-3 rounded-full border text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 transition-all ${
+                        className={`min-w-0 min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
                           showPayerPicker
                             ? 'border-brand bg-sky-50 text-brand'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        <Wallet className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
+                        <Wallet className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                         <span className="truncate">{payerId === SYSTEM_POOL_ID ? (lang === 'vi' ? 'Quỹ trả' : 'Pool') : payerLabel}</span>
-                        <ChevronDown className={`w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 shrink-0 transition-transform ${showPayerPicker ? 'rotate-180' : ''}`} />
+                        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showPayerPicker ? 'rotate-180' : ''}`} />
                       </button>
                     )}
 
@@ -1124,17 +1151,18 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                         setShowSplitPicker(false);
                         setShowPayerPicker(false);
                         setShowCategoryPicker(false);
+                        setShowBucketPicker(false);
                         setShowDatePicker((v) => !v);
                       }}
-                      className={`min-w-0 h-8 sm:h-9 px-2 sm:px-3 rounded-full border text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 transition-all ${
+                      className={`min-w-0 min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
                         showDatePicker
                           ? 'border-brand bg-sky-50 text-brand'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
+                      <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                       <span className="truncate">{dateLabel}</span>
-                      <ChevronDown className={`w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 shrink-0 transition-transform ${showDatePicker ? 'rotate-180' : ''}`} />
+                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showDatePicker ? 'rotate-180' : ''}`} />
                     </button>
 
                     <button
@@ -1143,18 +1171,45 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                         setShowSplitPicker(false);
                         setShowPayerPicker(false);
                         setShowDatePicker(false);
+                        setShowBucketPicker(false);
                         setShowCategoryPicker((v) => !v);
                       }}
-                      className={`min-w-0 h-8 sm:h-9 px-2 sm:px-3 rounded-full border text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 transition-all ${
-                        showCategoryPicker
+                      className={`min-w-0 min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                        showCategoryPicker || category
                           ? 'border-brand bg-sky-50 text-brand'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <Tag className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
-                      <span className="truncate">{category}</span>
-                      <ChevronDown className={`w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 shrink-0 transition-transform ${showCategoryPicker ? 'rotate-180' : ''}`} />
+                      <Tag className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span className="truncate">{category || (lang === 'vi' ? 'Danh mục' : 'Category')}</span>
+                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showCategoryPicker ? 'rotate-180' : ''}`} />
                     </button>
+
+                    {showBucketChip && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSplitPicker(false);
+                          setShowPayerPicker(false);
+                          setShowDatePicker(false);
+                          setShowCategoryPicker(false);
+                          setShowBucketPicker((v) => !v);
+                        }}
+                        className={`min-w-0 min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                          showBucketPicker
+                            ? 'border-brand bg-sky-50 text-brand'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {writableFunds.find((f) => f.id === effectiveFundId)?.name || ''}
+                          {accounts.length > 1
+                            ? ` · ${accounts.find((a) => a.id === effectiveAccountId)?.name || ''}`
+                            : ''}
+                        </span>
+                        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showBucketPicker ? 'rotate-180' : ''}`} />
+                      </button>
+                    )}
                   </div>
 
                   {/* Expandable Source / Payer Picker */}
@@ -1267,10 +1322,10 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                               key={cat}
                               type="button"
                               onClick={() => {
-                                setCategory(cat);
+                                setCategory((prev) => (prev === cat ? '' : cat));
                                 setShowCategoryPicker(false);
                               }}
-                              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+                              className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
                                 category === cat
                                   ? 'border-brand bg-white text-brand shadow-xs'
                                   : 'border-slate-200 bg-white text-slate-600'
@@ -1279,6 +1334,64 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                               {cat}
                             </button>
                           ))}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Expandable Fund & Account Picker */}
+                  <AnimatePresence>
+                    {showBucketPicker && showBucketChip && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.16 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                          {writableFunds.length > 1 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {writableFunds.map((f) => (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedFundId(f.id);
+                                    if (accounts.length <= 1) setShowBucketPicker(false);
+                                  }}
+                                  className={`min-h-[36px] px-3 rounded-xl border text-xs font-semibold ${
+                                    effectiveFundId === f.id
+                                      ? 'border-brand bg-white text-brand shadow-xs'
+                                      : 'border-slate-200 bg-white text-slate-600'
+                                  }`}
+                                >
+                                  {f.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {accounts.length > 1 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {accounts.map((a) => (
+                                <button
+                                  key={a.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedAccountId(a.id);
+                                    setShowBucketPicker(false);
+                                  }}
+                                  className={`min-h-[36px] px-3 rounded-xl border text-xs font-semibold ${
+                                    effectiveAccountId === a.id
+                                      ? 'border-brand bg-white text-brand shadow-xs'
+                                      : 'border-slate-200 bg-white text-slate-600'
+                                  }`}
+                                >
+                                  {a.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </motion.div>
                     )}
@@ -1349,35 +1462,101 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowPayerPicker((v) => !v)}
-                    className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-all ${
-                      showPayerPicker
-                        ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/15'
-                        : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100/70'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-slate-500">
-                        {isOrg
-                          ? lang === 'vi'
-                            ? 'Nguồn tiền / Người nộp'
-                            : 'Source / Contributor'
-                          : lang === 'vi'
-                            ? 'Thành viên nộp quỹ'
-                            : 'Contributor'}
-                      </div>
-                      <div className="text-xs font-semibold text-slate-900 truncate mt-0.5">
-                        {contribLabel}
-                      </div>
-                    </div>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${
-                        showPayerPicker ? 'rotate-180 text-emerald-600' : ''
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDatePicker(false);
+                        setShowPayerPicker((v) => !v);
+                      }}
+                      className={`flex-1 min-w-[160px] px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-all ${
+                        showPayerPicker
+                          ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/15'
+                          : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100/70'
                       }`}
-                    />
-                  </button>
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-slate-500">
+                          {isOrg
+                            ? lang === 'vi'
+                              ? 'Nguồn tiền / Người nộp'
+                              : 'Source / Contributor'
+                            : lang === 'vi'
+                              ? 'Thành viên nộp quỹ'
+                              : 'Contributor'}
+                        </div>
+                        <div className="text-xs font-semibold text-slate-900 truncate mt-0.5">
+                          {contribLabel}
+                        </div>
+                      </div>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${
+                          showPayerPicker ? 'rotate-180 text-emerald-600' : ''
+                        }`}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPayerPicker(false);
+                        setShowDatePicker((v) => !v);
+                      }}
+                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                        showDatePicker
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                      <span>{dateLabel}</span>
+                    </button>
+                  </div>
+
+                  <AnimatePresence>
+                    {showDatePicker && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.16 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(getLocalTodayIso());
+                              setShowDatePicker(false);
+                            }}
+                            className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            {lang === 'vi' ? 'Hôm nay' : 'Today'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(getLocalTodayIso(-1));
+                              setShowDatePicker(false);
+                            }}
+                            className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            {lang === 'vi' ? 'Hôm qua' : 'Yesterday'}
+                          </button>
+                          <input
+                            type="date"
+                            value={selectedDate}
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                setSelectedDate(e.target.value);
+                                setShowDatePicker(false);
+                              }
+                            }}
+                            className="h-9 px-2.5 rounded-xl border border-slate-200 bg-white text-xs font-mono text-slate-700"
+                          />
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
                   <AnimatePresence>
                     {showPayerPicker && (
@@ -1519,7 +1698,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     ? 'Nói nhanh (VD: 50 nghìn trà đá)'
                     : 'Voice input'
               }
-              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-all ${
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-all ${
                 listening
                   ? 'bg-rose-500 text-white animate-pulse shadow-sm shadow-rose-500/30'
                   : txType === 'CONTRIBUTION'
@@ -1600,7 +1779,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                 onClick={() => onOpenChange(!open)}
                 aria-label={open ? (lang === 'vi' ? 'Thu gọn' : 'Hide') : lang === 'vi' ? 'Tùy chọn' : 'Options'}
                 title={open ? (lang === 'vi' ? 'Thu gọn' : 'Hide') : lang === 'vi' ? 'Tùy chọn' : 'Options'}
-                className={`w-8 h-8 rounded-xl border shrink-0 inline-flex items-center justify-center transition-colors ${
+                className={`w-10 h-10 rounded-xl border shrink-0 inline-flex items-center justify-center transition-colors ${
                   open
                     ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600'
                     : 'bg-sky-50 hover:bg-sky-100 border-sky-300 text-brand'

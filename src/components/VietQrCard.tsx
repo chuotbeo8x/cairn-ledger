@@ -16,6 +16,7 @@ interface VietQrCardProps {
   accountNumber: string;
   accountHolder: string;
   amount?: number;
+  currency?: string;
   purpose: string;
   cycleStatus: CycleStatus;
   lang: Lang;
@@ -29,6 +30,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
   accountNumber,
   accountHolder,
   amount,
+  currency = 'VND',
   purpose,
   cycleStatus,
   lang,
@@ -227,7 +229,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopy('acc', accountNumber)}
-                className="h-7 px-2 rounded-lg border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
               >
                 {copiedField === 'acc' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                 <span>{copiedField === 'acc' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép' : 'Copy'}</span>
@@ -237,12 +239,23 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
 
           {typeof amount === 'number' && amount > 0 && (
             <div className="py-1.5 flex items-center justify-between gap-2 min-w-0">
-              <span className="text-[11px] text-slate-400 shrink-0">
-                {lang === 'vi' ? 'Số tiền' : 'Amount'}
-              </span>
-              <span className="font-mono text-sm font-bold text-emerald-700 tabular-nums">
-                {formatCurrency(amount, 'VND')}
-              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] text-slate-400">
+                  {lang === 'vi' ? 'Số tiền' : 'Amount'}
+                </div>
+                <div className="font-mono text-sm font-bold text-emerald-700 tabular-nums">
+                  {formatCurrency(amount, currency)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopy('amt', String(Math.round(amount)))}
+                aria-label={lang === 'vi' ? 'Chép số tiền' : 'Copy amount'}
+                className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+              >
+                {copiedField === 'amt' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedField === 'amt' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép' : 'Copy'}</span>
+              </button>
             </div>
           )}
 
@@ -254,7 +267,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
             <button
               type="button"
               onClick={() => handleCopy('ref', purpose)}
-              className="h-7 px-2 rounded-lg border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+              className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
             >
               {copiedField === 'ref' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
               <span>{copiedField === 'ref' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép' : 'Copy'}</span>

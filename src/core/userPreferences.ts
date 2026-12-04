@@ -96,6 +96,32 @@ export function clearLastWorkspaceId(uid: string): void {
   }
 }
 
+/**
+ * Checks whether localStorage holds a returning signed-in session hint before
+ * Firebase Auth resolves, enabling instant AppShellSkeleton rendering.
+ */
+export function getSavedSessionWorkspaceHint(): {
+  hasSavedSession: boolean;
+  hasWorkspace: boolean;
+} {
+  try {
+    const rememberLast = loadUserPreferences().rememberLastWorkspace;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(LAST_WS_KEY_PREFIX)) {
+        const val = localStorage.getItem(key) || '';
+        return {
+          hasSavedSession: true,
+          hasWorkspace: rememberLast && Boolean(val),
+        };
+      }
+    }
+  } catch {
+    // Storage access blocked
+  }
+  return { hasSavedSession: false, hasWorkspace: false };
+}
+
 const PINNED_WS_KEY_PREFIX = 'cairn_pinned_ws_v1:';
 const DIR_VIEW_MODE_KEY = 'cairn_dir_view_mode_v1';
 

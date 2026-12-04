@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  RefreshCw,
   Share2,
   ShieldCheck,
   UserCheck,
@@ -25,7 +26,7 @@ import {
   fetchPublicCycle,
   hashClaimToken,
 } from '../services/ledgerService.ts';
-import { auth, signInWithGoogle } from '../lib/firebase.ts';
+import { auth, signInWithGoogle } from '../lib/firebaseAuth.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
 import { useDict } from '../i18n/translations.ts';
@@ -63,6 +64,8 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   const t = useDict(lang);
   const [data, setData] = useState<PublicCycleProjection | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reloading, setReloading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [claiming, setClaiming] = useState(false);
   const [claimedMsg, setClaimedMsg] = useState('');
   const [toast, setToast] = useState('');
@@ -107,20 +110,41 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
     };
   }, [claimToken, publicToken]);
 
+  const loadPublicData = useCallback(
+    async (isManualRefresh = false) => {
+      if (isManualRefresh) {
+        setReloading(true);
+      } else {
+        setLoading(true);
+      }
+      setLoadError('');
+      try {
+        const res = await fetchPublicCycle(publicToken);
+        setData(res);
+        if (isManualRefresh) {
+          setToast(
+            lang === 'vi' ? 'Đã cập nhật dữ liệu mới nhất.' : 'Refreshed latest snapshot.',
+          );
+          setTimeout(() => setToast((prev) => (prev ? '' : prev)), 2400);
+        }
+      } catch (err) {
+        setLoadError(
+          (err as Error).message ||
+            (lang === 'vi'
+              ? 'Không thể kết nối máy chủ để tải dữ liệu quỹ.'
+              : 'Unable to load shared cycle data.'),
+        );
+      } finally {
+        setLoading(false);
+        setReloading(false);
+      }
+    },
+    [publicToken, lang],
+  );
+
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    fetchPublicCycle(publicToken)
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [publicToken]);
+    void loadPublicData(false);
+  }, [loadPublicData]);
 
   const claimedMember = useMemo(
     () =>
@@ -182,6 +206,18 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
         claimToken,
         targetRole: claimedMember.claim_role,
       });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              members_summary: prev.members_summary.map((m) =>
+                m.member_id === claimedMember.member_id
+                  ? { ...m, member_kind: 'REAL', claim_token_hash: '' }
+                  : m,
+              ),
+            }
+          : prev,
+      );
       setClaimedMsg(
         lang === 'vi'
           ? `Đã liên kết tài khoản Google với "${claimedMember.display_name}" thành công!`
@@ -279,6 +315,37 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-5 h-72 rounded-2xl bg-white border border-slate-200" />
             <div className="lg:col-span-7 h-72 rounded-2xl bg-white border border-slate-200" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError && !data) {
+    return (
+      <div className="min-h-screen bg-[#EDF1F7] flex items-center justify-center p-6">
+        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-4 shadow-sm">
+          <h2 className="text-base font-bold text-slate-900">
+            {lang === 'vi' ? 'Không thể tải trang chia sẻ' : 'Could not load share page'}
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed">{loadError}</p>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              disabled={reloading}
+              onClick={() => void loadPublicData(true)}
+              className="min-h-[44px] w-full rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${reloading ? 'animate-spin' : ''}`} />
+              <span>{lang === 'vi' ? 'Thử lại' : 'Retry'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onExitToApp}
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold"
+            >
+              {lang === 'vi' ? 'Mở ứng dụng FundHub' : 'Open FundHub'}
+            </button>
           </div>
         </div>
       </div>
@@ -440,6 +507,16 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                 {t.cycleStatuses[data.cycle_status]}
               </span>
             </span>
+            <button
+              type="button"
+              disabled={reloading}
+              onClick={() => void loadPublicData(true)}
+              title={lang === 'vi' ? 'Tải lại số liệu mới nhất' : 'Refresh snapshot'}
+              aria-label={lang === 'vi' ? 'Tải lại số liệu mới nhất' : 'Refresh snapshot'}
+              className="min-h-[36px] min-w-[36px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 inline-flex items-center justify-center shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${reloading ? 'animate-spin' : ''}`} />
+            </button>
             <button
               type="button"
               onClick={handleSharePng}

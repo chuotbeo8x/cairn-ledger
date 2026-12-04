@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -81,6 +82,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
 }) => {
   const browserOnline = useOnlineStatus();
   useBodyScrollLock(open);
+  useEscapeKey(open, () => onOpenChange(false));
   const isOffline = !browserOnline || simulatedOffline;
 
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);

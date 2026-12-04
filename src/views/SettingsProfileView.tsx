@@ -24,6 +24,7 @@ import {
   OfflineQueuedTx,
   PaymentAccount,
   RolloverMode,
+  SettlementItem,
   SettlementMode,
   UserPreferences,
   UserProfile,
@@ -101,6 +102,7 @@ interface SettingsProfileViewProps {
   accounts: PaymentAccount[];
   transactions: LedgerTransaction[];
   contributionRequests?: ContributionRequest[];
+  settlementItems?: SettlementItem[];
   actorMember: WorkspaceMember | undefined;
   offlineQueue: OfflineQueuedTx[];
   lang: Lang;
@@ -141,7 +143,8 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   funds,
   accounts,
   transactions,
-  contributionRequests = [],
+  contributionRequests,
+  settlementItems,
   actorMember,
   offlineQueue,
   lang,
@@ -476,6 +479,10 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
 
   const handleOpenSyncedPublicLink = async () => {
     if (!workspace || !cycle) return;
+    if (!canManageWorkspace) {
+      onOpenPublicRoute(cycle.public_token);
+      return;
+    }
     setSyncingPublicLink(true);
     try {
       await publishPublicCycleProjection({
@@ -485,7 +492,9 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
         accounts,
         transactions,
         contributionRequests,
+        settlementItems,
         privacyMasked: cycle.privacy_masked,
+        persistCyclePrivacy: false,
       });
       onOpenPublicRoute(cycle.public_token);
     } catch (err) {

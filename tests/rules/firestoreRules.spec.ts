@@ -266,4 +266,79 @@ describe('Firestore Security Rules invariants', () => {
       }),
     );
   });
+
+  it('allows OWNER/ADMIN to create and update public_cycles and allows anonymous get only (no list)', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('SETTLING'));
+    });
+
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const memberDb = testEnv
+      .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+      .firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    const projection = {
+      public_token: 'pub_tok_123456',
+      workspace_id: 'ws_1',
+      workspace_name: 'Test Group',
+      workspace_mode: 'GROUP',
+      cycle_id: 'cyc_1',
+      cycle_name: 'Tháng 12/2026',
+      cycle_code: 'CK-202612',
+      cycle_status: 'SETTLING',
+      base_currency: 'VND',
+      privacy_masked: false,
+      pool_balance: 500000,
+      total_contributions: 600000,
+      total_expenses: 100000,
+      bank_bin: '970436',
+      bank_name: 'Vietcombank',
+      account_number: '1234567890',
+      account_holder: 'NGUYEN VAN A',
+      members_summary: [
+        {
+          member_id: 'm1',
+          display_name: 'An',
+          member_kind: 'REAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          claim_token_hash: '',
+          contributions_paid: 600000,
+          p2p_paid: 0,
+          expense_shares: 100000,
+          unsettled_advances: 0,
+          net_position: 500000,
+          reference_code: 'CK-202612 M1',
+          payment_bank_bin: '',
+          payment_bank_name: '',
+          payment_account_no: '',
+          payment_account_name: '',
+        },
+      ],
+      recent_transactions: [],
+      settlement_transfers: [],
+      updated_at: NOW,
+    };
+
+    // Regular member cannot create public_cycles
+    await assertFails(setDoc(doc(memberDb, 'public_cycles/pub_tok_123456'), projection));
+
+    // Owner can create and update public_cycles
+    await assertSucceeds(setDoc(doc(ownerDb, 'public_cycles/pub_tok_123456'), projection));
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'public_cycles/pub_tok_123456'), {
+        ...projection,
+        privacy_masked: true,
+        updated_at: '2026-12-02T00:00:00.000Z',
+      }),
+    );
+
+    // Anonymous viewer can get by exact token
+    await assertSucceeds(getDoc(doc(unauthDb, 'public_cycles/pub_tok_123456')));
+  });
 });

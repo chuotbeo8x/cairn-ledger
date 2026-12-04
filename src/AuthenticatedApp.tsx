@@ -43,6 +43,7 @@ import {
   createWorkspace,
   migrateLegacyMemberSecrets,
   OptionalWorkspaceCollectionKey,
+  refreshPublicCycleIfPublished,
   subscribeAllWorkspaceTransactions,
   subscribeCycleTransactions,
   subscribeOptionalWorkspaceCollection,
@@ -302,19 +303,6 @@ export function AuthenticatedApp({
       window.removeEventListener('storage', onStorage);
     };
   }, []);
-
-  // Keyboard shortcut: Alt + P toggles Privacy Mode instantly
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey || e.key.toLowerCase() !== 'p') return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      e.preventDefault();
-      handleTogglePrivacyMode();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePrivacyMode]);
 
   // Auto-enable Privacy Mode when switching tabs or backgrounding app (if user enabled it)
   useEffect(() => {
@@ -698,24 +686,38 @@ export function AuthenticatedApp({
   // Compute ONLY the optional collections required by the active tab, open modals, and workspace mode.
   // PERSONAL workspaces skip all group-only collections (contribution_requests, sub_groups,
   // fund_permissions, unmatched_incoming, settlement_items, overdue_debts).
+  const activeCycleStatus = (wsData.cycles.find((c) => c.id === activeCycleId) || wsData.cycles[0])
+    ?.status;
+
+  const hasSettlementItemsSubscribed =
+    Boolean(activeWorkspaceId) &&
+    activeWorkspaceMode !== 'PERSONAL' &&
+    (activeTab === 'settlement' ||
+      activeTab === 'members' ||
+      shareSheetState.open ||
+      (activeTab === 'overview' && Boolean(activeCycleStatus) && activeCycleStatus !== 'OPEN'));
+
+  const hasContributionRequestsSubscribed =
+    Boolean(activeWorkspaceId) &&
+    activeWorkspaceMode !== 'PERSONAL' &&
+    (activeTab === 'overview' ||
+      activeTab === 'collections' ||
+      activeTab === 'members' ||
+      shareSheetState.open);
+
   const requiredOptionalKeys = useMemo<OptionalWorkspaceCollectionKey[]>(() => {
     if (!activeWorkspaceId) return [];
     const keys = new Set<OptionalWorkspaceCollectionKey>();
     const isPersonal = activeWorkspaceMode === 'PERSONAL';
 
     if (!isPersonal) {
-      if (
-        activeTab === 'overview' ||
-        activeTab === 'collections' ||
-        activeTab === 'members' ||
-        shareSheetState.open
-      ) {
+      if (hasContributionRequestsSubscribed) {
         keys.add('contributionRequests');
       }
       if (activeTab === 'collections' || activeTab === 'settlement') {
         keys.add('unmatchedIncoming');
       }
-      if (activeTab === 'settlement' || activeTab === 'members' || shareSheetState.open) {
+      if (hasSettlementItemsSubscribed) {
         keys.add('settlementItems');
       }
       if (activeTab === 'settlement') {
@@ -744,7 +746,8 @@ export function AuthenticatedApp({
     activeWorkspaceId,
     activeWorkspaceMode,
     activeTab,
-    shareSheetState.open,
+    hasContributionRequestsSubscribed,
+    hasSettlementItemsSubscribed,
     composerOpen,
     advancedMode,
   ]);
@@ -1122,6 +1125,8 @@ export function AuthenticatedApp({
   );
 
   const handleOpenNewComposer = useCallback(() => {
+    void loadTransactionComposer();
+    setComposerDraft(null);
     setComposerParentTx(null);
     setComposerCounterIntent(undefined);
     setComposerEditingTx(null);
@@ -1265,6 +1270,155 @@ export function AuthenticatedApp({
     },
     [user, restoringWs, actorMember?.id, userProfile?.display_name, lang, showToast],
   );
+
+  // Desktop keyboard shortcuts:
+  // - Alt + P: Toggle Privacy Mode
+  // - Alt + N: New Transaction (inside workspace) or Create Workspace (in directory)
+  // - Alt + 1 / 2 / 3: Jump between primary tabs (Overview / Ledger / Funds or Members)
+  useEffect(() => {
+    const anyOverlayOpen =
+      composerOpen ||
+      quickSheetOpen ||
+      newWsModalOpen ||
+      shareSheetState.open ||
+      importDbModalOpen ||
+      Boolean(reverseModalState) ||
+      mobileMenuOpen;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+
+      const keyLower = e.key.toLowerCase();
+      if (e.code === 'KeyP' || keyLower === 'p') {
+        e.preventDefault();
+        handleTogglePrivacyMode();
+        return;
+      }
+
+      if (joinTokenRoute || anyOverlayOpen) return;
+
+      if (e.code === 'KeyN' || keyLower === 'n') {
+        e.preventDefault();
+        if (activeWorkspace) {
+          handleOpenNewComposer();
+        } else {
+          void loadCreateWorkspaceModal();
+          setNewWsModalOpen(true);
+        }
+        return;
+      }
+
+      if (!activeWorkspace) return;
+      if (e.code === 'Digit1') {
+        e.preventDefault();
+        navigateTab('overview');
+      } else if (e.code === 'Digit2') {
+        e.preventDefault();
+        navigateTab('ledger');
+      } else if (e.code === 'Digit3') {
+        e.preventDefault();
+        navigateTab(activeWorkspace.mode === 'PERSONAL' ? 'funds' : 'members');
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeWorkspace,
+    composerOpen,
+    handleOpenNewComposer,
+    handleTogglePrivacyMode,
+    importDbModalOpen,
+    joinTokenRoute,
+    mobileMenuOpen,
+    navigateTab,
+    newWsModalOpen,
+    quickSheetOpen,
+    reverseModalState,
+    shareSheetState.open,
+  ]);
+
+  // Keep already-published public cycle links fresh in the background when Admin updates data
+  const publicSyncFingerprint = useMemo(() => {
+    if (!activeCycle || !activeWorkspace || activeWorkspace.mode === 'PERSONAL') return '';
+    const latestTx = wsData.transactions[0];
+    return [
+      activeWorkspace.id,
+      activeWorkspace.name,
+      activeCycle.id,
+      activeCycle.status,
+      activeCycle.privacy_masked ? '1' : '0',
+      wsData.transactions.length,
+      latestTx?.id || '',
+      latestTx?.status || '',
+      wsData.members.length,
+      wsData.accounts.length,
+      wsData.settlementItems.filter((s) => s.status === 'PAID').length,
+      wsData.contributionRequests.length,
+    ].join('|');
+  }, [
+    activeWorkspace,
+    activeCycle,
+    wsData.transactions,
+    wsData.members.length,
+    wsData.accounts.length,
+    wsData.settlementItems,
+    wsData.contributionRequests.length,
+  ]);
+
+  const lastPublicSyncFingerprintRef = useRef<string>('');
+  useEffect(() => {
+    if (
+      !isActiveWorkspaceAdmin ||
+      !activeWorkspace ||
+      activeWorkspace.mode === 'PERSONAL' ||
+      !activeCycle ||
+      wsDataLoading ||
+      shareSheetState.open ||
+      !publicSyncFingerprint
+    ) {
+      return;
+    }
+    if (lastPublicSyncFingerprintRef.current === publicSyncFingerprint) return;
+
+    const timer = setTimeout(() => {
+      lastPublicSyncFingerprintRef.current = publicSyncFingerprint;
+      void refreshPublicCycleIfPublished({
+        workspace: activeWorkspace,
+        cycle: activeCycle,
+        members: wsData.members,
+        accounts: wsData.accounts,
+        transactions: wsData.transactions,
+        contributionRequests: hasContributionRequestsSubscribed
+          ? wsData.contributionRequests
+          : undefined,
+        settlementItems: hasSettlementItemsSubscribed ? wsData.settlementItems : undefined,
+      }).catch(() => {
+        // Non-fatal background refresh
+      });
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [
+    isActiveWorkspaceAdmin,
+    activeWorkspace,
+    activeCycle,
+    wsDataLoading,
+    shareSheetState.open,
+    publicSyncFingerprint,
+    wsData.members,
+    wsData.accounts,
+    wsData.transactions,
+    wsData.contributionRequests,
+    wsData.settlementItems,
+    hasContributionRequestsSubscribed,
+    hasSettlementItemsSubscribed,
+  ]);
 
   // Quick Join QR Deep-Link Route (/join/:joinToken or ?join=:joinToken)
   if (joinTokenRoute) {
@@ -1686,11 +1840,8 @@ export function AuthenticatedApp({
                 type="button"
                 onMouseEnter={() => void loadTransactionComposer()}
                 onFocus={() => void loadTransactionComposer()}
-                onClick={() => {
-                  setComposerParentTx(null);
-                  setComposerEditingTx(null);
-                  setComposerOpen(true);
-                }}
+                onClick={handleOpenNewComposer}
+                title={`${t.newTransaction} (Alt+N)`}
                 className="hidden lg:inline-flex min-h-[40px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover shadow-xs shadow-brand/20 items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -1722,7 +1873,10 @@ export function AuthenticatedApp({
               funds={wsData.funds}
               accounts={wsData.accounts}
               transactions={wsData.transactions}
-              contributionRequests={wsData.contributionRequests}
+              contributionRequests={
+                hasContributionRequestsSubscribed ? wsData.contributionRequests : undefined
+              }
+              settlementItems={hasSettlementItemsSubscribed ? wsData.settlementItems : undefined}
               actorMember={actorMember}
               offlineQueue={offlineQueue}
               lang={lang}
@@ -1879,6 +2033,7 @@ export function AuthenticatedApp({
                   accounts={wsData.accounts}
                   transactions={wsData.transactions}
                   contributionRequests={wsData.contributionRequests}
+                  settlementItems={hasSettlementItemsSubscribed ? wsData.settlementItems : undefined}
                   actorMember={actorMember}
                   lang={lang}
                   privacyVersion={privacyVersion}
@@ -2231,6 +2386,7 @@ export function AuthenticatedApp({
             onClose={() => setShareSheetState((prev) => ({ ...prev, open: false }))}
             workspace={activeWorkspace}
             cycle={activeCycle}
+            actorMember={actorMember}
             members={wsData.members}
             accounts={wsData.accounts}
             transactions={wsData.transactions}

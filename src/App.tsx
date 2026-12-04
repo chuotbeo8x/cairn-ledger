@@ -1,9 +1,16 @@
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { RefreshCw, X } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth, signInWithGoogle } from './lib/firebaseAuth.ts';
 import { Lang } from './types/ledger.ts';
 import { useDict } from './i18n/translations.ts';
-import { ViewChunkSkeleton, WorkspaceOverviewSkeleton } from './components/LoadingSkeletons.tsx';
+import { AppShellSkeleton, ViewChunkSkeleton } from './components/LoadingSkeletons.tsx';
+import {
+  getSavedSessionWorkspaceHint,
+  loadLastWorkspaceId,
+  loadUserPreferences,
+} from './core/userPreferences.ts';
+import { useServiceWorkerUpdate } from './hooks/usePWAInstall.ts';
 import { LangFlag } from './components/LangFlag.tsx';
 import { GoogleSignInButton } from './components/GoogleSignInButton.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
@@ -73,6 +80,35 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
+  const { updateAvailable, applyUpdate, dismissUpdate } = useServiceWorkerUpdate();
+
+  const pwaUpdateBanner = updateAvailable ? (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-20 lg:bottom-6 left-4 lg:left-6 z-[60] max-w-[calc(100vw-2rem)] sm:max-w-sm bg-slate-900 text-white text-xs px-3.5 py-2.5 rounded-2xl shadow-xl border border-slate-700/80 flex items-center gap-2.5 animate-fade-in"
+    >
+      <RefreshCw className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+      <span className="font-medium truncate">
+        {lang === 'vi' ? 'Đã có phiên bản FundHub mới' : 'A new FundHub version is ready'}
+      </span>
+      <button
+        type="button"
+        onClick={applyUpdate}
+        className="px-2.5 py-1 rounded-lg bg-brand hover:bg-brand-hover text-white font-semibold shrink-0 transition-colors"
+      >
+        {lang === 'vi' ? 'Tải lại' : 'Reload'}
+      </button>
+      <button
+        type="button"
+        onClick={dismissUpdate}
+        aria-label={lang === 'vi' ? 'Đóng thông báo cập nhật' : 'Dismiss update notice'}
+        className="w-6 h-6 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 inline-flex items-center justify-center shrink-0 transition-colors"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  ) : null;
 
   useEffect(() => {
     const onPopState = () => {
@@ -188,15 +224,27 @@ export default function App() {
 
   // 2. Loading Auth
   if (authLoading) {
+    const sessionHint = getSavedSessionWorkspaceHint();
+    if (!joinTokenRoute && !isImportRoute && sessionHint.hasSavedSession) {
+      return (
+        <>
+          <AppShellSkeleton hasWorkspaceHint={sessionHint.hasWorkspace} />
+          {pwaUpdateBanner}
+        </>
+      );
+    }
     return (
-      <div className="min-h-screen bg-white flex flex-col items-center justify-center gap-3 text-sm text-slate-500">
-        <img
-          src="/assets/aistudio/logo-fundhub_9886d8fa.svg"
-          alt="FundHub"
-          className="w-12 h-12 object-contain"
-        />
-        <span>{lang === 'vi' ? 'Đang kết nối FundHub...' : 'Connecting FundHub...'}</span>
-      </div>
+      <>
+        <div className="min-h-screen bg-white flex flex-col items-center justify-center gap-3 text-sm text-slate-500">
+          <img
+            src="/assets/aistudio/logo-fundhub_9886d8fa.svg"
+            alt="FundHub"
+            className="w-12 h-12 object-contain"
+          />
+          <span>{lang === 'vi' ? 'Đang kết nối FundHub...' : 'Connecting FundHub...'}</span>
+        </div>
+        {pwaUpdateBanner}
+      </>
     );
   }
 
@@ -324,24 +372,32 @@ export default function App() {
           />
         </Suspense>
         <ToastHost />
+        {pwaUpdateBanner}
       </>
     );
   }
 
   // 4. Lazy-loaded Authenticated Workspace App (loads Firestore SDK only after auth)
+  const hasWorkspaceHint = Boolean(
+    loadUserPreferences().rememberLastWorkspace && loadLastWorkspaceId(user.uid),
+  );
+
   return (
-    <Suspense fallback={<WorkspaceOverviewSkeleton />}>
-      <AuthenticatedApp
-        user={user}
-        lang={lang}
-        onChangeLang={setLang}
-        joinTokenRoute={joinTokenRoute}
-        onClearJoinRoute={handleExitJoinRoute}
-        onOpenJoinRoute={handleOpenJoinRoute}
-        onOpenPublicRoute={handleOpenPublicRoute}
-        initialImportOpen={isImportRoute}
-        onClearImportRoute={handleClearImportRoute}
-      />
-    </Suspense>
+    <>
+      <Suspense fallback={<AppShellSkeleton hasWorkspaceHint={hasWorkspaceHint} />}>
+        <AuthenticatedApp
+          user={user}
+          lang={lang}
+          onChangeLang={setLang}
+          joinTokenRoute={joinTokenRoute}
+          onClearJoinRoute={handleExitJoinRoute}
+          onOpenJoinRoute={handleOpenJoinRoute}
+          onOpenPublicRoute={handleOpenPublicRoute}
+          initialImportOpen={isImportRoute}
+          onClearImportRoute={handleClearImportRoute}
+        />
+      </Suspense>
+      {pwaUpdateBanner}
+    </>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { AnimatePresence, motion, useDragControls } from 'motion/react';
 import {
   Building2,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Lang, WorkspaceMode } from '../types/ledger.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
 interface CreateWorkspaceModalProps {
   open: boolean;
@@ -132,15 +133,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
   const [currency, setCurrency] = useState('VND');
   const dragControls = useDragControls();
   useBodyScrollLock(open);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !creating) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, creating, onClose]);
+  useEscapeKey(open && !creating, onClose);
 
   const selectedOption = FUND_TYPES.find((f) => f.mode === mode) || FUND_TYPES[0];
 

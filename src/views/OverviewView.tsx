@@ -27,6 +27,7 @@ import {
   Lang,
   LedgerTransaction,
   PaymentAccount,
+  SettlementItem,
   SYSTEM_POOL_ID,
   Workspace,
   WorkspaceMember,
@@ -57,6 +58,7 @@ interface OverviewViewProps {
   accounts: PaymentAccount[];
   transactions: LedgerTransaction[];
   contributionRequests: ContributionRequest[];
+  settlementItems?: SettlementItem[];
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
   onOpenComposer: () => void;
@@ -102,6 +104,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   accounts,
   transactions,
   contributionRequests,
+  settlementItems,
   actorMember,
   lang,
   onOpenComposer,
@@ -283,6 +286,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
 
   const handlePublishPublic = async (togglePrivacy?: boolean) => {
     if (!cycle) return;
+    if (!isAdmin) return;
     setSyncingPublic(true);
     try {
       const nextMask = togglePrivacy ? !cycle.privacy_masked : cycle.privacy_masked;
@@ -293,7 +297,9 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
         accounts,
         transactions,
         contributionRequests,
+        settlementItems,
         privacyMasked: nextMask,
+        persistCyclePrivacy: Boolean(togglePrivacy),
       });
       onToast(
         lang === 'vi'
@@ -524,7 +530,9 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={async () => {
-                    await handlePublishPublic(false);
+                    if (isAdmin) {
+                      await handlePublishPublic(false);
+                    }
                     onOpenPublicRoute(cycle.public_token);
                   }}
                   disabled={syncingPublic}

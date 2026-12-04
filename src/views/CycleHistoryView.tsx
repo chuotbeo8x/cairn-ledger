@@ -37,6 +37,7 @@ import {
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
 interface CycleHistoryViewProps {
   workspace: Workspace;
@@ -83,6 +84,7 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
   const [newCycleName, setNewCycleName] = useState('');
   const [newOpeningPool, setNewOpeningPool] = useState<number>(0);
   const [creating, setCreating] = useState(false);
+  useEscapeKey(showCreateModal && !creating, () => setShowCreateModal(false));
 
   const canManageCycles =
     !workspace.archived &&

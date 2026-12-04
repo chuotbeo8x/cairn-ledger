@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import {
   Archive,
   CheckCircle2,
@@ -102,6 +103,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   // Vietnamese Accounting Voucher Modal
   const [voucherType, setVoucherType] = useState<'RECEIPT' | 'PAYMENT' | 'CASHBOOK' | null>(null);
   useBodyScrollLock(Boolean(voucherType));
+  useEscapeKey(Boolean(voucherType), () => setVoucherType(null));
   const [voucherTxId, setVoucherTxId] = useState('');
   const [visibleAuditCount, setVisibleAuditCount] = useState(20);
 

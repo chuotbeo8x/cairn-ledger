@@ -71,6 +71,7 @@ export const ActionOverflowMenu: React.FC<ActionOverflowMenuProps> = ({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         setOpen(false);
         triggerRef.current?.focus();
       }

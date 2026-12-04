@@ -34,6 +34,7 @@ import {
 } from '../services/ledgerService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
@@ -80,6 +81,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  useEscapeKey(open && !submitting, onClose);
 
   const effectiveOriginalAmount = isPartialRefundFlow
     ? Math.max(0, Math.round(refundOriginalAmount))

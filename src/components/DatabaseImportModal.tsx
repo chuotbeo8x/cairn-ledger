@@ -31,6 +31,7 @@ import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { Lang, UserProfile, Workspace, WorkspaceMember } from '../types/ledger.ts';
 import { useDict } from '../i18n/translations.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
 interface DatabaseImportModalProps {
   isOpen: boolean;
@@ -61,6 +62,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   useBodyScrollLock(isOpen);
 
   const [step, setStep] = useState<'SOURCE' | 'SELECT' | 'IMPORTING' | 'SUCCESS'>('SOURCE');
+  useEscapeKey(isOpen && step !== 'IMPORTING', onClose);
   const [loadingFile, setLoadingFile] = useState(false);
   const [syncingGoogle, setSyncingGoogle] = useState(false);
   const [inspection, setInspection] = useState<OldDatabaseInspection | null>(null);

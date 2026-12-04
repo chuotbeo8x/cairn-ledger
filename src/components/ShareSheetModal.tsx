@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import {
   BellRing,
   Check,
@@ -56,6 +57,7 @@ export interface ShareSheetModalProps {
   onClose: () => void;
   workspace: Workspace;
   cycle: Cycle | undefined;
+  actorMember?: WorkspaceMember;
   members: WorkspaceMember[];
   accounts: PaymentAccount[];
   transactions: LedgerTransaction[];
@@ -73,6 +75,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   onClose,
   workspace,
   cycle,
+  actorMember,
   members,
   accounts,
   transactions,
@@ -84,8 +87,11 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   onOpenPublicRoute,
   onToast,
 }) => {
+  const canPublishPublic =
+    actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
   const [scenario, setScenario] = useState<ShareScenario>(initialScenario);
   useBodyScrollLock(open);
+  useEscapeKey(open, onClose);
   const [formatTab, setFormatTab] = useState<ShareFormatTab>('message');
   const [selectedMemberId, setSelectedMemberId] = useState<string>(initialMemberId || '');
   const [privacyMasked, setPrivacyMasked] = useState<boolean>(Boolean(cycle?.privacy_masked));
@@ -98,13 +104,17 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   const [pngBlob, setPngBlob] = useState<Blob | null>(null);
   const [pngPreviewUrl, setPngPreviewUrl] = useState<string>('');
   const [renderingPng, setRenderingPng] = useState<boolean>(false);
+  const persistPrivacyRef = useRef<boolean>(false);
 
   // Sync props when modal opens
   useEffect(() => {
     if (!open) return;
+    persistPrivacyRef.current = false;
     setScenario(initialScenario);
     setFormatTab('message');
     setCustomMessage(null);
+    setSyncError('');
+    setSyncedAt('');
     setPrivacyMasked(Boolean(cycle?.privacy_masked));
     if (initialMemberId) {
       setSelectedMemberId(initialMemberId);
@@ -201,10 +211,10 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     }));
   }, [cycle, settlementItems, metrics, rawMemberNameMap, privacyMasked, lang]);
 
-  // Auto-publish public projection whenever modal opens or privacy mask changes
+  // Auto-publish public projection whenever modal opens or privacy mask changes (Admins only)
   const syncPublicSnapshot = useCallback(
-    async (maskedValue: boolean, silent = false) => {
-      if (!cycle) return;
+    async (maskedValue: boolean, silent = false, persistCyclePrivacy = true) => {
+      if (!cycle || !canPublishPublic) return;
       setSyncing(true);
       setSyncError('');
       try {
@@ -217,6 +227,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
           contributionRequests,
           settlementItems,
           privacyMasked: maskedValue,
+          persistCyclePrivacy,
         });
         const now = new Date();
         setSyncedAt(
@@ -233,6 +244,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     },
     [
       cycle,
+      canPublishPublic,
       workspace,
       members,
       accounts,
@@ -251,9 +263,11 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   });
 
   useEffect(() => {
-    if (!open || !activeCycleId) return;
-    void syncPublicSnapshotRef.current(privacyMasked, true);
-  }, [open, activeCycleId, privacyMasked]);
+    if (!open || !activeCycleId || !canPublishPublic) return;
+    const shouldPersist = persistPrivacyRef.current;
+    persistPrivacyRef.current = false;
+    void syncPublicSnapshotRef.current(privacyMasked, true, shouldPersist);
+  }, [open, activeCycleId, privacyMasked, canPublishPublic]);
 
   const activeShareUrl = useMemo(() => {
     if (!cycle) return '';
@@ -267,16 +281,22 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     return buildPublicShareUrl({ publicToken: cycle.public_token });
   }, [cycle, scenario, selectedMember]);
 
+  const maskedBankHolder = useMemo(() => {
+    const raw = (bankAcc?.account_holder || '').trim();
+    if (!raw) return '';
+    return privacyMasked ? maskMemberName(raw) : raw;
+  }, [bankAcc?.account_holder, privacyMasked]);
+
   const bankInfo = useMemo(
     () =>
       bankAcc?.account_number
         ? {
             bankName: bankAcc.bank_name || bankAcc.name,
             accountNumber: bankAcc.account_number,
-            accountHolder: bankAcc.account_holder || '',
+            accountHolder: maskedBankHolder,
           }
         : undefined,
-    [bankAcc],
+    [bankAcc, maskedBankHolder],
   );
 
   const generatedMessage = useMemo(() => {
@@ -401,7 +421,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
               bankBin: bankAcc.bank_bin,
               bankName: bankAcc.bank_name || bankAcc.name,
               accountNumber: bankAcc.account_number,
-              accountHolder: bankAcc.account_holder,
+              accountHolder: maskedBankHolder,
               amount: qrAmount,
               purpose: qrPurpose,
             }
@@ -431,6 +451,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     transfers,
     includeQr,
     bankAcc,
+    maskedBankHolder,
     workspace,
     metrics,
   ]);
@@ -537,14 +558,18 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
               <span aria-hidden="true" className="text-slate-400">·</span>
               <span className="truncate">{cycle.name}</span>
               <span aria-hidden="true" className="text-slate-400">·</span>
-              {syncing ? (
+              {!canPublishPublic ? (
+                <span className="text-slate-500 font-medium">
+                  {lang === 'vi' ? 'Chỉ chia sẻ (xem)' : 'Share view'}
+                </span>
+              ) : syncing ? (
                 <span className="text-brand font-semibold">
                   {lang === 'vi' ? 'Đang cập nhật...' : 'Syncing...'}
                 </span>
               ) : syncError ? (
                 <button
                   type="button"
-                  onClick={() => void syncPublicSnapshot(privacyMasked, false)}
+                  onClick={() => void syncPublicSnapshot(privacyMasked, false, true)}
                   className="text-red-600 font-semibold hover:underline"
                 >
                   {lang === 'vi' ? 'Thử đồng bộ lại' : 'Retry sync'}
@@ -558,15 +583,17 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => void syncPublicSnapshot(privacyMasked, false)}
-              disabled={syncing}
-              title={lang === 'vi' ? 'Cập nhật lại dữ liệu trang chia sẻ' : 'Refresh public data'}
-              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-            </button>
+            {canPublishPublic && (
+              <button
+                type="button"
+                onClick={() => void syncPublicSnapshot(privacyMasked, false, true)}
+                disabled={syncing}
+                title={lang === 'vi' ? 'Cập nhật lại dữ liệu trang chia sẻ' : 'Refresh public data'}
+                className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -580,6 +607,22 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {syncError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 flex items-start justify-between gap-3"
+            >
+              <span className="leading-relaxed">{syncError}</span>
+              <button
+                type="button"
+                onClick={() => void syncPublicSnapshot(privacyMasked, false, true)}
+                disabled={syncing}
+                className="font-semibold text-red-700 hover:underline shrink-0"
+              >
+                {lang === 'vi' ? 'Thử lại' : 'Retry'}
+              </button>
+            </div>
+          )}
           {/* Step 1: Scenario Picker */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -588,7 +631,10 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => setPrivacyMasked((v) => !v)}
+                onClick={() => {
+                  persistPrivacyRef.current = canPublishPublic;
+                  setPrivacyMasked((v) => !v);
+                }}
                 className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                   privacyMasked
                     ? 'border-amber-300 bg-amber-50 text-amber-900'

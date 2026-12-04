@@ -177,4 +177,28 @@ describe('QuickTransactionSheet end-to-end flow', () => {
     });
     expect(onOfflineQueued).toHaveBeenCalledTimes(1);
   });
+
+  it('closes the expanded options sheet when pressing Escape', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <QuickTransactionSheet
+        open={true}
+        onOpenChange={onOpenChange}
+        onExpandToFull={vi.fn()}
+        workspace={workspace}
+        cycle={cycle}
+        actorMember={members[0]}
+        members={members}
+        funds={funds}
+        accounts={accounts}
+        lang="vi"
+        simulatedOffline={false}
+        onSuccess={vi.fn()}
+        onOfflineQueued={vi.fn()}
+      />,
+    );
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });

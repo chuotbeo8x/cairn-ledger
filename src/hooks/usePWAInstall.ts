@@ -74,3 +74,53 @@ export function useOnlineStatus() {
 
   return isOnline;
 }
+
+/**
+ * Detects when a new Service Worker takes over (`controllerchange`) on an
+ * already-controlled tab so open sessions can refresh to the latest bundle.
+ */
+export function useServiceWorkerUpdate() {
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    let active = true;
+    let hadController = Boolean(navigator.serviceWorker.controller);
+
+    const onControllerChange = () => {
+      if (!active) return;
+      if (hadController) {
+        setUpdateAvailable(true);
+      } else {
+        hadController = true;
+      }
+    };
+
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    void navigator.serviceWorker
+      .getRegistration?.()
+      .then((reg) => {
+        if (active && reg?.waiting && navigator.serviceWorker.controller) {
+          setUpdateAvailable(true);
+        }
+      })
+      .catch(() => {
+        // Non-fatal in restricted/insecure contexts
+      });
+
+    return () => {
+      active = false;
+      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+    };
+  }, []);
+
+  return {
+    updateAvailable,
+    applyUpdate: () => {
+      if (typeof window !== 'undefined') {
+        window.location.reload();
+      }
+    },
+    dismissUpdate: () => setUpdateAvailable(false),
+  };
+}

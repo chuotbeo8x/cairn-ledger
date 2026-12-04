@@ -47,6 +47,7 @@ import {
   appendAuditLog,
   fetchWorkspaceSubCollectionOnce,
   hashClaimToken,
+  isFirestorePermissionDenied,
   nowIso,
   requireUid,
   WorkspaceHydratedData,
@@ -182,22 +183,56 @@ export async function resolveQuarantinedItem(params: {
 // PUBLIC PROJECTION (ZALO MAGIC LINK) & SELF-CLAIM
 // ==========================================
 
-export async function publishPublicCycleProjection(params: {
+const publishedPublicTokenCache = new Map<string, boolean>();
+
+export interface PublishPublicCycleParams {
   workspace: Workspace;
   cycle: Cycle;
   members: WorkspaceMember[];
   accounts: PaymentAccount[];
   transactions: LedgerTransaction[];
-  contributionRequests: ContributionRequest[];
+  contributionRequests?: ContributionRequest[];
   settlementItems?: SettlementItem[];
   privacyMasked?: boolean;
-}): Promise<PublicCycleProjection> {
+  /** Only persist cycle.privacy_masked back to Firestore when the admin explicitly changed it. */
+  persistCyclePrivacy?: boolean;
+}
+
+export async function publishPublicCycleProjection(
+  params: PublishPublicCycleParams,
+): Promise<PublicCycleProjection> {
+  if (!params.cycle.public_token || params.cycle.public_token.length < 12) {
+    throw new Error('Kỳ quỹ chưa có mã liên kết công khai hợp lệ.');
+  }
+
   const masked = params.privacyMasked ?? params.cycle.privacy_masked;
-  if (masked !== params.cycle.privacy_masked && params.cycle.status !== 'CLOSED') {
+  if (
+    params.persistCyclePrivacy !== false &&
+    masked !== params.cycle.privacy_masked &&
+    params.cycle.status !== 'CLOSED'
+  ) {
     await updateDoc(doc(db, 'workspaces', params.workspace.id, 'cycles', params.cycle.id), {
       privacy_masked: masked,
     });
   }
+
+  const resolvedContributionRequests =
+    params.contributionRequests ??
+    (params.workspace.mode === 'PERSONAL'
+      ? []
+      : await fetchWorkspaceSubCollectionOnce<ContributionRequest>(
+          params.workspace.id,
+          'contribution_requests',
+        ).catch(() => []));
+
+  const resolvedSettlementItems =
+    params.settlementItems ??
+    (params.cycle.status === 'OPEN'
+      ? []
+      : await fetchWorkspaceSubCollectionOnce<SettlementItem>(
+          params.workspace.id,
+          'settlement_items',
+        ).catch(() => []));
 
   const metrics = computeCycleMetrics(params.cycle, params.members, params.transactions);
   const bankAcc = params.accounts.find((a) => a.account_type === 'BANK') || params.accounts[0];
@@ -223,7 +258,7 @@ export async function publishPublicCycleProjection(params: {
   const membersSummary = await Promise.all(
     metrics.member_positions.slice(0, 50).map(async (pos) => {
       const m = memberMap.get(pos.member_id);
-      const req = params.contributionRequests.find(
+      const req = resolvedContributionRequests.find(
         (r) => r.cycle_id === params.cycle.id && r.member_id === pos.member_id,
       );
       const claimTokenHash = m?.claim_token ? await hashClaimToken(m.claim_token) : '';
@@ -278,7 +313,7 @@ export async function publishPublicCycleProjection(params: {
       };
     });
 
-  const cycleSettlements = (params.settlementItems || []).filter((s) => s.cycle_id === params.cycle.id);
+  const cycleSettlements = resolvedSettlementItems.filter((s) => s.cycle_id === params.cycle.id);
   const settlementTransfers =
     cycleSettlements.length > 0
       ? cycleSettlements.slice(0, 40).map((s) => ({
@@ -307,37 +342,75 @@ export async function publishPublicCycleProjection(params: {
           }));
 
   const rawFundHolder = (bankAcc?.account_holder || '').trim();
+  const safeFundHolder = (
+    masked && rawFundHolder ? maskMemberName(rawFundHolder) : rawFundHolder
+  ).slice(0, 120);
   const projection: PublicCycleProjection = {
-    public_token: params.cycle.public_token,
+    public_token: params.cycle.public_token.trim().slice(0, 64),
     workspace_id: params.workspace.id,
-    workspace_name: params.workspace.name,
+    workspace_name: params.workspace.name.trim().slice(0, 120),
     workspace_mode: params.workspace.mode,
     cycle_id: params.cycle.id,
-    cycle_name: params.cycle.name,
-    cycle_code: params.cycle.code,
+    cycle_name: params.cycle.name.trim().slice(0, 120),
+    cycle_code: params.cycle.code.trim().slice(0, 24),
     cycle_status: params.cycle.status,
-    base_currency: params.workspace.base_currency,
+    base_currency: params.workspace.base_currency.trim().slice(0, 8),
     privacy_masked: masked,
     pool_balance: Math.round(metrics.pool_balance),
     total_contributions: Math.max(0, Math.round(metrics.total_contributions)),
     total_expenses: Math.max(0, Math.round(metrics.total_expenses)),
-    bank_bin: bankAcc?.bank_bin || '',
-    bank_name: bankAcc?.bank_name || '',
-    account_number: bankAcc?.account_number || '',
-    account_holder: masked && rawFundHolder ? maskMemberName(rawFundHolder) : rawFundHolder,
+    bank_bin: (bankAcc?.bank_bin || '').trim().slice(0, 16),
+    bank_name: (bankAcc?.bank_name || bankAcc?.name || '').trim().slice(0, 80),
+    account_number: (bankAcc?.account_number || '').trim().slice(0, 32),
+    account_holder: safeFundHolder,
     members_summary: membersSummary,
     recent_transactions: recentTxs,
     settlement_transfers: settlementTransfers,
     updated_at: nowIso(),
   };
 
-  await setDoc(doc(db, 'public_cycles', params.cycle.public_token), projection);
+  try {
+    await setDoc(doc(db, 'public_cycles', projection.public_token), projection);
+  } catch (err) {
+    if (isFirestorePermissionDenied(err)) {
+      throw new Error(
+        'Firestore từ chối ghi trang chia sẻ (cần quyền OWNER/ADMIN và phải deploy firestore.rules mới nhất lên database).',
+      );
+    }
+    throw err;
+  }
+  publishedPublicTokenCache.set(params.cycle.public_token, true);
   return projection;
 }
 
+/**
+ * Refreshes an already-published public cycle snapshot in the background.
+ * Cycles that have never been shared are skipped with zero Firestore writes.
+ */
+export async function refreshPublicCycleIfPublished(
+  params: Omit<PublishPublicCycleParams, 'persistCyclePrivacy'>,
+): Promise<boolean> {
+  const token = params.cycle?.public_token || '';
+  if (token.length < 12) return false;
+  if (!publishedPublicTokenCache.has(token)) {
+    const snap = await getDoc(doc(db, 'public_cycles', token));
+    publishedPublicTokenCache.set(token, snap.exists());
+  }
+  if (!publishedPublicTokenCache.get(token)) return false;
+  await publishPublicCycleProjection({
+    ...params,
+    privacyMasked: params.privacyMasked ?? params.cycle.privacy_masked,
+    persistCyclePrivacy: false,
+  });
+  return true;
+}
+
 export async function fetchPublicCycle(publicToken: string): Promise<PublicCycleProjection | null> {
-  const snap = await getDoc(doc(db, 'public_cycles', publicToken));
+  const clean = publicToken.trim();
+  if (!/^[a-zA-Z0-9_-]{12,64}$/.test(clean)) return null;
+  const snap = await getDoc(doc(db, 'public_cycles', clean));
   if (!snap.exists()) return null;
+  publishedPublicTokenCache.set(clean, true);
   return snap.data() as PublicCycleProjection;
 }
 
@@ -367,7 +440,26 @@ export async function claimVirtualMemberViaMagicLink(params: {
     last_claimed_member_id: params.memberId,
     updated_at: nowIso(),
   });
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (err) {
+    if (isFirestorePermissionDenied(err)) {
+      let alreadyMember = false;
+      try {
+        const wsSnap = await getDoc(doc(db, 'workspaces', params.workspaceId));
+        alreadyMember = wsSnap.exists();
+      } catch {
+        // Non-member cannot read workspace doc
+      }
+      if (alreadyMember) {
+        throw new Error(
+          'Tài khoản Google này đã là thành viên của quỹ nên không thể nhận thêm thành viên ảo (hãy dùng đúng tài khoản Google của người nhận).',
+        );
+      }
+      throw new Error('Liên kết nhận tài khoản đã được sử dụng, hết hạn hoặc không hợp lệ.');
+    }
+    throw err;
+  }
 
   // Inherit personal payout bank info from /users/{uid} if the claimed member record has none yet
   try {

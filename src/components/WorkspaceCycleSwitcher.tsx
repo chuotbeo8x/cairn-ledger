@@ -19,6 +19,7 @@ import {
 import { Cycle, Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
 import { useDict } from '../i18n/translations.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
 interface WorkspaceCycleSwitcherProps {
   variant: 'sidebar' | 'mobile-header';
@@ -113,6 +114,13 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [showAllMobileWs, setShowAllMobileWs] = useState(false);
   useBodyScrollLock(variant === 'mobile-header' && mobileSheetOpen);
+  useEscapeKey(
+    wsOpen || (variant === 'mobile-header' && mobileSheetOpen),
+    () => {
+      setWsOpen(false);
+      setMobileSheetOpen(false);
+    },
+  );
 
   const recordWorkspaceUsage = (wsId: string) => {
     try {
@@ -128,22 +136,15 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
   const wsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!wsOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (wsOpen && wsRef.current && !wsRef.current.contains(e.target as Node)) {
+      if (wsRef.current && !wsRef.current.contains(e.target as Node)) {
         setWsOpen(false);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setWsOpen(false);
-        setMobileSheetOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
-    window.addEventListener('keydown', handleKey);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      window.removeEventListener('keydown', handleKey);
     };
   }, [wsOpen]);
 

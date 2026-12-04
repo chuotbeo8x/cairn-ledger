@@ -6,6 +6,7 @@ import { findBankByBin, parseVietQrPayload, ParsedVietQr } from '../core/vietqr.
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { Lang } from '../types/ledger.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
 interface QrScannerModalProps {
   open: boolean;
@@ -120,6 +121,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     setCameraActive(false);
   };
 
+  useEscapeKey(open, () => {
+    stopStream();
+    onClose();
+  });
+
   useEffect(() => {
     if (!open) {
       stopStream();
@@ -129,18 +135,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setShowPasteBox(false);
       return;
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        stopStream();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       stopStream();
-      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   const handleDecode = (text: string) => {
     setRawInput(text);

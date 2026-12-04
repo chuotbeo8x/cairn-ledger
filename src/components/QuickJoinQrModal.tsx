@@ -25,6 +25,7 @@ import {
 import { renderQrDataUrl } from '../core/vietqr.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
 interface QuickJoinQrModalProps {
   workspace: Workspace;
@@ -53,17 +54,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
   useBodyScrollLock(true);
-
-  // Close on Escape while modal is open
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [onClose]);
+  useEscapeKey(true, onClose);
 
   const inviteDepsRef = useRef({ workspace, activeMemberCount, actorMember, lang });
   useEffect(() => {

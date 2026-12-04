@@ -39,6 +39,7 @@ import { parseQuickEntry } from '../core/quickEntryParser.ts';
 import type { TransactionDraft } from './QuickTransactionSheet.tsx';
 import { AppSelect } from './AppSelect.tsx';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
 interface TransactionComposerProps {
   open: boolean;
@@ -87,6 +88,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   useBodyScrollLock(open);
   const browserOnline = useOnlineStatus();
   const isOffline = !browserOnline || simulatedOffline;
+  const [submitting, setSubmitting] = useState(false);
+  useEscapeKey(open && !submitting, onClose);
 
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
   const sourceTx = editingTx || parentTx || null;
@@ -252,7 +255,6 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const [occurredAt, setOccurredAt] = useState(() =>
     editingTx?.occurred_at ? toLocalDateKey(editingTx.occurred_at) : getLocalTodayIso(),
   );
-  const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [showMoreFields, setShowMoreFields] = useState<boolean>(() =>
     Boolean(

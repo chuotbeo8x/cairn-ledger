@@ -29,6 +29,7 @@ import {
   generateId,
   getEffectiveWorkspaceRole,
   getLocalTodayIso,
+  matchesReferenceCodeToken,
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
@@ -497,14 +498,6 @@ function toSafeExtTxKey(extId: string): string {
   return `ext_${Math.abs(hash)}`;
 }
 
-function matchesReferenceCodeToken(normalizedContent: string, rawRefCode: string): boolean {
-  const code = rawRefCode.trim().toUpperCase();
-  if (!code) return false;
-  const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`(^|[^A-Z0-9])${escaped}(?=$|[^A-Z0-9])`);
-  return pattern.test(normalizedContent);
-}
-
 /**
  * Bank Webhook Ingestion Simulator (SePay / Casso / payOS / CSV):
  * - Enforces 3-layer external_tx_id idempotency (in-memory, unmatched_incoming/txs, Firestore processed_bank_txs)
@@ -554,11 +547,12 @@ export async function ingestBankWebhook(params: {
     // Graceful fallback if deployed Firestore rules do not yet include processed_bank_txs
   }
 
-  const normalizedContent = params.transferContent.toUpperCase();
   const candidates = params.contributionRequests
     .filter((r) => r.cycle_id === params.cycle.id && r.status !== 'PAID' && Boolean(r.reference_code))
     .sort((a, b) => b.reference_code.length - a.reference_code.length);
-  const matchedReq = candidates.find((r) => matchesReferenceCodeToken(normalizedContent, r.reference_code));
+  const matchedReq = candidates.find((r) =>
+    matchesReferenceCodeToken(params.transferContent, r.reference_code),
+  );
 
   if (matchedReq && params.cycle.status === 'OPEN') {
     const updatedRequest = await markContributionRequestStatus({

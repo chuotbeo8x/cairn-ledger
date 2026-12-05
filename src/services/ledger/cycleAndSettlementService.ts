@@ -26,6 +26,7 @@ import {
 import {
   computeCycleMetrics,
   computeSettlementPlan,
+  generateCycleCodeFromName,
   generateId,
   generateToken,
   getLocalTodayIso,
@@ -68,7 +69,9 @@ export async function createNewCycle(params: {
     id,
     workspace_id: params.workspace.id,
     name: params.name.trim().slice(0, 120),
-    code: params.code.trim().toUpperCase().slice(0, 24) || 'CYC',
+    code:
+      params.code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24) ||
+      generateCycleCodeFromName(params.name),
     status: 'OPEN',
     settlement_mode: params.settlementMode,
     rollover_mode: params.rolloverMode,

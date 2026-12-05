@@ -1436,22 +1436,47 @@ function stripDiacriticsAscii(input: string): string {
 }
 
 function ensureUniqueCycleCode(rawCode: string, existingCodes?: Iterable<string>): string {
-  const base = rawCode.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20) || 'CK-01';
-  const used = new Set(Array.from(existingCodes || [], (c) => String(c || '').trim().toUpperCase()));
-  if (!used.has(base)) return base;
-  let seq = 2;
-  while (seq < 1000) {
-    const suffix = `-${seq}`;
-    const candidate = `${base.slice(0, Math.max(1, 20 - suffix.length))}${suffix}`;
-    if (!used.has(candidate)) return candidate;
-    seq += 1;
+  const base = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16) || 'K001';
+  const used = new Set<string>();
+  const usedCompact = new Set<string>();
+  for (const c of existingCodes || []) {
+    const clean = String(c || '').trim().toUpperCase();
+    if (!clean) continue;
+    used.add(clean);
+    usedCompact.add(clean.replace(/[^A-Z0-9]/g, ''));
   }
-  return `${base.slice(0, 14)}-${Date.now().toString().slice(-4)}`;
+  const hasConflict = (candidate: string) => used.has(candidate) || usedCompact.has(candidate);
+  if (!hasConflict(base)) return base;
+
+  if (/\d$/.test(base)) {
+    for (let i = 1; i < 26; i++) {
+      const suffix = String.fromCharCode(65 + i); // B..Z
+      const candidate = `${base.slice(0, Math.max(1, 16 - suffix.length))}${suffix}`;
+      if (!hasConflict(candidate)) return candidate;
+    }
+    let seq = 27;
+    while (seq < 1000) {
+      const suffix = `P${seq}`;
+      const candidate = `${base.slice(0, Math.max(1, 16 - suffix.length))}${suffix}`;
+      if (!hasConflict(candidate)) return candidate;
+      seq += 1;
+    }
+  } else {
+    let seq = 2;
+    while (seq < 1000) {
+      const suffix = String(seq);
+      const candidate = `${base.slice(0, Math.max(1, 16 - suffix.length))}${suffix}`;
+      if (!hasConflict(candidate)) return candidate;
+      seq += 1;
+    }
+  }
+  return `${base.slice(0, 12)}${Date.now().toString().slice(-4)}`;
 }
 
 /**
- * Automatically derives a clean, unique cycle code from a cycle name
- * (e.g. "Chu kỳ Tháng 12/2026" -> "CK-202612", "Quý 4/2026" -> "Q4-2026", "Đà Lạt" -> "DL-26").
+ * Automatically derives a clean, banking-safe, chronologically sortable cycle code from a cycle name
+ * (e.g. "Chu kỳ Tháng 12/2026" -> "2026M12", "Quý 4/2026" -> "2026Q4", "Tuần 5/2026" -> "2026W05",
+ * "Năm 2026" -> "2026FY", "Kỳ 44" -> "K044", "Đà Lạt 2026" -> "2026DL").
  */
 export function generateCycleCodeFromName(
   name: string,
@@ -1464,69 +1489,118 @@ export function generateCycleCodeFromName(
   const curYyyy = now.getFullYear();
 
   if (!trimmed) {
-    return ensureUniqueCycleCode(`CK-${curYyyy}${curMm}`, existingCodes);
+    return ensureUniqueCycleCode(`${curYyyy}M${curMm}`, existingCodes);
   }
 
-  // Match Quarter + Year first (e.g., "Quy 4/2026" or "Q4 2026")
-  const qMatch = ascii.match(/\b(?:q|quy)\s*([1-4])\b(?:\D*(\d{4}))?/i);
+  // 1. Quarter + Year (e.g., "Quý 4/2026", "Q4 2026", "2026Q4")
+  const qMatch = ascii.match(
+    /(?:^|[^A-Z0-9])(?:(20\d{2})\s*[-/]?\s*)?(?:Q|QUY)\s*([1-4])(?=$|[^A-Z0-9])(?:\D*(20\d{2}))?/i,
+  );
   if (qMatch) {
-    const yr = qMatch[2] || String(curYyyy);
-    return ensureUniqueCycleCode(`Q${qMatch[1]}-${yr}`, existingCodes);
+    const yr = qMatch[1] || qMatch[3] || String(curYyyy);
+    return ensureUniqueCycleCode(`${yr}Q${qMatch[2]}`, existingCodes);
   }
 
-  // Match MM/YYYY or MM-YYYY
-  const mmyyyy = ascii.match(/(?:^|\D)(0?[1-9]|1[0-2])\s*[/-]\s*(\d{4})(?:\D|$)/);
+  // 2. Week + Year (1..53) (e.g., "Tuần 5/2026", "Week 12", "2026W05")
+  const wMatch = ascii.match(
+    /(?:^|[^A-Z0-9])(?:(20\d{2})\s*[-/]?\s*)?(?:TUAN|WEEK|W)\s*(\d{1,2})(?=$|[^A-Z0-9])(?:\D*(20\d{2}))?/i,
+  );
+  if (wMatch) {
+    const wk = Number(wMatch[2]);
+    if (wk >= 1 && wk <= 53) {
+      const yr = wMatch[1] || wMatch[3] || String(curYyyy);
+      return ensureUniqueCycleCode(`${yr}W${String(wk).padStart(2, '0')}`, existingCodes);
+    }
+  }
+
+  // 3a. Month + Year: MM/YYYY or MM-YYYY
+  const mmyyyy = ascii.match(/(?:^|\D)(0?[1-9]|1[0-2])\s*[/-]\s*(20\d{2})(?:\D|$)/);
   if (mmyyyy) {
     const mm = mmyyyy[1].padStart(2, '0');
     const yyyy = mmyyyy[2];
-    return ensureUniqueCycleCode(`CK-${yyyy}${mm}`, existingCodes);
+    return ensureUniqueCycleCode(`${yyyy}M${mm}`, existingCodes);
   }
 
-  // Match YYYY-MM or YYYY/MM
-  const yyyymm = ascii.match(/(?:^|\D)(\d{4})\s*[/-]\s*(0?[1-9]|1[0-2])(?:\D|$)/);
+  // 3b. Year + Month: YYYY-MM, YYYY/MM, or YYYYM##
+  const yyyymm = ascii.match(/(?:^|\D)(20\d{2})\s*(?:[/-]|M)\s*(0?[1-9]|1[0-2])(?:\D|$)/i);
   if (yyyymm) {
     const yyyy = yyyymm[1];
     const mm = yyyymm[2].padStart(2, '0');
-    return ensureUniqueCycleCode(`CK-${yyyy}${mm}`, existingCodes);
+    return ensureUniqueCycleCode(`${yyyy}M${mm}`, existingCodes);
   }
 
-  // Match numbered period (e.g., "Ky 5", "Dot 3", "Tuan 2", "Thang 12")
-  const numMatch = ascii.match(/\b(thang|ky|dot|tuan|month|week|period)\s*(\d{1,4})\b/i);
-  if (numMatch) {
+  // 3c. Named month (e.g., "Tháng 12", "Month 3 2026")
+  const monthOnly = ascii.match(/\b(?:thang|month)\s*(0?[1-9]|1[0-2])\b(?:\D*(20\d{2}))?/i);
+  if (monthOnly) {
+    const mm = monthOnly[1].padStart(2, '0');
+    const yr = monthOnly[2] || String(curYyyy);
+    return ensureUniqueCycleCode(`${yr}M${mm}`, existingCodes);
+  }
+
+  // 4. Fiscal Year (e.g., "Năm 2026", "FY 2026", "2026FY")
+  const fyMatch =
+    ascii.match(/^(?:chu\s*ky\s+|ky\s+|so\s+|quy\s+)?(?:nam|year|fy)\s*(20\d{2})$/i) ||
+    ascii.match(/^(20\d{2})\s*fy$/i);
+  if (fyMatch) {
+    return ensureUniqueCycleCode(`${fyMatch[1]}FY`, existingCodes);
+  }
+
+  // 5. Sequential / Rolling Period (e.g., "Kỳ 44" -> "K044", "Đợt 5" -> "D005", "Vòng 12" -> "V012")
+  const seqMatch = ascii.match(/\b(ky|dot|vong|period|round|sprint)\s*(\d{1,4})\b/i);
+  if (seqMatch) {
     const prefixMap: Record<string, string> = {
-      thang: 'T',
-      month: 'T',
       ky: 'K',
       period: 'K',
       dot: 'D',
-      tuan: 'W',
-      week: 'W',
+      vong: 'V',
+      round: 'V',
+      sprint: 'S',
     };
-    const p = prefixMap[numMatch[1].toLowerCase()] || 'K';
-    const num = numMatch[2].padStart(p === 'T' ? 2 : 1, '0');
-    const code = p === 'T' ? `CK-${curYyyy}${num}` : `${p}${num}`;
-    return ensureUniqueCycleCode(code, existingCodes);
+    const p = prefixMap[seqMatch[1].toLowerCase()] || 'K';
+    const rawNum = Number(seqMatch[2]);
+    const numStr = rawNum >= 1000 ? String(rawNum) : String(rawNum).padStart(3, '0');
+    return ensureUniqueCycleCode(`${p}${numStr}`, existingCodes);
   }
 
-  // Event / custom title: initials + optional year or short YY
+  // 6. Event / Project / Custom Title: YYYY + up to 4 ASCII initials (or first 4 letters for 1 word)
   const words = ascii
     .replace(/[^a-zA-Z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
-  const yearInText = ascii.match(/\b(20\d{2})\b/)?.[1];
-  const letters = words
-    .filter((w) => !/^\d+$/.test(w))
-    .slice(0, 4)
-    .map((w) => w[0].toUpperCase())
-    .join('');
-  const tag = letters || 'CK';
-  const suffix = yearInText ? yearInText.slice(-2) : `${String(curYyyy).slice(-2)}${curMm}`;
-  return ensureUniqueCycleCode(`${tag}-${suffix}`, existingCodes);
+  const yearInText = ascii.match(/\b(20\d{2})\b/)?.[1] || String(curYyyy);
+  const alphaWords = words.filter((w) => !/^\d+$/.test(w));
+  let tag = 'EV';
+  if (alphaWords.length === 1) {
+    tag = alphaWords[0].replace(/[^a-zA-Z]/g, '').slice(0, 4).toUpperCase() || 'EV';
+  } else if (alphaWords.length > 1) {
+    tag = alphaWords
+      .slice(0, 4)
+      .map((w) => w[0].toUpperCase())
+      .join('');
+  }
+  return ensureUniqueCycleCode(`${yearInText}${tag}`, existingCodes);
 }
 
 /**
- * Computes smart next-cycle name and unique auto-generated code from the current cycle
- * (e.g., "Chu kỳ Tháng 11/2026" / "CK-202611" -> "Chu kỳ Tháng 12/2026" / "CK-202612").
+ * Matches a bank statement / webhook transfer description against an expected reference_code.
+ * Normalizes Vietnamese diacritics, uppercases, ignores hyphens/punctuation differences introduced
+ * by banking gateways, and enforces alphanumeric word boundaries to prevent partial-number collisions.
+ */
+export function matchesReferenceCodeToken(transferContent: string, rawRefCode: string): boolean {
+  const normalizedContent = stripDiacriticsAscii(String(transferContent || '')).toUpperCase();
+  const normalizedCode = stripDiacriticsAscii(String(rawRefCode || '')).trim().toUpperCase();
+  if (!normalizedContent || !normalizedCode) return false;
+  const parts = normalizedCode.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (parts.length === 0) return false;
+  const escapedParts = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(`(^|[^A-Z0-9])${escapedParts.join('[\\s\\-_./]*')}(?=$|[^A-Z0-9])`);
+  return pattern.test(normalizedContent);
+}
+
+/**
+ * Computes smart next-cycle name and unique auto-generated accounting code from the current cycle
+ * (e.g., "Chu kỳ Tháng 11/2026" / "2026M11" -> "Chu kỳ Tháng 12/2026" / "2026M12").
+ * Maintains full backward compatibility with legacy codes ("CK-202612", "Q4-2026", "K44", "K12").
  */
 export function suggestNextCycleInfo(
   sourceCycle: Cycle | undefined,
@@ -1548,62 +1622,166 @@ export function suggestNextCycleInfo(
   }
 
   const asciiName = stripDiacriticsAscii(sourceCycle.name);
-  const mmYyyyMatch = sourceCycle.name.match(/(\d{1,2})\s*([/-])\s*(\d{4})/);
-  const codeCkMatch = sourceCycle.code.match(/^CK-(\d{4})(\d{2})$/i);
+
+  // 1. Quarterly (must run before MM/YYYY so "Quý 4/2026" is not misparsed as month 4)
+  const qNameMatch = asciiName.match(
+    /(?:^|[^A-Z0-9])(?:(20\d{2})\s*[-/]?\s*)?(?:Q|QUY)\s*([1-4])(?=$|[^A-Z0-9])(?:\D*(20\d{2}))?/i,
+  );
+  const qStdCodeMatch = sourceCycle.code.match(/^(20\d{2})Q([1-4])[A-Z]?$/i);
+  const qLegCodeMatch = sourceCycle.code.match(/^Q([1-4])-(20\d{2})$/i);
+  if (qNameMatch || qStdCodeMatch || qLegCodeMatch) {
+    const q = qNameMatch
+      ? Number(qNameMatch[2])
+      : qStdCodeMatch
+        ? Number(qStdCodeMatch[2])
+        : Number(qLegCodeMatch![1]);
+    const y = qNameMatch
+      ? Number(qNameMatch[1] || qNameMatch[3] || curYyyy)
+      : qStdCodeMatch
+        ? Number(qStdCodeMatch[1])
+        : Number(qLegCodeMatch![2]);
+    const nextQ = q === 4 ? 1 : q + 1;
+    const nextY = q === 4 ? y + 1 : y;
+    let nextName = lang === 'vi' ? `Quý ${nextQ}/${nextY}` : `Q${nextQ} ${nextY}`;
+    if (qNameMatch && /\b20\d{2}\b/.test(sourceCycle.name)) {
+      nextName = sourceCycle.name
+        .replace(/((?:^|\s)(?:qu[yý]|q)\s*)[1-4](?=$|\D)/i, `$1${nextQ}`)
+        .replace(/\b20\d{2}\b/, String(nextY));
+    }
+    return {
+      name: nextName,
+      code: ensureUniqueCycleCode(`${nextY}Q${nextQ}`, existingCodes),
+    };
+  }
+
+  // 2. Weekly (must run before MM/YYYY so "Tuần 5/2026" is not misparsed as month 5)
+  const wNameMatch = asciiName.match(
+    /(?:^|[^A-Z0-9])(?:(20\d{2})\s*[-/]?\s*)?(?:TUAN|WEEK|W)\s*(\d{1,2})(?=$|[^A-Z0-9])(?:\D*(20\d{2}))?/i,
+  );
+  const wNum = wNameMatch ? Number(wNameMatch[2]) : 0;
+  const wCodeMatch = sourceCycle.code.match(/^(20\d{2})W(\d{2})[A-Z]?$/i);
+  if ((wNameMatch && wNum >= 1 && wNum <= 53) || wCodeMatch) {
+    const wk = wNameMatch && wNum >= 1 && wNum <= 53 ? wNum : Number(wCodeMatch![2]);
+    const y =
+      wNameMatch && wNum >= 1 && wNum <= 53
+        ? Number(wNameMatch[1] || wNameMatch[3] || curYyyy)
+        : Number(wCodeMatch![1]);
+    const nextW = wk >= 52 ? 1 : wk + 1;
+    const nextY = wk >= 52 ? y + 1 : y;
+    const nextWStr = String(nextW).padStart(2, '0');
+    let nextName = lang === 'vi' ? `Tuần ${nextWStr}/${nextY}` : `Week ${nextWStr}/${nextY}`;
+    if (wNameMatch && /\b20\d{2}\b/.test(sourceCycle.name)) {
+      nextName = sourceCycle.name
+        .replace(/((?:^|\s)(?:tu[aầ]n|week|w)\s*)\d{1,2}(?=$|\D)/i, `$1${nextW}`)
+        .replace(/\b20\d{2}\b/, String(nextY));
+    }
+    return {
+      name: nextName,
+      code: ensureUniqueCycleCode(`${nextY}W${nextWStr}`, existingCodes),
+    };
+  }
+
+  // 3. Monthly
+  const mmYyyyMatch = sourceCycle.name.match(/(0?[1-9]|1[0-2])\s*([/-])\s*(20\d{2})/);
+  const yyyyMmMatch = sourceCycle.name.match(/(20\d{2})\s*([/-])\s*(0?[1-9]|1[0-2])/);
+  const codeMonthMatch = sourceCycle.code.match(/^(?:CK-)?(20\d{2})M?(0[1-9]|1[0-2])[A-Z]?$/i);
 
   if (mmYyyyMatch) {
     const m = Number(mmYyyyMatch[1]);
     const sep = mmYyyyMatch[2];
     const y = Number(mmYyyyMatch[3]);
-    if (m >= 1 && m <= 12 && y >= 2000) {
-      const nextM = m === 12 ? 1 : m + 1;
-      const nextY = m === 12 ? y + 1 : y;
-      const nextMmStr = String(nextM).padStart(2, '0');
-      const nextName = sourceCycle.name.replace(
-        mmYyyyMatch[0],
-        `${nextMmStr}${sep}${nextY}`,
-      );
-      return {
-        name: nextName,
-        code: ensureUniqueCycleCode(`CK-${nextY}${nextMmStr}`, existingCodes),
-      };
-    }
-  } else if (codeCkMatch) {
-    const y = Number(codeCkMatch[1]);
-    const m = Number(codeCkMatch[2]);
-    if (m >= 1 && m <= 12) {
-      const nextM = m === 12 ? 1 : m + 1;
-      const nextY = m === 12 ? y + 1 : y;
-      const nextMmStr = String(nextM).padStart(2, '0');
-      const nextName =
-        lang === 'vi' ? `Chu kỳ Tháng ${nextMmStr}/${nextY}` : `Cycle ${nextY}-${nextMmStr}`;
-      return {
-        name: nextName,
-        code: ensureUniqueCycleCode(`CK-${nextY}${nextMmStr}`, existingCodes),
-      };
-    }
+    const nextM = m === 12 ? 1 : m + 1;
+    const nextY = m === 12 ? y + 1 : y;
+    const nextMmStr = String(nextM).padStart(2, '0');
+    const nextName = sourceCycle.name.replace(mmYyyyMatch[0], `${nextMmStr}${sep}${nextY}`);
+    return {
+      name: nextName,
+      code: ensureUniqueCycleCode(`${nextY}M${nextMmStr}`, existingCodes),
+    };
   }
 
-  // Increment trailing number in cycle name (e.g. "Kỳ 3" -> "Kỳ 4")
-  const trailingNum = asciiName.match(/^(.*?\b(?:thang|ky|dot|tuan|quy|cycle|period|round|sprint)\s*)(\d+)(\D*)$/i);
+  if (yyyyMmMatch) {
+    const y = Number(yyyyMmMatch[1]);
+    const sep = yyyyMmMatch[2];
+    const m = Number(yyyyMmMatch[3]);
+    const nextM = m === 12 ? 1 : m + 1;
+    const nextY = m === 12 ? y + 1 : y;
+    const nextMmStr = String(nextM).padStart(2, '0');
+    const nextName = sourceCycle.name.replace(yyyyMmMatch[0], `${nextY}${sep}${nextMmStr}`);
+    return {
+      name: nextName,
+      code: ensureUniqueCycleCode(`${nextY}M${nextMmStr}`, existingCodes),
+    };
+  }
+
+  if (codeMonthMatch) {
+    const y = Number(codeMonthMatch[1]);
+    const m = Number(codeMonthMatch[2]);
+    const nextM = m === 12 ? 1 : m + 1;
+    const nextY = m === 12 ? y + 1 : y;
+    const nextMmStr = String(nextM).padStart(2, '0');
+    const nextName =
+      lang === 'vi' ? `Chu kỳ Tháng ${nextMmStr}/${nextY}` : `Cycle ${nextY}-${nextMmStr}`;
+    return {
+      name: nextName,
+      code: ensureUniqueCycleCode(`${nextY}M${nextMmStr}`, existingCodes),
+    };
+  }
+
+  // Fiscal Year
+  const fyNameMatch =
+    asciiName.match(/^(?:chu\s*ky\s+|ky\s+|so\s+|quy\s+)?(?:nam|year|fy)\s*(20\d{2})$/i) ||
+    asciiName.match(/^(20\d{2})\s*fy$/i);
+  const fyCodeStd = sourceCycle.code.match(/^(20\d{2})FY[A-Z]?$/i);
+  const fyCodeLeg = sourceCycle.code.match(/^FY(20\d{2})$/i);
+  if (fyNameMatch || fyCodeStd || fyCodeLeg) {
+    const y = Number((fyNameMatch?.[1] || fyCodeStd?.[1] || fyCodeLeg?.[1])!);
+    const nextY = y + 1;
+    const nextName = fyNameMatch
+      ? sourceCycle.name.replace(/\b20\d{2}\b/, String(nextY))
+      : lang === 'vi'
+        ? `Năm ${nextY}`
+        : `FY ${nextY}`;
+    return {
+      name: nextName,
+      code: ensureUniqueCycleCode(`${nextY}FY`, existingCodes),
+    };
+  }
+
+  // Sequential / Rolling numbered period (e.g. "Kỳ 44" / "K44" -> "Kỳ 45" / "K045")
+  const trailingNum = asciiName.match(
+    /^(.*?\b(?:ky|dot|vong|cycle|period|round|sprint)\s*)(\d{1,4})(\D*)$/i,
+  );
   if (trailingNum) {
     const nextNum = Number(trailingNum[2]) + 1;
-    const origMatch = sourceCycle.name.match(new RegExp(`(.*?)${trailingNum[2]}(${trailingNum[3].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})$`));
-    const nextName = origMatch
-      ? `${origMatch[1]}${nextNum}${origMatch[2]}`
-      : `${sourceCycle.name} ${nextNum}`;
+    const origMatch = sourceCycle.name.match(
+      new RegExp(`(.*?)${trailingNum[2]}(${trailingNum[3].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})$`),
+    );
+    const nextName = origMatch ? `${origMatch[1]}${nextNum}${origMatch[2]}` : `${sourceCycle.name} ${nextNum}`;
     return {
       name: nextName,
       code: generateCycleCodeFromName(nextName, existingCodes),
     };
   }
 
+  const seqCodeMatch = sourceCycle.code.match(/^([KDVS])(\d{1,4})$/i);
+  if (seqCodeMatch) {
+    const prefix = seqCodeMatch[1].toUpperCase();
+    const nextNum = Number(seqCodeMatch[2]) + 1;
+    const pad = nextNum >= 1000 ? String(nextNum) : String(nextNum).padStart(3, '0');
+    return {
+      name: lang === 'vi' ? `Kỳ ${nextNum}` : `Cycle ${nextNum}`,
+      code: ensureUniqueCycleCode(`${prefix}${pad}`, existingCodes),
+    };
+  }
+
+  // Fallback for event / custom names (e.g., "Đà Lạt 2026" / "2026DL" -> "2026DL2")
   const fallbackName =
     lang === 'vi' ? `${sourceCycle.name} — Kỳ kế tiếp` : `${sourceCycle.name} — Next`;
-  const codeNumMatch = sourceCycle.code.match(/^([A-Z-]+?)(\d+)$/i);
+  const codeNumMatch = sourceCycle.code.match(/^([A-Z0-9]*?[A-Z])(\d+)$/i);
   const nextRawCode = codeNumMatch
     ? `${codeNumMatch[1]}${Number(codeNumMatch[2]) + 1}`
-    : generateCycleCodeFromName(fallbackName, existingCodes);
+    : sourceCycle.code.trim() || generateCycleCodeFromName(fallbackName, existingCodes);
   return {
     name: fallbackName,
     code: ensureUniqueCycleCode(nextRawCode, existingCodes),

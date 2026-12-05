@@ -1126,8 +1126,10 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     </>
                   )}
 
-                  {/* Compact Pill Row: [Quỹ trả v] [Hôm nay v] [Danh mục v] */}
-                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                  {/* Compact Pill Row: [Quỹ trả] [Hôm nay] [Danh mục] on 1 row */}
+                  <div
+                    className={`grid ${workspace.mode !== 'PERSONAL' ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 sm:gap-2 min-w-0`}
+                  >
                     {workspace.mode !== 'PERSONAL' && (
                       <button
                         type="button"
@@ -1138,7 +1140,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                           setShowBucketPicker(false);
                           setShowPayerPicker((v) => !v);
                         }}
-                        className={`min-w-0 min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                        className={`w-full min-w-0 min-h-[38px] px-1.5 sm:px-3 rounded-full border text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all ${
                           showPayerPicker
                             ? 'border-brand bg-sky-50 text-brand'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -1146,7 +1148,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       >
                         <Wallet className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                         <span className="truncate">{payerId === SYSTEM_POOL_ID ? (lang === 'vi' ? 'Quỹ trả' : 'Pool') : payerLabel}</span>
-                        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showPayerPicker ? 'rotate-180' : ''}`} />
+                        <ChevronDown className={`hidden sm:block w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showPayerPicker ? 'rotate-180' : ''}`} />
                       </button>
                     )}
 
@@ -1159,7 +1161,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                         setShowBucketPicker(false);
                         setShowDatePicker((v) => !v);
                       }}
-                      className={`min-w-0 min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                      className={`w-full min-w-0 min-h-[38px] px-1.5 sm:px-3 rounded-full border text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all ${
                         showDatePicker
                           ? 'border-brand bg-sky-50 text-brand'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -1167,7 +1169,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     >
                       <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                       <span className="truncate">{dateLabel}</span>
-                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showDatePicker ? 'rotate-180' : ''}`} />
+                      <ChevronDown className={`hidden sm:block w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showDatePicker ? 'rotate-180' : ''}`} />
                     </button>
 
                     <button
@@ -1179,7 +1181,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                         setShowBucketPicker(false);
                         setShowCategoryPicker((v) => !v);
                       }}
-                      className={`min-w-0 min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                      className={`w-full min-w-0 min-h-[38px] px-1.5 sm:px-3 rounded-full border text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all ${
                         showCategoryPicker || category
                           ? 'border-brand bg-sky-50 text-brand'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -1187,35 +1189,35 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                     >
                       <Tag className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                       <span className="truncate">{category || (lang === 'vi' ? 'Danh mục' : 'Category')}</span>
-                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showCategoryPicker ? 'rotate-180' : ''}`} />
+                      <ChevronDown className={`hidden sm:block w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showCategoryPicker ? 'rotate-180' : ''}`} />
                     </button>
-
-                    {showBucketChip && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowSplitPicker(false);
-                          setShowPayerPicker(false);
-                          setShowDatePicker(false);
-                          setShowCategoryPicker(false);
-                          setShowBucketPicker((v) => !v);
-                        }}
-                        className={`min-w-0 min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
-                          showBucketPicker
-                            ? 'border-brand bg-sky-50 text-brand'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span className="truncate">
-                          {writableFunds.find((f) => f.id === effectiveFundId)?.name || ''}
-                          {accounts.length > 1
-                            ? ` · ${accounts.find((a) => a.id === effectiveAccountId)?.name || ''}`
-                            : ''}
-                        </span>
-                        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showBucketPicker ? 'rotate-180' : ''}`} />
-                      </button>
-                    )}
                   </div>
+
+                  {showBucketChip && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSplitPicker(false);
+                        setShowPayerPicker(false);
+                        setShowDatePicker(false);
+                        setShowCategoryPicker(false);
+                        setShowBucketPicker((v) => !v);
+                      }}
+                      className={`w-full min-w-0 min-h-[36px] px-3 rounded-full border text-xs font-semibold flex items-center justify-between gap-2 transition-all ${
+                        showBucketPicker
+                          ? 'border-brand bg-sky-50 text-brand'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {writableFunds.find((f) => f.id === effectiveFundId)?.name || ''}
+                        {accounts.length > 1
+                          ? ` · ${accounts.find((a) => a.id === effectiveAccountId)?.name || ''}`
+                          : ''}
+                      </span>
+                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${showBucketPicker ? 'rotate-180' : ''}`} />
+                    </button>
+                  )}
 
                   {/* Expandable Source / Payer Picker */}
                   <AnimatePresence>

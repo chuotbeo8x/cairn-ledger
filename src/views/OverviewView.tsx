@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -15,7 +16,9 @@ import {
   QrCode,
   RotateCcw,
   Share2,
+  UserPlus,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   ActiveNavTab,
@@ -41,8 +44,12 @@ import {
 } from '../core/ledgerMath.ts';
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { ActionOverflowMenu, OverflowMenuItem } from '../components/ActionOverflowMenu.tsx';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
+import { VietQrCard } from '../components/VietQrCard.tsx';
 import { CashflowDayPoint, CashflowPulseChart } from '../components/CashflowPulseChart.tsx';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
+import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
 interface OverviewViewProps {
   workspace: Workspace;
@@ -116,8 +123,24 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   const t = useDict(lang);
   const [syncingPublic, setSyncingPublic] = useState(false);
   const [showQuickJoinModal, setShowQuickJoinModal] = useState(false);
+  const [showFundQrModal, setShowFundQrModal] = useState(false);
+  const [selectedQrAccountId, setSelectedQrAccountId] = useState<string>('');
   const [activeBarDay, setActiveBarDay] = useState<string | null>(null);
   const todayIso = getLocalTodayIso();
+
+  useBodyScrollLock(showFundQrModal);
+  useEscapeKey(showFundQrModal, () => setShowFundQrModal(false));
+
+  const fundBankAccounts = useMemo(
+    () =>
+      accounts
+        .filter((a) => Boolean(a.bank_bin?.trim()) && Boolean(a.account_number?.trim()))
+        .sort((a, b) => (a.account_type === 'BANK' ? 0 : 1) - (b.account_type === 'BANK' ? 0 : 1)),
+    [accounts],
+  );
+  const canOpenFundQr = fundBankAccounts.length > 0 && cycle?.status !== 'CLOSED';
+  const activeQrAccount =
+    fundBankAccounts.find((a) => a.id === selectedQrAccountId) || fundBankAccounts[0];
 
   const isAdmin = actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
   const canOpenQuickJoin = Boolean(
@@ -300,6 +323,45 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     }
   };
 
+  const showGroupCycleActions = Boolean(cycle && workspace.mode !== 'PERSONAL');
+  const heroGlassSurfaceClass = isOrg
+    ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
+    : 'bg-white/15 hover:bg-white/25 border-white/25';
+  const heroPrimaryBtnClass = `flex-1 sm:flex-initial min-w-0 min-h-[40px] px-2.5 sm:px-3.5 rounded-xl bg-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors ${
+    isOrg ? 'text-[#533416] hover:bg-[#EEDFC7]' : 'text-brand hover:bg-sky-50'
+  }`;
+  const heroSecondaryBtnClass = `flex-1 sm:flex-initial min-w-0 min-h-[40px] px-2.5 sm:px-3.5 rounded-xl border text-[11px] sm:text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${heroGlassSurfaceClass}`;
+  const heroIconBtnClass = `w-10 h-10 rounded-xl border inline-flex items-center justify-center text-white shrink-0 transition-colors disabled:opacity-45 ${heroGlassSurfaceClass}`;
+  const heroHeaderIconBtnClass = `w-9 h-9 sm:w-10 sm:h-10 rounded-xl border inline-flex items-center justify-center text-white shrink-0 transition-colors disabled:opacity-45 ${heroGlassSurfaceClass}`;
+
+  const heroOverflowItems: OverflowMenuItem[] = [];
+  if (showGroupCycleActions && cycle) {
+    if (canOpenQuickJoin) {
+      heroOverflowItems.push({
+        id: 'qr-invite',
+        label: lang === 'vi' ? 'Mời thành viên (QR)' : 'Invite members (QR)',
+        icon: <UserPlus className="w-4 h-4 text-brand" />,
+        onClick: () => setShowQuickJoinModal(true),
+      });
+    }
+    if (debtorsCount > 0) {
+      heroOverflowItems.push({
+        id: 'public-link',
+        label: t.common.publicLink,
+        icon: <ExternalLink className="w-4 h-4 text-slate-600" />,
+        disabled: syncingPublic,
+        onClick: () => {
+          void (async () => {
+            if (isAdmin) {
+              await handlePublishPublic(false);
+            }
+            onOpenPublicRoute(cycle.public_token);
+          })();
+        },
+      });
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* HERO 2-COLUMN SPLIT: Obsidian Balance Anchor + Cashflow Pulse & Fund Health */}
@@ -318,79 +380,79 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
           }`}
         >
           <div className="space-y-4">
-            {/* Header row: Prominent Fund Name + Metadata on left, Balance Check badge on right */}
-            <div className="flex items-start justify-between gap-3 flex-wrap">
-              <div className="space-y-1.5 min-w-0">
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white break-words leading-tight">
+            {/* Header row: Prominent Fund Name + Top-right Fund QR icon + Metadata */}
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex items-start justify-between gap-2.5">
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white break-words leading-tight min-w-0">
                   {workspace.name}
                 </h2>
-                <div className={`flex items-center gap-2 flex-wrap text-xs ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-200'}`}>
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
-                      isPersonal
-                        ? 'bg-violet-300/20 border-violet-200/35 text-violet-100'
-                        : isOrg
-                          ? 'bg-[#EEDFC7]/16 border-[#EEDFC7]/35 text-[#EEDFC7]'
-                          : 'bg-sky-300/20 border-sky-200/35 text-sky-100'
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        isPersonal ? 'bg-violet-300' : isOrg ? 'bg-[#CE7F20] ring-1 ring-[#EEDFC7]/60' : 'bg-sky-200'
-                      }`}
-                    />
-                    {t.modes[workspace.mode]}
-                  </span>
-                  <span aria-hidden="true" className="text-white/40">·</span>
-                  <span className={`font-mono ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-100'}`}>{workspace.base_currency}</span>
-                  {cycle && (
-                    <>
-                      <span aria-hidden="true" className="text-white/40">·</span>
-                      <span className={`font-mono ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-100'}`}>{cycle.code}</span>
-                      <span aria-hidden="true" className="text-white/40">·</span>
-                      <span
-                        className={
-                          cycle.status === 'OPEN'
-                            ? isOrg
-                              ? 'text-[#EEDFC7] font-semibold'
-                              : 'text-emerald-300 font-semibold'
-                            : cycle.status === 'SETTLING'
-                              ? 'text-amber-300 font-semibold'
-                              : isOrg
-                                ? 'text-[#EEDFC7] font-semibold'
-                                : 'text-slate-200 font-semibold'
-                        }
+                {(!invariantOk || canOpenFundQr) && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {!invariantOk && (
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-300/60 bg-amber-500/20 text-xs font-semibold shrink-0">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+                        <span className="text-amber-100 font-mono">
+                          {lang === 'vi' ? 'Lệch' : 'Diff'} {formatCurrency(metrics.invariant_diff, workspace.base_currency)}
+                        </span>
+                      </div>
+                    )}
+                    {canOpenFundQr && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedQrAccountId(fundBankAccounts[0]?.id || '');
+                          setShowFundQrModal(true);
+                        }}
+                        title={lang === 'vi' ? 'Mở mã VietQR quỹ' : 'Open fund VietQR'}
+                        aria-label={lang === 'vi' ? 'Mở mã VietQR quỹ' : 'Open fund VietQR'}
+                        className={heroHeaderIconBtnClass}
                       >
-                        {t.cycleStatuses[cycle.status]}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap shrink-0">
-                {!invariantOk && (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-300/60 bg-amber-500/20 text-xs font-semibold shrink-0">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
-                    <span className="text-amber-100 font-mono">
-                      {lang === 'vi' ? 'Lệch' : 'Diff'} {formatCurrency(metrics.invariant_diff, workspace.base_currency)}
-                    </span>
+                        <QrCode className="w-4 h-4 shrink-0" />
+                      </button>
+                    )}
                   </div>
                 )}
-
-                {canOpenQuickJoin && (
-                  <button
-                    type="button"
-                    onClick={() => setShowQuickJoinModal(true)}
-                    className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-full border text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors ${
-                      isOrg
-                        ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
-                        : 'bg-white/18 hover:bg-white/28 border-white/30'
+              </div>
+              <div className={`flex items-center gap-2 flex-wrap text-xs ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-200'}`}>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                    isPersonal
+                      ? 'bg-violet-300/20 border-violet-200/35 text-violet-100'
+                      : isOrg
+                        ? 'bg-[#EEDFC7]/16 border-[#EEDFC7]/35 text-[#EEDFC7]'
+                        : 'bg-sky-300/20 border-sky-200/35 text-sky-100'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isPersonal ? 'bg-violet-300' : isOrg ? 'bg-[#CE7F20] ring-1 ring-[#EEDFC7]/60' : 'bg-sky-200'
                     }`}
-                  >
-                    <QrCode className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-emerald-300'}`} />
-                    <span>{lang === 'vi' ? 'Mời bằng QR' : 'QR Invite'}</span>
-                  </button>
+                  />
+                  {t.modes[workspace.mode]}
+                </span>
+                <span aria-hidden="true" className="text-white/40">·</span>
+                <span className={`font-mono ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-100'}`}>{workspace.base_currency}</span>
+                {cycle && (
+                  <>
+                    <span aria-hidden="true" className="text-white/40">·</span>
+                    <span className={`font-mono ${isOrg ? 'text-[#EEDFC7]' : 'text-slate-100'}`}>{cycle.code}</span>
+                    <span aria-hidden="true" className="text-white/40">·</span>
+                    <span
+                      className={
+                        cycle.status === 'OPEN'
+                          ? isOrg
+                            ? 'text-[#EEDFC7] font-semibold'
+                            : 'text-emerald-300 font-semibold'
+                          : cycle.status === 'SETTLING'
+                            ? 'text-amber-300 font-semibold'
+                            : isOrg
+                              ? 'text-[#EEDFC7] font-semibold'
+                              : 'text-slate-200 font-semibold'
+                      }
+                    >
+                      {t.cycleStatuses[cycle.status]}
+                    </span>
+                  </>
                 )}
               </div>
             </div>
@@ -420,71 +482,87 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
             </div>
           </div>
 
-          {/* Streamlined Action Row inside Hero */}
-          {(!cycle || workspace.mode !== 'PERSONAL') && (
-            <div className={`flex flex-wrap items-center gap-2 pt-3 border-t ${isOrg ? 'border-[#EEDFC7]/20' : 'border-white/20'}`}>
-              {cycle && workspace.mode !== 'PERSONAL' && (
+          {/* Streamlined Single-Row Action Bar inside Hero */}
+          {(showGroupCycleActions || !cycle) && (
+            <div
+              className={`flex items-center gap-1.5 sm:gap-2 pt-3 border-t ${
+                isOrg ? 'border-[#EEDFC7]/20' : 'border-white/20'
+              }`}
+            >
+              {showGroupCycleActions && cycle && (
                 <>
                   <button
                     type="button"
                     onClick={() => onOpenShareSheet?.({ scenario: 'summary' })}
-                    className={`flex-1 sm:flex-initial min-h-[40px] px-3.5 rounded-xl bg-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs transition-colors ${
-                      isOrg
-                        ? 'text-[#533416] hover:bg-[#EEDFC7]'
-                        : 'text-brand hover:bg-sky-50'
-                    }`}
+                    className={heroPrimaryBtnClass}
                   >
                     <Share2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'vi' ? 'Chia sẻ & Thu quỹ' : 'Share & Collect'}</span>
+                    <span className="truncate">
+                      <span className="sm:hidden">{lang === 'vi' ? 'Chia sẻ & Thu' : 'Share'}</span>
+                      <span className="hidden sm:inline">{lang === 'vi' ? 'Chia sẻ & Thu quỹ' : 'Share & Collect'}</span>
+                    </span>
                   </button>
-                  {debtorsCount > 0 && (
+                  {debtorsCount > 0 ? (
                     <button
                       type="button"
                       onClick={() => onOpenShareSheet?.({ scenario: 'reminder' })}
-                      className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                        isOrg
-                          ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
-                          : 'bg-white/16 hover:bg-white/26 border-white/25'
-                      }`}
+                      className={heroSecondaryBtnClass}
                     >
                       <BellRing className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-amber-300'}`} />
-                      <span>
+                      <span className="truncate">
                         {lang === 'vi' ? `Nhắc đóng (${debtorsCount})` : `Remind (${debtorsCount})`}
                       </span>
                     </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={syncingPublic}
+                      onClick={async () => {
+                        if (isAdmin) {
+                          await handlePublishPublic(false);
+                        }
+                        onOpenPublicRoute(cycle.public_token);
+                      }}
+                      title={t.common.publicLink}
+                      aria-label={t.common.publicLink}
+                      className={heroSecondaryBtnClass}
+                    >
+                      <ExternalLink className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-sky-200'}`} />
+                      <span className="truncate">
+                        <span className="sm:hidden">{lang === 'vi' ? 'Trang chia sẻ' : 'Share Page'}</span>
+                        <span className="hidden sm:inline">{t.common.publicLink}</span>
+                      </span>
+                    </button>
                   )}
-                  <button
-                    type="button"
-                    disabled={syncingPublic}
-                    onClick={async () => {
-                      if (isAdmin) {
-                        await handlePublishPublic(false);
-                      }
-                      onOpenPublicRoute(cycle.public_token);
-                    }}
-                    title={t.common.publicLink}
-                    aria-label={t.common.publicLink}
-                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                      isOrg
-                        ? 'bg-[#EEDFC7]/16 hover:bg-[#EEDFC7]/26 border-[#EEDFC7]/30'
-                        : 'bg-white/14 hover:bg-white/24 border-white/22'
-                    }`}
-                  >
-                    <ExternalLink className={`w-4 h-4 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-sky-200'}`} />
-                    <span className="hidden sm:inline">{t.common.publicLink}</span>
-                  </button>
+                  <ActionOverflowMenu
+                    items={heroOverflowItems}
+                    ariaLabel={lang === 'vi' ? 'Thao tác khác' : 'More actions'}
+                    triggerClassName={heroIconBtnClass}
+                  />
                 </>
               )}
 
               {!cycle && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('cycles')}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-white text-brand hover:bg-sky-50 text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <span>{lang === 'vi' ? 'Mở kỳ quỹ đầu tiên' : 'Open first cycle'}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('cycles')}
+                    className={heroPrimaryBtnClass}
+                  >
+                    <span className="truncate">{lang === 'vi' ? 'Mở kỳ quỹ đầu tiên' : 'Open first cycle'}</span>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                  {canOpenQuickJoin && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickJoinModal(true)}
+                      className={heroSecondaryBtnClass}
+                    >
+                      <UserPlus className={`w-3.5 h-3.5 shrink-0 ${isOrg ? 'text-[#EEDFC7]' : 'text-emerald-300'}`} />
+                      <span className="truncate">{lang === 'vi' ? 'Mời thành viên' : 'QR Invite'}</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1032,7 +1110,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 <li
                   key={pos.member_id}
                   onClick={() => (onInspectMember ? onInspectMember(pos.member_id) : onNavigate('members'))}
-                  className="px-4 py-2.5 active:bg-slate-50 transition-colors cursor-pointer space-y-1"
+                  className="px-4 py-3 active:bg-slate-50 transition-colors cursor-pointer space-y-1.5"
                 >
                   <div className="flex items-center gap-2.5">
                     {avatarUrl ? (
@@ -1050,19 +1128,8 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-bold text-slate-950 truncate leading-tight">
+                      <div className="text-sm font-bold text-slate-950 leading-snug break-words">
                         {displayName}
-                      </div>
-                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                        {isOrg ? (lang === 'vi' ? 'Ứng/Chi hộ' : 'Paid') : lang === 'vi' ? 'Đã đóng' : 'Paid'}:{' '}
-                        <span className="font-mono tabular-nums font-medium text-slate-700">
-                          {formatCurrency(paid, workspace.base_currency)}
-                        </span>
-                        <span aria-hidden="true" className="mx-1 text-slate-300">·</span>
-                        {isOrg ? (lang === 'vi' ? 'Tạm ứng' : 'Adv') : lang === 'vi' ? 'Phần chi' : 'Share'}:{' '}
-                        <span className="font-mono tabular-nums font-medium text-slate-700">
-                          {formatCurrency(share, workspace.base_currency)}
-                        </span>
                       </div>
                     </div>
                     <div className="text-right shrink-0">
@@ -1081,6 +1148,20 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                         {statusLabel}
                       </div>
                     </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                    <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                      <span>{isOrg ? (lang === 'vi' ? 'Ứng/Chi hộ:' : 'Paid:') : lang === 'vi' ? 'Đã đóng:' : 'Paid:'}</span>
+                      <span className="font-mono tabular-nums font-medium text-slate-700">
+                        {formatCurrency(paid, workspace.base_currency)}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                      <span>{isOrg ? (lang === 'vi' ? 'Tạm ứng:' : 'Adv:') : lang === 'vi' ? 'Phần chi:' : 'Share:'}</span>
+                      <span className="font-mono tabular-nums font-medium text-slate-700">
+                        {formatCurrency(share, workspace.base_currency)}
+                      </span>
+                    </span>
                   </div>
                 </li>
               );
@@ -1145,8 +1226,8 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                             </div>
                           )}
                           <div className="min-w-0">
-                            <div className="font-semibold text-slate-950 truncate">{displayName}</div>
-                            <div className="text-[11px] text-slate-500 truncate">
+                            <div className="font-semibold text-slate-950 break-words">{displayName}</div>
+                            <div className="text-[11px] text-slate-500 break-words">
                               {t.memberKinds[pos.member_kind]}
                               {pos.default_weight !== 1 && ` · ${pos.default_weight} ${lang === 'vi' ? 'suất' : 'shares'}`}
                               {pos.sponsored_by_member_id &&
@@ -1155,15 +1236,15 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-slate-800">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-slate-800 whitespace-nowrap">
                         {formatCurrency(pos.contributions_paid + pos.p2p_expenses_paid, workspace.base_currency)}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-slate-800">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-slate-800 whitespace-nowrap">
                         {formatCurrency(pos.expense_shares + pos.unsettled_advances, workspace.base_currency)}
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div
-                          className={`font-mono tabular-nums font-bold text-sm ${
+                          className={`font-mono tabular-nums font-bold text-sm whitespace-nowrap ${
                             pos.net_position > 0
                               ? 'text-emerald-700'
                               : pos.net_position < 0
@@ -1366,6 +1447,78 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
           onToast={onToast}
         />
       )}
+
+      {showFundQrModal &&
+        canOpenFundQr &&
+        activeQrAccount &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[120] bg-slate-950/50 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowFundQrModal(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={lang === 'vi' ? 'Mã VietQR của quỹ' : 'Fund VietQR'}
+              className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto overscroll-contain pb-safe shadow-2xl animate-sheet-in"
+            >
+              <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto sm:hidden" />
+
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                    {lang === 'vi' ? 'Mã VietQR của quỹ' : 'Fund VietQR'}
+                  </h3>
+                  <p className="text-xs text-slate-500 truncate mt-0.5">{workspace.name}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowFundQrModal(false)}
+                  aria-label={lang === 'vi' ? 'Đóng' : 'Close'}
+                  className="w-9 h-9 rounded-xl text-slate-500 hover:bg-slate-100 inline-flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {fundBankAccounts.length > 1 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {fundBankAccounts.map((acc) => {
+                    const selected = acc.id === activeQrAccount.id;
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => setSelectedQrAccountId(acc.id)}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                          selected
+                            ? 'border-brand bg-sky-50 text-brand'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {acc.name || acc.bank_name || acc.account_number}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <VietQrCard
+                bankBin={activeQrAccount.bank_bin}
+                bankName={activeQrAccount.bank_name}
+                accountNumber={activeQrAccount.account_number}
+                accountHolder={activeQrAccount.account_holder}
+                purpose={cycle ? `${cycle.code} NOP QUY` : workspace.name.slice(0, 25)}
+                cycleStatus={cycle?.status || 'OPEN'}
+                lang={lang}
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 });

@@ -201,4 +201,85 @@ describe('QuickTransactionSheet end-to-end flow', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it('renders Quỹ trả, Hôm nay, and Danh mục in a single non-scrolling 3-column row in GROUP mode and toggles each picker', async () => {
+    render(
+      <QuickTransactionSheet
+        open={true}
+        onOpenChange={vi.fn()}
+        onExpandToFull={vi.fn()}
+        workspace={workspace}
+        cycle={cycle}
+        actorMember={members[0]}
+        members={members}
+        funds={funds}
+        accounts={accounts}
+        lang="vi"
+        simulatedOffline={false}
+        onSuccess={vi.fn()}
+        onOfflineQueued={vi.fn()}
+      />,
+    );
+
+    const payerBtn = screen.getByRole('button', { name: /Quỹ trả/i });
+    const dateBtn = screen.getByRole('button', { name: /Hôm nay/i });
+    const categoryBtn = screen.getByRole('button', { name: /Danh mục/i });
+
+    const row = payerBtn.parentElement;
+    expect(row).not.toBeNull();
+    expect(dateBtn.parentElement).toBe(row);
+    expect(categoryBtn.parentElement).toBe(row);
+    expect(row!.className).toContain('grid');
+    expect(row!.className).toContain('grid-cols-3');
+    expect(row!.className).not.toContain('flex-wrap');
+    expect(row!.className).not.toContain('overflow-x-auto');
+
+    fireEvent.click(payerBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Quỹ chung' })).toBeTruthy();
+    });
+
+    fireEvent.click(dateBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Hôm qua' })).toBeTruthy();
+    });
+
+    fireEvent.click(categoryBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Ăn uống' })).toBeTruthy();
+    });
+  });
+
+  it('renders Hôm nay and Danh mục in a 2-column row without Quỹ trả in PERSONAL mode', () => {
+    render(
+      <QuickTransactionSheet
+        open={true}
+        onOpenChange={vi.fn()}
+        onExpandToFull={vi.fn()}
+        workspace={{ ...workspace, mode: 'PERSONAL' }}
+        cycle={cycle}
+        actorMember={members[0]}
+        members={[members[0]]}
+        funds={funds}
+        accounts={accounts}
+        lang="vi"
+        simulatedOffline={false}
+        onSuccess={vi.fn()}
+        onOfflineQueued={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /Quỹ trả/i })).toBeNull();
+    const dateBtn = screen.getByRole('button', { name: /Hôm nay/i });
+    const categoryBtn = screen.getByRole('button', { name: /Danh mục/i });
+
+    const row = dateBtn.parentElement;
+    expect(row).not.toBeNull();
+    expect(categoryBtn.parentElement).toBe(row);
+    expect(row!.className).toContain('grid');
+    expect(row!.className).toContain('grid-cols-2');
+    expect(row!.className).not.toContain('flex-wrap');
+    expect(row!.className).not.toContain('overflow-x-auto');
+  });
 });
+

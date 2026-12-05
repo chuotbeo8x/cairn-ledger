@@ -403,7 +403,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
       id: cycleId,
       workspace_id: wsId,
       name: `Chu kỳ Tháng ${month}/${year}`,
-      code: `CK-${year}${month}`,
+      code: `${year}M${month}`,
       status: isLatest ? 'OPEN' : 'CLOSED',
       settlement_mode: 'HYBRID',
       rollover_mode: 'FULL_ROLLOVER',

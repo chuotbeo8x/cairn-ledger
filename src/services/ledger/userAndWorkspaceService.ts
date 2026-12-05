@@ -24,6 +24,7 @@ import {
   WorkspaceMode,
 } from "../../types/ledger.ts";
 import {
+  generateCycleCodeFromName,
   generateId,
   generateToken,
   getLocalTodayIso,
@@ -428,11 +429,15 @@ export async function createWorkspace(params: {
   };
 
   const cycleId = generateId('cyc');
+  const nowDate = new Date();
+  const initialMonth = String(nowDate.getMonth() + 1).padStart(2, '0');
+  const initialYear = nowDate.getFullYear();
+  const initialCycleName = `Chu kỳ Tháng ${initialMonth}/${initialYear}`;
   const cycle: Cycle = {
     id: cycleId,
     workspace_id: wsId,
-    name: `Kỳ ${new Date().getMonth() + 1}/${new Date().getFullYear()}`,
-    code: `K${new Date().getMonth() + 1}`,
+    name: initialCycleName,
+    code: generateCycleCodeFromName(initialCycleName),
     status: 'OPEN',
     settlement_mode: ws.default_settlement_mode,
     rollover_mode: ws.default_rollover_mode,

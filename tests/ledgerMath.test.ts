@@ -9,6 +9,7 @@ import {
   evaluateCyclePreFlightGuards,
   generateCycleCodeFromName,
   maskAccountNumber,
+  matchesReferenceCodeToken,
   parseLocalizedAmount,
   suggestNextCycleInfo,
 } from '../src/core/ledgerMath.ts';
@@ -312,19 +313,71 @@ describe('computeSettlementPlan & pre-flight guards', () => {
 });
 
 describe('cycle code & next-cycle helpers', () => {
-  it('generates clean ASCII codes and deduplicates collisions', () => {
-    expect(generateCycleCodeFromName('Chu kỳ Tháng 12/2026')).toBe('CK-202612');
-    expect(generateCycleCodeFromName('Chu kỳ Tháng 12/2026', ['CK-202612'])).toBe('CK-202612-2');
-    expect(generateCycleCodeFromName('Quý 4/2026')).toBe('Q4-2026');
+  it('generates standardized banking-safe accounting codes and deduplicates without hyphens', () => {
+    const curYyyy = new Date().getFullYear();
+    expect(generateCycleCodeFromName('Chu kỳ Tháng 12/2026')).toBe('2026M12');
+    expect(generateCycleCodeFromName('Chu kỳ Tháng 12/2026', ['2026M12'])).toBe('2026M12B');
+    expect(generateCycleCodeFromName('Chu kỳ Tháng 12/2026', ['2026-M12'])).toBe('2026M12B');
+    expect(generateCycleCodeFromName('Quý 4/2026')).toBe('2026Q4');
+    expect(generateCycleCodeFromName('Tuần 5/2026')).toBe('2026W05');
+    expect(generateCycleCodeFromName('Năm 2026')).toBe('2026FY');
+    expect(generateCycleCodeFromName('Kỳ 44')).toBe('K044');
+    expect(generateCycleCodeFromName('Đợt 5')).toBe('D005');
+    expect(generateCycleCodeFromName('Vòng 12')).toBe('V012');
+    expect(generateCycleCodeFromName('Đà Lạt 2026')).toBe('2026DL');
+    expect(generateCycleCodeFromName('Đà Lạt 2026', ['2026DL'])).toBe('2026DL2');
+    expect(generateCycleCodeFromName('Teambuilding')).toBe(`${curYyyy}TEAM`);
   });
 
-  it('advances December to January of the following year cleanly', () => {
-    const decCycle = makeCycle('c1', { name: 'Chu kỳ Tháng 12/2026', code: 'CK-202612' });
-    const next = suggestNextCycleInfo(decCycle, [decCycle], 'vi');
-    expect(next).toEqual({
+  it('produces chronologically sortable codes in ASCII order', () => {
+    const quarters = [
+      generateCycleCodeFromName('Quý 1/2027'),
+      generateCycleCodeFromName('Quý 4/2026'),
+      generateCycleCodeFromName('Quý 2/2026'),
+    ].sort();
+    expect(quarters).toEqual(['2026Q2', '2026Q4', '2027Q1']);
+
+    const rolling = [
+      generateCycleCodeFromName('Kỳ 44'),
+      generateCycleCodeFromName('Kỳ 2'),
+      generateCycleCodeFromName('Kỳ 10'),
+    ].sort();
+    expect(rolling).toEqual(['K002', 'K010', 'K044']);
+  });
+
+  it('advances December, quarters, rolling periods, and legacy codes cleanly', () => {
+    const decLegacy = makeCycle('c1', { name: 'Chu kỳ Tháng 12/2026', code: 'CK-202612' });
+    expect(suggestNextCycleInfo(decLegacy, [decLegacy], 'vi')).toEqual({
       name: 'Chu kỳ Tháng 01/2027',
-      code: 'CK-202701',
+      code: '2027M01',
     });
+
+    const q4Legacy = makeCycle('c2', { name: 'Quý 4/2026', code: 'Q4-2026' });
+    expect(suggestNextCycleInfo(q4Legacy, [q4Legacy], 'vi')).toEqual({
+      name: 'Quý 1/2027',
+      code: '2027Q1',
+    });
+
+    const k44Legacy = makeCycle('c3', { name: 'Kỳ 44', code: 'K44' });
+    expect(suggestNextCycleInfo(k44Legacy, [k44Legacy], 'vi')).toEqual({
+      name: 'Kỳ 45',
+      code: 'K045',
+    });
+
+    const k12MonthLegacy = makeCycle('c4', { name: 'Kỳ 12/2026', code: 'K12' });
+    expect(suggestNextCycleInfo(k12MonthLegacy, [k12MonthLegacy], 'vi')).toEqual({
+      name: 'Kỳ 01/2027',
+      code: '2027M01',
+    });
+  });
+
+  it('matches bank transfer reference tokens robustly across gateway punctuation changes', () => {
+    expect(matchesReferenceCodeToken('CK 2026M12 M01 NGUYEN VAN A', '2026M12 M01')).toBe(true);
+    expect(matchesReferenceCodeToken('2026M12M01', '2026M12 M01')).toBe(true);
+    expect(matchesReferenceCodeToken('CK 202612 M01 chuyen tien', 'CK-202612 M01')).toBe(true);
+    expect(matchesReferenceCodeToken('CK202612M01', 'CK-202612 M01')).toBe(true);
+    expect(matchesReferenceCodeToken('2026M12 M012', '2026M12 M01')).toBe(false);
+    expect(matchesReferenceCodeToken('X2026M12 M01', '2026M12 M01')).toBe(false);
   });
 });
 

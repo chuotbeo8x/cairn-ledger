@@ -627,7 +627,8 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-700">
-                {lang === 'vi' ? '1. Chọn mục đích chia sẻ' : '1. Choose what to share'}
+                <span className="sm:hidden">{lang === 'vi' ? '1. Mục đích' : '1. Purpose'}</span>
+                <span className="hidden sm:inline">{lang === 'vi' ? '1. Chọn mục đích chia sẻ' : '1. Choose what to share'}</span>
               </span>
               <button
                 type="button"
@@ -635,7 +636,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
                   persistPrivacyRef.current = canPublishPublic;
                   setPrivacyMasked((v) => !v);
                 }}
-                className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                   privacyMasked
                     ? 'border-amber-300 bg-amber-50 text-amber-900'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -646,64 +647,78 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setScenario('summary')}
-                className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 ${
+                className={`min-h-[54px] px-2 sm:px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 min-w-0 ${
                   scenario === 'summary'
                     ? 'border-brand bg-sky-50/90 text-brand shadow-xs'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold min-w-0">
                   <Users className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{lang === 'vi' ? 'Tổng kết quỹ' : 'Full Summary'}</span>
+                  <span className="sm:hidden truncate">{lang === 'vi' ? 'Tổng kết' : 'Summary'}</span>
+                  <span className="hidden sm:inline truncate">{lang === 'vi' ? 'Tổng kết quỹ' : 'Full Summary'}</span>
                 </span>
                 <span className="text-[11px] text-slate-600 truncate">
-                  {lang === 'vi' ? 'Gửi vào nhóm chung' : 'For group chat'}
+                  <span className="sm:hidden">{lang === 'vi' ? 'Nhóm chung' : 'Group'}</span>
+                  <span className="hidden sm:inline">{lang === 'vi' ? 'Gửi vào nhóm chung' : 'For group chat'}</span>
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setScenario('reminder')}
-                className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 ${
+                className={`min-h-[54px] px-2 sm:px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 min-w-0 ${
                   scenario === 'reminder'
                     ? 'border-brand bg-sky-50/90 text-brand shadow-xs'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold min-w-0">
                   <BellRing className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{lang === 'vi' ? 'Nhắc đóng quỹ' : 'Reminder'}</span>
+                  <span className="sm:hidden truncate">{lang === 'vi' ? 'Nhắc nộp' : 'Remind'}</span>
+                  <span className="hidden sm:inline truncate">{lang === 'vi' ? 'Nhắc đóng quỹ' : 'Reminder'}</span>
                 </span>
                 <span className="text-[11px] text-slate-600 truncate">
-                  {debtorsCount > 0
-                    ? lang === 'vi'
-                      ? `${debtorsCount} người chưa xong`
-                      : `${debtorsCount} unpaid`
-                    : lang === 'vi'
-                      ? 'Cả nhóm đã đủ'
-                      : 'All settled'}
+                  {debtorsCount > 0 ? (
+                    lang === 'vi' ? (
+                      <>
+                        <span className="sm:hidden">{debtorsCount} thiếu</span>
+                        <span className="hidden sm:inline">{debtorsCount} người chưa xong</span>
+                      </>
+                    ) : (
+                      `${debtorsCount} unpaid`
+                    )
+                  ) : lang === 'vi' ? (
+                    <>
+                      <span className="sm:hidden">Đã đủ</span>
+                      <span className="hidden sm:inline">Cả nhóm đã đủ</span>
+                    </>
+                  ) : (
+                    'All settled'
+                  )}
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setScenario('member')}
-                className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 ${
+                className={`min-h-[54px] px-2 sm:px-3 py-2 rounded-xl border text-left transition-all flex flex-col justify-center gap-0.5 min-w-0 ${
                   scenario === 'member'
                     ? 'border-brand bg-sky-50/90 text-brand shadow-xs'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold min-w-0">
                   <UserRound className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{lang === 'vi' ? 'Gửi riêng' : '1-on-1'}</span>
                 </span>
                 <span className="text-[11px] text-slate-600 truncate">
-                  {lang === 'vi' ? 'Kèm QR đúng số tiền' : 'Pre-filled QR'}
+                  <span className="sm:hidden">{lang === 'vi' ? 'Kèm VietQR' : 'With QR'}</span>
+                  <span className="hidden sm:inline">{lang === 'vi' ? 'Kèm QR đúng số tiền' : 'Pre-filled QR'}</span>
                 </span>
               </button>
             </div>
@@ -760,44 +775,46 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
 
           {/* Step 2: Format Switcher */}
           <div className="space-y-3">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
               <button
                 type="button"
                 onClick={() => setFormatTab('message')}
-                className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                className={`min-h-[40px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap min-w-0 ${
                   formatTab === 'message'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" />
-                <span>{lang === 'vi' ? 'Tin nhắn Zalo' : 'Message'}</span>
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">{lang === 'vi' ? 'Tin nhắn' : 'Text'}</span>
+                <span className="hidden sm:inline">{lang === 'vi' ? 'Tin nhắn Zalo' : 'Message'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setFormatTab('image')}
-                className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                className={`min-h-[40px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap min-w-0 ${
                   formatTab === 'image'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>{lang === 'vi' ? 'Ảnh báo cáo' : 'Image Card'}</span>
+                <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">{lang === 'vi' ? 'Ảnh QR' : 'Image'}</span>
+                <span className="hidden sm:inline">{lang === 'vi' ? 'Ảnh báo cáo' : 'Image Card'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setFormatTab('link')}
-                className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                className={`min-h-[40px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap min-w-0 ${
                   formatTab === 'link'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Link2 className="w-3.5 h-3.5" />
-                <span>{lang === 'vi' ? 'Đường dẫn' : 'Public Link'}</span>
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'vi' ? 'Đường dẫn' : 'Link'}</span>
               </button>
             </div>
 
@@ -938,17 +955,24 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
               <button
                 type="button"
                 onClick={handleCopyMessage}
-                className="flex-1 min-h-[46px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs"
+                className="flex-1 min-h-[46px] px-3 sm:px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs whitespace-nowrap"
               >
-                {copiedKey === 'msg' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                {copiedKey === 'msg' ? <Check className="w-4 h-4 shrink-0" /> : <Copy className="w-4 h-4 shrink-0" />}
                 <span>
-                  {copiedKey === 'msg'
-                    ? lang === 'vi'
-                      ? 'Đã chép tin nhắn'
-                      : 'Copied Message'
-                    : lang === 'vi'
-                      ? 'Chép tin nhắn dán Zalo'
-                      : 'Copy Message'}
+                  {copiedKey === 'msg' ? (
+                    lang === 'vi' ? (
+                      'Đã chép tin nhắn'
+                    ) : (
+                      'Copied Message'
+                    )
+                  ) : lang === 'vi' ? (
+                    <>
+                      <span className="sm:hidden">Chép tin nhắn</span>
+                      <span className="hidden sm:inline">Chép tin nhắn dán Zalo</span>
+                    </>
+                  ) : (
+                    'Copy Message'
+                  )}
                 </span>
               </button>
               <button

@@ -117,7 +117,7 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
                 key={mode}
                 type="button"
                 onClick={() => onChangeSplitMode(mode)}
-                className={`px-2 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap ${
+                className={`min-h-[36px] px-2.5 text-xs font-semibold rounded-md whitespace-nowrap ${
                   splitMode === mode ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
                 }`}
               >
@@ -158,7 +158,7 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
                   ? 'Bấm để chọn tất cả'
                   : 'Select all'
             }
-            className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors inline-flex items-center gap-1 ${
+            className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors inline-flex items-center gap-1 ${
               isAllSelected
                 ? 'border-brand bg-brand text-white'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -191,7 +191,7 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
                       : `Select only ${sg.name}`
                     : undefined
                 }
-                className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors inline-flex items-center gap-1 ${
+                className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors inline-flex items-center gap-1 ${
                   isIsolatedGroupActive
                     ? 'border-brand bg-brand text-white'
                     : partialInGroup

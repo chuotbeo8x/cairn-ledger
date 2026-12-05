@@ -967,10 +967,11 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setBankQrOpen(true)}
-                    className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                    className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
-                    <QrCode className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
+                    <QrCode className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="sm:hidden">{lang === 'vi' ? 'Quét QR' : 'Scan QR'}</span>
+                    <span className="hidden sm:inline">{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
                   </button>
                 </div>
                 <AppSelect

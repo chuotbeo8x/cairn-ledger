@@ -490,7 +490,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   })();
 
   return (
-    <div className="min-h-screen bg-[#EDF1F7] pb-24 lg:pb-12">
+    <div className="min-h-screen bg-[#EDF1F7] pb-28 lg:pb-12">
       {/* Compact Sticky Header */}
       <header className="sticky top-0 z-20 bg-white/98 lg:bg-white/95 lg:backdrop-blur-md border-b border-slate-200 px-4 py-2.5">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
@@ -1055,11 +1055,16 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
-                              {lang === 'vi' ? 'Đóng' : 'Paid'}{' '}
-                              {formatCurrency(m.contributions_paid + m.p2p_paid, data.base_currency)} ·{' '}
-                              {lang === 'vi' ? 'Chi' : 'Share'}{' '}
-                              {formatCurrency(m.expense_shares, data.base_currency)}
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                              <span className="whitespace-nowrap">
+                                {lang === 'vi' ? 'Đóng' : 'Paid'}{' '}
+                                {formatCurrency(m.contributions_paid + m.p2p_paid, data.base_currency)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="whitespace-nowrap">
+                                {lang === 'vi' ? 'Chi' : 'Share'}{' '}
+                                {formatCurrency(m.expense_shares, data.base_currency)}
+                              </span>
                             </div>
                           </div>
                           <div className="text-right shrink-0">
@@ -1219,8 +1224,8 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       </main>
 
       {/* Fixed Mobile Thumb-Zone Bottom Action Bar (separate STK & Transfer Note copy buttons!) */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/98 border-t border-slate-200 px-3.5 py-2.5 pb-safe shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)]">
-        <div className="max-w-xl mx-auto flex items-center gap-2">
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/98 border-t border-slate-200 px-3 py-2.5 pb-safe shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)]">
+        <div className="max-w-xl mx-auto flex items-center gap-1.5 sm:gap-2">
           {!data.privacy_masked && qrConfig.bank?.accountNumber && data.cycle_status !== 'CLOSED' && (
             <>
               <button
@@ -1234,14 +1239,14 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                       : 'Copied account number.',
                   )
                 }
-                className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="flex-1 min-w-0 min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 bg-white text-[11px] sm:text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1 whitespace-nowrap"
               >
                 {copiedKey === 'stk' ? (
                   <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 ) : (
                   <Copy className="w-3.5 h-3.5 text-brand shrink-0" />
                 )}
-                <span>{copiedKey === 'stk' ? (lang === 'vi' ? 'Đã chép STK' : 'Copied') : lang === 'vi' ? 'Chép STK' : 'Copy Acc'}</span>
+                <span className="truncate">{copiedKey === 'stk' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép STK' : 'Copy Acc'}</span>
               </button>
 
               <button
@@ -1253,14 +1258,14 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                     lang === 'vi' ? `Đã chép nội dung CK: ${qrConfig.purpose}` : 'Copied transfer note.',
                   )
                 }
-                className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="flex-1 min-w-0 min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 bg-white text-[11px] sm:text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1 whitespace-nowrap"
               >
                 {copiedKey === 'ref' ? (
                   <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 ) : (
                   <Copy className="w-3.5 h-3.5 text-brand shrink-0" />
                 )}
-                <span>{copiedKey === 'ref' ? (lang === 'vi' ? 'Đã chép ND' : 'Copied') : lang === 'vi' ? 'Chép nội dung' : 'Copy Note'}</span>
+                <span className="truncate">{copiedKey === 'ref' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Nội dung' : 'Note'}</span>
               </button>
             </>
           )}
@@ -1270,7 +1275,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
               type="button"
               disabled={claiming}
               onClick={handleClaimAccount}
-              className="min-h-[44px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+              className="min-h-[44px] px-3 sm:px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
             >
               <UserCheck className="w-4 h-4 text-emerald-300 shrink-0" />
               <span>{claiming ? '...' : lang === 'vi' ? 'Nhận TK' : 'Claim'}</span>
@@ -1279,7 +1284,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
             <button
               type="button"
               onClick={handleSharePng}
-              className="min-h-[44px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+              className="min-h-[44px] px-3 sm:px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
             >
               <Share2 className="w-4 h-4 shrink-0" />
               <span>{lang === 'vi' ? 'Chia sẻ' : 'Share'}</span>

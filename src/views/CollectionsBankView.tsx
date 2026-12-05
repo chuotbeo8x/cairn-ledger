@@ -694,14 +694,14 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 pl-4 sm:pl-0">
                         <div className="sm:text-right font-mono tabular-nums">
                           <div
-                            className={`text-xs font-bold ${
+                            className={`text-xs font-bold whitespace-nowrap ${
                               req.status === 'PAID' ? 'text-emerald-700' : 'text-slate-900'
                             }`}
                           >
                             {formatCurrency(req.paid_amount, workspace.base_currency)}
                           </div>
                           {req.expected_amount !== req.paid_amount && (
-                            <div className="text-[11px] text-slate-400">
+                            <div className="text-[11px] text-slate-400 whitespace-nowrap">
                               / {formatCurrency(req.expected_amount, workspace.base_currency)}
                             </div>
                           )}

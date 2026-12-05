@@ -452,7 +452,8 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2 min-w-0">
                   <Users className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span className="truncate">{lang === 'vi' ? 'Danh sách Thành viên' : 'Members'}</span>
+                  <span className="sm:hidden truncate">{lang === 'vi' ? 'Thành viên' : 'Members'}</span>
+                  <span className="hidden sm:inline truncate">{lang === 'vi' ? 'Danh sách Thành viên' : 'Members'}</span>
                 </h3>
                 <div className="flex sm:hidden items-center gap-1.5 shrink-0">
                   {canOpenQuickJoin && (
@@ -535,11 +536,11 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
           {/* Overflow-free segmented status filter + Search */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+            <div className="flex sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setStatusFilter('ACTIVE')}
-                className={`min-h-[38px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+                className={`flex-auto min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
                   statusFilter === 'ACTIVE'
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -552,7 +553,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setStatusFilter('INACTIVE')}
-                className={`min-h-[38px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+                className={`flex-auto min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
                   statusFilter === 'INACTIVE'
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -565,7 +566,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setStatusFilter('ALL')}
-                className={`min-h-[38px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+                className={`flex-auto min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
                   statusFilter === 'ALL'
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'

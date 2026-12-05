@@ -2010,7 +2010,7 @@ export function AuthenticatedApp({
         </header>
 
         {/* Main Workspace Canvas with Lightweight CSS Fade (preserves position:sticky & 120fps) */}
-        <main className="flex-1 p-4 lg:p-6 pb-36 lg:pb-10 max-w-6xl w-full mx-auto">
+        <main className="flex-1 p-4 lg:p-6 pb-[calc(11rem+env(safe-area-inset-bottom))] lg:pb-10 max-w-6xl w-full mx-auto">
           <div
             key={`${activeWorkspaceId || 'none'}-${activeTab}`}
             className="animate-view-in"

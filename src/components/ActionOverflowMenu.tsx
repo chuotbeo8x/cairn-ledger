@@ -17,6 +17,7 @@ interface ActionOverflowMenuProps {
   ariaLabel: string;
   disabled?: boolean;
   className?: string;
+  triggerClassName?: string;
 }
 
 export const ActionOverflowMenu: React.FC<ActionOverflowMenuProps> = ({
@@ -24,6 +25,7 @@ export const ActionOverflowMenu: React.FC<ActionOverflowMenuProps> = ({
   ariaLabel,
   disabled = false,
   className = '',
+  triggerClassName,
 }) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -107,11 +109,15 @@ export const ActionOverflowMenu: React.FC<ActionOverflowMenuProps> = ({
           e.stopPropagation();
           setOpen((prev) => !prev);
         }}
-        className={`h-9 w-9 sm:h-[34px] sm:w-[34px] rounded-xl sm:rounded-lg border inline-flex items-center justify-center transition-colors disabled:opacity-45 shrink-0 ${
-          open
-            ? 'border-brand/40 bg-brand/5 text-brand'
-            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300'
-        } ${className}`}
+        className={
+          triggerClassName
+            ? `${triggerClassName} ${className}`.trim()
+            : `h-9 w-9 sm:h-[34px] sm:w-[34px] rounded-xl sm:rounded-lg border inline-flex items-center justify-center transition-colors disabled:opacity-45 shrink-0 ${
+                open
+                  ? 'border-brand/40 bg-brand/5 text-brand'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 hover:border-slate-300'
+              } ${className}`
+        }
       >
         <MoreHorizontal className="w-4 h-4" />
       </button>

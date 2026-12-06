@@ -643,8 +643,8 @@ describe('cycleAndSettlementService: single-active-cycle rule & single refund', 
   });
 });
 
-describe('SettlementRolloverView UX presets, carried credits & unified Step 2', () => {
-  it('renders plain-language presets with POOL_DEBT_ONLY default in GROUP, carried credits callout, and unified Step 2 tabs', async () => {
+describe('SettlementRolloverView 3-step progressive stepper', () => {
+  it('shows only Step 1 CTA initially in OPEN, updates CTA per preset, and reveals Step 3 when skipping Step 2', async () => {
     const ws = makeWorkspace({ default_rollover_mode: 'POOL_ONLY_ROLLOVER' });
     const owner = makeMember('m_owner', 'Chủ nhóm');
     const debtor = makeMember('m_debtor', 'An');
@@ -675,29 +675,45 @@ describe('SettlementRolloverView UX presets, carried credits & unified Step 2', 
       />,
     );
 
-    // Top card removed duplicate close button; Step 1 & Step 2 visible
+    // Top card shows 3-step stepper; only Step 1 CTA active initially (no competing Step 3 form)
+    const stepper = screen.getByRole('list', { name: 'Tiến trình quyết toán' });
+    expect(within(stepper).getByText('1. Phương án')).toBeTruthy();
+    expect(within(stepper).getByText('2. Thu & xác nhận')).toBeTruthy();
+    expect(within(stepper).getByText('3. Chốt kỳ')).toBeTruthy();
+
     expect(screen.getByText('Bước 1')).toBeTruthy();
-    expect(screen.getByText('Bước 2')).toBeTruthy();
     expect(screen.getByText('Chỉ thu người còn thiếu')).toBeTruthy();
     expect(screen.getByText('Thu & hoàn hết qua Quỹ')).toBeTruthy();
     expect(screen.getByText('Chuyển trực tiếp')).toBeTruthy();
-
-    // Carried credit callout visible in OPEN state under POOL_DEBT_ONLY
     expect(screen.getByText(/tự động giữ lại chuyển sang kỳ sau/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Bắt đầu thu tiền \(1 lệnh\)/i })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: /Chỉ khóa sổ/i })).toBeNull();
 
-    // POOL_DEBT_ONLY auto-switched POOL_ONLY_ROLLOVER -> FULL_ROLLOVER, summary shows 2 carried balances
-    expect(screen.getByText(/Chuyển 2 số dư sang kỳ sau:/i)).toBeTruthy();
-
-    // Switch preset to POOL_FULL -> carried credit callout disappears
+    // Switch preset to POOL_FULL -> carried credit callout disappears & count becomes 2
     fireEvent.click(screen.getByRole('button', { name: /Thu & hoàn hết qua Quỹ/i }));
     expect(screen.queryByText(/tự động giữ lại chuyển sang kỳ sau/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /Bắt đầu thu tiền \(2 lệnh\)/i })).toBeTruthy();
 
-    // Step 2: Advanced options collapsed by default, toggle opens Cách chuyển số dư
+    // Switch back to POOL_DEBT_ONLY then skip Step 2 to enter Step 3
+    fireEvent.click(screen.getByRole('button', { name: /Chỉ thu người còn thiếu/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Bỏ qua thu tiền, chốt kỳ luôn/i }));
+
+    // Compact summary + Back to Step 1 shown; Step 3 expanded with live summary
+    expect(screen.getByRole('button', { name: /Quay lại Bước 1/i })).toBeTruthy();
+    expect(screen.getByText('Bước 3')).toBeTruthy();
+    expect(screen.getByText(/Chuyển 2 số dư sang kỳ sau:/i)).toBeTruthy();
+
+    // Back to Step 1 works, then skip again
+    fireEvent.click(screen.getByRole('button', { name: /Quay lại Bước 1/i }));
+    expect(screen.getByText('Chỉ thu người còn thiếu')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Bỏ qua thu tiền, chốt kỳ luôn/i }));
+
+    // Step 3: Advanced options collapsed by default, toggle opens Cách chuyển số dư
     expect(screen.queryByText('Cách chuyển số dư')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Tùy chọn nâng cao/i }));
     expect(screen.getByText('Cách chuyển số dư')).toBeTruthy();
 
-    // Step 2: Switch tab to "Chỉ khóa sổ" -> confirmation bar closes cycle directly
+    // Step 3: Switch tab to "Chỉ khóa sổ" -> confirmation bar closes cycle directly
     fireEvent.click(screen.getByRole('tab', { name: /Chỉ khóa sổ/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Khóa sổ kỳ này' }));
     expect(screen.getByText(/Xác nhận khóa sổ vĩnh viễn kỳ/i)).toBeTruthy();
@@ -709,7 +725,47 @@ describe('SettlementRolloverView UX presets, carried credits & unified Step 2', 
     });
   });
 
-  it('shows carried credits section with Hoàn tiền ngay in SETTLING state and creates single refund item', async () => {
+  it('offers Continue to Step 3 directly in OPEN when there are no debtors under POOL_DEBT_ONLY', () => {
+    const ws = makeWorkspace();
+    const owner = makeMember('m_owner', 'Chủ nhóm');
+    const creditor = makeMember('m_creditor', 'Bình');
+    const cycle = makeCycle('c1', 'OPEN');
+    const contributionOnly = makeTx('t_contrib', 'c1', {
+      tx_type: 'CONTRIBUTION',
+      payer_member_id: 'm_creditor',
+      split_mode: 'NONE',
+      splits: [],
+      original_amount: 100_000,
+      base_amount: 100_000,
+    });
+
+    render(
+      <SettlementRolloverView
+        workspace={ws}
+        cycle={cycle}
+        cycles={[cycle]}
+        members={[owner, creditor]}
+        funds={defaultFunds}
+        accounts={defaultAccounts}
+        transactions={[contributionOnly]}
+        unmatchedIncoming={[]}
+        settlementItems={[]}
+        overdueDebts={[]}
+        actorMember={owner}
+        lang="vi"
+        onNavigate={vi.fn()}
+        onSelectCycle={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    const continueBtn = screen.getByRole('button', { name: /Tiếp tục sang Bước 3/i });
+    expect(screen.queryByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeNull();
+    fireEvent.click(continueBtn);
+    expect(screen.getByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeTruthy();
+  });
+
+  it('shows progress & collapsed waiting Step 3 during SETTLING with pending items, allows Hoàn tiền ngay & Chốt kỳ sớm', async () => {
     const ws = makeWorkspace();
     const owner = makeMember('m_owner', 'Chủ nhóm');
     const debtor = makeMember('m_debtor', 'An');
@@ -755,6 +811,16 @@ describe('SettlementRolloverView UX presets, carried credits & unified Step 2', 
       />,
     );
 
+    expect(screen.getByText('0/1 đã trả')).toBeTruthy();
+    expect(screen.getByText(/Đang chờ xác nhận xong 1 lệnh còn lại ở Bước 2/i)).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeNull();
+
+    // Expanding Step 3 via Chốt kỳ sớm works and can collapse again
+    fireEvent.click(screen.getByRole('button', { name: 'Chốt kỳ sớm' }));
+    expect(screen.getByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thu gọn' }));
+    expect(screen.queryByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeNull();
+
     expect(screen.getByText(/Tiền dư \/ công hoàn giữ lại cho kỳ sau/i)).toBeTruthy();
     const refundBtn = screen.getByRole('button', { name: 'Hoàn tiền ngay' });
     fireEvent.click(refundBtn);
@@ -768,6 +834,54 @@ describe('SettlementRolloverView UX presets, carried credits & unified Step 2', 
       expect(createdRefunds[0].to_member_id).toBe('m_creditor');
       expect(createdRefunds[0].amount).toBe(50_000);
     });
+  });
+
+  it('auto-expands Step 3 in SETTLING once all settlement items are PAID', () => {
+    const ws = makeWorkspace();
+    const owner = makeMember('m_owner', 'Chủ nhóm');
+    const debtor = makeMember('m_debtor', 'An');
+    const creditor = makeMember('m_creditor', 'Bình');
+    const cycle = makeCycle('c1', 'SETTLING');
+    const tx = makeTx('t1', 'c1');
+    const paidDebtItem: SettlementItem = {
+      id: 'st_debt',
+      workspace_id: ws.id,
+      cycle_id: 'c1',
+      from_member_id: 'm_debtor',
+      to_member_id: SYSTEM_POOL_ID,
+      amount: 50_000,
+      billing_mode: 'SEPARATE',
+      algorithm: 'POOL_SETTLEMENT',
+      status: 'PAID',
+      reference_code: 'STL-1',
+      paid_at: NOW,
+      created_at: NOW,
+    };
+
+    render(
+      <SettlementRolloverView
+        workspace={ws}
+        cycle={cycle}
+        cycles={[cycle]}
+        members={[owner, debtor, creditor]}
+        funds={defaultFunds}
+        accounts={defaultAccounts}
+        transactions={[tx]}
+        unmatchedIncoming={[]}
+        settlementItems={[paidDebtItem]}
+        overdueDebts={[]}
+        actorMember={owner}
+        lang="vi"
+        onNavigate={vi.fn()}
+        onSelectCycle={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('1/1 đã trả')).toBeTruthy();
+    expect(screen.getByText(/Đã hoàn tất Bước 2 — sẵn sàng chốt kỳ và mở kỳ mới/i)).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Chốt kỳ sớm' })).toBeNull();
   });
 });
 

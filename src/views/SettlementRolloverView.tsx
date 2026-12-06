@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
+  ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
+  Check,
   CheckCircle2,
   ChevronDown,
   Lock,
@@ -285,6 +287,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   );
   const [finishAction, setFinishAction] = useState<'ROLLOVER' | 'CLOSE_ONLY'>('ROLLOVER');
   const [showAdvancedRollover, setShowAdvancedRollover] = useState(false);
+  const [openSkipToStep3, setOpenSkipToStep3] = useState(false);
+  const [earlyCloseExpanded, setEarlyCloseExpanded] = useState(false);
 
   const effectiveAlgorithm: SettlementAlgorithm = isOrg
     ? 'POOL_SETTLEMENT'
@@ -296,6 +300,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
   const handleSelectPreset = (preset: SettlementPreset) => {
     setSettlementPreset(preset);
+    setOpenSkipToStep3(false);
     if (preset === 'POOL_DEBT_ONLY' && rolloverMode === 'POOL_ONLY_ROLLOVER') {
       setRolloverMode('FULL_ROLLOVER');
     }
@@ -331,12 +336,17 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
   useEffect(() => {
     setSettlementPreset(defaultPreset);
+  }, [cycle?.id, defaultPreset]);
+
+  useEffect(() => {
+    setOpenSkipToStep3(false);
+    setEarlyCloseExpanded(false);
     setFinishAction('ROLLOVER');
     setShowAdvancedRollover(false);
     setConfirmCloseCycle(false);
     setConfirmRollover(false);
     setConfirmDeleteSettlementId(null);
-  }, [cycle?.id, defaultPreset]);
+  }, [cycle?.id, cycle?.status]);
 
   const hasSponsoredMembers = useMemo(
     () => members.some((m) => Boolean(m.sponsored_by_member_id)),
@@ -438,6 +448,34 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       exitingOverdueCount,
     };
   }, [metrics.pool_balance, metrics.member_positions, rolloverMode, exitingIds, cycleSettlements]);
+
+  type StepState = 'done' | 'active' | 'skipped' | 'upcoming';
+  const totalCycleItems = cycleSettlements.length;
+  const paidItemsCount = cycleSettlements.filter((s) => s.status === 'PAID').length;
+  const pendingItemsCount = rolloverSummary.pendingItemsCount;
+  const allSettlingPaid = cycle?.status === 'SETTLING' && pendingItemsCount === 0;
+  const showStep3Expanded =
+    isAdminRole &&
+    !workspace.archived &&
+    cycle?.status !== 'CLOSED' &&
+    ((cycle?.status === 'OPEN' && openSkipToStep3) ||
+      (cycle?.status === 'SETTLING' && (allSettlingPaid || earlyCloseExpanded)));
+
+  const step1State: StepState = cycle?.status === 'OPEN' && !openSkipToStep3 ? 'active' : 'done';
+  const step2State: StepState =
+    cycle?.status === 'CLOSED'
+      ? totalCycleItems > 0
+        ? 'done'
+        : 'skipped'
+      : cycle?.status === 'SETTLING'
+        ? allSettlingPaid
+          ? 'done'
+          : 'active'
+        : openSkipToStep3 || previewPlan.length === 0
+          ? 'skipped'
+          : 'upcoming';
+  const step3State: StepState =
+    cycle?.status === 'CLOSED' ? 'done' : showStep3Expanded ? 'active' : 'upcoming';
 
   const pastSettlements = useMemo(
     () =>
@@ -865,6 +903,156 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
           </div>
         </div>
 
+        {/* 3-Step Progressive Stepper */}
+        {(() => {
+          const stepItems: Array<{
+            num: 1 | 2 | 3;
+            title: string;
+            sub: string;
+            state: StepState;
+            onClick?: () => void;
+          }> = [
+            {
+              num: 1,
+              title: lang === 'vi' ? 'Phương án' : 'Plan',
+              sub:
+                step1State === 'active'
+                  ? lang === 'vi'
+                    ? 'Đang chọn'
+                    : 'Choosing'
+                  : lang === 'vi'
+                    ? 'Đã chốt'
+                    : 'Done',
+              state: step1State,
+              onClick:
+                cycle.status === 'OPEN' && openSkipToStep3
+                  ? () => setOpenSkipToStep3(false)
+                  : undefined,
+            },
+            {
+              num: 2,
+              title: lang === 'vi' ? 'Thu & xác nhận' : 'Collect',
+              sub:
+                cycle.status === 'SETTLING' && totalCycleItems > 0
+                  ? lang === 'vi'
+                    ? `${paidItemsCount}/${totalCycleItems} xong`
+                    : `${paidItemsCount}/${totalCycleItems} paid`
+                  : step2State === 'skipped'
+                    ? lang === 'vi'
+                      ? 'Bỏ qua'
+                      : 'Skipped'
+                    : step2State === 'done'
+                      ? totalCycleItems > 0
+                        ? lang === 'vi'
+                          ? `Hoàn tất ${paidItemsCount}/${totalCycleItems}`
+                          : `Done ${paidItemsCount}/${totalCycleItems}`
+                        : lang === 'vi'
+                          ? 'Không cần thu'
+                          : 'None needed'
+                      : lang === 'vi'
+                        ? 'Chờ bắt đầu'
+                        : 'Pending',
+              state: step2State,
+            },
+            {
+              num: 3,
+              title: lang === 'vi' ? 'Chốt kỳ' : 'Finish',
+              sub:
+                cycle.status === 'CLOSED'
+                  ? lang === 'vi'
+                    ? 'Đã khóa sổ'
+                    : 'Closed'
+                  : allSettlingPaid
+                    ? lang === 'vi'
+                      ? 'Sẵn sàng'
+                      : 'Ready'
+                    : step3State === 'active'
+                      ? lang === 'vi'
+                        ? 'Đang thực hiện'
+                        : 'In progress'
+                      : lang === 'vi'
+                        ? 'Bước cuối'
+                        : 'Final step',
+              state: step3State,
+            },
+          ];
+
+          return (
+            <ol
+              aria-label={lang === 'vi' ? 'Tiến trình quyết toán' : 'Settlement progress'}
+              className="grid grid-cols-3 gap-2 pt-1"
+            >
+              {stepItems.map((step) => {
+                const circleCls =
+                  step.state === 'done'
+                    ? 'bg-emerald-600 text-white'
+                    : step.state === 'active'
+                      ? 'bg-brand text-white ring-4 ring-brand/15'
+                      : step.state === 'skipped'
+                        ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300'
+                        : 'bg-slate-100 text-slate-500 border border-slate-200';
+                const cardCls =
+                  step.state === 'active'
+                    ? 'border-brand/35 bg-sky-50/50'
+                    : step.state === 'done'
+                      ? 'border-emerald-200/80 bg-emerald-50/40'
+                      : 'border-slate-200/80 bg-slate-50/60';
+                const content = (
+                  <>
+                    <span
+                      className={`w-6 h-6 rounded-full text-[11px] font-bold inline-flex items-center justify-center shrink-0 ${circleCls}`}
+                    >
+                      {step.state === 'done' ? (
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                      ) : step.state === 'skipped' ? (
+                        '–'
+                      ) : (
+                        step.num
+                      )}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-[11px] sm:text-xs font-bold text-slate-900 truncate">
+                        {step.num}. {step.title}
+                      </span>
+                      <span
+                        className={`block text-[10px] sm:text-[11px] truncate ${
+                          step.state === 'active'
+                            ? 'text-brand font-semibold'
+                            : step.state === 'done'
+                              ? 'text-emerald-700 font-medium'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        {step.sub}
+                      </span>
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={step.num}>
+                    {step.onClick ? (
+                      <button
+                        type="button"
+                        onClick={step.onClick}
+                        className={`w-full h-full px-2.5 py-2 rounded-xl border flex items-center gap-2 text-left hover:border-brand/60 transition-colors ${cardCls}`}
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <div
+                        aria-current={step.state === 'active' ? 'step' : undefined}
+                        className={`w-full h-full px-2.5 py-2 rounded-xl border flex items-center gap-2 ${cardCls}`}
+                      >
+                        {content}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          );
+        })()}
+
         {uncarriedPrevCycle && isAdminRole && !workspace.archived && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-sky-50 border border-sky-200 rounded-xl px-3 py-2.5 text-sky-950">
             <span>
@@ -936,41 +1124,104 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         )}
       </section>
 
-      {/* STEP 1: Settlement Config & Preview / Persisted Items */}
+      {/* STEP 1 / STEP 2: Active stage or skipped summary bar */}
+      {cycle.status === 'OPEN' && openSkipToStep3 ? (
+        <section className="rounded-2xl border border-slate-200/90 bg-slate-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              {previewPlan.length > 0
+                ? lang === 'vi'
+                  ? 'Bước 1 & 2: Đã bỏ qua tạo lệnh thu — toàn bộ số dư hiện có sẽ xử lý ở Bước 3 bên dưới.'
+                  : 'Steps 1 & 2: Skipped payment collection — balances will carry forward in Step 3 below.'
+                : lang === 'vi'
+                  ? 'Bước 1 & 2: Không có khoản cần thu — chuyển thẳng sang Bước 3 bên dưới.'
+                  : 'Steps 1 & 2: No payments needed — proceed directly to Step 3 below.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setOpenSkipToStep3(false)}
+            className="min-h-[34px] px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{lang === 'vi' ? 'Quay lại Bước 1' : 'Back to Step 1'}</span>
+          </button>
+        </section>
+      ) : (
       <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            {cycle.status !== 'CLOSED' && (
+            {cycle.status === 'OPEN' ? (
               <span className="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-brand text-[11px] font-bold uppercase tracking-wide shrink-0">
                 {lang === 'vi' ? 'Bước 1' : 'Step 1'}
               </span>
+            ) : (
+              <span
+                className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold uppercase tracking-wide shrink-0 ${
+                  allSettlingPaid || cycle.status === 'CLOSED'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-sky-50 border-sky-200 text-brand'
+                }`}
+              >
+                {lang === 'vi' ? 'Bước 2' : 'Step 2'}
+              </span>
             )}
             <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              {isOrg
+              {cycle.status === 'OPEN'
                 ? lang === 'vi'
-                  ? 'Thanh toán cuối kỳ (thu hồi & chi hộ)'
-                  : 'Period Settlement (Recoveries & Reimbursements)'
-                : lang === 'vi'
-                  ? 'Thanh toán cuối kỳ (tùy chọn)'
-                  : 'End-of-Cycle Payments (Optional)'}
+                  ? 'Chọn phương án thanh toán cuối kỳ'
+                  : 'Choose Settlement Plan'
+                : cycle.status === 'SETTLING'
+                  ? lang === 'vi'
+                    ? 'Thu tiền & Xác nhận'
+                    : 'Collect & Confirm'
+                  : lang === 'vi'
+                    ? 'Kết quả thanh toán cuối kỳ'
+                    : 'Final Settlement Summary'}
             </h3>
           </div>
-          {cycle.status !== 'OPEN' && (
-            <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl shrink-0 self-start sm:self-auto">
-              {isOrg
-                ? lang === 'vi'
-                  ? 'Quyết toán qua Quỹ chung'
-                  : 'Via Organization Pool'
-                : cycle.settlement_mode === 'P2P_ONLY'
+          <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto shrink-0">
+            {cycle.status === 'SETTLING' && totalCycleItems > 0 && (
+              <span
+                className={`text-xs font-mono font-semibold px-2.5 py-1 rounded-lg border ${
+                  allSettlingPaid
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}
+              >
+                {lang === 'vi'
+                  ? `${paidItemsCount}/${totalCycleItems} đã trả`
+                  : `${paidItemsCount}/${totalCycleItems} paid`}
+              </span>
+            )}
+            {cycle.status !== 'OPEN' && (
+              <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-xl">
+                {isOrg
                   ? lang === 'vi'
-                    ? 'Chuyển trực tiếp (đã chốt)'
-                    : 'Direct Transfers (locked)'
-                  : lang === 'vi'
-                    ? 'Qua Quỹ chung (đã chốt)'
-                    : 'Via Shared Pool (locked)'}
-            </span>
-          )}
+                    ? 'Qua Quỹ chung'
+                    : 'Via Organization Pool'
+                  : cycle.settlement_mode === 'P2P_ONLY'
+                    ? lang === 'vi'
+                      ? 'Chuyển trực tiếp (đã chốt)'
+                      : 'Direct Transfers (locked)'
+                    : lang === 'vi'
+                      ? 'Qua Quỹ chung (đã chốt)'
+                      : 'Via Shared Pool (locked)'}
+              </span>
+            )}
+          </div>
         </div>
+
+        {cycle.status === 'SETTLING' && totalCycleItems > 0 && (
+          <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+              style={{ width: `${Math.round((paidItemsCount / totalCycleItems) * 100)}%` }}
+            />
+          </div>
+        )}
 
         {cycle.status === 'OPEN' && (
           <div className="space-y-2.5">
@@ -1242,37 +1493,50 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
             {/* Step 1 Primary CTA */}
             {isAdminRole && !workspace.archived && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
                 {previewPlan.length > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy || !guards.canTransitionToSettling}
+                      onClick={() => handleTransition('SETTLING')}
+                      className="min-h-[42px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40 inline-flex items-center gap-1.5"
+                    >
+                      <span>
+                        {lang === 'vi'
+                          ? `Bắt đầu thu tiền (${previewPlan.length} lệnh)`
+                          : `Start Collection (${previewPlan.length})`}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setOpenSkipToStep3(true)}
+                      className="min-h-[38px] px-2 text-xs font-semibold text-slate-600 hover:text-brand underline-offset-2 hover:underline inline-flex items-center gap-1 disabled:opacity-40"
+                    >
+                      <span>
+                        {lang === 'vi'
+                          ? 'Bỏ qua thu tiền, chốt kỳ luôn →'
+                          : 'Skip payments & finish cycle →'}
+                      </span>
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
-                    disabled={busy || !guards.canTransitionToSettling}
-                    onClick={() => handleTransition('SETTLING')}
+                    disabled={busy}
+                    onClick={() => setOpenSkipToStep3(true)}
                     className="min-h-[42px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40 inline-flex items-center gap-1.5"
                   >
                     <span>
                       {lang === 'vi'
-                        ? `Bắt đầu quyết toán (${previewPlan.length} lệnh)`
-                        : `Start Settlement (${previewPlan.length})`}
+                        ? 'Tiếp tục sang Bước 3: Chốt & Mở kỳ mới'
+                        : 'Continue to Step 3: Finish Cycle'}
                     </span>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                   </button>
-                ) : carriedCreditsPreview.length > 0 ? (
-                  <button
-                    type="button"
-                    disabled={busy || !guards.canTransitionToSettling}
-                    onClick={() => handleTransition('SETTLING')}
-                    className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold disabled:opacity-40"
-                  >
-                    {lang === 'vi' ? 'Chuyển sang trạng thái quyết toán' : 'Enter Settlement State'}
-                  </button>
-                ) : null}
-                <span className="text-[11px] text-slate-500">
-                  {previewPlan.length > 0
-                    ? lang === 'vi'
-                      ? 'Hoặc bỏ qua bước thu và chuyển thẳng công nợ ở Bước 2 bên dưới.'
-                      : 'Or skip payments and roll balances directly in Step 2 below.'
-                    : null}
-                </span>
+                )}
               </div>
             )}
           </div>
@@ -1289,8 +1553,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               </div>
               <p className="text-[11px] text-sky-900/80">
                 {lang === 'vi'
-                  ? 'Những thành viên dưới đây sẽ tự động mang số dư dương sang kỳ mới ở Bước 2 (hoặc bấm "Hoàn tiền ngay" nếu muốn trả luôn trong kỳ này).'
-                  : 'These members automatically carry positive balances to the next cycle in Step 2 (or tap "Refund now" to pay out immediately).'}
+                  ? 'Những thành viên dưới đây sẽ tự động mang số dư dương sang kỳ mới ở Bước 3 (hoặc bấm "Hoàn tiền ngay" nếu muốn trả luôn trong kỳ này).'
+                  : 'These members automatically carry positive balances to the next cycle in Step 3 (or tap "Refund now" to pay out immediately).'}
               </p>
             </div>
             <div className="divide-y divide-sky-200/60 bg-white rounded-xl border border-sky-200/80 overflow-hidden">
@@ -1343,88 +1607,60 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
           </div>
         )}
       </section>
+      )}
 
-      {/* Historical Settlements Across Previous Cycles (collapsible accordion) */}
-      {pastSettlements.length > 0 && (
-        <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl overflow-hidden">
+      {/* STEP 3: Waiting Bar during SETTLING (when pending items remain and not expanded) */}
+      {isAdminRole && !workspace.archived && cycle.status === 'SETTLING' && pendingItemsCount > 0 && !earlyCloseExpanded && (
+        <section className="rounded-2xl border border-slate-200/90 bg-slate-50/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-bold uppercase tracking-wide shrink-0">
+                {lang === 'vi' ? 'Bước 3' : 'Step 3'}
+              </span>
+              <h3 className="text-sm font-bold text-slate-800">
+                {lang === 'vi' ? 'Chốt & Mở kỳ mới' : 'Finish & Start Next Cycle'}
+              </h3>
+            </div>
+            <p className="text-xs text-slate-600">
+              {lang === 'vi'
+                ? `Đang chờ xác nhận xong ${pendingItemsCount} lệnh còn lại ở Bước 2 để tự mở bước chốt kỳ.`
+                : `Waiting for ${pendingItemsCount} remaining transfer(s) in Step 2 before closing this cycle.`}
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => setShowHistorySection((v) => !v)}
-            aria-expanded={showHistorySection}
-            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50/70 transition-colors"
+            onClick={() => setEarlyCloseExpanded(true)}
+            className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shrink-0 self-start sm:self-auto"
           >
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              {lang === 'vi' ? 'Lịch sử quyết toán' : 'Settlement History'}
-              <span className="ml-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono">
-                {pastSettlements.length}
-              </span>
-            </h3>
-            <ChevronDown
-              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
-                showHistorySection ? 'rotate-180' : ''
-              }`}
-            />
+            {lang === 'vi' ? 'Chốt kỳ sớm' : 'Finish early'}
           </button>
-          {showHistorySection && (
-            <div className="px-4 pb-4 space-y-2.5 border-t border-slate-100 pt-3">
-              <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
-                {(showAllHistory ? pastSettlements : pastSettlements.slice(0, HISTORY_PREVIEW)).map((st) => (
-                  <SettlementRow
-                    key={st.id}
-                    from={memberName(st.from_member_id)}
-                    to={memberName(st.to_member_id)}
-                    direction={
-                      st.to_member_id === SYSTEM_POOL_ID
-                        ? 'TO_POOL'
-                        : st.from_member_id === SYSTEM_POOL_ID
-                          ? 'FROM_POOL'
-                          : 'P2P'
-                    }
-                    amount={st.amount}
-                    currency={workspace.base_currency}
-                    paid={st.status === 'PAID'}
-                    rolledOver={st.status === 'ROLLED_OVER'}
-                    lang={lang}
-                    meta={[st.reference_code, cycleNameById.get(st.cycle_id), st.paid_at ? formatDate(st.paid_at) : '']
-                      .filter(Boolean)
-                      .join(' · ')}
-                    actions={renderPaidItemMaintenance(st)}
-                  />
-                ))}
-              </div>
-              {pastSettlements.length > HISTORY_PREVIEW && (
-                <div className="text-right">
-                  <button
-                    type="button"
-                    onClick={() => setShowAllHistory((v) => !v)}
-                    className="min-h-[38px] px-3 rounded-lg text-xs font-semibold text-brand hover:bg-sky-50"
-                  >
-                    {showAllHistory
-                      ? lang === 'vi'
-                        ? 'Thu gọn'
-                        : 'Collapse'
-                      : lang === 'vi'
-                        ? `Xem tất cả (${pastSettlements.length})`
-                        : `View all (${pastSettlements.length})`}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
         </section>
       )}
 
-      {/* STEP 2: Unified Finish This Cycle Section */}
-      {isAdminRole && !workspace.archived && cycle.status !== 'CLOSED' && (
+      {/* STEP 3: Expanded Finish This Cycle Section */}
+      {showStep3Expanded && (
         <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0 flex-wrap">
               <span className="px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold uppercase tracking-wide shrink-0">
-                {lang === 'vi' ? 'Bước 2' : 'Step 2'}
+                {lang === 'vi' ? 'Bước 3' : 'Step 3'}
               </span>
               <h3 className="text-sm sm:text-base font-bold text-slate-900">
                 {lang === 'vi' ? 'Kết thúc kỳ hiện tại' : 'Finish This Cycle'}
               </h3>
+              {cycle.status === 'SETTLING' && pendingItemsCount > 0 && earlyCloseExpanded && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEarlyCloseExpanded(false);
+                    setConfirmRollover(false);
+                    setConfirmCloseCycle(false);
+                  }}
+                  className="min-h-[28px] px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-600"
+                >
+                  {lang === 'vi' ? 'Thu gọn' : 'Collapse'}
+                </button>
+              )}
             </div>
 
             <div
@@ -1468,6 +1704,21 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               </button>
             </div>
           </div>
+
+          {cycle.status === 'SETTLING' && allSettlingPaid && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 px-3 py-2 flex items-center gap-2 text-xs font-medium text-emerald-900">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                {totalCycleItems > 0
+                  ? lang === 'vi'
+                    ? 'Đã hoàn tất Bước 2 — sẵn sàng chốt kỳ và mở kỳ mới.'
+                    : 'Step 2 complete — ready to finish and roll over to the next cycle.'
+                  : lang === 'vi'
+                    ? 'Không còn khoản thu/hoàn chờ xử lý — sẵn sàng chốt kỳ và mở kỳ mới.'
+                    : 'No pending transfers left — ready to finish this cycle.'}
+              </span>
+            </div>
+          )}
 
           {finishAction === 'ROLLOVER' ? (
             <form onSubmit={handleRollover} className="space-y-4">
@@ -1873,6 +2124,76 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 >
                   {busy ? '...' : lang === 'vi' ? 'Khóa sổ kỳ này' : 'Close This Cycle'}
                 </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Historical Settlements Across Previous Cycles (collapsible accordion) */}
+      {pastSettlements.length > 0 && (
+        <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowHistorySection((v) => !v)}
+            aria-expanded={showHistorySection}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50/70 transition-colors"
+          >
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+              {lang === 'vi' ? 'Lịch sử quyết toán' : 'Settlement History'}
+              <span className="ml-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-mono">
+                {pastSettlements.length}
+              </span>
+            </h3>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                showHistorySection ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {showHistorySection && (
+            <div className="px-4 pb-4 space-y-2.5 border-t border-slate-100 pt-3">
+              <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
+                {(showAllHistory ? pastSettlements : pastSettlements.slice(0, HISTORY_PREVIEW)).map((st) => (
+                  <SettlementRow
+                    key={st.id}
+                    from={memberName(st.from_member_id)}
+                    to={memberName(st.to_member_id)}
+                    direction={
+                      st.to_member_id === SYSTEM_POOL_ID
+                        ? 'TO_POOL'
+                        : st.from_member_id === SYSTEM_POOL_ID
+                          ? 'FROM_POOL'
+                          : 'P2P'
+                    }
+                    amount={st.amount}
+                    currency={workspace.base_currency}
+                    paid={st.status === 'PAID'}
+                    rolledOver={st.status === 'ROLLED_OVER'}
+                    lang={lang}
+                    meta={[st.reference_code, cycleNameById.get(st.cycle_id), st.paid_at ? formatDate(st.paid_at) : '']
+                      .filter(Boolean)
+                      .join(' · ')}
+                    actions={renderPaidItemMaintenance(st)}
+                  />
+                ))}
+              </div>
+              {pastSettlements.length > HISTORY_PREVIEW && (
+                <div className="text-right">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllHistory((v) => !v)}
+                    className="min-h-[38px] px-3 rounded-lg text-xs font-semibold text-brand hover:bg-sky-50"
+                  >
+                    {showAllHistory
+                      ? lang === 'vi'
+                        ? 'Thu gọn'
+                        : 'Collapse'
+                      : lang === 'vi'
+                        ? `Xem tất cả (${pastSettlements.length})`
+                        : `View all (${pastSettlements.length})`}
+                  </button>
+                </div>
               )}
             </div>
           )}

@@ -32,6 +32,7 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import { computeCycleMetrics, formatCurrency, getEffectiveWorkspaceRole, maskDisplayName } from '../core/ledgerMath.ts';
+import { normalizeSearchText } from '../core/searchText.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import {
   addSubGroup,
@@ -163,11 +164,11 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   );
 
   const filteredMembers = useMemo(() => {
-    const q = memberQuery.trim().toLowerCase();
+    const q = normalizeSearchText(memberQuery);
     return members.filter((m) => {
       if (statusFilter === 'ACTIVE' && m.status !== 'ACTIVE') return false;
       if (statusFilter === 'INACTIVE' && m.status === 'ACTIVE') return false;
-      if (q && !m.display_name.toLowerCase().includes(q)) return false;
+      if (q && !normalizeSearchText(m.display_name).includes(q)) return false;
       return true;
     });
   }, [members, statusFilter, memberQuery]);
@@ -1169,9 +1170,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
           currentSubGroupId?: string;
         }) => {
           if (activeMembers.length === 0) return null;
-          const q = opts.searchValue.trim().toLowerCase();
+          const q = normalizeSearchText(opts.searchValue);
           const filteredList = activeMembers.filter(
-            (m) => !q || m.display_name.toLowerCase().includes(q),
+            (m) => !q || normalizeSearchText(m.display_name).includes(q),
           );
           return (
             <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">

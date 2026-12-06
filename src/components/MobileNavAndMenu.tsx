@@ -699,50 +699,47 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = React.memo(({
                     ))}
                   </div>
                 ) : (
-                  /* Directory Mode Menu Items */
+                  /* Directory Mode Menu Items (All Funds & New Fund already sit on the pinned bottom bar) */
                   <div className="bg-white rounded-2xl border border-slate-200/90 divide-y divide-slate-100 overflow-hidden shadow-2xs">
                     <button
                       type="button"
+                      onTouchStart={() => onPreloadTab('settings')}
                       onClick={() => {
-                        onNavigateTab('overview');
+                        onOpenSettings('personal_profile');
                         onSetMenuOpen(false);
                       }}
-                      className="w-full min-h-[56px] px-3.5 py-2.5 flex items-center gap-3 text-left active:bg-slate-50"
+                      className={`w-full min-h-[56px] px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors active:bg-slate-50 ${
+                        activeTab === 'settings' ? 'bg-sky-50/70' : 'bg-white'
+                      }`}
                     >
-                      <span className="w-9 h-9 rounded-xl bg-sky-50 text-[#0080EE] flex items-center justify-center shrink-0">
-                        <LayoutGrid className="w-4 h-4" />
+                      <span
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          activeTab === 'settings'
+                            ? 'bg-brand text-white shadow-xs shadow-brand/25'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        <Settings className="w-4 h-4" />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold text-slate-900">
-                          {lang === 'vi' ? 'Tất cả các Quỹ' : 'All Funds'}
+                        <div
+                          className={`text-sm font-bold leading-snug truncate ${
+                            activeTab === 'settings' ? 'text-brand' : 'text-slate-900'
+                          }`}
+                        >
+                          {lang === 'vi' ? 'Hồ sơ & Cài đặt hệ thống' : 'Profile & System Settings'}
                         </div>
-                        <div className="text-xs text-slate-500">
-                          {lang === 'vi' ? 'Xem và mở danh sách quỹ của bạn' : 'Browse and open your funds'}
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSetMenuOpen(false);
-                        onOpenCreateWorkspace();
-                      }}
-                      className="w-full min-h-[56px] px-3.5 py-2.5 flex items-center gap-3 text-left active:bg-slate-50"
-                    >
-                      <span className="w-9 h-9 rounded-xl bg-brand text-white flex items-center justify-center shrink-0">
-                        <Plus className="w-4 h-4 stroke-[2.5]" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold text-slate-900">
-                          {lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          {lang === 'vi' ? 'Quỹ cá nhân, nhóm gia đình hoặc tổ chức' : 'Personal, group, or organization fund'}
+                        <div className="text-xs text-slate-500 truncate mt-0.5">
+                          {lang === 'vi'
+                            ? 'Tài khoản, giao diện, sao lưu & tùy chọn'
+                            : 'Account, preferences, backup & system'}
                         </div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
+                      <ChevronRight
+                        className={`w-4 h-4 shrink-0 ${
+                          activeTab === 'settings' ? 'text-brand' : 'text-slate-300'
+                        }`}
+                      />
                     </button>
 
                     <button

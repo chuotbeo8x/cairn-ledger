@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
+import { useVisualViewport } from '../hooks/useVisualViewport.ts';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -175,57 +176,17 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [inputFocused, setInputFocused] = useState(false);
-  const [keyboardInset, setKeyboardInset] = useState(0);
-  const [visibleHeight, setVisibleHeight] = useState<number>(() =>
-    typeof window !== 'undefined' ? Math.round(window.visualViewport?.height || window.innerHeight) : 0,
-  );
-  const viewportTimersRef = useRef<number[]>([]);
-
-  const syncVisualViewport = () => {
-    if (typeof window === 'undefined') return;
-    const vv = window.visualViewport;
-    if (!vv) {
-      setKeyboardInset(0);
-      setVisibleHeight(window.innerHeight);
-      return;
-    }
-    const rawInset = Math.round(window.innerHeight - (vv.height + vv.offsetTop));
-    setKeyboardInset(rawInset > 40 ? rawInset : 0);
-    setVisibleHeight(Math.round(vv.height));
-  };
-
-  const scheduleViewportSync = () => {
-    syncVisualViewport();
-    if (typeof window === 'undefined') return;
-    viewportTimersRef.current.forEach((id) => window.clearTimeout(id));
-    viewportTimersRef.current = [
-      window.setTimeout(syncVisualViewport, 120),
-      window.setTimeout(syncVisualViewport, 300),
-      window.setTimeout(syncVisualViewport, 520),
-    ];
-  };
+  const {
+    keyboardInset,
+    visibleHeight,
+    scheduleSync: scheduleViewportSync,
+  } = useVisualViewport(!hideDockedBar);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    syncVisualViewport();
-    const vv = window.visualViewport;
-    vv?.addEventListener('resize', syncVisualViewport);
-    vv?.addEventListener('scroll', syncVisualViewport);
-    window.addEventListener('resize', syncVisualViewport);
-    return () => {
-      vv?.removeEventListener('resize', syncVisualViewport);
-      vv?.removeEventListener('scroll', syncVisualViewport);
-      window.removeEventListener('resize', syncVisualViewport);
-      viewportTimersRef.current.forEach((id) => window.clearTimeout(id));
-      viewportTimersRef.current = [];
-    };
-  }, []);
-
-  useEffect(() => {
-    if (open) {
+    if (open && !hideDockedBar) {
       scheduleViewportSync();
     }
-  }, [open]);
+  }, [open, hideDockedBar, scheduleViewportSync]);
 
   useEffect(() => {
     if (hideDockedBar && recognitionRef.current) {

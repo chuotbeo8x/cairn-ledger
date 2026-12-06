@@ -41,6 +41,11 @@ import type { TransactionDraft } from './QuickTransactionSheet.tsx';
 import { AppSelect } from './AppSelect.tsx';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
+import {
+  getBottomSheetOverlayStyle,
+  getBottomSheetPanelMaxHeight,
+  useVisualViewport,
+} from '../hooks/useVisualViewport.ts';
 import { isLocalStorageMode } from '../lib/localMode.ts';
 
 interface TransactionComposerProps {
@@ -90,6 +95,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
 }) => {
   const t = useDict(lang);
   useBodyScrollLock(open);
+  const vp = useVisualViewport(open);
   const browserOnline = useOnlineStatus();
   const isOffline = !isLocalStorageMode() && (!browserOnline || simulatedOffline);
   const [submitting, setSubmitting] = useState(false);
@@ -674,8 +680,13 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const advanceDelta =
     parentTx?.tx_type === 'ADVANCE' ? baseAmount - parentTx.base_amount : 0;
 
+  const sheetMaxHeight = getBottomSheetPanelMaxHeight(vp, 12);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end lg:items-stretch lg:justify-end">
+    <div
+      style={getBottomSheetOverlayStyle(vp)}
+      className="fixed inset-0 z-50 flex items-end lg:items-stretch lg:justify-end"
+    >
       <motion.div
         aria-hidden="true"
         initial={{ opacity: 0 }}
@@ -689,16 +700,19 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
         onSubmit={handleSubmit}
-        style={{ contain: 'layout style paint' }}
+        style={{
+          contain: 'layout style paint',
+          ...(sheetMaxHeight ? { maxHeight: sheetMaxHeight } : {}),
+        }}
         className="relative z-10 w-full lg:max-w-xl bg-white rounded-t-3xl lg:rounded-none lg:rounded-l-2xl border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col max-h-[92dvh] lg:max-h-screen shadow-2xl will-change-transform transform-gpu"
       >
         {/* Mobile grab handle */}
-        <div className="pt-3 pb-1 lg:hidden">
+        <div className="pt-3 pb-1 lg:hidden shrink-0">
           <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto" />
         </div>
 
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h3 className="text-base font-bold text-slate-900 truncate">
               {editingTx
@@ -746,7 +760,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         </div>
 
         {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-3.5">
           {isOffline && (
             <div className="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
               <WifiOff className="w-4 h-4 shrink-0" />
@@ -1257,7 +1271,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         </div>
 
         {/* Sticky Bottom CTA (Thumb-Zone Ergonomics) */}
-        <div className="p-4 border-t border-slate-200 bg-white pb-safe flex items-center gap-2.5">
+        <div className="p-4 border-t border-slate-200 bg-white pb-safe flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onClose}

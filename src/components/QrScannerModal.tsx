@@ -7,6 +7,11 @@ import { PlatformBridge } from '../core/platformBridge.ts';
 import { Lang } from '../types/ledger.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
+import {
+  getBottomSheetOverlayStyle,
+  getBottomSheetPanelMaxHeight,
+  useVisualViewport,
+} from '../hooks/useVisualViewport.ts';
 
 interface QrScannerModalProps {
   open: boolean;
@@ -106,6 +111,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const [decoded, setDecoded] = useState<ParsedVietQr | null>(null);
   const [showPasteBox, setShowPasteBox] = useState(false);
   useBodyScrollLock(open);
+  const vp = useVisualViewport(open);
 
   const stopStream = () => {
     activeRef.current = false;
@@ -293,8 +299,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
   const matchedBank = decoded?.bankBin ? findBankByBin(decoded.bankBin) : undefined;
 
+  const sheetMaxHeight = getBottomSheetPanelMaxHeight(vp, 16);
+
   const modalContent = (
     <div
+      style={getBottomSheetOverlayStyle(vp)}
       className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center bg-slate-950/50 p-0 sm:p-4 animate-fade-in"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
@@ -303,7 +312,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         }
       }}
     >
-      <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3.5 max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain pb-safe shadow-2xl animate-sheet-in">
+      <div
+        style={sheetMaxHeight ? { maxHeight: sheetMaxHeight } : undefined}
+        className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3.5 max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain pb-safe shadow-2xl animate-sheet-in"
+      >
         <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto sm:hidden" />
 
         <div className="flex items-start justify-between gap-2">

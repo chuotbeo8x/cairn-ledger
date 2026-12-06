@@ -36,6 +36,7 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import {
+  computeCarriedCredits,
   computeCycleMetrics,
   computeSettlementPlan,
   evaluateCyclePreFlightGuards,
@@ -48,6 +49,7 @@ import {
 import { AppSelect } from '../components/AppSelect.tsx';
 import {
   confirmSettlementItemPaid,
+  createSingleRefundSettlementItem,
   deleteSettlementItem,
   executeInterCycleRollover,
   findActiveSettlementSyncTransactions,
@@ -261,25 +263,44 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   onOpenShareSheet,
   onToast,
 }) => {
+  type SettlementPreset = 'POOL_DEBT_ONLY' | 'POOL_FULL' | 'P2P_DIRECT';
+
   const t = useDict(lang);
   const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
   const isAdminRole = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
   const isOrg = workspace.mode === 'ORGANIZATION';
+  const defaultPreset: SettlementPreset = isOrg
+    ? 'POOL_FULL'
+    : cycle?.settlement_mode === 'P2P_ONLY'
+      ? 'P2P_DIRECT'
+      : 'POOL_DEBT_ONLY';
+  const [settlementPreset, setSettlementPreset] = useState<SettlementPreset>(defaultPreset);
   const [billingMode, setBillingMode] = useState<BillingMode>('SEPARATE');
-  const [algorithm, setAlgorithm] = useState<SettlementAlgorithm>(
-    isOrg
-      ? 'POOL_SETTLEMENT'
-      : cycle?.settlement_mode === 'P2P_ONLY'
-        ? 'P2P_MIN_TRANSFERS'
-        : 'POOL_SETTLEMENT',
-  );
-  const [rolloverMode, setRolloverMode] = useState<RolloverMode>(
+  const [rolloverMode, setRolloverMode] = useState<RolloverMode>(() =>
     isOrg && workspace.default_rollover_mode === 'PARTIAL_ROLLOVER'
       ? 'POOL_ONLY_ROLLOVER'
-      : workspace.default_rollover_mode,
+      : defaultPreset === 'POOL_DEBT_ONLY' && workspace.default_rollover_mode === 'POOL_ONLY_ROLLOVER'
+        ? 'FULL_ROLLOVER'
+        : workspace.default_rollover_mode,
   );
-  const effectiveAlgorithm: SettlementAlgorithm = isOrg ? 'POOL_SETTLEMENT' : algorithm;
+  const [finishAction, setFinishAction] = useState<'ROLLOVER' | 'CLOSE_ONLY'>('ROLLOVER');
+  const [showAdvancedRollover, setShowAdvancedRollover] = useState(false);
+
+  const effectiveAlgorithm: SettlementAlgorithm = isOrg
+    ? 'POOL_SETTLEMENT'
+    : settlementPreset === 'P2P_DIRECT'
+      ? 'P2P_MIN_TRANSFERS'
+      : 'POOL_SETTLEMENT';
+  const collectDebtsOnly = settlementPreset === 'POOL_DEBT_ONLY';
   const effectiveBillingMode: BillingMode = isOrg ? 'SEPARATE' : billingMode;
+
+  const handleSelectPreset = (preset: SettlementPreset) => {
+    setSettlementPreset(preset);
+    if (preset === 'POOL_DEBT_ONLY' && rolloverMode === 'POOL_ONLY_ROLLOVER') {
+      setRolloverMode('FULL_ROLLOVER');
+    }
+  };
+
   const initialNextCycle = useMemo(
     () => suggestNextCycleInfo(cycle, cycles, lang),
     [cycle, cycles, lang],
@@ -309,10 +330,13 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   const [confirmDeleteSettlementId, setConfirmDeleteSettlementId] = useState<string | null>(null);
 
   useEffect(() => {
+    setSettlementPreset(defaultPreset);
+    setFinishAction('ROLLOVER');
+    setShowAdvancedRollover(false);
     setConfirmCloseCycle(false);
     setConfirmRollover(false);
     setConfirmDeleteSettlementId(null);
-  }, [cycle?.id]);
+  }, [cycle?.id, defaultPreset]);
 
   const hasSponsoredMembers = useMemo(
     () => members.some((m) => Boolean(m.sponsored_by_member_id)),
@@ -336,14 +360,85 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         algorithm: effectiveAlgorithm,
         billingMode: effectiveBillingMode,
         members,
+        collectDebtsOnly,
       }),
-    [metrics, effectiveAlgorithm, effectiveBillingMode, members],
+    [metrics, effectiveAlgorithm, effectiveBillingMode, members, collectDebtsOnly],
+  );
+
+  const carriedCreditsPreview = useMemo(
+    () =>
+      computeCarriedCredits({
+        positions: metrics.member_positions,
+        billingMode: effectiveBillingMode,
+        members,
+      }),
+    [metrics.member_positions, effectiveBillingMode, members],
+  );
+  const carriedCreditsTotal = useMemo(
+    () => carriedCreditsPreview.reduce((sum, item) => sum + item.amount, 0),
+    [carriedCreditsPreview],
   );
 
   const cycleSettlements = useMemo(
     () => settlementItems.filter((s) => !cycle || s.cycle_id === cycle.id),
     [settlementItems, cycle],
   );
+
+  const settlingCarriedCredits = useMemo(() => {
+    if (!cycle || cycle.status !== 'SETTLING') return [];
+    const pendingRefundMemberIds = new Set(
+      cycleSettlements
+        .filter((s) => s.status === 'PENDING' && s.from_member_id === SYSTEM_POOL_ID)
+        .map((s) => s.to_member_id),
+    );
+    return metrics.member_positions
+      .filter((p) => p.net_position > 0 && !pendingRefundMemberIds.has(p.member_id))
+      .sort((a, b) => b.net_position - a.net_position || a.display_name.localeCompare(b.display_name));
+  }, [cycle, cycleSettlements, metrics.member_positions]);
+
+  const rolloverSummary = useMemo(() => {
+    const exitingSet = new Set(exitingIds);
+    const nextPoolOpening = Math.max(0, metrics.pool_balance);
+    let carriedMembersCount = 0;
+    let carriedCreditsCount = 0;
+    let carriedCreditsSum = 0;
+    let carriedDebtsCount = 0;
+    let exitingOverdueCount = 0;
+
+    for (const pos of metrics.member_positions) {
+      const isExiting = exitingSet.has(pos.member_id);
+      const willCarry =
+        !isExiting &&
+        pos.net_position !== 0 &&
+        (rolloverMode === 'FULL_ROLLOVER' ||
+          (rolloverMode === 'PARTIAL_ROLLOVER' && pos.member_kind === 'REAL'));
+      if (willCarry) {
+        carriedMembersCount += 1;
+        if (pos.net_position > 0) {
+          carriedCreditsCount += 1;
+          carriedCreditsSum += pos.net_position;
+        } else {
+          carriedDebtsCount += 1;
+        }
+      }
+      if (isExiting && pos.net_position < 0) {
+        exitingOverdueCount += 1;
+      }
+    }
+
+    const pendingItemsCount = cycleSettlements.filter((s) => s.status === 'PENDING').length;
+
+    return {
+      nextPoolOpening,
+      carriedMembersCount,
+      carriedCreditsCount,
+      carriedCreditsSum,
+      carriedDebtsCount,
+      pendingItemsCount,
+      exitingOverdueCount,
+    };
+  }, [metrics.pool_balance, metrics.member_positions, rolloverMode, exitingIds, cycleSettlements]);
+
   const pastSettlements = useMemo(
     () =>
       settlementItems
@@ -581,11 +676,11 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
   const handleTransition = async (target: 'OPEN' | 'SETTLING' | 'CLOSED') => {
     if (busy || !cycle || !actorMember || !isAdminRole || workspace.archived) return;
-    if (target === 'SETTLING' && !guards.canTransitionToSettling) {
+    if ((target === 'SETTLING' || target === 'CLOSED') && !guards.canTransitionToSettling) {
       onToast(
         lang === 'vi'
-          ? 'Cần xử lý xong các mục đang chờ trước khi bắt đầu quyết toán.'
-          : 'Please resolve all pending items before starting settlement.',
+          ? 'Cần xử lý xong các mục đang chờ trước khi quyết toán hoặc khóa sổ.'
+          : 'Please resolve all pending items before settling or closing.',
       );
       return;
     }
@@ -597,6 +692,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         targetStatus: target,
         billingMode: effectiveBillingMode,
         algorithm: effectiveAlgorithm,
+        collectDebtsOnly,
         members,
         transactions,
         actor: actorMember,
@@ -661,6 +757,61 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
   if (!cycle) return null;
 
+  const presetOptions: Array<{
+    id: SettlementPreset;
+    title: string;
+    desc: string;
+    badge?: string;
+  }> = isOrg
+    ? [
+        {
+          id: 'POOL_FULL',
+          title: lang === 'vi' ? 'Thu & hoàn hết qua Quỹ' : 'Settle all via Pool',
+          desc:
+            lang === 'vi'
+              ? 'Hoàn trả nhân sự đã chi hộ và thu hồi tạm ứng / phần thiếu.'
+              : 'Reimburse out-of-pocket staff and recover advances.',
+        },
+        {
+          id: 'POOL_DEBT_ONLY',
+          title:
+            lang === 'vi'
+              ? 'Chỉ thu nợ — giữ chi hộ sang kỳ sau'
+              : 'Collect debts — carry credits',
+          desc:
+            lang === 'vi'
+              ? 'Chỉ tạo lệnh thu phần thiếu; tiền chi hộ dương giữ lại sang kỳ sau.'
+              : 'Only collect deficits; staff credits carry forward to next cycle.',
+        },
+      ]
+    : [
+        {
+          id: 'POOL_DEBT_ONLY',
+          title: lang === 'vi' ? 'Chỉ thu người còn thiếu' : 'Collect debts only',
+          badge: lang === 'vi' ? 'Khuyên dùng' : 'Recommended',
+          desc:
+            lang === 'vi'
+              ? 'Ai thiếu nộp vào quỹ; tiền dư của người khác giữ lại sang kỳ sau.'
+              : 'Debtors pay into pool; positive balances carry to next cycle.',
+        },
+        {
+          id: 'POOL_FULL',
+          title: lang === 'vi' ? 'Thu & hoàn hết qua Quỹ' : 'Settle all via Pool',
+          desc:
+            lang === 'vi'
+              ? 'Thu đủ người thiếu và hoàn trả ngay cho người đang dư.'
+              : 'Collect from debtors and refund all creditors now.',
+        },
+        {
+          id: 'P2P_DIRECT',
+          title: lang === 'vi' ? 'Chuyển trực tiếp' : 'Direct transfers',
+          desc:
+            lang === 'vi'
+              ? 'Người thiếu chuyển thẳng cho người dư, ít giao dịch nhất.'
+              : 'Debtors pay creditors directly with minimal transfers.',
+        },
+      ];
+
   return (
     <div className="space-y-6">
       {/* Cycle State & Readiness (compact) */}
@@ -697,63 +848,19 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 <span>{lang === 'vi' ? 'Chia sẻ' : 'Share'}</span>
               </button>
             )}
-            {isAdminRole && !workspace.archived && cycle.status === 'OPEN' && (
+            {isAdminRole && !workspace.archived && cycle.status === 'SETTLING' && (
               <button
                 type="button"
-                disabled={busy || !guards.canTransitionToSettling}
-                onClick={() => handleTransition('SETTLING')}
-                className="min-h-[40px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmCloseCycle(false);
+                  void handleTransition('OPEN');
+                }}
+                className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5"
               >
-                {lang === 'vi' ? 'Bắt đầu quyết toán' : 'Start Settlement'}
+                <RefreshCcw className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Mở lại kỳ' : 'Reopen'}</span>
               </button>
-            )}
-            {isAdminRole && !workspace.archived && cycle.status === 'SETTLING' && (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmCloseCycle(false);
-                    void handleTransition('OPEN');
-                  }}
-                  className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5"
-                >
-                  <RefreshCcw className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Mở lại' : 'Reopen'}</span>
-                </button>
-                {confirmCloseCycle ? (
-                  <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1">
-                    <span className="text-xs font-semibold text-rose-800">
-                      {lang === 'vi' ? 'Khóa sổ kỳ này?' : 'Lock this cycle?'}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleTransition('CLOSED')}
-                      className="min-h-[36px] px-3 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
-                    >
-                      {lang === 'vi' ? 'Khóa sổ' : 'Lock'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCloseCycle(false)}
-                      className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600"
-                    >
-                      {t.common.cancel}
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setConfirmCloseCycle(true)}
-                    className="min-h-[40px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 inline-flex items-center gap-1.5"
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'Chốt & khóa sổ' : 'Close Cycle'}</span>
-                  </button>
-                )}
-              </>
             )}
           </div>
         </div>
@@ -829,45 +936,80 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         )}
       </section>
 
-
-      {/* Settlement Engine Config & Preview / Persisted Items */}
-      <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 space-y-3">
+      {/* STEP 1: Settlement Config & Preview / Persisted Items */}
+      <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <h3 className="text-sm sm:text-base font-bold text-slate-900">
-            {isOrg
-              ? lang === 'vi'
-                ? 'Lệnh hoàn trả chi hộ & thu hồi tạm ứng'
-                : 'Reimbursements & Advance Recoveries'
-              : lang === 'vi'
-                ? 'Lệnh thanh toán'
-                : 'Settlement Transfers'}
-          </h3>
-          {isOrg ? (
-            <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl">
-              {lang === 'vi' ? 'Quyết toán tập trung qua Quỹ chung' : 'Via Organization Pool Only'}
-            </span>
-          ) : cycleSettlements.length > 0 || cycle.status !== 'OPEN' ? (
-            <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl">
-              {cycle.settlement_mode === 'P2P_ONLY'
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            {cycle.status !== 'CLOSED' && (
+              <span className="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-brand text-[11px] font-bold uppercase tracking-wide shrink-0">
+                {lang === 'vi' ? 'Bước 1' : 'Step 1'}
+              </span>
+            )}
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+              {isOrg
                 ? lang === 'vi'
-                  ? 'Chuyển trực tiếp (đã chốt)'
-                  : 'Minimal Direct (locked)'
+                  ? 'Thanh toán cuối kỳ (thu hồi & chi hộ)'
+                  : 'Period Settlement (Recoveries & Reimbursements)'
                 : lang === 'vi'
-                  ? 'Qua Quỹ chung (đã chốt)'
-                  : 'Via Shared Pool (locked)'}
+                  ? 'Thanh toán cuối kỳ (tùy chọn)'
+                  : 'End-of-Cycle Payments (Optional)'}
+            </h3>
+          </div>
+          {cycle.status !== 'OPEN' && (
+            <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl shrink-0 self-start sm:self-auto">
+              {isOrg
+                ? lang === 'vi'
+                  ? 'Quyết toán qua Quỹ chung'
+                  : 'Via Organization Pool'
+                : cycle.settlement_mode === 'P2P_ONLY'
+                  ? lang === 'vi'
+                    ? 'Chuyển trực tiếp (đã chốt)'
+                    : 'Direct Transfers (locked)'
+                  : lang === 'vi'
+                    ? 'Qua Quỹ chung (đã chốt)'
+                    : 'Via Shared Pool (locked)'}
             </span>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              <AppSelect
-                value={algorithm}
-                onChange={(val) => setAlgorithm(val as SettlementAlgorithm)}
-                className="max-w-full font-semibold h-9"
-                options={[
-                  { value: 'POOL_SETTLEMENT', label: lang === 'vi' ? 'Qua Quỹ chung' : 'Via Shared Pool' },
-                  { value: 'P2P_MIN_TRANSFERS', label: lang === 'vi' ? 'Chuyển trực tiếp (ít lệnh nhất)' : 'Minimal Direct Transfers' },
-                ]}
-              />
-              {hasSponsoredMembers && (
+          )}
+        </div>
+
+        {cycle.status === 'OPEN' && (
+          <div className="space-y-2.5">
+            <div className={`grid grid-cols-1 gap-2 ${isOrg ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+              {presetOptions.map((opt) => {
+                const selected = settlementPreset === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleSelectPreset(opt.id)}
+                    className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 ${
+                      selected
+                        ? 'border-brand bg-sky-50/75 ring-2 ring-brand/15 shadow-2xs'
+                        : 'border-slate-200 bg-white hover:bg-slate-50/80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                      <span className={`text-xs font-bold ${selected ? 'text-brand' : 'text-slate-900'}`}>
+                        {opt.title}
+                      </span>
+                      {opt.badge && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold shrink-0">
+                          {opt.badge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">{opt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {!isOrg && hasSponsoredMembers && (
+              <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                <span className="text-xs font-medium text-slate-600">
+                  {lang === 'vi' ? 'Khách được thành viên bảo lãnh:' : 'Sponsored guests:'}
+                </span>
                 <AppSelect
                   value={billingMode}
                   onChange={(val) => setBillingMode(val as BillingMode)}
@@ -877,11 +1019,10 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     { value: 'ROLLUP', label: lang === 'vi' ? 'Gộp vào người bảo lãnh' : 'Roll-up to Sponsor' },
                   ]}
                 />
-              )}
-            </div>
-          )}
-        </div>
-
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Live Preview when OPEN or Persisted Items when SETTLING/CLOSED */}
         {cycleSettlements.length > 0 ? (
@@ -1033,8 +1174,14 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               );
             })}
           </div>
+        ) : cycle.status !== 'OPEN' ? (
+          <div className="p-4 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
+            {lang === 'vi'
+              ? 'Không có lệnh thanh toán nào trong kỳ này.'
+              : 'No settlement transfers in this cycle.'}
+          </div>
         ) : (
-          <div data-table="true">
+          <div data-table="true" className="space-y-3">
             {previewPlan.length > 0 ? (
               <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
                 {previewPlan.map((tr, i) => (
@@ -1059,9 +1206,140 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               </div>
             ) : (
               <div className="p-4 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
-                {lang === 'vi' ? 'Mọi thành viên đều đã cân bằng 0 ₫.' : 'All member balances are already settled at 0.'}
+                {collectDebtsOnly && carriedCreditsPreview.length > 0
+                  ? lang === 'vi'
+                    ? 'Không có ai còn thiếu tiền — bạn có thể đi thẳng xuống Bước 2 để chuyển tiền dư sang kỳ mới.'
+                    : 'No members owe money — proceed to Step 2 below to carry positive balances to the next cycle.'
+                  : lang === 'vi'
+                    ? 'Mọi thành viên đều đã cân bằng 0 ₫.'
+                    : 'All member balances are already settled at 0.'}
               </div>
             )}
+
+            {/* Carried Credits Reassurance Callout when Debt-Only mode is active */}
+            {collectDebtsOnly && carriedCreditsPreview.length > 0 && (
+              <div className="rounded-xl border border-sky-200/90 bg-sky-50/75 p-3 space-y-2">
+                <div className="text-xs font-semibold text-sky-950">
+                  {lang === 'vi'
+                    ? `${carriedCreditsPreview.length} thành viên có số dư dương (+${formatCurrency(carriedCreditsTotal, workspace.base_currency)}) sẽ không tạo lệnh hoàn tiền — tự động giữ lại chuyển sang kỳ sau:`
+                    : `${carriedCreditsPreview.length} member(s) with positive balances (+${formatCurrency(carriedCreditsTotal, workspace.base_currency)}) will carry forward to the next cycle:`}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {carriedCreditsPreview.map((item) => (
+                    <span
+                      key={item.member_id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-sky-200 bg-white text-xs font-medium text-slate-800"
+                    >
+                      <span>{memberName(item.member_id)}</span>
+                      <span className="font-mono font-semibold text-emerald-700">
+                        +{formatCurrency(item.amount, workspace.base_currency)}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Step 1 Primary CTA */}
+            {isAdminRole && !workspace.archived && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {previewPlan.length > 0 ? (
+                  <button
+                    type="button"
+                    disabled={busy || !guards.canTransitionToSettling}
+                    onClick={() => handleTransition('SETTLING')}
+                    className="min-h-[42px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40 inline-flex items-center gap-1.5"
+                  >
+                    <span>
+                      {lang === 'vi'
+                        ? `Bắt đầu quyết toán (${previewPlan.length} lệnh)`
+                        : `Start Settlement (${previewPlan.length})`}
+                    </span>
+                  </button>
+                ) : carriedCreditsPreview.length > 0 ? (
+                  <button
+                    type="button"
+                    disabled={busy || !guards.canTransitionToSettling}
+                    onClick={() => handleTransition('SETTLING')}
+                    className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold disabled:opacity-40"
+                  >
+                    {lang === 'vi' ? 'Chuyển sang trạng thái quyết toán' : 'Enter Settlement State'}
+                  </button>
+                ) : null}
+                <span className="text-[11px] text-slate-500">
+                  {previewPlan.length > 0
+                    ? lang === 'vi'
+                      ? 'Hoặc bỏ qua bước thu và chuyển thẳng công nợ ở Bước 2 bên dưới.'
+                      : 'Or skip payments and roll balances directly in Step 2 below.'
+                    : null}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* During SETTLING: show positive balances kept for next cycle + optional 1-click "Hoàn tiền ngay" */}
+        {cycle.status === 'SETTLING' && settlingCarriedCredits.length > 0 && (
+          <div className="rounded-xl border border-sky-200/90 bg-sky-50/70 p-3.5 space-y-2.5">
+            <div className="space-y-0.5">
+              <div className="text-xs font-bold text-sky-950">
+                {lang === 'vi'
+                  ? 'Tiền dư / công hoàn giữ lại cho kỳ sau'
+                  : 'Positive balances held for next cycle'}
+              </div>
+              <p className="text-[11px] text-sky-900/80">
+                {lang === 'vi'
+                  ? 'Những thành viên dưới đây sẽ tự động mang số dư dương sang kỳ mới ở Bước 2 (hoặc bấm "Hoàn tiền ngay" nếu muốn trả luôn trong kỳ này).'
+                  : 'These members automatically carry positive balances to the next cycle in Step 2 (or tap "Refund now" to pay out immediately).'}
+              </p>
+            </div>
+            <div className="divide-y divide-sky-200/60 bg-white rounded-xl border border-sky-200/80 overflow-hidden">
+              {settlingCarriedCredits.map((pos) => (
+                <div
+                  key={pos.member_id}
+                  className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-semibold text-slate-900 truncate">{pos.display_name}</span>
+                    <span className="font-mono font-bold text-emerald-700 shrink-0">
+                      +{formatCurrency(pos.net_position, workspace.base_currency)}
+                    </span>
+                  </div>
+                  {isAdminRole && !workspace.archived && actorMember && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await createSingleRefundSettlementItem({
+                            workspace,
+                            cycle,
+                            memberId: pos.member_id,
+                            amount: pos.net_position,
+                            billingMode: effectiveBillingMode,
+                            existingItems: settlementItems,
+                            actor: actorMember,
+                          });
+                          onToast(
+                            lang === 'vi'
+                              ? `Đã tạo lệnh hoàn tiền cho ${pos.display_name}.`
+                              : `Created refund transfer for ${pos.display_name}.`,
+                          );
+                        } catch (err) {
+                          onToast((err as Error).message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="min-h-[34px] px-2.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold shrink-0 disabled:opacity-45"
+                    >
+                      {lang === 'vi' ? 'Hoàn tiền ngay' : 'Refund now'}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </section>
@@ -1136,212 +1414,469 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         </section>
       )}
 
-      {/* Inter-Cycle Rollover Wizard */}
+      {/* STEP 2: Unified Finish This Cycle Section */}
       {isAdminRole && !workspace.archived && cycle.status !== 'CLOSED' && (
-        <form onSubmit={handleRollover} className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <Repeat className="w-4 h-4 text-emerald-700" />
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              {lang === 'vi' ? 'Chuyển số dư sang kỳ mới' : 'Rollover to Next Cycle'}
-            </h3>
-          </div>
-          <p className="text-xs text-slate-600">
-            {lang === 'vi'
-              ? 'Khóa sổ kỳ hiện tại và tự động chuyển tiền tồn quỹ cùng công nợ sang kỳ tiếp theo. Thành viên rời nhóm còn nợ sẽ được theo dõi tại Danh sách công nợ quá hạn.'
-              : 'Closes this cycle and carries forward remaining pool funds and member balances to the next cycle.'}
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-slate-700">{lang === 'vi' ? 'Tên kỳ mới' : 'Next Cycle Name'}</label>
-                <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">
-                  {autoNextCycleCode}
-                </span>
-              </div>
-              <input
-                type="text"
-                required
-                value={nextCycleName}
-                onChange={(e) => setNextCycleName(e.target.value)}
-                className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs text-slate-900"
-              />
+        <section className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold uppercase tracking-wide shrink-0">
+                {lang === 'vi' ? 'Bước 2' : 'Step 2'}
+              </span>
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                {lang === 'vi' ? 'Kết thúc kỳ hiện tại' : 'Finish This Cycle'}
+              </h3>
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700">{lang === 'vi' ? 'Cách chuyển số dư' : 'Rollover Method'}</label>
-              <AppSelect
-                value={rolloverMode}
-                onChange={(val) => setRolloverMode(val as RolloverMode)}
-                className="w-full"
-                options={
-                  isOrg
-                    ? [
-                        { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only' },
-                        { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ nhân sự' : 'Pool & Staff Balances' },
-                      ]
-                    : [
-                        { value: 'FULL_ROLLOVER', label: lang === 'vi' ? 'Chuyển tồn quỹ & công nợ thành viên' : 'Pool & Member Balances' },
-                        { value: 'POOL_ONLY_ROLLOVER', label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only' },
-                        { value: 'PARTIAL_ROLLOVER', label: lang === 'vi' ? 'Chốt khách vãng lai, giữ nhóm chính' : 'Settle Guests, Keep Core' },
-                      ]
-                }
-              />
-            </div>
-          </div>
 
-          {/* Collapsible secondary option: mark exiting members */}
-          {metrics.member_positions.length > 0 && (
-            <div className="rounded-xl border border-slate-200/90 bg-slate-50/50 overflow-hidden">
+            <div
+              role="tablist"
+              aria-label={lang === 'vi' ? 'Cách kết thúc kỳ' : 'Cycle finish action'}
+              className="inline-flex rounded-xl bg-slate-100 p-1 self-start sm:self-auto shrink-0"
+            >
               <button
                 type="button"
-                onClick={() => setShowExitingPicker((v) => !v)}
-                aria-expanded={showExitingPicker}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition-colors"
+                role="tab"
+                aria-selected={finishAction === 'ROLLOVER'}
+                onClick={() => {
+                  setFinishAction('ROLLOVER');
+                  setConfirmCloseCycle(false);
+                }}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  finishAction === 'ROLLOVER'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <UserMinus className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs font-medium text-slate-700 truncate">
-                    {isOrg
-                      ? lang === 'vi'
-                        ? 'Đánh dấu nhân sự rời tổ chức (tùy chọn)'
-                        : 'Mark departing staff (optional)'
-                      : lang === 'vi'
-                        ? 'Đánh dấu thành viên rời nhóm (tùy chọn)'
-                        : 'Mark leaving members (optional)'}
+                <Repeat className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>{lang === 'vi' ? 'Chốt kỳ & Mở kỳ mới' : 'Close & Rollover'}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={finishAction === 'CLOSE_ONLY'}
+                onClick={() => {
+                  setFinishAction('CLOSE_ONLY');
+                  setConfirmRollover(false);
+                }}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  finishAction === 'CLOSE_ONLY'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>{lang === 'vi' ? 'Chỉ khóa sổ' : 'Close Only'}</span>
+              </button>
+            </div>
+          </div>
+
+          {finishAction === 'ROLLOVER' ? (
+            <form onSubmit={handleRollover} className="space-y-4">
+              {/* Live 3-line summary */}
+              <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 p-3.5 space-y-1.5 text-xs text-slate-700">
+                <div className="flex items-center justify-between gap-2">
+                  <span>{lang === 'vi' ? 'Tồn quỹ chuyển sang kỳ mới' : 'Pool carried to next cycle'}:</span>
+                  <span className="font-mono font-bold text-slate-900 tabular-nums">
+                    {formatCurrency(rolloverSummary.nextPoolOpening, workspace.base_currency)}
                   </span>
-                  {exitingIds.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[11px] font-semibold shrink-0">
-                      {lang === 'vi' ? `Đã chọn ${exitingIds.length}` : `${exitingIds.length} selected`}
+                </div>
+                <div className="text-slate-700 leading-relaxed">
+                  {rolloverSummary.carriedMembersCount > 0 ? (
+                    <>
+                      <span className="font-medium">
+                        {lang === 'vi'
+                          ? `Chuyển ${rolloverSummary.carriedMembersCount} số dư sang kỳ sau: `
+                          : `Carrying ${rolloverSummary.carriedMembersCount} member balances: `}
+                      </span>
+                      <span className="text-slate-600">
+                        {[
+                          rolloverSummary.carriedCreditsCount > 0
+                            ? lang === 'vi'
+                              ? `${rolloverSummary.carriedCreditsCount} có tiền dư (${formatCurrency(rolloverSummary.carriedCreditsSum, workspace.base_currency)})`
+                              : `${rolloverSummary.carriedCreditsCount} with credit (${formatCurrency(rolloverSummary.carriedCreditsSum, workspace.base_currency)})`
+                            : '',
+                          rolloverSummary.carriedDebtsCount > 0
+                            ? lang === 'vi'
+                              ? `${rolloverSummary.carriedDebtsCount} còn thiếu`
+                              : `${rolloverSummary.carriedDebtsCount} owing`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-slate-600">
+                      {rolloverMode === 'POOL_ONLY_ROLLOVER'
+                        ? lang === 'vi'
+                          ? 'Chỉ chuyển tồn quỹ chung; không mang công nợ cá nhân sang kỳ mới.'
+                          : 'Shared pool only; individual balances stay settled in this cycle.'
+                        : lang === 'vi'
+                          ? 'Không có công nợ hay tiền dư thành viên cần chuyển sang kỳ sau.'
+                          : 'No member credits or debts to carry forward.'}
                     </span>
                   )}
                 </div>
-                <ChevronDown
-                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
-                    showExitingPicker ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {!showExitingPicker && exitingIds.length > 0 && (
-                <div className="px-3.5 pb-2.5 flex flex-wrap gap-1.5">
-                  {exitingIds.map((id) => {
-                    const pos = metrics.member_positions.find((p) => p.member_id === id);
-                    if (!pos) return null;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setExitingIds((prev) => prev.filter((x) => x !== id))}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-medium hover:bg-rose-100 transition-colors"
-                      >
-                        <span>
-                          {pos.display_name} ({formatCurrency(pos.net_position, workspace.base_currency, true)})
-                        </span>
-                        <X className="w-3 h-3 shrink-0" />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {showExitingPicker && (
-                <div className="px-3.5 pb-3 pt-2 border-t border-slate-200/80 space-y-2.5 bg-white">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span>
-                      {isOrg
-                        ? lang === 'vi'
-                          ? 'Nhân sự còn tạm ứng chưa hoàn khi nghỉ sẽ được chuyển vào Danh sách công nợ quá hạn.'
-                          : 'Unsettled advances for departing staff move to Overdue Balances.'
-                        : lang === 'vi'
-                          ? 'Thành viên còn dư nợ khi rời nhóm sẽ được lưu vào Danh sách công nợ quá hạn.'
-                          : 'Unpaid balances for leaving members move to Overdue Balances.'}
-                    </span>
-                    {exitingIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setExitingIds([])}
-                        className="font-semibold text-rose-700 hover:underline shrink-0"
-                      >
-                        {lang === 'vi' ? 'Bỏ chọn tất cả' : 'Clear all'}
-                      </button>
+                {(rolloverSummary.pendingItemsCount > 0 || rolloverSummary.exitingOverdueCount > 0) && (
+                  <div className="pt-1 border-t border-slate-200/80 text-[11px] text-amber-800 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {rolloverSummary.pendingItemsCount > 0 && (
+                      <span>
+                        {lang === 'vi'
+                          ? `${rolloverSummary.pendingItemsCount} lệnh quyết toán chưa trả sẽ được chuyển sang kỳ mới.`
+                          : `${rolloverSummary.pendingItemsCount} pending settlement item(s) will roll over.`}
+                      </span>
+                    )}
+                    {rolloverSummary.exitingOverdueCount > 0 && (
+                      <span>
+                        {isOrg
+                          ? lang === 'vi'
+                            ? `${rolloverSummary.exitingOverdueCount} nhân sự nghỉ việc còn nợ chuyển sang Quá hạn.`
+                            : `${rolloverSummary.exitingOverdueCount} departing staff owing move to Overdue.`
+                          : lang === 'vi'
+                            ? `${rolloverSummary.exitingOverdueCount} thành viên rời nhóm còn nợ chuyển sang Quá hạn.`
+                            : `${rolloverSummary.exitingOverdueCount} leaving member(s) owing move to Overdue.`}
+                      </span>
                     )}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-52 overflow-y-auto pr-0.5">
-                    {metrics.member_positions.map((pos) => {
-                      const selected = exitingIds.includes(pos.member_id);
-                      return (
-                        <button
-                          key={pos.member_id}
-                          type="button"
-                          onClick={() =>
-                            setExitingIds((prev) =>
-                              prev.includes(pos.member_id)
-                                ? prev.filter((x) => x !== pos.member_id)
-                                : [...prev, pos.member_id],
-                            )
-                          }
-                          className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-2 text-left transition-colors ${
-                            selected
-                              ? 'border-rose-300 bg-rose-50 text-rose-900 font-semibold'
-                              : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100/70'
-                          }`}
-                        >
-                          <span className="truncate">{pos.display_name}</span>
-                          <span
-                            className={`font-mono text-[11px] tabular-nums shrink-0 ${
-                              pos.net_position < 0
-                                ? 'text-rose-700'
-                                : pos.net_position > 0
-                                  ? 'text-emerald-700'
-                                  : 'text-slate-400'
-                            }`}
-                          >
-                            {formatCurrency(pos.net_position, workspace.base_currency, true)}
+                )}
+              </div>
+
+              {/* Next cycle name & auto code */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700">
+                    {lang === 'vi' ? 'Tên kỳ mới' : 'Next Cycle Name'}
+                  </label>
+                  <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md">
+                    {autoNextCycleCode}
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={nextCycleName}
+                  onChange={(e) => setNextCycleName(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-slate-300 px-3 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
+                />
+              </div>
+
+              {/* Collapsible Advanced Options */}
+              {(() => {
+                const baselineRollover = isOrg
+                  ? workspace.default_rollover_mode === 'PARTIAL_ROLLOVER'
+                    ? 'POOL_ONLY_ROLLOVER'
+                    : workspace.default_rollover_mode
+                  : collectDebtsOnly && workspace.default_rollover_mode === 'POOL_ONLY_ROLLOVER'
+                    ? 'FULL_ROLLOVER'
+                    : workspace.default_rollover_mode;
+                const isCustomized = rolloverMode !== baselineRollover || exitingIds.length > 0;
+                return (
+                  <div className="rounded-xl border border-slate-200/90 bg-slate-50/50 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedRollover((v) => !v)}
+                      aria-expanded={showAdvancedRollover}
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition-colors"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                        <span className="text-xs font-semibold text-slate-700">
+                          {lang === 'vi' ? 'Tùy chọn nâng cao' : 'Advanced options'}
+                        </span>
+                        {isCustomized && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-sky-100 text-brand text-[11px] font-semibold shrink-0">
+                            {exitingIds.length > 0
+                              ? lang === 'vi'
+                                ? `${exitingIds.length} rời nhóm`
+                                : `${exitingIds.length} leaving`
+                              : lang === 'vi'
+                                ? 'Đã tùy chỉnh'
+                                : 'Customized'}
                           </span>
-                        </button>
-                      );
-                    })}
+                        )}
+                      </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                          showAdvancedRollover ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {showAdvancedRollover && (
+                      <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-200/80 space-y-3 bg-white">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-slate-700">
+                            {lang === 'vi' ? 'Cách chuyển số dư' : 'Rollover Method'}
+                          </label>
+                          <AppSelect
+                            value={rolloverMode}
+                            onChange={(val) => setRolloverMode(val as RolloverMode)}
+                            className="w-full"
+                            options={
+                              isOrg
+                                ? [
+                                    {
+                                      value: 'POOL_ONLY_ROLLOVER',
+                                      label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only',
+                                    },
+                                    {
+                                      value: 'FULL_ROLLOVER',
+                                      label:
+                                        lang === 'vi'
+                                          ? 'Chuyển tồn quỹ & công nợ nhân sự'
+                                          : 'Pool & Staff Balances',
+                                    },
+                                  ]
+                                : [
+                                    {
+                                      value: 'FULL_ROLLOVER',
+                                      label:
+                                        lang === 'vi'
+                                          ? 'Chuyển tồn quỹ & công nợ thành viên'
+                                          : 'Pool & Member Balances',
+                                    },
+                                    {
+                                      value: 'POOL_ONLY_ROLLOVER',
+                                      label: lang === 'vi' ? 'Chỉ chuyển tồn quỹ chung' : 'Shared Pool Only',
+                                    },
+                                    {
+                                      value: 'PARTIAL_ROLLOVER',
+                                      label:
+                                        lang === 'vi'
+                                          ? 'Chốt khách vãng lai, giữ nhóm chính'
+                                          : 'Settle Guests, Keep Core',
+                                    },
+                                  ]
+                            }
+                          />
+                          <p className="text-[11px] text-slate-500 leading-relaxed">
+                            {rolloverMode === 'FULL_ROLLOVER'
+                              ? lang === 'vi'
+                                ? 'Mang cả tiền dư lẫn nợ còn lại của từng thành viên sang kỳ tiếp theo.'
+                                : 'Carries forward both credits and debts for every member into the next cycle.'
+                              : rolloverMode === 'POOL_ONLY_ROLLOVER'
+                                ? lang === 'vi'
+                                  ? 'Chỉ giữ tồn quỹ chung; mọi thành viên bắt đầu kỳ mới với số dư 0.'
+                                  : 'Only carries forward the shared pool; everyone starts the next cycle at 0.'
+                                : lang === 'vi'
+                                  ? 'Giữ số dư thành viên chính thức; các thành viên tạm/khách vãng lai được chốt dứt điểm.'
+                                  : 'Carries forward core members while finalizing guest/temporary balances.'}
+                          </p>
+                        </div>
+
+                        {metrics.member_positions.length > 0 && (
+                          <div className="rounded-xl border border-slate-200/90 bg-slate-50/50 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setShowExitingPicker((v) => !v)}
+                              aria-expanded={showExitingPicker}
+                              className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition-colors"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <UserMinus className="w-4 h-4 text-slate-500 shrink-0" />
+                                <span className="text-xs font-medium text-slate-700 truncate">
+                                  {isOrg
+                                    ? lang === 'vi'
+                                      ? 'Đánh dấu nhân sự rời tổ chức (tùy chọn)'
+                                      : 'Mark departing staff (optional)'
+                                    : lang === 'vi'
+                                      ? 'Đánh dấu thành viên rời nhóm (tùy chọn)'
+                                      : 'Mark leaving members (optional)'}
+                                </span>
+                                {exitingIds.length > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[11px] font-semibold shrink-0">
+                                    {lang === 'vi' ? `Đã chọn ${exitingIds.length}` : `${exitingIds.length} selected`}
+                                  </span>
+                                )}
+                              </div>
+                              <ChevronDown
+                                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                                  showExitingPicker ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+
+                            {!showExitingPicker && exitingIds.length > 0 && (
+                              <div className="px-3 pb-2.5 flex flex-wrap gap-1.5">
+                                {exitingIds.map((id) => {
+                                  const pos = metrics.member_positions.find((p) => p.member_id === id);
+                                  if (!pos) return null;
+                                  return (
+                                    <button
+                                      key={id}
+                                      type="button"
+                                      onClick={() => setExitingIds((prev) => prev.filter((x) => x !== id))}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-medium hover:bg-rose-100 transition-colors"
+                                    >
+                                      <span>
+                                        {pos.display_name} ({formatCurrency(pos.net_position, workspace.base_currency, true)})
+                                      </span>
+                                      <X className="w-3 h-3 shrink-0" />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {showExitingPicker && (
+                              <div className="px-3 pb-3 pt-2 border-t border-slate-200/80 space-y-2.5 bg-white">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                                  <span>
+                                    {isOrg
+                                      ? lang === 'vi'
+                                        ? 'Nhân sự còn tạm ứng chưa hoàn khi nghỉ sẽ được chuyển vào Danh sách công nợ quá hạn.'
+                                        : 'Unsettled advances for departing staff move to Overdue Balances.'
+                                      : lang === 'vi'
+                                        ? 'Thành viên còn dư nợ khi rời nhóm sẽ được lưu vào Danh sách công nợ quá hạn.'
+                                        : 'Unpaid balances for leaving members move to Overdue Balances.'}
+                                  </span>
+                                  {exitingIds.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setExitingIds([])}
+                                      className="font-semibold text-rose-700 hover:underline shrink-0"
+                                    >
+                                      {lang === 'vi' ? 'Bỏ chọn tất cả' : 'Clear all'}
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-52 overflow-y-auto pr-0.5">
+                                  {metrics.member_positions.map((pos) => {
+                                    const selected = exitingIds.includes(pos.member_id);
+                                    return (
+                                      <button
+                                        key={pos.member_id}
+                                        type="button"
+                                        onClick={() =>
+                                          setExitingIds((prev) =>
+                                            prev.includes(pos.member_id)
+                                              ? prev.filter((x) => x !== pos.member_id)
+                                              : [...prev, pos.member_id],
+                                          )
+                                        }
+                                        className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-2 text-left transition-colors ${
+                                          selected
+                                            ? 'border-rose-300 bg-rose-50 text-rose-900 font-semibold'
+                                            : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100/70'
+                                        }`}
+                                      >
+                                        <span className="truncate">{pos.display_name}</span>
+                                        <span
+                                          className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                                            pos.net_position < 0
+                                              ? 'text-rose-700'
+                                              : pos.net_position > 0
+                                                ? 'text-emerald-700'
+                                                : 'text-slate-400'
+                                          }`}
+                                        >
+                                          {formatCurrency(pos.net_position, workspace.base_currency, true)}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {confirmRollover ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="text-xs text-amber-950 font-medium">
+                    {lang === 'vi'
+                      ? `Xác nhận khóa kỳ "${cycle.name}" và chuyển số dư sang kỳ "${nextCycleName.trim() || initialNextCycle.name}"?`
+                      : `Confirm locking "${cycle.name}" and rolling balances to "${nextCycleName.trim() || initialNextCycle.name}"?`}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmRollover(false)}
+                      className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+                    >
+                      {t.common.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busy || !guards.canTransitionToSettling}
+                      className="min-h-[38px] px-4 rounded-lg bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
+                    >
+                      {busy ? '...' : lang === 'vi' ? 'Xác nhận chuyển kỳ' : 'Confirm Rollover'}
+                    </button>
                   </div>
                 </div>
-              )}
-            </div>
-          )}
-
-          {confirmRollover ? (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="text-xs text-amber-950 font-medium">
-                {lang === 'vi'
-                  ? `Xác nhận khóa kỳ "${cycle.name}" và chuyển số dư sang kỳ "${nextCycleName.trim() || initialNextCycle.name}"?`
-                  : `Confirm locking "${cycle.name}" and rolling balances to "${nextCycleName.trim() || initialNextCycle.name}"?`}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setConfirmRollover(false)}
-                  className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
-                >
-                  {t.common.cancel}
-                </button>
+              ) : (
                 <button
                   type="submit"
                   disabled={busy || !guards.canTransitionToSettling}
-                  className="min-h-[38px] px-4 rounded-lg bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
+                  className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
                 >
-                  {busy ? '...' : lang === 'vi' ? 'Xác nhận chuyển kỳ' : 'Confirm Rollover'}
+                  {busy ? '...' : lang === 'vi' ? 'Chốt kỳ & Mở kỳ mới' : 'Close & Start Next Cycle'}
                 </button>
-              </div>
-            </div>
+              )}
+            </form>
           ) : (
-            <button
-              type="submit"
-              disabled={busy || !guards.canTransitionToSettling}
-              className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
-            >
-              {busy ? '...' : lang === 'vi' ? 'Chốt kỳ & Mở kỳ tiếp theo' : 'Close & Start Next Cycle'}
-            </button>
+            <div className="space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {lang === 'vi'
+                  ? 'Khóa sổ hoàn toàn kỳ này mà không tạo kỳ tiếp theo. Mọi giao dịch kỳ này sẽ không thể chỉnh sửa; nếu muốn mở kỳ khác sau này, bạn có thể tạo tại Lịch sử kỳ.'
+                  : 'Lock this cycle completely without creating a new cycle yet. All transactions in this cycle become read-only.'}
+              </p>
+
+              {rolloverSummary.pendingItemsCount > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-start gap-2 text-xs text-amber-950">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    {lang === 'vi'
+                      ? `Hiện còn ${rolloverSummary.pendingItemsCount} lệnh quyết toán chưa xác nhận đã trả. Nếu chỉ khóa sổ mà không mở kỳ mới, các khoản dư còn lại sẽ không tự chuyển sang kỳ tiếp theo.`
+                      : `${rolloverSummary.pendingItemsCount} pending settlement item(s) are still unpaid. Closing without rollover will not automatically carry balances forward.`}
+                  </span>
+                </div>
+              )}
+
+              {confirmCloseCycle ? (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="text-xs text-rose-950 font-medium">
+                    {lang === 'vi'
+                      ? `Xác nhận khóa sổ vĩnh viễn kỳ "${cycle.name}"?`
+                      : `Confirm permanently closing "${cycle.name}"?`}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmCloseCycle(false)}
+                      className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+                    >
+                      {t.common.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !guards.canTransitionToSettling}
+                      onClick={() => void handleTransition('CLOSED')}
+                      className="min-h-[38px] px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      {busy ? '...' : lang === 'vi' ? 'Xác nhận khóa sổ' : 'Confirm Close'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || !guards.canTransitionToSettling}
+                  onClick={() => setConfirmCloseCycle(true)}
+                  className="min-h-[44px] px-5 rounded-xl border border-slate-300 bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40"
+                >
+                  {busy ? '...' : lang === 'vi' ? 'Khóa sổ kỳ này' : 'Close This Cycle'}
+                </button>
+              )}
+            </div>
           )}
-        </form>
+        </section>
       )}
 
       {/* Global Overdue Debt Registry */}

@@ -105,6 +105,7 @@ export interface WorkspaceMember {
   default_weight: number;
   sponsored_by_member_id: string;
   sub_group_id: string;
+  sub_group_ids?: string[];
   claim_token: string;
   claimed_with_token?: string;
   status: MemberStatus;

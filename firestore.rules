@@ -203,7 +203,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'workspace_id', 'user_id', 'display_name', 'member_kind', 'base_role',
-          'default_weight', 'sponsored_by_member_id', 'sub_group_id', 'claim_token',
+          'default_weight', 'sponsored_by_member_id', 'sub_group_id', 'sub_group_ids', 'claim_token',
           'claimed_with_token', 'status', 'merged_into_member_id', 'payment_bank_bin',
           'payment_account_no', 'payment_account_name', 'email', 'avatar_url', 'created_at'
         ]) &&
@@ -216,6 +216,7 @@ service cloud.firestore {
         data.default_weight is number && data.default_weight > 0 && data.default_weight <= 100 &&
         data.sponsored_by_member_id is string && data.sponsored_by_member_id.size() <= 128 &&
         data.sub_group_id is string && data.sub_group_id.size() <= 128 &&
+        (!('sub_group_ids' in data) || (data.sub_group_ids is list && data.sub_group_ids.size() <= 25)) &&
         data.claim_token is string && data.claim_token.size() <= 128 &&
         (!('claimed_with_token' in data) || (data.claimed_with_token is string && data.claimed_with_token.size() <= 128)) &&
         data.status in ['ACTIVE', 'MERGED', 'ANONYMIZED', 'EXITED'] &&
@@ -932,7 +933,7 @@ service cloud.firestore {
                 (incomingData.base_role != 'OWNER' || existingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
                 diffKeys.hasOnly([
                   'user_id', 'display_name', 'member_kind', 'base_role', 'default_weight',
-                  'sponsored_by_member_id', 'sub_group_id', 'claim_token', 'status',
+                  'sponsored_by_member_id', 'sub_group_id', 'sub_group_ids', 'claim_token', 'status',
                   'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
                   'payment_account_name', 'email', 'avatar_url'
                 ])) ||

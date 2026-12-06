@@ -8,7 +8,7 @@ import {
   TxType,
   WorkspaceMember,
 } from '../../types/ledger.ts';
-import { formatCurrency } from '../../core/ledgerMath.ts';
+import { formatCurrency, getMemberSubGroupIds } from '../../core/ledgerMath.ts';
 
 export interface MemberSplitGridProps {
   txType: TxType;
@@ -236,7 +236,11 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
         {activeMembers.map((m) => {
           const checked = selectedBeneficiaries.includes(m.id);
           const computed = splitPreview.splits.find((s) => s.member_id === m.id);
-          const sgName = m.sub_group_id ? subGroupNameById.get(m.sub_group_id) : undefined;
+          const sgNames = getMemberSubGroupIds(m)
+            .map((gid) => subGroupNameById.get(gid))
+            .filter((n): n is string => Boolean(n));
+          const sgLabel =
+            sgNames.length <= 1 ? sgNames[0] || '' : `${sgNames[0]} +${sgNames.length - 1}`;
           const isAdvance = txType === 'ADVANCE';
           const hasEditableInput =
             checked &&
@@ -293,8 +297,11 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
               >
                 {headerContent}
                 <div className="flex items-center justify-between gap-1 w-full min-w-0">
-                  <span className="text-[10px] text-slate-400 truncate">
-                    {sgName ||
+                  <span
+                    title={sgNames.length > 0 ? sgNames.join(', ') : undefined}
+                    className="text-[10px] text-slate-400 truncate"
+                  >
+                    {sgLabel ||
                       (m.default_weight !== 1 && splitMode !== 'WEIGHTED'
                         ? `×${m.default_weight}`
                         : '')}
@@ -326,9 +333,12 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
                 className="w-full text-left flex items-center justify-between gap-1 min-w-0"
               >
                 {headerContent}
-                {sgName && (
-                  <span className="text-[10px] text-slate-400 truncate shrink-0 max-w-[42%]">
-                    {sgName}
+                {sgLabel && (
+                  <span
+                    title={sgNames.join(', ')}
+                    className="text-[10px] text-slate-400 truncate shrink-0 max-w-[42%]"
+                  >
+                    {sgLabel}
                   </span>
                 )}
               </button>

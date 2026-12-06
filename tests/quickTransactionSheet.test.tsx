@@ -281,5 +281,34 @@ describe('QuickTransactionSheet end-to-end flow', () => {
     expect(row!.className).not.toContain('flex-wrap');
     expect(row!.className).not.toContain('overflow-x-auto');
   });
+
+  it('renders nothing and does not lock body scroll or capture Escape when hideDockedBar is true', () => {
+    const onOpenChange = vi.fn();
+    document.body.style.overflow = '';
+    const { container } = render(
+      <QuickTransactionSheet
+        open={true}
+        hideDockedBar={true}
+        onOpenChange={onOpenChange}
+        onExpandToFull={vi.fn()}
+        workspace={workspace}
+        cycle={cycle}
+        actorMember={members[0]}
+        members={members}
+        funds={funds}
+        accounts={accounts}
+        lang="vi"
+        simulatedOffline={false}
+        onSuccess={vi.fn()}
+        onOfflineQueued={vi.fn()}
+      />,
+    );
+
+    expect(container.innerHTML).toBe('');
+    expect(document.body.style.overflow).not.toBe('hidden');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
 });
+
 

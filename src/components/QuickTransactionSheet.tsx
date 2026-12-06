@@ -96,8 +96,9 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   onOfflineQueued,
 }) => {
   const browserOnline = useOnlineStatus();
-  useBodyScrollLock(open);
-  useEscapeKey(open, () => onOpenChange(false));
+  const isSheetEffectivelyOpen = open && !hideDockedBar;
+  useBodyScrollLock(isSheetEffectivelyOpen);
+  useEscapeKey(isSheetEffectivelyOpen, () => onOpenChange(false));
   const isOffline = !browserOnline || simulatedOffline;
 
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);

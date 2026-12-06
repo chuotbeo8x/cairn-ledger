@@ -49,16 +49,7 @@ import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { LedgerCardView } from '../components/LedgerCardView.tsx';
 import { ActionIconButton } from '../components/ActionIconButton.tsx';
-
-function normalizeSearchText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'd')
-    .toLowerCase()
-    .trim();
-}
+import { normalizeSearchText } from '../core/searchText.ts';
 
 /**
  * Parses numeric amount queries including formatted numbers ("500.000", "500,000")

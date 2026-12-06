@@ -2533,6 +2533,8 @@ export function AuthenticatedApp({
                   cycles={wsData.cycles}
                   activeCycle={activeCycle}
                   members={wsData.members}
+                  funds={wsData.funds}
+                  accounts={wsData.accounts}
                   transactions={wsData.transactions}
                   actorMember={actorMember}
                   lang={lang}

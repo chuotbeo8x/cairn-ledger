@@ -35,6 +35,11 @@ import {
 import { useDict } from '../i18n/translations.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
+import {
+  getBottomSheetOverlayStyle,
+  getBottomSheetPanelMaxHeight,
+  useVisualViewport,
+} from '../hooks/useVisualViewport.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
@@ -75,6 +80,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
 }) => {
   const t = useDict(lang);
   useBodyScrollLock(open);
+  const vp = useVisualViewport(open);
   const browserOnline = useOnlineStatus();
   const isOffline = !isLocalStorageMode() && (!browserOnline || simulatedOffline);
   const userPrefs = useMemo(() => loadUserPreferences(), []);
@@ -316,8 +322,11 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
     }
   };
 
+  const sheetMaxHeight = getBottomSheetPanelMaxHeight(vp, 16);
+
   return (
     <div
+      style={getBottomSheetOverlayStyle(vp)}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/45 p-0 sm:p-4 animate-fade-in"
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
@@ -326,10 +335,11 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        style={sheetMaxHeight ? { maxHeight: sheetMaxHeight } : undefined}
+        className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
@@ -373,7 +383,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
         </div>
 
         {/* Body */}
-        <form onSubmit={handleConfirm} className="overflow-y-auto p-5 space-y-4">
+        <form onSubmit={handleConfirm} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4">
           {isOffline && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
               <WifiOff className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />

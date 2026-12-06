@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
+import { normalizeSearchText } from '../core/searchText.ts';
 import { useDict } from '../i18n/translations.ts';
 import { WorkspaceDirectorySkeleton } from '../components/LoadingSkeletons.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
@@ -384,7 +385,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
   }, [workspaces, pinnedIds, sortBy, summaries]);
 
   const filteredWorkspaces = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearchText(query);
     return sortedWorkspaces.filter((w) => {
       if (modeFilter === 'ARCHIVED') {
         if (!w.archived) return false;
@@ -395,10 +396,10 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
       if (!q) return true;
       const sum = summaries[w.id];
       return (
-        w.name.toLowerCase().includes(q) ||
-        w.base_currency.toLowerCase().includes(q) ||
-        t.modes[w.mode].toLowerCase().includes(q) ||
-        (sum?.active_cycle_name?.toLowerCase().includes(q) ?? false)
+        normalizeSearchText(w.name).includes(q) ||
+        normalizeSearchText(w.base_currency).includes(q) ||
+        normalizeSearchText(t.modes[w.mode]).includes(q) ||
+        (sum?.active_cycle_name ? normalizeSearchText(sum.active_cycle_name).includes(q) : false)
       );
     });
   }, [sortedWorkspaces, query, modeFilter, summaries, t.modes]);

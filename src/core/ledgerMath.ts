@@ -841,10 +841,50 @@ export interface ComputedTransfer {
   note: string;
 }
 
+export interface CarriedCreditSummary {
+  member_id: string;
+  amount: number;
+}
+
+/**
+ * Computes positive member credits (net_position > 0) that will remain in the fund
+ * when settling debts only and carrying credits forward to the next cycle.
+ */
+export function computeCarriedCredits(params: {
+  positions: MemberNetPosition[];
+  billingMode: BillingMode;
+  members?: WorkspaceMember[];
+}): CarriedCreditSummary[] {
+  const effectiveMap = new Map<string, number>();
+
+  for (const p of params.positions) {
+    let targetId = p.member_id;
+    if (
+      params.billingMode === 'ROLLUP' &&
+      p.member_kind !== 'REAL' &&
+      p.sponsored_by_member_id
+    ) {
+      targetId = params.members
+        ? resolveMemberId(p.sponsored_by_member_id, params.members)
+        : p.sponsored_by_member_id;
+    }
+    effectiveMap.set(targetId, (effectiveMap.get(targetId) ?? 0) + p.net_position);
+  }
+
+  const credits: CarriedCreditSummary[] = [];
+  for (const [memberId, net] of effectiveMap.entries()) {
+    if (net > 0) {
+      credits.push({ member_id: memberId, amount: net });
+    }
+  }
+  credits.sort((a, b) => b.amount - a.amount || a.member_id.localeCompare(b.member_id));
+  return credits;
+}
+
 /**
  * Computes Settlement Plan supporting:
  * - Separate Billing vs Roll-up Billing (merging sponsored virtual members into sponsor)
- * - POOL_SETTLEMENT (Debtors -> SYSTEM_POOL, SYSTEM_POOL -> Creditors)
+ * - POOL_SETTLEMENT (Debtors -> SYSTEM_POOL, optionally SYSTEM_POOL -> Creditors unless collectDebtsOnly is true)
  * - P2P_MIN_TRANSFERS (Greedy max-debtor / max-creditor algorithm reducing transfers to <= N-1)
  */
 export function computeSettlementPlan(params: {
@@ -853,6 +893,7 @@ export function computeSettlementPlan(params: {
   algorithm: SettlementAlgorithm;
   billingMode: BillingMode;
   members?: WorkspaceMember[];
+  collectDebtsOnly?: boolean;
 }): ComputedTransfer[] {
   const effectiveMap = new Map<string, number>();
 
@@ -883,7 +924,7 @@ export function computeSettlementPlan(params: {
           algorithm: 'POOL_SETTLEMENT',
           note: 'Nộp bổ sung bù thâm hụt vào Quỹ chung',
         });
-      } else if (net > 0) {
+      } else if (net > 0 && !params.collectDebtsOnly) {
         transfers.push({
           from_member_id: SYSTEM_POOL_ID,
           to_member_id: memberId,

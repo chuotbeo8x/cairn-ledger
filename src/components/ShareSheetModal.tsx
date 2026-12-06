@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import {
+  getBottomSheetOverlayStyle,
+  getBottomSheetPanelMaxHeight,
+  useVisualViewport,
+} from '../hooks/useVisualViewport.ts';
+import {
   BellRing,
   Check,
   CloudUpload,
@@ -97,6 +102,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   const [scenario, setScenario] = useState<ShareScenario>(initialScenario);
   useBodyScrollLock(open);
   useEscapeKey(open, onClose);
+  const vp = useVisualViewport(open);
   const [formatTab, setFormatTab] = useState<ShareFormatTab>('message');
   const [selectedMemberId, setSelectedMemberId] = useState<string>(initialMemberId || '');
   const [privacyMasked, setPrivacyMasked] = useState<boolean>(Boolean(cycle?.privacy_masked));
@@ -539,16 +545,22 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     }
   };
 
+  const sheetMaxHeight = getBottomSheetPanelMaxHeight(vp, 16);
+
   return (
     <div
+      style={getBottomSheetOverlayStyle(vp)}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       className="fixed inset-0 z-50 bg-slate-950/45 flex items-end sm:items-center justify-center sm:p-4 animate-fade-in"
     >
-      <div className="w-full sm:max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div
+        style={sheetMaxHeight ? { maxHeight: sheetMaxHeight } : undefined}
+        className="w-full sm:max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
+      >
         {/* Mobile grab handle */}
-        <div className="pt-2.5 pb-0.5 sm:hidden">
+        <div className="pt-2.5 pb-0.5 sm:hidden shrink-0">
           <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto" />
         </div>
 
@@ -615,7 +627,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-4">
           {syncError && (
             <div
               role="alert"

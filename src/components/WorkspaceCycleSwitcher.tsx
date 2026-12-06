@@ -18,8 +18,13 @@ import {
 } from 'lucide-react';
 import { Cycle, Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
 import { useDict } from '../i18n/translations.ts';
+import { normalizeSearchText } from '../core/searchText.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
+import {
+  getBottomSheetPanelMaxHeight,
+  useVisualViewport,
+} from '../hooks/useVisualViewport.ts';
 
 interface WorkspaceCycleSwitcherProps {
   variant: 'sidebar' | 'mobile-header';
@@ -113,12 +118,18 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
   // Mobile unified bottom-sheet state
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [showAllMobileWs, setShowAllMobileWs] = useState(false);
+  const closeMobileSheet = () => {
+    setMobileSheetOpen(false);
+    setWsQuery('');
+    setShowAllMobileWs(false);
+  };
   useBodyScrollLock(variant === 'mobile-header' && mobileSheetOpen);
+  const vp = useVisualViewport(variant === 'mobile-header' && mobileSheetOpen);
   useEscapeKey(
     wsOpen || (variant === 'mobile-header' && mobileSheetOpen),
     () => {
       setWsOpen(false);
-      setMobileSheetOpen(false);
+      closeMobileSheet();
     },
   );
 
@@ -167,20 +178,22 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
   }, [workspaces, activeWorkspace?.id]);
 
   const filteredWorkspaces = useMemo(() => {
-    const q = wsQuery.trim().toLowerCase();
+    const q = normalizeSearchText(wsQuery);
     if (!q) return sortedWorkspaces;
     return sortedWorkspaces.filter(
       (w) =>
-        w.name.toLowerCase().includes(q) ||
-        t.modes[w.mode].toLowerCase().includes(q) ||
-        w.base_currency.toLowerCase().includes(q),
+        normalizeSearchText(w.name).includes(q) ||
+        normalizeSearchText(t.modes[w.mode]).includes(q) ||
+        normalizeSearchText(w.base_currency).includes(q),
     );
   }, [sortedWorkspaces, wsQuery, t.modes]);
 
+  const isMobileSearching = vp.isKeyboardOpen || Boolean(wsQuery.trim());
+
   const mobileVisibleWorkspaces = useMemo(() => {
-    if (wsQuery.trim() || showAllMobileWs) return filteredWorkspaces;
+    if (wsQuery.trim() || showAllMobileWs || vp.isKeyboardOpen) return filteredWorkspaces;
     return filteredWorkspaces.slice(0, 3);
-  }, [filteredWorkspaces, wsQuery, showAllMobileWs]);
+  }, [filteredWorkspaces, wsQuery, showAllMobileWs, vp.isKeyboardOpen]);
 
   const openCycle = useMemo(
     () => cycles.find((c) => c.status === 'OPEN'),
@@ -191,6 +204,13 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
   // VARIANT 1: MOBILE TOP HEADER PILL + SPRING BOTTOM SHEET
   // ==============================================================
   if (variant === 'mobile-header') {
+    const sheetMaxHeight = getBottomSheetPanelMaxHeight(vp, 16);
+    const mobileSheetStyle: React.CSSProperties = {
+      contain: 'layout style paint',
+      ...(vp.keyboardInset > 0 ? { bottom: `${vp.keyboardInset}px` } : {}),
+      ...(sheetMaxHeight ? { height: sheetMaxHeight, maxHeight: sheetMaxHeight } : {}),
+    };
+
     const mobileSheet = (
       <AnimatePresence>
         {mobileSheetOpen && (
@@ -201,18 +221,21 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            onClick={() => setMobileSheetOpen(false)}
+            onClick={closeMobileSheet}
             className="lg:hidden fixed inset-0 z-50 bg-slate-950/45 will-change-[opacity]"
           />
         )}
         {mobileSheetOpen && (
           <motion.div
             key="ws-switcher-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'vi' ? 'Chuyển Quỹ' : 'Switch Fund'}
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
-            style={{ contain: 'layout style paint' }}
+            style={mobileSheetStyle}
             className="lg:hidden fixed inset-x-0 bottom-0 z-50 w-full bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl max-h-[85dvh] flex flex-col overflow-hidden will-change-transform transform-gpu"
           >
               {/* Drag handle + Header */}
@@ -224,7 +247,8 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setMobileSheetOpen(false)}
+                    onClick={closeMobileSheet}
+                    aria-label={lang === 'vi' ? 'Đóng' : 'Close'}
                     className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200/80 flex items-center justify-center text-slate-500 transition-colors"
                   >
                     <X className="w-4 h-4" />
@@ -232,168 +256,174 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                 </div>
               </div>
 
-              {/* Body */}
-              <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5">
-                {/* Active Cycle Entry Card -> Dedicated Cycle History Page */}
-                {cycles.length > 0 && activeCycle && (
-                  <div className="space-y-1.5 pb-2.5 mb-0.5 border-b border-slate-100">
+              {/* Active Cycle Entry Card (hidden while searching/keyboard open to keep search results spacious) */}
+              {cycles.length > 0 && activeCycle && !isMobileSearching && (
+                <div className="px-4 pt-3 pb-2.5 border-b border-slate-100 shrink-0 space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeMobileSheet();
+                      onOpenCycleHistory?.();
+                    }}
+                    className="w-full p-2.5 rounded-2xl border border-slate-200 bg-slate-50/80 hover:bg-slate-100/80 flex items-center justify-between gap-3 text-left transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-8 h-8 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 shrink-0">
+                        <Calendar className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-slate-500">
+                          {lang === 'vi'
+                            ? `Kỳ quỹ đang xem · ${cycles.length} kỳ`
+                            : `Active Cycle · ${cycles.length} total`}
+                        </div>
+                        <div className="text-xs font-semibold text-slate-900 truncate mt-0.5">
+                          {activeCycle.name}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {cycleStatusBadge(activeCycle.status, t.cycleStatuses[activeCycle.status])}
+                      <ChevronRight className="w-4 h-4 text-slate-400" />
+                    </div>
+                  </button>
+
+                  {activeCycle.status !== 'OPEN' && openCycle && openCycle.id !== activeCycle.id && (
                     <button
                       type="button"
                       onClick={() => {
-                        setMobileSheetOpen(false);
-                        onOpenCycleHistory?.();
+                        onSelectCycle(openCycle.id);
+                        closeMobileSheet();
                       }}
-                      className="w-full p-2.5 rounded-2xl border border-slate-200 bg-slate-50/80 hover:bg-slate-100/80 flex items-center justify-between gap-3 text-left transition-colors"
+                      className="w-full py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-8 h-8 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 shrink-0">
-                          <Calendar className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-medium text-slate-500">
-                            {lang === 'vi'
-                              ? `Kỳ quỹ đang xem · ${cycles.length} kỳ`
-                              : `Active Cycle · ${cycles.length} total`}
-                          </div>
-                          <div className="text-xs font-semibold text-slate-900 truncate mt-0.5">
-                            {activeCycle.name}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {cycleStatusBadge(activeCycle.status, t.cycleStatuses[activeCycle.status])}
-                        <ChevronRight className="w-4 h-4 text-slate-400" />
-                      </div>
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>
+                        {lang === 'vi'
+                          ? `Quay về kỳ đang mở (${openCycle.name})`
+                          : `Back to open cycle (${openCycle.name})`}
+                      </span>
                     </button>
+                  )}
+                </div>
+              )}
 
-                    {activeCycle.status !== 'OPEN' && openCycle && openCycle.id !== activeCycle.id && (
+              {/* Pinned Search input (only shown when > 3 funds) */}
+              {workspaces.length > 3 && (
+                <div className="px-4 pt-3 pb-2 border-b border-slate-100/80 bg-white shrink-0">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      enterKeyHint="search"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={wsQuery}
+                      onFocus={() => vp.scheduleSync()}
+                      onBlur={() => vp.scheduleSync()}
+                      onChange={(e) => setWsQuery(e.target.value)}
+                      placeholder={lang === 'vi' ? 'Tìm nhanh tên quỹ...' : 'Search funds...'}
+                      className="w-full h-10 pl-9 pr-9 rounded-xl bg-slate-50 border border-slate-200/90 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
+                    />
+                    {wsQuery && (
                       <button
                         type="button"
-                        onClick={() => {
-                          onSelectCycle(openCycle.id);
-                          setMobileSheetOpen(false);
-                        }}
-                        className="w-full py-2 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                        onClick={() => setWsQuery('')}
+                        aria-label={lang === 'vi' ? 'Xóa tìm kiếm' : 'Clear search'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 inline-flex items-center justify-center"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>
-                          {lang === 'vi'
-                            ? `Quay về kỳ đang mở (${openCycle.name})`
-                            : `Back to open cycle (${openCycle.name})`}
-                        </span>
+                        <X className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
+                </div>
+              )}
+
+              {/* Scrollable Results Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 space-y-2.5">
+                {!isMobileSearching && !showAllMobileWs && workspaces.length > 3 && (
+                  <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-0.5">
+                    {lang === 'vi' ? 'Quỹ hay dùng nhất' : 'Most used'}
+                  </div>
                 )}
 
-                <>
-                    {/* Search input (only shown when > 3 funds) */}
-                    {workspaces.length > 3 && (
-                      <div className="relative">
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={wsQuery}
-                          onChange={(e) => setWsQuery(e.target.value)}
-                          placeholder={lang === 'vi' ? 'Tìm nhanh tên quỹ...' : 'Search funds...'}
-                          className="w-full h-10 pl-9 pr-8 rounded-xl bg-slate-50 border border-slate-200/90 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/25"
-                        />
-                        {wsQuery && (
-                          <button
-                            type="button"
-                            onClick={() => setWsQuery('')}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {!wsQuery.trim() && !showAllMobileWs && workspaces.length > 3 && (
-                      <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-0.5">
-                        {lang === 'vi' ? 'Quỹ hay dùng nhất' : 'Most used'}
-                      </div>
-                    )}
-
-                    {mobileVisibleWorkspaces.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-slate-400">
-                        {lang === 'vi' ? 'Không tìm thấy quỹ phù hợp' : 'No matching funds'}
-                      </div>
-                    ) : (
-                      mobileVisibleWorkspaces.map((w) => {
-                        const isActive = w.id === activeWorkspace?.id;
-                        return (
-                          <button
-                            key={w.id}
-                            type="button"
-                            onClick={() => {
-                              recordWorkspaceUsage(w.id);
-                              onSelectWorkspace(w.id);
-                              setWsQuery('');
-                              setMobileSheetOpen(false);
-                            }}
-                            className={`w-full p-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition-all active:scale-[0.99] ${
-                              isActive
-                                ? 'border-brand/40 bg-sky-50/70 ring-2 ring-brand/15'
-                                : 'border-slate-200/80 bg-white hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${modeBadgeStyle(w.mode)}`}>
-                                <ModeIcon mode={w.mode} className="w-4 h-4" />
-                              </div>
-                              <div className="min-w-0">
-                                <div className="text-sm font-bold text-slate-900 truncate">{w.name}</div>
-                                <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
-                                  <span>{t.modes[w.mode]}</span>
-                                  <span>·</span>
-                                  <span className="font-mono">{w.base_currency}</span>
-                                </div>
-                              </div>
-                            </div>
-                            {isActive && (
-                              <span className="w-6 h-6 rounded-full bg-brand text-white flex items-center justify-center shrink-0">
-                                <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })
-                    )}
-
-                    {!wsQuery.trim() && filteredWorkspaces.length > 3 && (
+                {mobileVisibleWorkspaces.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-400">
+                    {lang === 'vi' ? 'Không tìm thấy quỹ phù hợp' : 'No matching funds'}
+                  </div>
+                ) : (
+                  mobileVisibleWorkspaces.map((w) => {
+                    const isActive = w.id === activeWorkspace?.id;
+                    return (
                       <button
+                        key={w.id}
                         type="button"
-                        onClick={() => setShowAllMobileWs((v) => !v)}
-                        className="w-full py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 transition-colors"
+                        onClick={() => {
+                          recordWorkspaceUsage(w.id);
+                          onSelectWorkspace(w.id);
+                          closeMobileSheet();
+                        }}
+                        className={`w-full p-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition-all active:scale-[0.99] ${
+                          isActive
+                            ? 'border-brand/40 bg-sky-50/70 ring-2 ring-brand/15'
+                            : 'border-slate-200/80 bg-white hover:bg-slate-50'
+                        }`}
                       >
-                        <span>
-                          {showAllMobileWs
-                            ? lang === 'vi'
-                              ? 'Thu gọn danh sách'
-                              : 'Show less'
-                            : lang === 'vi'
-                              ? `Xem tất cả (${filteredWorkspaces.length} quỹ)`
-                              : `Show all (${filteredWorkspaces.length})`}
-                        </span>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                            showAllMobileWs ? 'rotate-180' : ''
-                          }`}
-                        />
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${modeBadgeStyle(w.mode)}`}>
+                            <ModeIcon mode={w.mode} className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-slate-900 truncate">{w.name}</div>
+                            <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                              <span>{t.modes[w.mode]}</span>
+                              <span>·</span>
+                              <span className="font-mono">{w.base_currency}</span>
+                            </div>
+                          </div>
+                        </div>
+                        {isActive && (
+                          <span className="w-6 h-6 rounded-full bg-brand text-white flex items-center justify-center shrink-0">
+                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                          </span>
+                        )}
                       </button>
-                    )}
-                  </>
+                    );
+                  })
+                )}
+
+                {!isMobileSearching && filteredWorkspaces.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllMobileWs((v) => !v)}
+                    className="w-full py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <span>
+                      {showAllMobileWs
+                        ? lang === 'vi'
+                          ? 'Thu gọn danh sách'
+                          : 'Show less'
+                        : lang === 'vi'
+                          ? `Xem tất cả (${filteredWorkspaces.length} quỹ)`
+                          : `Show all (${filteredWorkspaces.length})`}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                        showAllMobileWs ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                )}
               </div>
 
-              {(onViewAllWorkspaces || onCreateWorkspace) && (
+              {(onViewAllWorkspaces || onCreateWorkspace) && !vp.isKeyboardOpen && (
                 <div className="px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-100 bg-white shrink-0 grid grid-cols-2 gap-2">
                   {onViewAllWorkspaces && (
                     <button
                       type="button"
                       onClick={() => {
-                        setMobileSheetOpen(false);
+                        closeMobileSheet();
                         onViewAllWorkspaces();
                       }}
                       className="min-h-[42px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5"
@@ -406,7 +436,7 @@ export const WorkspaceCycleSwitcher: React.FC<WorkspaceCycleSwitcherProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setMobileSheetOpen(false);
+                        closeMobileSheet();
                         onCreateWorkspace();
                       }}
                       className="min-h-[42px] px-3 rounded-xl bg-brand hover:bg-brand-hover text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 shadow-xs shadow-brand/20"

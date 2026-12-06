@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getSavedSessionWorkspaceHint, saveLastWorkspaceId, saveUserPreferences, DEFAULT_USER_PREFERENCES } from '../src/core/userPreferences.ts';
 import { useEscapeKey } from '../src/hooks/useEscapeKey.ts';
 import { useServiceWorkerUpdate } from '../src/hooks/usePWAInstall.ts';
+import { MobileNavAndMenu } from '../src/components/MobileNavAndMenu.tsx';
 
 afterEach(() => {
   cleanup();
@@ -135,3 +136,71 @@ describe('getSavedSessionWorkspaceHint', () => {
     });
   });
 });
+
+describe('MobileNavAndMenu directory menu', () => {
+  it('omits duplicate All Funds and New Fund entries and opens Profile & System Settings', () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    const onSetMenuOpen = vi.fn();
+    const onOpenSettings = vi.fn();
+
+    const baseProps = {
+      activeWorkspace: undefined,
+      cycles: [],
+      activeCycle: undefined,
+      activeTab: 'overview' as const,
+      navItems: [],
+      menuOpen: true,
+      lang: 'vi' as const,
+      privacyMode: false,
+      advancedMode: false,
+      simulatedOffline: false,
+      userDisplayName: 'Minh Anh',
+      userEmail: 'minhanh@example.com',
+      onSetMenuOpen,
+      onNavigateTab: vi.fn(),
+      onPreloadTab: vi.fn(),
+      onSelectCycle: vi.fn(),
+      onViewAllWorkspaces: vi.fn(),
+      onOpenCreateWorkspace: vi.fn(),
+      onOpenImportDb: vi.fn(),
+      onOpenShareSheet: vi.fn(),
+      onOpenSettings,
+      onTogglePrivacyMode: vi.fn(),
+      onToggleLang: vi.fn(),
+      onExitSimulatedOffline: vi.fn(),
+      onSignOut: vi.fn(),
+    };
+
+    const { rerender } = render(<MobileNavAndMenu {...baseProps} />);
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).queryByText('Tất cả các Quỹ')).toBeNull();
+    expect(within(dialog).queryByText('Tạo quỹ mới')).toBeNull();
+    expect(within(dialog).getByText('Hồ sơ & Cài đặt hệ thống')).toBeTruthy();
+    expect(within(dialog).getByText('Khôi phục quỹ từ bản sao lưu')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Hồ sơ & Cài đặt hệ thống/i }));
+    expect(onOpenSettings).toHaveBeenCalledWith('personal_profile');
+    expect(onSetMenuOpen).toHaveBeenCalledWith(false);
+
+    rerender(<MobileNavAndMenu {...baseProps} activeTab="settings" />);
+    const updatedDialog = screen.getByRole('dialog');
+    expect(within(updatedDialog).queryByText('Tất cả các Quỹ')).toBeNull();
+    expect(within(updatedDialog).getByText('Hồ sơ & Cài đặt hệ thống')).toBeTruthy();
+  });
+});
+

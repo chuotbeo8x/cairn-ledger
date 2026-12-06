@@ -58,9 +58,14 @@ export async function createNewCycle(params: {
     const existingCyclesSnap = await getDocs(
       query(collection(db, 'workspaces', params.workspace.id, 'cycles'), where('workspace_id', '==', params.workspace.id)),
     );
-    const hasOpenCycle = existingCyclesSnap.docs.some((d) => (d.data() as Cycle).status === 'OPEN');
-    if (hasOpenCycle) {
-      throw new Error('Đã có kỳ quỹ đang mở. Vui lòng quyết toán và kết chuyển kỳ hiện tại trước khi mở kỳ mới.');
+    const hasActiveCycle = existingCyclesSnap.docs.some((d) => {
+      const st = (d.data() as Cycle).status;
+      return st === 'OPEN' || st === 'SETTLING';
+    });
+    if (hasActiveCycle) {
+      throw new Error(
+        'Đang có kỳ quỹ chưa khóa sổ. Vui lòng chốt sổ hoặc chuyển kỳ hiện tại trước khi mở kỳ mới.',
+      );
     }
   }
   const id = generateId('cyc');
@@ -140,6 +145,7 @@ export async function transitionCycleState(params: {
   targetStatus: 'OPEN' | 'SETTLING' | 'CLOSED';
   billingMode?: BillingMode;
   algorithm?: SettlementAlgorithm;
+  collectDebtsOnly?: boolean;
   members?: WorkspaceMember[];
   transactions?: LedgerTransaction[];
   actor: WorkspaceMember;
@@ -154,6 +160,8 @@ export async function transitionCycleState(params: {
       poolBalance: metrics.pool_balance,
       algorithm: params.algorithm || (params.cycle.settlement_mode === 'P2P_ONLY' ? 'P2P_MIN_TRANSFERS' : 'POOL_SETTLEMENT'),
       billingMode: params.billingMode || 'SEPARATE',
+      members: params.members,
+      collectDebtsOnly: params.collectDebtsOnly,
     });
 
     // Remove any stale PENDING settlement items for this cycle so re-opening & re-settling never duplicates them.
@@ -602,6 +610,77 @@ export async function deleteSettlementItem(
   itemId: string,
 ): Promise<void> {
   await deleteDoc(doc(db, 'workspaces', workspaceId, 'settlement_items', itemId));
+}
+
+/**
+ * Creates a single on-demand refund SettlementItem (SYSTEM_POOL -> member) during SETTLING
+ * when an admin wants to pay back a specific member instead of carrying their credit forward.
+ * Idempotent if a PENDING refund item already exists for the same member in this cycle.
+ */
+export async function createSingleRefundSettlementItem(params: {
+  workspace: Workspace;
+  cycle: Cycle;
+  memberId: string;
+  amount: number;
+  billingMode?: BillingMode;
+  existingItems: SettlementItem[];
+  actor: WorkspaceMember;
+}): Promise<SettlementItem | null> {
+  if (params.cycle.status === 'CLOSED') {
+    throw new Error('Kỳ quỹ đã khóa sổ không thể tạo lệnh hoàn tiền.');
+  }
+  const roundedAmount = Math.round(params.amount);
+  if (roundedAmount <= 0) return null;
+
+  const sameCycleItems = params.existingItems.filter((s) => s.cycle_id === params.cycle.id);
+  const existingPending = sameCycleItems.find(
+    (s) =>
+      s.status === 'PENDING' &&
+      s.from_member_id === SYSTEM_POOL_ID &&
+      s.to_member_id === params.memberId,
+  );
+  if (existingPending) return existingPending;
+
+  let maxSeq = sameCycleItems.length;
+  for (const item of sameCycleItems) {
+    const match = item.reference_code.match(/QT(\d+)$/i);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  const nextSeq = maxSeq + 1;
+
+  const sid = generateId('stl');
+  const item: SettlementItem = {
+    id: sid,
+    workspace_id: params.workspace.id,
+    cycle_id: params.cycle.id,
+    from_member_id: SYSTEM_POOL_ID,
+    to_member_id: params.memberId,
+    amount: roundedAmount,
+    billing_mode: params.billingMode || 'SEPARATE',
+    algorithm: 'POOL_SETTLEMENT',
+    status: 'PENDING',
+    reference_code: `${params.cycle.code} QT${String(nextSeq).padStart(2, '0')}`,
+    paid_at: '',
+    created_at: nowIso(),
+  };
+
+  await setDoc(
+    doc(db, 'workspaces', params.workspace.id, 'settlement_items', sid),
+    item as unknown as Record<string, unknown>,
+  );
+  await appendAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'CREATE_REFUND_SETTLEMENT',
+    entityType: 'SETTLEMENT_ITEM',
+    entityId: sid,
+    newSummary: `${SYSTEM_POOL_ID} -> ${params.memberId}: ${roundedAmount}`,
+  });
+  return item;
 }
 
 export async function syncCycleOpeningBalance(params: {

@@ -11,6 +11,11 @@ import {
 import { Lang, WorkspaceMode } from '../types/ledger.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
+import {
+  getBottomSheetOverlayStyle,
+  getBottomSheetPanelMaxHeight,
+  useVisualViewport,
+} from '../hooks/useVisualViewport.ts';
 
 interface CreateWorkspaceModalProps {
   open: boolean;
@@ -135,6 +140,8 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
   const [currency, setCurrency] = useState('VND');
   const dragControls = useDragControls();
   useBodyScrollLock(open);
+  const vp = useVisualViewport(open);
+  const sheetMaxHeight = getBottomSheetPanelMaxHeight(vp, 16);
   useEscapeKey(open && !creating, onClose);
 
   useEffect(() => {
@@ -174,6 +181,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
       {open && (
         <div
           key="create-ws-shell"
+          style={getBottomSheetOverlayStyle(vp)}
           onClick={(e) => {
             if (e.target === e.currentTarget && !creating) onClose();
           }}
@@ -195,7 +203,10 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
               }
             }}
             onSubmit={handleFormSubmit}
-            style={{ contain: 'layout style paint' }}
+            style={{
+              contain: 'layout style paint',
+              ...(sheetMaxHeight ? { maxHeight: sheetMaxHeight } : {}),
+            }}
             className="pointer-events-auto w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200/90 shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden will-change-transform transform-gpu"
           >
             {/* Mobile drag handle (swipe down to close) */}
@@ -236,7 +247,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
             </div>
 
             {/* Scrollable Body */}
-            <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-5">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-5">
               {/* Step 1: Fund Type Explanation Cards */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">

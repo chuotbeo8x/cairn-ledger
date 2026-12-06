@@ -41,6 +41,7 @@ import {
   resolveMemberId,
 } from '../core/ledgerMath.ts';
 import { buildVietQrPayload, findBankByBin, renderQrDataUrl, VIETNAM_BANKS } from '../core/vietqr.ts';
+import { normalizeSearchText } from '../core/searchText.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { AppSelect } from './AppSelect.tsx';
 import { QrScannerModal } from './QrScannerModal.tsx';
@@ -194,7 +195,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   );
 
   const relatedTransactions = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearchText(search);
     return transactions.filter((tx) => {
       if (scope === 'cycle' && cycle && tx.cycle_id !== cycle.id) return false;
       const payerResolved = resolveMemberId(tx.payer_member_id, members);
@@ -206,8 +207,8 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
       if (txFilter !== 'ALL' && tx.tx_type !== (txFilter as TxType)) return false;
       if (!q) return true;
       return (
-        tx.title.toLowerCase().includes(q) ||
-        tx.notes.toLowerCase().includes(q) ||
+        normalizeSearchText(tx.title).includes(q) ||
+        normalizeSearchText(tx.notes).includes(q) ||
         `#${tx.server_seq}`.includes(q)
       );
     });

@@ -17,8 +17,10 @@ import {
   Cycle,
   CycleStatus,
   CycleSummarySnapshot,
+  Fund,
   Lang,
   LedgerTransaction,
+  PaymentAccount,
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
@@ -26,8 +28,13 @@ import {
   formatCurrency,
   formatDate,
   generateCycleCodeFromName,
+  suggestNextCycleInfo,
 } from '../core/ledgerMath.ts';
-import { createNewCycle } from '../services/ledger/cycleAndSettlementService.ts';
+import {
+  createNewCycle,
+  executeInterCycleRollover,
+  transitionCycleState,
+} from '../services/ledger/cycleAndSettlementService.ts';
 import {
   backfillCycleClosedSummary,
   buildCycleSummarySnapshot,
@@ -38,12 +45,20 @@ import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
+import {
+  getBottomSheetOverlayStyle,
+  getBottomSheetPanelMaxHeight,
+  useVisualViewport,
+} from '../hooks/useVisualViewport.ts';
+import { normalizeSearchText } from '../core/searchText.ts';
 
 interface CycleHistoryViewProps {
   workspace: Workspace;
   cycles: Cycle[];
   activeCycle: Cycle | undefined;
   members: WorkspaceMember[];
+  funds?: Fund[];
+  accounts?: PaymentAccount[];
   transactions: LedgerTransaction[];
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
@@ -60,6 +75,8 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
   cycles,
   activeCycle,
   members,
+  funds = [],
+  accounts = [],
   transactions,
   actorMember,
   lang,
@@ -80,11 +97,25 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
 
   // Create new cycle modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
-  useBodyScrollLock(showCreateModal);
   const [newCycleName, setNewCycleName] = useState('');
   const [newOpeningPool, setNewOpeningPool] = useState<number>(0);
+  const [carryPrevClosing, setCarryPrevClosing] = useState<boolean>(false);
   const [creating, setCreating] = useState(false);
+
+  // Personal mode close/rollover modal state
+  const [showPersonalCloseModal, setShowPersonalCloseModal] = useState(false);
+  const [personalCloseAction, setPersonalCloseAction] = useState<'ROLLOVER' | 'CLOSE_ONLY'>('ROLLOVER');
+  const [personalNextName, setPersonalNextName] = useState('');
+  const [personalCarryBalance, setPersonalCarryBalance] = useState(true);
+  const [personalSourceTxs, setPersonalSourceTxs] = useState<LedgerTransaction[]>([]);
+  const [personalBusy, setPersonalBusy] = useState(false);
+
+  const anyModalOpen = showCreateModal || showPersonalCloseModal;
+  useBodyScrollLock(anyModalOpen);
+  const vp = useVisualViewport(anyModalOpen);
+  const createModalMaxHeight = getBottomSheetPanelMaxHeight(vp, 16);
   useEscapeKey(showCreateModal && !creating, () => setShowCreateModal(false));
+  useEscapeKey(showPersonalCloseModal && !personalBusy, () => setShowPersonalCloseModal(false));
 
   const canManageCycles =
     !workspace.archived &&
@@ -137,6 +168,32 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
     [cycles],
   );
 
+  const activeUnclosedCycle = useMemo(
+    () => cycles.find((c) => c.status === 'OPEN') || cycles.find((c) => c.status === 'SETTLING'),
+    [cycles],
+  );
+
+  const latestClosedCycle = useMemo(
+    () =>
+      [...cycles]
+        .filter((c) => c.status === 'CLOSED')
+        .sort((a, b) =>
+          (b.closed_at || b.end_date || b.created_at || '').localeCompare(
+            a.closed_at || a.end_date || a.created_at || '',
+          ),
+        )[0],
+    [cycles],
+  );
+
+  const latestClosedBalance = useMemo(() => {
+    if (!latestClosedCycle) return 0;
+    const summary =
+      latestClosedCycle.closed_summary ??
+      (activeCycle?.id === latestClosedCycle.id ? activeCycleLiveSummary : undefined) ??
+      hydratedSummaries[latestClosedCycle.id];
+    return Math.max(0, Math.round(summary?.pool_balance ?? 0));
+  }, [latestClosedCycle, activeCycle?.id, activeCycleLiveSummary, hydratedSummaries]);
+
   const counts = useMemo(() => {
     let open = 0;
     let settling = 0;
@@ -152,13 +209,15 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
   }, [cycles]);
 
   const filteredCycles = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearchText(query);
     return sortedCycles.filter((cycle) => {
       const year = (cycle.start_date || cycle.created_at || '').slice(0, 4);
       if (statusFilter !== 'ALL' && cycle.status !== statusFilter) return false;
       if (yearFilter !== 'ALL' && year !== yearFilter) return false;
       if (q) {
-        const hay = `${cycle.name} ${cycle.code} ${cycle.start_date} ${cycle.end_date}`.toLowerCase();
+        const hay = normalizeSearchText(
+          `${cycle.name} ${cycle.code} ${cycle.start_date} ${cycle.end_date}`,
+        );
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -271,13 +330,161 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
     [newCycleName, cycles],
   );
 
+  const personalNextCode = useMemo(
+    () =>
+      generateCycleCodeFromName(
+        personalNextName,
+        cycles.map((c) => c.code),
+      ),
+    [personalNextName, cycles],
+  );
+
+  const personalSourceBalance = useMemo(() => {
+    if (!activeUnclosedCycle) return 0;
+    if (activeUnclosedCycle.closed_summary) {
+      return Math.max(0, Math.round(activeUnclosedCycle.closed_summary.pool_balance));
+    }
+    return Math.max(
+      0,
+      Math.round(
+        buildCycleSummarySnapshot(activeUnclosedCycle, members, personalSourceTxs).pool_balance,
+      ),
+    );
+  }, [activeUnclosedCycle, members, personalSourceTxs]);
+
   const suggestDefaultCycle = () => {
     const now = new Date();
     const mm = String(now.getMonth() + 1).padStart(2, '0');
     const yyyy = now.getFullYear();
     setNewCycleName(lang === 'vi' ? `Chu kỳ Tháng ${mm}/${yyyy}` : `Cycle ${yyyy}-${mm}`);
-    setNewOpeningPool(0);
+    setCarryPrevClosing(latestClosedBalance > 0);
+    setNewOpeningPool(latestClosedBalance);
     setShowCreateModal(true);
+  };
+
+  const openPersonalCloseModal = async () => {
+    if (!activeUnclosedCycle) return;
+    const suggested = suggestNextCycleInfo(activeUnclosedCycle, cycles, lang);
+    setPersonalNextName(suggested.name);
+    setPersonalCloseAction('ROLLOVER');
+    setPersonalCarryBalance(true);
+    const cachedTxs =
+      activeCycle?.id === activeUnclosedCycle.id
+        ? transactions
+        : getCachedCycleTransactions(workspace.id, activeUnclosedCycle.id) || [];
+    setPersonalSourceTxs(cachedTxs);
+    setShowPersonalCloseModal(true);
+
+    if (activeCycle?.id !== activeUnclosedCycle.id && cachedTxs.length === 0) {
+      try {
+        const fetched = await fetchCycleTransactionsOnce(
+          workspace.id,
+          activeUnclosedCycle.id,
+          false,
+        );
+        setPersonalSourceTxs(fetched);
+      } catch {
+        // Fallback fetch will be retried on submit
+      }
+    }
+  };
+
+  const handlePersonalFinish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actorMember || !activeUnclosedCycle || personalBusy) return;
+    setPersonalBusy(true);
+    const knownTxs =
+      activeCycle?.id === activeUnclosedCycle.id
+        ? transactions
+        : personalSourceTxs.length > 0
+          ? personalSourceTxs
+          : undefined;
+    try {
+      if (personalCloseAction === 'CLOSE_ONLY') {
+        await transitionCycleState({
+          workspace,
+          cycle: activeUnclosedCycle,
+          targetStatus: 'CLOSED',
+          members,
+          transactions: knownTxs,
+          actor: actorMember,
+        });
+        setShowPersonalCloseModal(false);
+        onToast(
+          lang === 'vi'
+            ? `Đã khóa sổ kỳ "${activeUnclosedCycle.name}".`
+            : `Closed cycle "${activeUnclosedCycle.name}".`,
+        );
+        return;
+      }
+
+      const trimmedName =
+        personalNextName.trim() ||
+        suggestNextCycleInfo(activeUnclosedCycle, cycles, lang).name;
+      if (personalCarryBalance) {
+        const sourceTxs =
+          knownTxs ??
+          (await fetchCycleTransactionsOnce(
+            workspace.id,
+            activeUnclosedCycle.id,
+            false,
+          ));
+        const nextCycle = await executeInterCycleRollover({
+          workspace,
+          sourceCycle: activeUnclosedCycle,
+          nextCycleName: trimmedName,
+          nextCycleCode: personalNextCode,
+          rolloverMode: 'POOL_ONLY_ROLLOVER',
+          exitingMemberIds: [],
+          members,
+          transactions: sourceTxs,
+          settlementItems: [],
+          defaultFundId: funds[0]?.id || '',
+          defaultAccountId: accounts[0]?.id || '',
+          actor: actorMember,
+        });
+        setShowPersonalCloseModal(false);
+        onSelectCycle(nextCycle.id, 'overview');
+        onToast(
+          lang === 'vi'
+            ? `Đã chốt "${activeUnclosedCycle.name}" và mở kỳ mới: ${nextCycle.name}`
+            : `Closed "${activeUnclosedCycle.name}" and started ${nextCycle.name}.`,
+        );
+      } else {
+        await transitionCycleState({
+          workspace,
+          cycle: activeUnclosedCycle,
+          targetStatus: 'CLOSED',
+          members,
+          transactions: knownTxs,
+          actor: actorMember,
+        });
+        const nextCycle = await createNewCycle({
+          workspace,
+          name: trimmedName,
+          code: personalNextCode,
+          settlementMode: workspace.default_settlement_mode,
+          rolloverMode: workspace.default_rollover_mode,
+          openingPoolBalance: 0,
+          sourceCycleId: activeUnclosedCycle.id,
+          actor: actorMember,
+        });
+        setShowPersonalCloseModal(false);
+        onSelectCycle(nextCycle.id, 'overview');
+        onToast(
+          lang === 'vi'
+            ? `Đã chốt "${activeUnclosedCycle.name}" và mở kỳ mới: ${nextCycle.name}`
+            : `Closed "${activeUnclosedCycle.name}" and started ${nextCycle.name}.`,
+        );
+      }
+    } catch (err) {
+      onToast(
+        (err as Error).message ||
+          (lang === 'vi' ? 'Không thể kết thúc kỳ hiện tại.' : 'Failed to finish cycle.'),
+      );
+    } finally {
+      setPersonalBusy(false);
+    }
   };
 
   const handleCreateCycle = async (e: React.FormEvent) => {
@@ -297,6 +504,7 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
       setShowCreateModal(false);
       setNewCycleName('');
       setNewOpeningPool(0);
+      setCarryPrevClosing(false);
       onToast(lang === 'vi' ? `Đã tạo kỳ mới: ${created.name}` : `Created new cycle: ${created.name}`);
       onSelectCycle(created.id, 'overview');
     } catch (err) {
@@ -377,14 +585,31 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
             </button>
           )}
           {canManageCycles && (
-            <button
-              type="button"
-              onClick={suggestDefaultCycle}
-              className="min-h-[40px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs shadow-brand/20 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>{lang === 'vi' ? 'Tạo kỳ mới' : 'New Cycle'}</span>
-            </button>
+            activeUnclosedCycle ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isGroupOrOrg) {
+                    onSelectCycle(activeUnclosedCycle.id, 'settlement');
+                  } else {
+                    void openPersonalCloseModal();
+                  }
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs shadow-brand/20 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Repeat className="w-4 h-4 stroke-[2.25]" />
+                <span>{lang === 'vi' ? 'Chốt kỳ & Mở kỳ mới' : 'Close & Rollover'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={suggestDefaultCycle}
+                className="min-h-[40px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs shadow-brand/20 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <span>{lang === 'vi' ? 'Tạo kỳ mới' : 'New Cycle'}</span>
+              </button>
+            )
           )}
         </div>
       </div>
@@ -907,6 +1132,7 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
       {/* Create New Cycle Modal */}
       {showCreateModal && (
         <div
+          style={getBottomSheetOverlayStyle(vp)}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/45 p-0 sm:p-4 animate-fade-in"
           onClick={(e) => {
             if (e.target === e.currentTarget && !creating) setShowCreateModal(false);
@@ -915,17 +1141,18 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl overflow-hidden"
+            style={createModalMaxHeight ? { maxHeight: createModalMaxHeight } : undefined}
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
                   {lang === 'vi' ? 'Tạo kỳ quỹ mới' : 'Create New Cycle'}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {lang === 'vi'
-                    ? 'Tạo độc lập một kỳ mới. Nếu muốn chuyển số dư từ kỳ cũ, dùng mục Quyết toán kỳ.'
-                    : 'Start a fresh cycle. To roll over balances from an existing cycle, use Settlement.'}
+                    ? 'Tạo kỳ mới để bắt đầu ghi nhận giao dịch thu chi.'
+                    : 'Start a fresh cycle to track income and expenses.'}
                 </p>
               </div>
               <button
@@ -939,7 +1166,7 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreateCycle} className="p-5 space-y-4">
+            <form onSubmit={handleCreateCycle} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label className="block text-xs font-semibold text-slate-700">
@@ -960,6 +1187,26 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
                 />
               </div>
 
+              {latestClosedCycle && latestClosedBalance > 0 && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-sky-200 bg-sky-50/70 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={carryPrevClosing}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setCarryPrevClosing(checked);
+                      setNewOpeningPool(checked ? latestClosedBalance : 0);
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand"
+                  />
+                  <span className="text-xs text-slate-700 leading-relaxed">
+                    {lang === 'vi'
+                      ? `Chuyển số dư còn lại từ kỳ "${latestClosedCycle.name}" (${formatCurrency(latestClosedBalance, workspace.base_currency)}) làm số dư đầu kỳ`
+                      : `Carry remaining balance from "${latestClosedCycle.name}" (${formatCurrency(latestClosedBalance, workspace.base_currency)}) as opening balance`}
+                  </span>
+                </label>
+              )}
+
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700">
                   {lang === 'vi'
@@ -971,7 +1218,13 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
                   min={0}
                   step="any"
                   value={newOpeningPool || ''}
-                  onChange={(e) => setNewOpeningPool(Number(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const val = Number(e.target.value) || 0;
+                    setNewOpeningPool(val);
+                    if (carryPrevClosing && val !== latestClosedBalance) {
+                      setCarryPrevClosing(false);
+                    }
+                  }}
                   placeholder="0"
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-200 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
                 />
@@ -1000,6 +1253,175 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
                       : lang === 'vi'
                         ? 'Tạo kỳ mới'
                         : 'Create Cycle'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Personal Mode Close / Rollover Modal */}
+      {showPersonalCloseModal && activeUnclosedCycle && (
+        <div
+          style={getBottomSheetOverlayStyle(vp)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/45 p-0 sm:p-4 animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !personalBusy) setShowPersonalCloseModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'vi' ? 'Chốt kỳ & Mở kỳ mới' : 'Close or Roll Over Cycle'}
+            style={createModalMaxHeight ? { maxHeight: createModalMaxHeight } : undefined}
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900">
+                  {lang === 'vi' ? 'Kết thúc kỳ hiện tại' : 'Finish Current Cycle'}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {activeUnclosedCycle.name} ({activeUnclosedCycle.code})
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={personalBusy}
+                onClick={() => setShowPersonalCloseModal(false)}
+                className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center shrink-0"
+                aria-label={t.common.close}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handlePersonalFinish}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4"
+            >
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-600">
+                  {lang === 'vi' ? 'Số dư hiện tại của kỳ' : 'Current cycle balance'}:
+                </span>
+                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                  {formatCurrency(personalSourceBalance, workspace.base_currency)}
+                </span>
+              </div>
+
+              <div
+                role="tablist"
+                aria-label={lang === 'vi' ? 'Hành động kết thúc kỳ' : 'Cycle finish mode'}
+                className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={personalCloseAction === 'ROLLOVER'}
+                  onClick={() => setPersonalCloseAction('ROLLOVER')}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    personalCloseAction === 'ROLLOVER'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Repeat className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>{lang === 'vi' ? 'Chốt kỳ & Mở kỳ mới' : 'Close & Rollover'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={personalCloseAction === 'CLOSE_ONLY'}
+                  onClick={() => setPersonalCloseAction('CLOSE_ONLY')}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    personalCloseAction === 'CLOSE_ONLY'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>{lang === 'vi' ? 'Chỉ khóa sổ' : 'Close Only'}</span>
+                </button>
+              </div>
+
+              {personalCloseAction === 'ROLLOVER' ? (
+                <div className="space-y-3.5">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        {lang === 'vi' ? 'Tên kỳ mới' : 'Next Cycle Name'}
+                      </label>
+                      <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
+                        {personalNextCode}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={personalNextName}
+                      onChange={(e) => setPersonalNextName(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
+                    />
+                  </div>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-sky-200 bg-sky-50/70 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={personalCarryBalance}
+                      onChange={(e) => setPersonalCarryBalance(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand focus:ring-brand"
+                    />
+                    <span className="text-xs text-slate-700 leading-relaxed">
+                      {lang === 'vi'
+                        ? `Chuyển số dư cuối kỳ (${formatCurrency(personalSourceBalance, workspace.base_currency)}) sang kỳ mới`
+                        : `Carry closing balance (${formatCurrency(personalSourceBalance, workspace.base_currency)}) into the next cycle`}
+                    </span>
+                  </label>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {lang === 'vi'
+                    ? 'Khóa sổ hoàn toàn kỳ này mà chưa tạo kỳ mới. Khi cần ghi nhận kỳ tiếp theo, bạn có thể nhấn "+ Tạo kỳ mới" bất cứ lúc nào.'
+                    : 'Lock this cycle without opening a new cycle yet. You can create a new cycle anytime later.'}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={personalBusy}
+                  onClick={() => setShowPersonalCloseModal(false)}
+                  className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                >
+                  {t.common.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    personalBusy ||
+                    (personalCloseAction === 'ROLLOVER' && !personalNextName.trim())
+                  }
+                  className="min-h-[42px] px-5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {personalCloseAction === 'ROLLOVER' ? (
+                    <Repeat className="w-4 h-4" />
+                  ) : (
+                    <Lock className="w-4 h-4" />
+                  )}
+                  <span>
+                    {personalBusy
+                      ? lang === 'vi'
+                        ? 'Đang xử lý...'
+                        : 'Processing...'
+                      : personalCloseAction === 'ROLLOVER'
+                        ? lang === 'vi'
+                          ? 'Xác nhận chuyển kỳ'
+                          : 'Confirm Rollover'
+                        : lang === 'vi'
+                          ? 'Xác nhận khóa sổ'
+                          : 'Confirm Close'}
                   </span>
                 </button>
               </div>

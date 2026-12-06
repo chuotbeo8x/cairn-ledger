@@ -6,9 +6,11 @@ import {
   BookOpen,
   Calendar,
   CalendarClock,
+  CloudUpload,
   Database,
   Eye,
   EyeOff,
+  HardDrive,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -33,10 +35,16 @@ import {
   WorkspaceMode,
 } from './types/ledger.ts';
 import {
-  auth,
   logoutUser,
   testFirestoreConnection,
 } from './lib/firebase.ts';
+import {
+  type AppSessionUser,
+  clearAllLocalSyncRecords,
+  LOCAL_USER_UID,
+} from './lib/localMode.ts';
+import { clearAllLocalDocuments } from './lib/localDocumentDb.ts';
+import type { LocalWorkspaceSyncCandidate } from './services/localSyncService.ts';
 import {
   OptionalWorkspaceCollectionKey,
   WorkspaceHydratedData,
@@ -76,6 +84,7 @@ import {
   loadLastWorkspaceId,
   loadUserPreferences,
   saveLastWorkspaceId,
+  savePinnedWorkspaceIds,
   saveUserPreferences,
   USER_PREFS_EVENT,
 } from './core/userPreferences.ts';
@@ -115,6 +124,7 @@ const loadTransactionComposer = () => import('./components/TransactionComposer.t
 const loadReverseTransactionModal = () => import('./components/ReverseTransactionModal.tsx');
 const loadDatabaseImportModal = () => import('./components/DatabaseImportModal.tsx');
 const loadShareSheetModal = () => import('./components/ShareSheetModal.tsx');
+const loadLocalSyncMigrationModal = () => import('./components/LocalSyncMigrationModal.tsx');
 
 const WorkspaceDirectoryView = lazy(() => loadWorkspaceDirectoryView().then((m) => ({ default: m.WorkspaceDirectoryView })));
 const OverviewView = lazy(() => loadOverviewView().then((m) => ({ default: m.OverviewView })));
@@ -138,6 +148,9 @@ const ReverseTransactionModal = lazy(() =>
 );
 const DatabaseImportModal = lazy(() => loadDatabaseImportModal().then((m) => ({ default: m.DatabaseImportModal })));
 const ShareSheetModal = lazy(() => loadShareSheetModal().then((m) => ({ default: m.ShareSheetModal })));
+const LocalSyncMigrationModal = lazy(() =>
+  loadLocalSyncMigrationModal().then((m) => ({ default: m.LocalSyncMigrationModal })),
+);
 
 const PRELOADERS: Partial<Record<ActiveNavTab, () => Promise<unknown>>> = {
   overview: loadOverviewView,
@@ -177,9 +190,13 @@ const EMPTY_DATA: WorkspaceHydratedData = {
 };
 
 export interface AuthenticatedAppProps {
-  user: User;
+  user: AppSessionUser;
   lang: Lang;
   onChangeLang: (next: Lang) => void;
+  isLocalMode?: boolean;
+  signingInGoogle?: boolean;
+  onRequestGoogleSignIn?: () => Promise<void>;
+  onExitLocalMode?: () => void;
   joinTokenRoute: string | null;
   onClearJoinRoute: () => void;
   onOpenJoinRoute: (joinToken: string) => void;
@@ -192,6 +209,10 @@ export function AuthenticatedApp({
   user,
   lang,
   onChangeLang,
+  isLocalMode = false,
+  signingInGoogle = false,
+  onRequestGoogleSignIn,
+  onExitLocalMode,
   joinTokenRoute,
   onClearJoinRoute,
   onOpenJoinRoute,
@@ -350,21 +371,69 @@ export function AuthenticatedApp({
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, [userPrefs.privacyAutoHideOnSwitch]);
 
+  const [localSyncCandidates, setLocalSyncCandidates] = useState<LocalWorkspaceSyncCandidate[]>([]);
+  const [localSyncModalOpen, setLocalSyncModalOpen] = useState(false);
+  const localSyncPromptedUidRef = useRef<string>('');
+  const pendingLocalSyncCount = useMemo(
+    () => localSyncCandidates.filter((c) => !c.alreadySyncedRecord).length,
+    [localSyncCandidates],
+  );
+
+  const refreshLocalSyncCandidates = useCallback(async () => {
+    if (isLocalMode || !user.uid) {
+      setLocalSyncCandidates([]);
+      return [];
+    }
+    try {
+      const { inspectLocalWorkspacesForSync } = await import('./services/localSyncService.ts');
+      const list = await inspectLocalWorkspacesForSync(user.uid);
+      setLocalSyncCandidates(list);
+      return list;
+    } catch {
+      return [];
+    }
+  }, [isLocalMode, user.uid]);
+
+  useEffect(() => {
+    if (isLocalMode || !user.uid) {
+      setLocalSyncCandidates([]);
+      return;
+    }
+    let cancelled = false;
+    void refreshLocalSyncCandidates().then((list) => {
+      if (cancelled) return;
+      const hasPending = list.some((c) => !c.alreadySyncedRecord);
+      if (
+        hasPending &&
+        localSyncPromptedUidRef.current !== user.uid &&
+        !joinTokenRoute &&
+        !initialImportOpen
+      ) {
+        localSyncPromptedUidRef.current = user.uid;
+        void loadLocalSyncMigrationModal();
+        setLocalSyncModalOpen(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLocalMode, user.uid, joinTokenRoute, initialImportOpen, refreshLocalSyncCandidates]);
+
   // Boot Firestore connectivity check
   useEffect(() => {
+    if (isLocalMode) return;
     testFirestoreConnection();
-  }, []);
+  }, [isLocalMode]);
 
-  // Refresh IndexedDB offline queue (scoped to current authenticated user)
+  // Refresh IndexedDB offline queue (scoped to current active user)
   const refreshOfflineQueue = useCallback(async () => {
-    const uid = auth.currentUser?.uid;
-    if (!uid) {
+    if (isLocalMode || !user.uid) {
       setOfflineQueue([]);
       return;
     }
-    const list = await listOfflineQueue(undefined, uid);
+    const list = await listOfflineQueue(undefined, user.uid);
     setOfflineQueue(list);
-  }, []);
+  }, [isLocalMode, user.uid]);
 
   useEffect(() => {
     refreshOfflineQueue();
@@ -387,14 +456,14 @@ export function AuthenticatedApp({
 
   const prefetchWorkspaceCache = useCallback(
     (wsId: string) => {
-      if (!wsId || wsMemoryCacheRef.current.has(wsId)) return;
+      if (isLocalMode || !wsId || wsMemoryCacheRef.current.has(wsId)) return;
       void loadWorkspaceSnapshotCache<WorkspaceHydratedData>(`ws_${wsId}`).then((cached) => {
         if (cached?.payload && !wsMemoryCacheRef.current.has(wsId)) {
           putMemoryCache(wsId, cached.payload);
         }
       });
     },
-    [putMemoryCache],
+    [putMemoryCache, isLocalMode],
   );
 
   const navigateTab = useCallback((nextTab: ActiveNavTab) => {
@@ -505,20 +574,24 @@ export function AuthenticatedApp({
       }
     };
 
-    // Hydrate workspace list immediately from local IndexedDB cache
-    void loadWorkspaceSnapshotCache<Workspace[]>(`ws_list_${user.uid}`).then((cached) => {
-      if (!cancelled && cached?.payload && cached.payload.length > 0) {
-        applyWorkspaceList(cached.payload, true);
-      }
-    });
+    // Hydrate workspace list immediately from local IndexedDB cache (cloud mode only)
+    if (!isLocalMode) {
+      void loadWorkspaceSnapshotCache<Workspace[]>(`ws_list_${user.uid}`).then((cached) => {
+        if (!cancelled && cached?.payload && cached.payload.length > 0) {
+          applyWorkspaceList(cached.payload, true);
+        }
+      });
+    }
 
     const unsub = subscribeUserWorkspaces(
       user.uid,
       (list) => {
         applyWorkspaceList(list, false);
-        scheduleWorkspaceSnapshotCache(`ws_list_${user.uid}`, list, 350);
+        if (!isLocalMode) {
+          scheduleWorkspaceSnapshotCache(`ws_list_${user.uid}`, list, 350);
+        }
         // Auto-link current UID, role & migrated ownership if workspace matched via member_emails
-        if (user.email) {
+        if (!isLocalMode && user.email) {
           const cleanEmail = user.email.trim().toLowerCase();
           for (const w of list) {
             if (attemptedClaimWsIdsRef.current.has(w.id)) continue;
@@ -541,7 +614,7 @@ export function AuthenticatedApp({
         }
         showToast(err.message);
       },
-      user.email || undefined,
+      isLocalMode ? undefined : user.email || undefined,
     );
     wsListUnsubRef.current = unsub;
     return () => {
@@ -549,7 +622,7 @@ export function AuthenticatedApp({
       if (wsListUnsubRef.current === unsub) wsListUnsubRef.current = null;
       unsub();
     };
-  }, [user, showToast]);
+  }, [user, isLocalMode, showToast]);
 
   // Persist the last viewed fund ('' = All Funds) so the next launch reopens it
   useEffect(() => {
@@ -625,23 +698,25 @@ export function AuthenticatedApp({
     } else {
       setWsData(EMPTY_DATA);
       setWsDataLoading(true);
-      // 2. Fast local IndexedDB cache hydration (read-only local snapshot; live Firestore listeners wait below)
-      void loadWorkspaceSnapshotCache<WorkspaceHydratedData>(cacheKey).then((cached) => {
-        if (cancelled) return;
-        if (cached?.payload) {
-          putMemoryCache(activeWorkspaceId, cached.payload);
-          setWsData((prev) => {
-            if (prev === EMPTY_DATA) return cached.payload;
-            const merged = { ...cached.payload } as Record<string, unknown>;
-            const prevRec = prev as unknown as Record<string, unknown>;
-            for (const key of liveKeys) {
-              merged[key] = prevRec[key];
-            }
-            return merged as unknown as WorkspaceHydratedData;
-          });
-          setWsDataLoading(false);
-        }
-      });
+      // 2. Fast local IndexedDB cache hydration (cloud mode only)
+      if (!isLocalMode) {
+        void loadWorkspaceSnapshotCache<WorkspaceHydratedData>(cacheKey).then((cached) => {
+          if (cancelled) return;
+          if (cached?.payload) {
+            putMemoryCache(activeWorkspaceId, cached.payload);
+            setWsData((prev) => {
+              if (prev === EMPTY_DATA) return cached.payload;
+              const merged = { ...cached.payload } as Record<string, unknown>;
+              const prevRec = prev as unknown as Record<string, unknown>;
+              for (const key of liveKeys) {
+                merged[key] = prevRec[key];
+              }
+              return merged as unknown as WorkspaceHydratedData;
+            });
+            setWsDataLoading(false);
+          }
+        });
+      }
     }
 
     // Only attach Firestore subcollection listeners once membership is verified against live Firestore
@@ -665,7 +740,9 @@ export function AuthenticatedApp({
         setWsData((prev) => {
           const next = { ...prev, ...partial };
           putMemoryCache(activeWorkspaceId, next);
-          scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+          if (!isLocalMode) {
+            scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+          }
           return next;
         });
       },
@@ -687,11 +764,14 @@ export function AuthenticatedApp({
     return () => {
       cancelled = true;
       if (wsDataUnsubRef.current === unsub) wsDataUnsubRef.current = null;
-      flushWorkspaceSnapshotCache(cacheKey);
+      if (!isLocalMode) {
+        flushWorkspaceSnapshotCache(cacheKey);
+      }
       unsub();
     };
   }, [
     user,
+    isLocalMode,
     activeWorkspaceId,
     workspacesConfirmedTick,
     putMemoryCache,
@@ -904,7 +984,9 @@ export function AuthenticatedApp({
       setWsData((prev) => {
         const next = { ...prev, ...partial };
         putMemoryCache(activeWorkspaceId, next);
-        scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+        if (!isLocalMode) {
+          scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+        }
         return next;
       });
     };
@@ -928,6 +1010,7 @@ export function AuthenticatedApp({
     }
   }, [
     user,
+    isLocalMode,
     activeWorkspaceId,
     requiredOptionalKeys,
     workspacesConfirmedTick,
@@ -1003,7 +1086,9 @@ export function AuthenticatedApp({
       setWsData((prev) => {
         const next = { ...prev, transactions: txs };
         putMemoryCache(activeWorkspaceId, next);
-        scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+        if (!isLocalMode) {
+          scheduleWorkspaceSnapshotCache(cacheKey, next, 450);
+        }
         return next;
       });
     };
@@ -1038,6 +1123,7 @@ export function AuthenticatedApp({
     };
   }, [
     user,
+    isLocalMode,
     activeWorkspaceId,
     resolvedTxCycleId,
     resolvedTxCycleStatus,
@@ -1167,7 +1253,7 @@ export function AuthenticatedApp({
     const queueCount =
       offlineQueue.filter((q) => q.workspace_id === activeWorkspaceId).length +
       wsData.syncQuarantine.filter((q) => q.status === 'QUARANTINED').length;
-    if (advancedMode || queueCount > 0) {
+    if (advancedMode || (!isLocalMode && queueCount > 0)) {
       items.push({
         id: 'offline',
         group: 'system',
@@ -1179,7 +1265,7 @@ export function AuthenticatedApp({
     items.push({ id: 'audit', group: 'system', label: t.nav.audit, icon: <Receipt className="w-4 h-4" /> });
     items.push({ id: 'settings', group: 'system', label: t.nav.settings, icon: <Settings className="w-4 h-4" /> });
     return items;
-  }, [activeWorkspace, activeCycle, wsData, offlineQueue, activeWorkspaceId, advancedMode, t]);
+  }, [activeWorkspace, activeCycle, wsData, offlineQueue, activeWorkspaceId, advancedMode, isLocalMode, t]);
 
   const desktopNavGroups = useMemo(() => {
     return [
@@ -1285,11 +1371,14 @@ export function AuthenticatedApp({
 
   const privacyVersion = `${userPrefs.privacyMode ? '1' : '0'}:${userPrefs.privacyMaskNames ? '1' : '0'}`;
 
+  const handleRequestGoogleSignIn = useCallback(() => {
+    void onRequestGoogleSignIn?.();
+  }, [onRequestGoogleSignIn]);
+
   const handleSignOut = useCallback(async () => {
     signingOutRef.current = true;
     try {
-      // Detach every active Firestore listener BEFORE invalidating the Firebase Auth token
-      // so sign-out never triggers spurious "Missing or insufficient permissions" errors.
+      // Detach every active listener BEFORE signing out / resetting state
       wsDataUnsubRef.current?.();
       wsDataUnsubRef.current = null;
       wsTxUnsubRef.current?.();
@@ -1308,13 +1397,49 @@ export function AuthenticatedApp({
       setActiveWorkspaceId('');
       setWsData(EMPTY_DATA);
       setWorkspaces([]);
+      if (isLocalMode) {
+        onExitLocalMode?.();
+        return;
+      }
       await logoutUser();
       // Hard reload ensures a fresh Firestore client instance after terminate() + clearIndexedDbPersistence()
       window.location.replace('/');
     } finally {
       signingOutRef.current = false;
     }
-  }, [disposeAllOptionalListeners]);
+  }, [disposeAllOptionalListeners, isLocalMode, onExitLocalMode]);
+
+  const handleClearAllLocalData = useCallback(async () => {
+    if (!isLocalMode) return;
+    wsDataUnsubRef.current?.();
+    wsDataUnsubRef.current = null;
+    wsTxUnsubRef.current?.();
+    wsTxUnsubRef.current = null;
+    wsMemberSecretsUnsubRef.current?.();
+    wsMemberSecretsUnsubRef.current = null;
+    disposeAllOptionalListeners();
+    clearCycleTransactionsCache();
+    confirmedWorkspaceIdsRef.current.clear();
+    pendingJoinWorkspaceIdRef.current = '';
+    wsMemoryCacheRef.current.clear();
+
+    await clearAllLocalDocuments();
+    clearAllLocalSyncRecords();
+    clearLastWorkspaceId(LOCAL_USER_UID);
+    savePinnedWorkspaceIds(LOCAL_USER_UID, []);
+
+    setMemberSecrets({});
+    setActiveWorkspaceId('');
+    setWsData(EMPTY_DATA);
+    setWorkspaces([]);
+    setUserProfile(null);
+    setActiveTab('overview');
+    showToast(
+      lang === 'vi'
+        ? 'Đã xóa toàn bộ dữ liệu lưu trên máy.'
+        : 'Erased all local device data.',
+    );
+  }, [isLocalMode, disposeAllOptionalListeners, lang, showToast]);
 
   const handleJoinedWorkspace = (workspaceId: string) => {
     onClearJoinRoute();
@@ -1525,6 +1650,7 @@ export function AuthenticatedApp({
   const lastPublicSyncFingerprintRef = useRef<string>('');
   useEffect(() => {
     if (
+      isLocalMode ||
       !isActiveWorkspaceAdmin ||
       !activeWorkspace ||
       activeWorkspace.mode === 'PERSONAL' ||
@@ -1560,6 +1686,7 @@ export function AuthenticatedApp({
 
     return () => clearTimeout(timer);
   }, [
+    isLocalMode,
     isActiveWorkspaceAdmin,
     activeWorkspace,
     activeCycle,
@@ -1581,7 +1708,7 @@ export function AuthenticatedApp({
       <Suspense fallback={<div className="min-h-screen bg-[#EDF1F7] p-6 max-w-md mx-auto"><ViewChunkSkeleton /></div>}>
         <QuickJoinPage
           joinToken={joinTokenRoute}
-          user={user}
+          user={isLocalMode ? null : (user as User)}
           userProfile={userProfile}
           workspaces={workspaces}
           lang={lang}
@@ -1612,7 +1739,7 @@ export function AuthenticatedApp({
       .join('')
       .toUpperCase() || 'U';
   const renderUserAvatar = (sizeClass: string) =>
-    userAvatarUrl ? (
+    userAvatarUrl && !isLocalMode ? (
       <img
         src={userAvatarUrl}
         alt={userDisplayName}
@@ -1623,7 +1750,7 @@ export function AuthenticatedApp({
       <div
         className={`${sizeClass} rounded-lg bg-sky-50 border border-sky-200 text-brand text-[11px] font-semibold flex items-center justify-center shrink-0`}
       >
-        {userInitials}
+        {isLocalMode ? <HardDrive className="w-4 h-4" /> : userInitials}
       </div>
     );
 
@@ -1768,6 +1895,44 @@ export function AuthenticatedApp({
 
           <PWAInstallButton lang={lang} compact onlyWhenInstallable className="w-full" />
 
+          {isLocalMode && onRequestGoogleSignIn && (
+            <button
+              type="button"
+              disabled={signingInGoogle}
+              onClick={handleRequestGoogleSignIn}
+              className="w-full min-h-[36px] px-2.5 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-2xs transition-colors"
+            >
+              <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {signingInGoogle
+                  ? lang === 'vi'
+                    ? 'Đang mở Google...'
+                    : 'Opening Google...'
+                  : lang === 'vi'
+                    ? 'Đăng nhập Google & đồng bộ'
+                    : 'Sign in Google & Sync'}
+              </span>
+            </button>
+          )}
+
+          {!isLocalMode && pendingLocalSyncCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                void loadLocalSyncMigrationModal();
+                setLocalSyncModalOpen(true);
+              }}
+              className="w-full min-h-[36px] px-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {lang === 'vi'
+                  ? `Đồng bộ ${pendingLocalSyncCount} quỹ trên máy`
+                  : `Sync ${pendingLocalSyncCount} local fund(s)`}
+              </span>
+            </button>
+          )}
+
           <div className="flex items-center gap-2 text-xs">
             <button
               type="button"
@@ -1784,7 +1949,11 @@ export function AuthenticatedApp({
                   {userDisplayName}
                 </div>
                 <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                  {maskEmailAddress(user.email || '')}
+                  {isLocalMode
+                    ? lang === 'vi'
+                      ? 'Đang lưu trên máy'
+                      : 'Stored on device'
+                    : maskEmailAddress(user.email || '')}
                 </div>
               </div>
             </button>
@@ -1792,8 +1961,8 @@ export function AuthenticatedApp({
               type="button"
               onClick={() => void handleSignOut()}
               className="w-8 h-8 rounded-lg border border-slate-200/80 bg-white flex items-center justify-center text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition-colors shrink-0"
-              title={t.signOut}
-              aria-label={t.signOut}
+              title={isLocalMode ? (lang === 'vi' ? 'Về trang chủ' : 'Back to Home') : t.signOut}
+              aria-label={isLocalMode ? (lang === 'vi' ? 'Về trang chủ' : 'Back to Home') : t.signOut}
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -1808,6 +1977,7 @@ export function AuthenticatedApp({
           lang={lang}
           simulatedOffline={simulatedOffline}
           queuedCount={offlineQueue.length}
+          isLocalMode={isLocalMode}
         />
 
         {/* Desktop & Mobile Top Header (Frosted glass native app header with subtle mode identity accent) */}
@@ -1898,6 +2068,51 @@ export function AuthenticatedApp({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {isLocalMode && onRequestGoogleSignIn && (
+              <button
+                type="button"
+                disabled={signingInGoogle}
+                onClick={handleRequestGoogleSignIn}
+                className="h-9 px-2.5 sm:px-3 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 disabled:opacity-60 text-brand text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                title={
+                  lang === 'vi'
+                    ? 'Đăng nhập Google để đồng bộ dữ liệu lên Cloud'
+                    : 'Sign in with Google to sync data to Cloud'
+                }
+              >
+                <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  {signingInGoogle
+                    ? lang === 'vi'
+                      ? 'Đang mở Google...'
+                      : 'Signing in...'
+                    : lang === 'vi'
+                      ? 'Đồng bộ Google'
+                      : 'Google Sync'}
+                </span>
+              </button>
+            )}
+            {!isLocalMode && pendingLocalSyncCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  void loadLocalSyncMigrationModal();
+                  setLocalSyncModalOpen(true);
+                }}
+                className="h-9 px-2.5 sm:px-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                title={
+                  lang === 'vi'
+                    ? `Đồng bộ ${pendingLocalSyncCount} quỹ lưu trên máy lên Cloud`
+                    : `Sync ${pendingLocalSyncCount} local fund(s) to Cloud`
+                }
+              >
+                <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  {lang === 'vi' ? 'Đồng bộ' : 'Sync'} ({pendingLocalSyncCount})
+                </span>
+                <span className="sm:hidden font-mono">{pendingLocalSyncCount}</span>
+              </button>
+            )}
             <motion.button
               type="button"
               whileTap={{ scale: 0.92 }}
@@ -1996,8 +2211,8 @@ export function AuthenticatedApp({
                   type="button"
                   onClick={() => void handleSignOut()}
                   className="h-9 w-9 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-400 inline-flex items-center justify-center transition-colors"
-                  title={t.signOut}
-                  aria-label={t.signOut}
+                  title={isLocalMode ? (lang === 'vi' ? 'Về trang chủ' : 'Back to Home') : t.signOut}
+                  aria-label={isLocalMode ? (lang === 'vi' ? 'Về trang chủ' : 'Back to Home') : t.signOut}
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
@@ -2039,6 +2254,16 @@ export function AuthenticatedApp({
               userEmail={user.email || ''}
               userPhotoUrl={userAvatarUrl}
               userProfile={userProfile}
+              isLocalMode={isLocalMode}
+              signingInGoogle={signingInGoogle}
+              onRequestGoogleSignIn={onRequestGoogleSignIn ? handleRequestGoogleSignIn : undefined}
+              localSyncCount={pendingLocalSyncCount}
+              onOpenLocalSyncModal={() => {
+                void loadLocalSyncMigrationModal();
+                setLocalSyncModalOpen(true);
+              }}
+              onClearAllLocalData={isLocalMode ? handleClearAllLocalData : undefined}
+              onExitLocalMode={onExitLocalMode}
               workspaces={workspaces}
               workspace={activeWorkspace}
               cycle={activeCycle}
@@ -2090,6 +2315,14 @@ export function AuthenticatedApp({
               userUid={user.uid}
               lang={lang}
               loading={workspacesLoading}
+              isLocalMode={isLocalMode}
+              signingInGoogle={signingInGoogle}
+              onRequestGoogleSignIn={onRequestGoogleSignIn ? handleRequestGoogleSignIn : undefined}
+              pendingLocalSyncCount={pendingLocalSyncCount}
+              onOpenLocalSyncModal={() => {
+                void loadLocalSyncMigrationModal();
+                setLocalSyncModalOpen(true);
+              }}
               getMemoryCachedData={getMemoryCachedData}
               onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
               onQuickAddTransaction={(wsId) => {
@@ -2212,6 +2445,8 @@ export function AuthenticatedApp({
                   actorMember={actorMember}
                   lang={lang}
                   privacyVersion={privacyVersion}
+                  isLocalMode={isLocalMode}
+                  onRequestGoogleSignIn={onRequestGoogleSignIn ? handleRequestGoogleSignIn : undefined}
                   onOpenComposer={handleOpenNewComposer}
                   onNavigate={navigateTab}
                   onOpenPublicRoute={handleOpenPublicRoute}
@@ -2300,6 +2535,8 @@ export function AuthenticatedApp({
                   settlementItems={wsData.settlementItems}
                   actorMember={actorMember}
                   lang={lang}
+                  isLocalMode={isLocalMode}
+                  onRequestGoogleSignIn={onRequestGoogleSignIn ? handleRequestGoogleSignIn : undefined}
                   onOpenPublicRoute={handleOpenPublicRoute}
                   onOpenJoinRoute={handleOpenJoinRoute}
                   onOpenShareSheet={openShareSheet}
@@ -2445,6 +2682,10 @@ export function AuthenticatedApp({
         privacyMode={userPrefs.privacyMode}
         advancedMode={advancedMode}
         simulatedOffline={simulatedOffline}
+        isLocalMode={isLocalMode}
+        signingInGoogle={signingInGoogle}
+        onRequestGoogleSignIn={onRequestGoogleSignIn ? handleRequestGoogleSignIn : undefined}
+        onExitLocalMode={onExitLocalMode}
         userDisplayName={
           userProfile?.display_name || user.displayName || user.email?.split('@')[0] || 'FundHub'
         }
@@ -2496,6 +2737,7 @@ export function AuthenticatedApp({
               mobileMenuOpen ||
               newWsModalOpen ||
               importDbModalOpen ||
+              localSyncModalOpen ||
               shareSheetState.open ||
               Boolean(reverseModalState)
             }
@@ -2596,6 +2838,8 @@ export function AuthenticatedApp({
             lang={lang}
             initialScenario={shareSheetState.scenario}
             initialMemberId={shareSheetState.memberId}
+            isLocalMode={isLocalMode}
+            onRequestGoogleSignIn={onRequestGoogleSignIn ? handleRequestGoogleSignIn : undefined}
             onOpenPublicRoute={handleOpenPublicRoute}
             onToast={showToast}
           />
@@ -2621,6 +2865,38 @@ export function AuthenticatedApp({
               confirmedWorkspaceIdsRef.current.add(newWsId);
               setWorkspacesConfirmedTick((n) => n + 1);
               selectWorkspaceSmooth(newWsId, true);
+            }}
+            onToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* LOCAL-TO-CLOUD SYNC MIGRATION MODAL */}
+      {!isLocalMode && localSyncModalOpen && (
+        <Suspense fallback={null}>
+          <LocalSyncMigrationModal
+            open={localSyncModalOpen}
+            cloudUid={user.uid}
+            cloudEmail={user.email || ''}
+            cloudDisplayName={userDisplayName}
+            cloudProfile={userProfile}
+            candidates={localSyncCandidates}
+            lang={lang}
+            onClose={() => setLocalSyncModalOpen(false)}
+            onSynced={(result) => {
+              for (const item of result.synced) {
+                confirmedWorkspaceIdsRef.current.add(item.cloudWorkspaceId);
+              }
+              if (result.synced.length > 0) {
+                setWorkspacesConfirmedTick((n) => n + 1);
+              }
+              void refreshLocalSyncCandidates();
+            }}
+            onSelectCloudWorkspace={(cloudWorkspaceId) => {
+              confirmedWorkspaceIdsRef.current.add(cloudWorkspaceId);
+              setWorkspacesConfirmedTick((n) => n + 1);
+              setLocalSyncModalOpen(false);
+              selectWorkspaceSmooth(cloudWorkspaceId, true);
             }}
             onToast={showToast}
           />

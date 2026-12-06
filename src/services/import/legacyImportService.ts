@@ -1,6 +1,6 @@
-import { collection, doc, getDocs, query, setDoc, where, writeBatch } from "firebase/firestore";
-import { auth, db } from "../../lib/firebase.ts";
-import { BatchOp, commitBatchOperations } from "../ledger/shared.ts";
+import { collection, doc, getDocs, query, setDoc, where, writeBatch } from "../../lib/dataStore.ts";
+import { db } from "../../lib/firebase.ts";
+import { BatchOp, commitBatchOperations, getActiveUid } from "../ledger/shared.ts";
 import {
   AuditLog,
   ContributionRequest,
@@ -113,7 +113,7 @@ export function parseOldDatabase(rawData: unknown): OldDatabaseInspection {
 }
 
 export async function importFundToWorkspace(options: ImportFundOptions): Promise<ImportFundResult> {
-  const currentUid = options.ownerUid || auth.currentUser?.uid;
+  const currentUid = options.ownerUid || getActiveUid();
   if (!currentUid) {
     throw new Error('Vui lòng đăng nhập tài khoản trước khi thực hiện import dữ liệu.');
   }

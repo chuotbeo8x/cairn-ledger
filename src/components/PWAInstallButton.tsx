@@ -101,13 +101,14 @@ export const PWAInstallButton: React.FC<{
   );
 };
 
-export const OfflineIndicator: React.FC<{ lang: Lang; simulatedOffline: boolean; queuedCount: number }> = ({
-  lang,
-  simulatedOffline,
-  queuedCount,
-}) => {
+export const OfflineIndicator: React.FC<{
+  lang: Lang;
+  simulatedOffline: boolean;
+  queuedCount: number;
+  isLocalMode?: boolean;
+}> = ({ lang, simulatedOffline, queuedCount, isLocalMode = false }) => {
   const browserOnline = useOnlineStatus();
-  const isOffline = !browserOnline || simulatedOffline;
+  const isOffline = (!isLocalMode && !browserOnline) || simulatedOffline;
   const t = useDict(lang);
 
   if (!isOffline) return null;

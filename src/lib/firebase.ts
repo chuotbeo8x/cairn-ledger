@@ -20,6 +20,7 @@ import {
 } from './firebaseAuth.ts';
 import { clearAllOfflineData } from '../core/offlineDb.ts';
 import { clearClientErrorTelemetry, reportClientError } from '../core/errorTelemetry.ts';
+import { LOCAL_USER_UID } from './localMode.ts';
 
 export { auth, googleProvider, signInWithGoogle };
 
@@ -119,8 +120,8 @@ export async function purgeClientSessionCaches(): Promise<void> {
             k === 'cairn_csv_column_mapping_v1' ||
             k === 'cairn_user_prefs_v1' ||
             k === 'cairn_dir_view_mode_v1' ||
-            k.startsWith('cairn_last_ws_v1:') ||
-            k.startsWith('cairn_pinned_ws_v1:'))
+            (k.startsWith('cairn_last_ws_v1:') && k !== `cairn_last_ws_v1:${LOCAL_USER_UID}`) ||
+            (k.startsWith('cairn_pinned_ws_v1:') && k !== `cairn_pinned_ws_v1:${LOCAL_USER_UID}`))
         ) {
           keysToRemove.push(k);
         }

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Check,
+  CloudUpload,
   Database,
   Download,
   HardDrive,
@@ -19,6 +20,12 @@ import { PWAInstallButton } from '../../components/PWAInstallButton.tsx';
 export interface SystemSettingsTabProps {
   lang: Lang;
   isOnline: boolean;
+  isLocalMode?: boolean;
+  signingInGoogle?: boolean;
+  onRequestGoogleSignIn?: () => void;
+  localSyncCount?: number;
+  onOpenLocalSyncModal?: () => void;
+  onClearAllLocalData?: () => Promise<void> | void;
   onlineStatusLabel: string;
   offlineStatusLabel: string;
   workspacesCount: number;
@@ -55,6 +62,12 @@ export interface SystemSettingsTabProps {
 export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
   lang,
   isOnline,
+  isLocalMode = false,
+  signingInGoogle = false,
+  onRequestGoogleSignIn,
+  localSyncCount = 0,
+  onOpenLocalSyncModal,
+  onClearAllLocalData,
   onlineStatusLabel,
   offlineStatusLabel,
   workspacesCount,
@@ -75,7 +88,11 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
   onToggleSimulatedOffline,
   onResetLocalPreferences,
   renderSwitchRow,
-}) => (
+}) => {
+  const [confirmWipeLocal, setConfirmWipeLocal] = useState(false);
+  const [wipingLocal, setWipingLocal] = useState(false);
+
+  return (
   <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
     <div className="lg:col-span-7 space-y-4">
       <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
@@ -156,51 +173,180 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
         </div>
       </div>
 
-      <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <HardDrive className="w-4 h-4 text-slate-500" />
-            <span>{lang === 'vi' ? 'Bộ nhớ cục bộ' : 'Local Cache'}</span>
+      {isLocalMode ? (
+        <div className="bg-sky-50/80 border border-sky-200 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <HardDrive className="w-4 h-4 text-brand" />
+                <span>
+                  {lang === 'vi'
+                    ? 'Lưu trữ trên máy & Đồng bộ Cloud'
+                    : 'Local Device Storage & Cloud Sync'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                {lang === 'vi'
+                  ? `Hiện đang lưu ${workspacesCount} quỹ trong IndexedDB ngay trên trình duyệt của thiết bị này.`
+                  : `Currently storing ${workspacesCount} fund(s) in IndexedDB directly on this device.`}
+              </p>
+            </div>
+            <span className="shrink-0 px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-[11px] font-semibold text-sky-800">
+              IndexedDB
+            </span>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {offlineQueue.length > 0 && workspace && onOpenOfflineSync && (
-              <button
-                type="button"
-                onClick={onOpenOfflineSync}
-                className="h-8 px-3 rounded-lg bg-brand/10 text-brand hover:bg-brand/15 text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <span>{lang === 'vi' ? 'Mở hàng đợi' : 'Open Queue'}</span>
-              </button>
-            )}
+
+          {onRequestGoogleSignIn && (
             <button
               type="button"
-              disabled={clearingCache}
-              onClick={onClearLocalCache}
-              className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+              disabled={signingInGoogle}
+              onClick={onRequestGoogleSignIn}
+              className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-xs transition-colors"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{clearingCache ? '...' : lang === 'vi' ? 'Xóa đệm' : 'Clear Cache'}</span>
+              <CloudUpload className="w-4 h-4" />
+              <span>
+                {signingInGoogle
+                  ? lang === 'vi'
+                    ? 'Đang kết nối Google...'
+                    : 'Signing in with Google...'
+                  : lang === 'vi'
+                    ? 'Đăng nhập Google & đẩy dữ liệu lên Cloud'
+                    : 'Sign in with Google & Sync to Cloud'}
+              </span>
             </button>
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3 text-xs">
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-            <div className="text-slate-500">{lang === 'vi' ? 'Chờ đồng bộ' : 'Offline Queue'}</div>
-            <div className="text-base font-bold font-mono text-slate-900 mt-0.5">
-              {offlineQueue.length}
+          )}
+
+          {onClearAllLocalData && (
+            <div className="pt-2 border-t border-sky-200/80 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-slate-600">
+                {lang === 'vi'
+                  ? 'Nên tải tệp sao lưu JSON trước khi xóa toàn bộ dữ liệu trên máy.'
+                  : 'Download a JSON backup before erasing all local data.'}
+              </div>
+              {confirmWipeLocal ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={wipingLocal}
+                    onClick={() => setConfirmWipeLocal(false)}
+                    className="h-8 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    {lang === 'vi' ? 'Hủy' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={wipingLocal}
+                    onClick={async () => {
+                      setWipingLocal(true);
+                      try {
+                        await onClearAllLocalData();
+                      } finally {
+                        setWipingLocal(false);
+                        setConfirmWipeLocal(false);
+                      }
+                    }}
+                    className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {wipingLocal
+                        ? '...'
+                        : lang === 'vi'
+                          ? 'Xác nhận xóa vĩnh viễn'
+                          : 'Confirm Erase All'}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmWipeLocal(true)}
+                  className="h-8 px-3 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{lang === 'vi' ? 'Xóa dữ liệu trên máy' : 'Erase Local Data'}</span>
+                </button>
+              )}
             </div>
-          </div>
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-            <div className="text-slate-500">{lang === 'vi' ? 'Quỹ đã lưu đệm' : 'Cached Funds'}</div>
-            <div className="text-base font-bold font-mono text-slate-900 mt-0.5">{cachedWsCount}</div>
-          </div>
+          )}
         </div>
-        <p className="text-[11px] text-slate-500 leading-relaxed">
-          {lang === 'vi'
-            ? 'Thao tác "Xóa đệm" chỉ xóa bản lưu tạm giúp tải lại dữ liệu mới từ đám mây, không xóa các giao dịch đang nằm trong hàng đợi Chờ đồng bộ.'
-            : '"Clear Cache" only removes local read snapshots for a fresh reload and never deletes pending offline queue entries.'}
-        </p>
-      </div>
+      ) : (
+        <>
+          {localSyncCount > 0 && onOpenLocalSyncModal && (
+            <div className="bg-sky-50/90 border border-sky-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <CloudUpload className="w-4 h-4 text-brand" />
+                  <span>
+                    {lang === 'vi'
+                      ? `Có ${localSyncCount} quỹ lưu trên máy sẵn sàng đồng bộ`
+                      : `${localSyncCount} local fund(s) ready to sync to Cloud`}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {lang === 'vi'
+                    ? 'Đưa toàn bộ thành viên, kỳ quỹ, giao dịch và tài khoản từ bộ nhớ cục bộ lên tài khoản Google của bạn.'
+                    : 'Upload members, cycles, transactions, and accounts from local storage to your Google Cloud account.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenLocalSyncModal}
+                className="shrink-0 min-h-[40px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-2xs"
+              >
+                <CloudUpload className="w-4 h-4" />
+                <span>{lang === 'vi' ? 'Đồng bộ ngay' : 'Sync Now'}</span>
+              </button>
+            </div>
+          )}
+
+          <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <HardDrive className="w-4 h-4 text-slate-500" />
+                <span>{lang === 'vi' ? 'Bộ nhớ cục bộ' : 'Local Cache'}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {offlineQueue.length > 0 && workspace && onOpenOfflineSync && (
+                  <button
+                    type="button"
+                    onClick={onOpenOfflineSync}
+                    className="h-8 px-3 rounded-lg bg-brand/10 text-brand hover:bg-brand/15 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <span>{lang === 'vi' ? 'Mở hàng đợi' : 'Open Queue'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={clearingCache}
+                  onClick={onClearLocalCache}
+                  className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{clearingCache ? '...' : lang === 'vi' ? 'Xóa đệm' : 'Clear Cache'}</span>
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div className="text-slate-500">{lang === 'vi' ? 'Chờ đồng bộ' : 'Offline Queue'}</div>
+                <div className="text-base font-bold font-mono text-slate-900 mt-0.5">
+                  {offlineQueue.length}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div className="text-slate-500">{lang === 'vi' ? 'Quỹ đã lưu đệm' : 'Cached Funds'}</div>
+                <div className="text-base font-bold font-mono text-slate-900 mt-0.5">{cachedWsCount}</div>
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              {lang === 'vi'
+                ? 'Thao tác "Xóa đệm" chỉ xóa bản lưu tạm giúp tải lại dữ liệu mới từ đám mây, không xóa các giao dịch đang nằm trong hàng đợi Chờ đồng bộ.'
+                : '"Clear Cache" only removes local read snapshots for a fresh reload and never deletes pending offline queue entries.'}
+            </p>
+          </div>
+        </>
+      )}
     </div>
 
     <div className="lg:col-span-5 space-y-4">
@@ -318,4 +464,5 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
       </div>
     </div>
   </div>
-);
+  );
+};

@@ -8,8 +8,9 @@ import {
   setDoc,
   where,
   writeBatch,
-} from 'firebase/firestore';
+} from '../../lib/dataStore.ts';
 import { auth, db, handleFirestoreError, OperationType } from '../../lib/firebase.ts';
+import { isLocalStorageMode, LOCAL_USER_UID } from '../../lib/localMode.ts';
 import {
   AuditLog,
   ContributionRequest,
@@ -33,8 +34,12 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
+export function getActiveUid(): string | null {
+  return isLocalStorageMode() ? LOCAL_USER_UID : (auth.currentUser?.uid ?? null);
+}
+
 export function requireUid(): string {
-  const uid = auth.currentUser?.uid;
+  const uid = getActiveUid();
   if (!uid) throw new Error('Chưa đăng nhập tài khoản.');
   return uid;
 }

@@ -72,6 +72,8 @@ interface OverviewViewProps {
   onInspectTransaction?: (txId: string) => void;
   onToast: (msg: string) => void;
   privacyVersion?: string;
+  isLocalMode?: boolean;
+  onRequestGoogleSignIn?: () => void;
 }
 
 const AVATAR_TONES = [
@@ -119,6 +121,8 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   onInspectMember,
   onInspectTransaction,
   onToast,
+  isLocalMode = false,
+  onRequestGoogleSignIn,
 }) => {
   const t = useDict(lang);
   const [syncingPublic, setSyncingPublic] = useState(false);
@@ -297,6 +301,14 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   const handlePublishPublic = async (togglePrivacy?: boolean) => {
     if (!cycle) return;
     if (!isAdmin) return;
+    if (isLocalMode) {
+      onToast(
+        lang === 'vi'
+          ? 'Chế độ lưu trên máy chưa hỗ trợ link công khai. Hãy đăng nhập Google để đồng bộ Cloud.'
+          : 'Public share links require Cloud Sync. Sign in with Google to sync.',
+      );
+      return;
+    }
     setSyncingPublic(true);
     try {
       const nextMask = togglePrivacy ? !cycle.privacy_masked : cycle.privacy_masked;
@@ -344,7 +356,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
         onClick: () => setShowQuickJoinModal(true),
       });
     }
-    if (debtorsCount > 0) {
+    if (!isLocalMode && debtorsCount > 0) {
       heroOverflowItems.push({
         id: 'public-link',
         label: t.common.publicLink,
@@ -518,6 +530,14 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                       type="button"
                       disabled={syncingPublic}
                       onClick={async () => {
+                        if (isLocalMode) {
+                          onToast(
+                            lang === 'vi'
+                              ? 'Chế độ lưu trên máy chưa hỗ trợ link công khai. Hãy đăng nhập Google để đồng bộ Cloud.'
+                              : 'Public share links require Cloud Sync. Sign in with Google to sync.',
+                          );
+                          return;
+                        }
                         if (isAdmin) {
                           await handlePublishPublic(false);
                         }
@@ -1439,6 +1459,8 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
           activeMemberCount={activeMemberCount}
           actorMember={actorMember}
           lang={lang}
+          isLocalMode={isLocalMode}
+          onRequestGoogleSignIn={onRequestGoogleSignIn}
           onClose={() => setShowQuickJoinModal(false)}
           onPreviewJoinLink={(joinToken) => {
             setShowQuickJoinModal(false);

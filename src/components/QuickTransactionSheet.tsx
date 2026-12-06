@@ -45,6 +45,7 @@ import { parseQuickEntry } from '../core/quickEntryParser.ts';
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import { postLedgerTransaction } from '../services/ledger/transactionService.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
+import { isLocalStorageMode } from '../lib/localMode.ts';
 
 export interface TransactionDraft {
   txType?: TxType;
@@ -99,7 +100,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const isSheetEffectivelyOpen = open && !hideDockedBar;
   useBodyScrollLock(isSheetEffectivelyOpen);
   useEscapeKey(isSheetEffectivelyOpen, () => onOpenChange(false));
-  const isOffline = !browserOnline || simulatedOffline;
+  const isOffline = !isLocalStorageMode() && (!browserOnline || simulatedOffline);
 
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
 

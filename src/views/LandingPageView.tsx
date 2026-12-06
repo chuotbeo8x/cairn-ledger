@@ -8,6 +8,7 @@ import {
   Check,
   EyeOff,
   FileSpreadsheet,
+  HardDrive,
   Mic,
   QrCode,
   Share2,
@@ -25,7 +26,9 @@ interface LandingPageViewProps {
   lang: Lang;
   signingIn: boolean;
   toast: string;
+  localFundCount?: number;
   onSignIn: () => Promise<void>;
+  onUseLocalMode?: () => void;
   onToggleLang: () => void;
   onNavigateLegal: (path: '/privacy/' | '/terms/') => void;
 }
@@ -192,7 +195,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   lang,
   signingIn,
   toast,
+  localFundCount = 0,
   onSignIn,
+  onUseLocalMode,
   onToggleLang,
   onNavigateLegal,
 }) => {
@@ -313,8 +318,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     : 'Log income and expenses in seconds, split costs fairly, generate personalized VietQR codes, and share live cycle summaries — every balance stays clear and verifiable.'}
                 </p>
 
-                {/* Primary CTA + Secondary Anchor */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+                {/* Primary CTA + Local-First CTA */}
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-1">
                   <GoogleSignInButton
                     lang={lang}
                     variant="continue"
@@ -325,23 +330,58 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     className="shadow-md shadow-slate-900/10"
                   />
 
-                  <a
-                    href="#models"
-                    className="min-h-[52px] px-5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                  >
-                    <span>{lang === 'vi' ? 'So sánh 3 loại quỹ' : 'Compare 3 fund types'}</span>
-                  </a>
+                  {onUseLocalMode ? (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.98 }}
+                      disabled={signingIn}
+                      onClick={onUseLocalMode}
+                      className="min-h-[52px] px-4 sm:px-5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 inline-flex items-center justify-center gap-2 transition-colors max-w-full"
+                    >
+                      <HardDrive className="w-4 h-4 text-brand shrink-0" />
+                      <span className="truncate">
+                        {localFundCount > 0
+                          ? lang === 'vi'
+                            ? `Mở sổ quỹ trên máy (${localFundCount})`
+                            : `Open Local Funds (${localFundCount})`
+                          : lang === 'vi'
+                            ? 'Dùng trên máy (không cần đăng nhập)'
+                            : 'Use Locally (No Sign-in)'}
+                      </span>
+                    </motion.button>
+                  ) : (
+                    <a
+                      href="#models"
+                      className="min-h-[52px] px-5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <span>{lang === 'vi' ? 'So sánh 3 loại quỹ' : 'Compare 3 fund types'}</span>
+                    </a>
+                  )}
                 </div>
 
                 {/* Quiet Unboxed Proof Line (Zero-Pill Discipline) */}
-                <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500">
-                  <span>{lang === 'vi' ? 'Miễn phí sử dụng' : 'Free to use'}</span>
+                <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500">
+                  {onUseLocalMode && (
+                    <>
+                      <a
+                        href="#models"
+                        className="font-semibold text-brand hover:underline inline-flex items-center gap-1"
+                      >
+                        <span>{lang === 'vi' ? 'So sánh 3 loại quỹ' : 'Compare 3 fund types'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </a>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
+                  <span>
+                    {lang === 'vi'
+                      ? 'Tự lưu trên máy hoặc đồng bộ Google'
+                      : 'Save locally or sync with Google'}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span>
                     {lang === 'vi' ? 'Cài trực tiếp lên điện thoại (PWA)' : 'Installable mobile PWA'}
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{lang === 'vi' ? 'Hoạt động cả khi mất mạng' : 'Offline-ready'}</span>
                 </div>
               </motion.div>
 
@@ -915,11 +955,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 {[
                   {
                     step: '01.',
-                    title: lang === 'vi' ? 'Đăng nhập bằng Google' : 'Sign in with Google',
+                    title:
+                      lang === 'vi'
+                        ? 'Dùng ngay trên máy hoặc đăng nhập Google'
+                        : 'Use locally or sign in with Google',
                     desc:
                       lang === 'vi'
-                        ? 'Không cần nhớ thêm mật khẩu mới. Dữ liệu quỹ của bạn được đồng bộ ngay trên mọi thiết bị.'
-                        : 'No extra passwords to manage. Your funds sync immediately across desktop and phone.',
+                        ? 'Lưu sổ quỹ ngay trên máy không cần tài khoản; khi muốn đồng bộ sang thiết bị khác hoặc chia sẻ link Zalo chỉ cần đăng nhập Google.'
+                        : 'Start right on this device with zero sign-up; sign in with Google anytime to sync across devices and share live Zalo links.',
                   },
                   {
                     step: '02.',
@@ -962,8 +1005,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                   </h2>
                   <p className="text-sm text-slate-300 leading-relaxed">
                     {lang === 'vi'
-                      ? 'Dữ liệu thuộc toàn quyền của bạn — có thể sao lưu, khôi phục hoặc xuất bảng kê Excel bất cứ lúc nào.'
-                      : 'Your data stays yours — back up, restore, or export full Excel reports whenever you want.'}
+                      ? 'Dữ liệu thuộc toàn quyền của bạn — tự lưu trên máy hoặc đồng bộ Google, sao lưu JSON và xuất bảng kê Excel bất cứ lúc nào.'
+                      : 'Your data stays yours — save locally or sync with Google, back up JSON, or export Excel reports whenever you want.'}
                   </p>
                 </div>
 
@@ -976,6 +1019,25 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     onClick={onSignIn}
                     className="shadow-md shadow-black/20 border-white/90"
                   />
+                  {onUseLocalMode && (
+                    <button
+                      type="button"
+                      disabled={signingIn}
+                      onClick={onUseLocalMode}
+                      className="min-h-[52px] px-5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/15 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                    >
+                      <HardDrive className="w-4 h-4 shrink-0" />
+                      <span>
+                        {localFundCount > 0
+                          ? lang === 'vi'
+                            ? `Mở sổ quỹ trên máy (${localFundCount})`
+                            : `Open Local Funds (${localFundCount})`
+                          : lang === 'vi'
+                            ? 'Dùng ngay trên máy'
+                            : 'Use Locally'}
+                      </span>
+                    </button>
+                  )}
                   <PWAInstallButton lang={lang} className="min-h-[52px] px-5 text-sm" />
                 </div>
               </div>

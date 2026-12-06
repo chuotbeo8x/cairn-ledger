@@ -1,5 +1,7 @@
-import { doc, setDoc, writeBatch } from "firebase/firestore";
+import { doc, setDoc, writeBatch } from "../../lib/dataStore.ts";
 import { auth, db } from "../../lib/firebase.ts";
+import { isLocalStorageMode, LOCAL_USER_UID } from "../../lib/localMode.ts";
+import { getActiveUid } from "../ledger/shared.ts";
 import {
   AuditLog,
   ContributionRequest,
@@ -125,7 +127,7 @@ export interface ImportNativeWorkspaceOptions {
 export async function importNativeWorkspaceBundle(
   options: ImportNativeWorkspaceOptions,
 ): Promise<ImportFundResult> {
-  const currentUid = options.ownerUid || auth.currentUser?.uid;
+  const currentUid = options.ownerUid || getActiveUid();
   if (!currentUid) {
     throw new Error('Vui lòng đăng nhập tài khoản trước khi khôi phục dữ liệu.');
   }
@@ -133,7 +135,11 @@ export async function importNativeWorkspaceBundle(
   const onProgress = options.onProgress || (() => {});
   const { rawWorkspace: srcWs, rawData } = options.entry;
   const now = nowIso();
-  const cleanEmail = (options.ownerEmail || auth.currentUser?.email || '').trim().toLowerCase();
+  const cleanEmail = (
+    options.ownerEmail || (isLocalStorageMode() ? '' : auth.currentUser?.email || '')
+  )
+    .trim()
+    .toLowerCase();
 
   onProgress({
     phase: 'PREPARING',
@@ -313,7 +319,12 @@ export async function importNativeWorkspaceBundle(
         : m.base_role === 'OWNER'
           ? 'ADMIN'
           : m.base_role || 'MEMBER';
-      const nextUid = isImportingOwner ? currentUid : String(m.user_id || '').slice(0, 128);
+      const rawUid = String(m.user_id || '').slice(0, 128);
+      const nextUid = isImportingOwner
+        ? currentUid
+        : rawUid === LOCAL_USER_UID
+          ? ''
+          : rawUid;
       const nextEmail = isImportingOwner
         ? cleanEmail || String(m.email || '').trim().toLowerCase().slice(0, 200)
         : String(m.email || '').trim().toLowerCase().slice(0, 200);

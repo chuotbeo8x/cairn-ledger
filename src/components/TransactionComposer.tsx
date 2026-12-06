@@ -41,6 +41,7 @@ import type { TransactionDraft } from './QuickTransactionSheet.tsx';
 import { AppSelect } from './AppSelect.tsx';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
+import { isLocalStorageMode } from '../lib/localMode.ts';
 
 interface TransactionComposerProps {
   open: boolean;
@@ -90,7 +91,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const t = useDict(lang);
   useBodyScrollLock(open);
   const browserOnline = useOnlineStatus();
-  const isOffline = !browserOnline || simulatedOffline;
+  const isOffline = !isLocalStorageMode() && (!browserOnline || simulatedOffline);
   const [submitting, setSubmitting] = useState(false);
   useEscapeKey(open && !submitting, onClose);
 

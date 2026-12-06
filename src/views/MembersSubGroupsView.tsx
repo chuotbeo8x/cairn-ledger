@@ -61,6 +61,8 @@ interface MembersSubGroupsViewProps {
   settlementItems: SettlementItem[];
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
+  isLocalMode?: boolean;
+  onRequestGoogleSignIn?: () => void;
   onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
   onOpenJoinRoute?: (joinToken: string) => void;
   onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
@@ -77,6 +79,8 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   settlementItems,
   actorMember,
   lang,
+  isLocalMode = false,
+  onRequestGoogleSignIn,
   onOpenPublicRoute,
   onOpenJoinRoute,
   onOpenShareSheet,
@@ -434,6 +438,8 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         settlementItems={settlementItems}
         actorMember={actorMember}
         lang={lang}
+        isLocalMode={isLocalMode}
+        onRequestGoogleSignIn={onRequestGoogleSignIn}
         onBack={() => setSelectedMemberId(null)}
         onOpenPublicRoute={onOpenPublicRoute}
         onOpenShareSheet={onOpenShareSheet}
@@ -699,7 +705,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             const sponsor = members.find((x) => x.id === m.sponsored_by_member_id);
             const sg = subGroups.find((s) => s.id === m.sub_group_id);
             const magicUrl =
-              isAdmin && cycle && m.claim_token
+              !isLocalMode && isAdmin && cycle && m.claim_token
                 ? `${window.location.origin}/p/${cycle.public_token}#m=${m.claim_token}`
                 : '';
             const isEditing = editingMemberId === m.id;
@@ -820,7 +826,8 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 ? tonePalette[toneHash % tonePalette.length]
                 : 'bg-slate-100 text-slate-500 border-slate-200';
 
-            const hasMagicLink = isAdmin && m.status === 'ACTIVE' && Boolean(m.claim_token) && Boolean(cycle);
+            const hasMagicLink =
+              !isLocalMode && isAdmin && m.status === 'ACTIVE' && Boolean(m.claim_token) && Boolean(cycle);
             const rawAvatarUrl = m.avatar_url;
             const avatarUrl =
               rawAvatarUrl && /^https:\/\//i.test(rawAvatarUrl) && !failedAvatarIds[m.id]
@@ -1726,6 +1733,8 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
           activeMemberCount={activeMembers.length}
           actorMember={actorMember}
           lang={lang}
+          isLocalMode={isLocalMode}
+          onRequestGoogleSignIn={onRequestGoogleSignIn}
           onClose={() => setShowQuickJoinModal(false)}
           onPreviewJoinLink={(joinToken) => {
             setShowQuickJoinModal(false);

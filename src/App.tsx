@@ -1,7 +1,15 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { HardDrive, RefreshCw, X } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth, signInWithGoogle } from './lib/firebaseAuth.ts';
+import {
+  type AppSessionUser,
+  createLocalAuthUser,
+  isLocalModePreferred,
+  setActiveStorageMode,
+  setLocalModePreferred,
+} from './lib/localMode.ts';
+import { countLocalWorkspaces } from './lib/localDocumentDb.ts';
 import { Lang } from './types/ledger.ts';
 import { useDict } from './i18n/translations.ts';
 import { AppShellSkeleton, ViewChunkSkeleton } from './components/LoadingSkeletons.tsx';
@@ -80,6 +88,9 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
+  const [localMode, setLocalMode] = useState<boolean>(() => isLocalModePreferred());
+  const [localFundCount, setLocalFundCount] = useState<number>(0);
+  const localUser = useMemo<AppSessionUser>(() => createLocalAuthUser('vi'), []);
   const { updateAvailable, applyUpdate, dismissUpdate } = useServiceWorkerUpdate();
 
   const pwaUpdateBanner = updateAvailable ? (
@@ -124,17 +135,42 @@ export default function App() {
   useEffect(() => {
     let hadUser = false;
     const unsub = onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      setAuthLoading(false);
       if (u) {
         hadUser = true;
+        setActiveStorageMode('cloud');
+        setLocalModePreferred(false);
+        setLocalMode(false);
       } else if (hadUser) {
         hadUser = false;
+        setActiveStorageMode(isLocalModePreferred() ? 'local' : 'cloud');
         void import('./lib/firebase.ts').then((m) => m.purgeClientSessionCaches());
       }
+      setUser(u);
+      setAuthLoading(false);
     });
     return () => unsub();
   }, []);
+
+  // Ensure an offline Local Mode user is never blocked if Firebase Auth takes long to resolve
+  useEffect(() => {
+    if (!authLoading || !localMode) return;
+    const timer = setTimeout(() => {
+      setAuthLoading(false);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [authLoading, localMode]);
+
+  // Refresh count of locally saved funds while on landing / unauthenticated routes
+  useEffect(() => {
+    if (user || localMode) return;
+    let cancelled = false;
+    void countLocalWorkspaces().then((count) => {
+      if (!cancelled) setLocalFundCount(count);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, localMode]);
 
   const handleToggleLang = useCallback(() => {
     setLang((prev) => (prev === 'vi' ? 'en' : 'vi'));
@@ -178,6 +214,33 @@ export default function App() {
     setIsImportRoute(false);
     if (/^\/import\/?$/.test(window.location.pathname)) {
       window.history.replaceState({}, '', '/');
+    }
+  }, []);
+
+  const handleEnterLocalMode = useCallback((openImport = false) => {
+    setLocalModePreferred(true);
+    setActiveStorageMode('local');
+    setLocalMode(true);
+    if (openImport) {
+      setIsImportRoute(true);
+    }
+  }, []);
+
+  const handleExitLocalMode = useCallback(() => {
+    setLocalModePreferred(false);
+    setActiveStorageMode('cloud');
+    setLocalMode(false);
+    void countLocalWorkspaces().then(setLocalFundCount);
+  }, []);
+
+  const handleSignInWithGoogle = useCallback(async () => {
+    setSigningIn(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      emitToast((err as Error).message);
+    } finally {
+      setSigningIn(false);
     }
   }, []);
 
@@ -272,8 +335,8 @@ export default function App() {
     );
   }
 
-  // 3a. Dedicated /import route when NOT signed in
-  if (!user && isImportRoute) {
+  // 3a. Dedicated /import route when NOT signed in and NOT in local mode
+  if (!user && !localMode && isImportRoute) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center px-6 py-10">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-5">
@@ -293,29 +356,36 @@ export default function App() {
 
           <p className="text-sm text-slate-600 leading-relaxed">
             {lang === 'vi'
-              ? 'Đăng nhập bằng tài khoản Google mà bạn muốn nhận quỹ. Ngay sau khi đăng nhập, bạn có thể chọn tệp sao lưu quỹ cũ bất kỳ để chuyển dữ liệu vào tài khoản này.'
-              : 'Sign in with the Google account you want to receive the fund. Right after signing in, you can choose any backup file to restore into that account.'}
+              ? 'Đăng nhập bằng tài khoản Google để đồng bộ quỹ cũ lên đám mây, hoặc khôi phục trực tiếp vào bộ nhớ thiết bị này mà không cần đăng nhập.'
+              : 'Sign in with Google to restore into your cloud account, or restore directly into local device storage without signing in.'}
           </p>
 
-          <GoogleSignInButton
-            lang={lang}
-            variant="signin"
-            size="md"
-            fullWidth
-            loading={signingIn}
-            loadingText={t.signingIn}
-            onClick={async () => {
-              setSigningIn(true);
-              try {
-                await signInWithGoogle();
-              } catch (err) {
-                emitToast((err as Error).message);
-              } finally {
-                setSigningIn(false);
-              }
-            }}
-            className="min-h-[48px]"
-          />
+          <div className="space-y-2.5">
+            <GoogleSignInButton
+              lang={lang}
+              variant="signin"
+              size="md"
+              fullWidth
+              loading={signingIn}
+              loadingText={t.signingIn}
+              onClick={handleSignInWithGoogle}
+              className="min-h-[48px]"
+            />
+
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => handleEnterLocalMode(true)}
+              className="w-full min-h-[46px] px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <HardDrive className="w-4 h-4 text-brand shrink-0" />
+              <span>
+                {lang === 'vi'
+                  ? 'Khôi phục vào bộ nhớ máy (không cần đăng nhập)'
+                  : 'Restore to Local Device Storage (No Sign-in)'}
+              </span>
+            </button>
+          </div>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
             <button
@@ -343,7 +413,7 @@ export default function App() {
   }
 
   // 3b. Landing & Sign-In Experience (zero Firestore SDK preloaded)
-  if (!user) {
+  if (!user && !localMode) {
     return (
       <>
         <Suspense
@@ -357,16 +427,9 @@ export default function App() {
             lang={lang}
             signingIn={signingIn}
             toast=""
-            onSignIn={async () => {
-              setSigningIn(true);
-              try {
-                await signInWithGoogle();
-              } catch (err) {
-                emitToast((err as Error).message);
-              } finally {
-                setSigningIn(false);
-              }
-            }}
+            localFundCount={localFundCount}
+            onSignIn={handleSignInWithGoogle}
+            onUseLocalMode={() => handleEnterLocalMode(false)}
             onToggleLang={handleToggleLang}
             onNavigateLegal={navigateLegal}
           />
@@ -377,16 +440,24 @@ export default function App() {
     );
   }
 
-  // 4. Lazy-loaded Authenticated Workspace App (loads Firestore SDK only after auth)
+  // 4. Lazy-loaded Workspace App (Cloud Firestore OR Local IndexedDB)
+  const isUsingLocal = !user && localMode;
+  setActiveStorageMode(isUsingLocal ? 'local' : 'cloud');
+  const sessionUser: AppSessionUser = isUsingLocal ? localUser : user!;
   const hasWorkspaceHint = Boolean(
-    loadUserPreferences().rememberLastWorkspace && loadLastWorkspaceId(user.uid),
+    loadUserPreferences().rememberLastWorkspace && loadLastWorkspaceId(sessionUser.uid),
   );
 
   return (
     <>
       <Suspense fallback={<AppShellSkeleton hasWorkspaceHint={hasWorkspaceHint} />}>
         <AuthenticatedApp
-          user={user}
+          key={isUsingLocal ? 'local' : sessionUser.uid}
+          user={sessionUser}
+          isLocalMode={isUsingLocal}
+          signingInGoogle={signingIn}
+          onRequestGoogleSignIn={handleSignInWithGoogle}
+          onExitLocalMode={handleExitLocalMode}
           lang={lang}
           onChangeLang={setLang}
           joinTokenRoute={joinTokenRoute}

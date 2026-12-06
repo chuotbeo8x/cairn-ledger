@@ -10,8 +10,9 @@ import {
   updateDoc,
   where,
   writeBatch,
-} from "firebase/firestore";
-import { auth, db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
+} from "../../lib/dataStore.ts";
+import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
+import { isLocalUserUid, saveLocalDisplayName } from "../../lib/localMode.ts";
 import {
   BaseRole,
   Cycle,
@@ -31,6 +32,7 @@ import {
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
+  getActiveUid,
   nowIso,
   requireUid,
 } from "./shared.ts";
@@ -43,12 +45,16 @@ export async function upsertUserProfile(user: {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   const now = nowIso();
+  const isLocal = isLocalUserUid(user.uid);
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const existing = snap.data() as UserProfile;
-      const nextEmail = (user.email || existing.email || '').slice(0, 200);
+      const nextEmail = isLocal ? '' : (user.email || existing.email || '').slice(0, 200);
       const nextDisplayName = (existing.display_name || user.displayName || 'Thành viên').slice(0, 120);
+      if (isLocal) {
+        saveLocalDisplayName(nextDisplayName);
+      }
       // Skip redundant Firestore write on reload if profile fields are already up to date
       if (existing.email === nextEmail && existing.display_name === nextDisplayName) {
         return existing;
@@ -68,12 +74,15 @@ export async function upsertUserProfile(user: {
     }
     const profile: UserProfile = {
       uid: user.uid,
-      email: (user.email || 'user@example.com').slice(0, 200),
+      email: isLocal ? '' : (user.email || 'user@example.com').slice(0, 200),
       display_name: (user.displayName || user.email?.split('@')[0] || 'Thành viên').slice(0, 120),
       preferred_lang: preferredLang,
       created_at: now,
       updated_at: now,
     };
+    if (isLocal) {
+      saveLocalDisplayName(profile.display_name);
+    }
     await setDoc(ref, profile);
     return profile;
   } catch (err) {
@@ -102,6 +111,9 @@ export async function updateUserDisplayName(uid: string, displayName: string): P
       display_name: clean,
       updated_at: nowIso(),
     });
+    if (isLocalUserUid(uid)) {
+      saveLocalDisplayName(clean);
+    }
     return clean;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -138,6 +150,9 @@ export async function updateUserProfileDetails(
       payment_account_name: cleanAccName,
       updated_at: updatedAt,
     });
+    if (isLocalUserUid(uid)) {
+      saveLocalDisplayName(cleanName);
+    }
     return {
       display_name: cleanName,
       payment_bank_bin: cleanBin,
@@ -256,7 +271,7 @@ export function subscribeUserWorkspaces(
         scheduleEmit();
       },
       (error) => {
-        if (disposed || !auth.currentUser) return;
+        if (disposed || !getActiveUid()) return;
         try {
           handleFirestoreError(error, OperationType.LIST, 'workspaces');
         } catch (wrapped) {

@@ -137,9 +137,11 @@ export function buildGroupReportMessage(params: {
       if (bank.accountHolder) lines.push(`• Chủ TK: ${bank.accountHolder}`);
     }
 
-    lines.push('');
-    lines.push('Xem sao kê chi tiết & quét mã VietQR phần của mình tại:');
-    lines.push(publicUrl);
+    if (publicUrl) {
+      lines.push('');
+      lines.push('Xem sao kê chi tiết & quét mã VietQR phần của mình tại:');
+      lines.push(publicUrl);
+    }
   } else {
     lines.push(`FUND SUMMARY: ${workspaceName.toUpperCase()}`);
     lines.push(`Cycle: ${cycleName} (${formatCycleStatusFriendly(cycleStatus, lang)})`);
@@ -173,9 +175,11 @@ export function buildGroupReportMessage(params: {
       if (bank.accountHolder) lines.push(`Account Holder: ${bank.accountHolder}`);
     }
 
-    lines.push('');
-    lines.push('View full breakdown & pay via VietQR:');
-    lines.push(publicUrl);
+    if (publicUrl) {
+      lines.push('');
+      lines.push('View full breakdown & pay via VietQR:');
+      lines.push(publicUrl);
+    }
   }
 
   return lines.join('\n');
@@ -204,8 +208,10 @@ export function buildReminderMessage(params: {
     if (debtors.length === 0) {
       lines.push('');
       lines.push('Cảm ơn cả nhà! Tất cả thành viên đã đóng đủ quỹ kỳ này.');
-      lines.push('');
-      lines.push(`Xem chi tiết quỹ tại: ${publicUrl}`);
+      if (publicUrl) {
+        lines.push('');
+        lines.push(`Xem chi tiết quỹ tại: ${publicUrl}`);
+      }
       return lines.join('\n');
     }
 
@@ -223,15 +229,19 @@ export function buildReminderMessage(params: {
       if (bank.accountHolder) lines.push(`Chủ TK: ${bank.accountHolder}`);
     }
 
-    lines.push('');
-    lines.push('Bấm link bên dưới, chọn tên mình để lấy mã VietQR điền sẵn số tiền:');
-    lines.push(publicUrl);
+    if (publicUrl) {
+      lines.push('');
+      lines.push('Bấm link bên dưới, chọn tên mình để lấy mã VietQR điền sẵn số tiền:');
+      lines.push(publicUrl);
+    }
   } else {
     lines.push(`PAYMENT REMINDER — ${workspaceName} (${cycleName})`);
     if (debtors.length === 0) {
       lines.push('');
       lines.push('Everyone is settled for this cycle. Thank you!');
-      lines.push(publicUrl);
+      if (publicUrl) {
+        lines.push(publicUrl);
+      }
       return lines.join('\n');
     }
 
@@ -249,9 +259,11 @@ export function buildReminderMessage(params: {
       if (bank.accountHolder) lines.push(`Holder: ${bank.accountHolder}`);
     }
 
-    lines.push('');
-    lines.push('Open link and tap your name for pre-filled VietQR:');
-    lines.push(publicUrl);
+    if (publicUrl) {
+      lines.push('');
+      lines.push('Open link and tap your name for pre-filled VietQR:');
+      lines.push(publicUrl);
+    }
   }
 
   return lines.join('\n');
@@ -295,16 +307,18 @@ export function buildPersonalMemberMessage(params: {
       lines.push(`• Nội dung CK: ${member.reference_code}`);
     }
 
-    lines.push('');
-    lines.push(
-      amountDue > 0
-        ? 'Xem chi tiết & quét mã VietQR điền sẵn số tiền tại đây:'
-        : 'Xem chi tiết sao kê quỹ tại đây:',
-    );
-    lines.push(personalUrl);
+    if (personalUrl) {
+      lines.push('');
+      lines.push(
+        amountDue > 0
+          ? 'Xem chi tiết & quét mã VietQR điền sẵn số tiền tại đây:'
+          : 'Xem chi tiết sao kê quỹ tại đây:',
+      );
+      lines.push(personalUrl);
 
-    if (isClaimable) {
-      lines.push('(Bạn cũng có thể bấm "Nhận tài khoản" ngay trong trang để tự theo dõi quỹ trên điện thoại)');
+      if (isClaimable) {
+        lines.push('(Bạn cũng có thể bấm "Nhận tài khoản" ngay trong trang để tự theo dõi quỹ trên điện thoại)');
+      }
     }
   } else {
     lines.push(`Hi ${member.display_name}, here is your update for "${workspaceName}" (${cycleName}):`);
@@ -326,9 +340,11 @@ export function buildPersonalMemberMessage(params: {
       lines.push(`Transfer Note: ${member.reference_code}`);
     }
 
-    lines.push('');
-    lines.push('Open your personal link for full details & pre-filled VietQR:');
-    lines.push(personalUrl);
+    if (personalUrl) {
+      lines.push('');
+      lines.push('Open your personal link for full details & pre-filled VietQR:');
+      lines.push(personalUrl);
+    }
   }
 
   return lines.join('\n');

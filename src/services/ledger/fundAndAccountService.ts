@@ -3,7 +3,7 @@ import {
   doc,
   setDoc,
   updateDoc,
-} from "firebase/firestore";
+} from "../../lib/dataStore.ts";
 import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
 import {
   Fund,

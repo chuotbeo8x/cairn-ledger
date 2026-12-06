@@ -711,8 +711,8 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
       PlatformBridge.triggerBlobDownload(res.blob, res.filename);
       onToast(
         lang === 'vi'
-          ? `Đã xuất toàn hệ thống (${res.workspaceCount} quỹ · ${res.totalRecords} bản ghi) thành ${res.filename}.`
-          : `Exported full system backup (${res.workspaceCount} workspaces · ${res.totalRecords} records).`,
+          ? `Đã xuất bản sao lưu (${res.workspaceCount} quỹ · ${res.totalRecords} bản ghi) thành ${res.filename}.`
+          : `Exported account backup (${res.workspaceCount} workspaces · ${res.totalRecords} records).`,
       );
     } catch (err) {
       onToast((err as Error).message);

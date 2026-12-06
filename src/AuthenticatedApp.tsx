@@ -2856,6 +2856,7 @@ export function AuthenticatedApp({
             userProfile={userProfile}
             activeWorkspace={activeWorkspace}
             activeMembers={wsData.members}
+            isLocalMode={isLocalMode}
             lang={lang}
             onClose={() => {
               setImportDbModalOpen(false);

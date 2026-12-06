@@ -112,22 +112,26 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
         <PWAInstallButton lang={lang} />
       </div>
 
-      {/* System-Wide Backup & Restore */}
+      {/* Account / Local Device Backup & Restore */}
       <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
               <Database className="w-4 h-4 text-brand" />
               <span>
-                {lang === 'vi'
-                  ? 'Sao lưu & Khôi phục toàn hệ thống'
-                  : 'System-Wide Export & Import'}
+                {isLocalMode
+                  ? lang === 'vi'
+                    ? 'Sao lưu & Khôi phục dữ liệu trên máy'
+                    : 'Local Device Backup & Restore'
+                  : lang === 'vi'
+                    ? 'Sao lưu & Khôi phục theo tài khoản'
+                    : 'Account Backup & Restore'}
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
               {lang === 'vi'
-                ? `Xuất toàn bộ ${workspacesCount} quỹ (bao gồm cả quỹ đang hoạt động và quỹ đã lưu trữ) ra 1 tệp JSON duy nhất, hoặc nhập lại tệp sao lưu bất kỳ.`
-                : `Export all ${workspacesCount} workspaces (active & archived) into a single JSON backup, or restore from any FundHub/legacy JSON file.`}
+                ? `Xuất toàn bộ ${workspacesCount} quỹ thuộc ${isLocalMode ? 'thiết bị này' : 'tài khoản của bạn'} (bao gồm quỹ đang hoạt động và đã lưu trữ) ra 1 tệp JSON, hoặc khôi phục từ tệp sao lưu.`
+                : `Export all ${workspacesCount} workspaces in your ${isLocalMode ? 'local device storage' : 'account'} (active & archived) into a single JSON backup, or restore from a JSON file.`}
             </p>
           </div>
         </div>
@@ -149,8 +153,8 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
             <span>
               {exportingSystem
                 ? lang === 'vi'
-                  ? 'Đang xuất toàn hệ thống...'
-                  : 'Exporting system...'
+                  ? 'Đang xuất sao lưu...'
+                  : 'Exporting backup...'
                 : lang === 'vi'
                   ? `Xuất toàn bộ (${workspacesCount} quỹ · .json)`
                   : `Export All (${workspacesCount} funds · .json)`}

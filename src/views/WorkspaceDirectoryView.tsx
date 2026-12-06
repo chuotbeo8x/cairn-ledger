@@ -1128,8 +1128,10 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               className="min-h-[40px] sm:min-h-[44px] px-3.5 rounded-xl bg-white/14 hover:bg-white/24 border border-white/25 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
               title={
                 lang === 'vi'
-                  ? 'Xuất sao lưu toàn hệ thống hoặc khôi phục từ tệp JSON'
-                  : 'Export full system backup or restore from JSON'
+                  ? isLocalMode
+                    ? 'Xuất sao lưu các quỹ trên máy hoặc khôi phục từ tệp JSON'
+                    : 'Xuất sao lưu các quỹ trong tài khoản hoặc khôi phục từ tệp JSON'
+                  : 'Export your workspaces backup or restore from JSON'
               }
             >
               <Database className="w-4 h-4 text-sky-200" />

@@ -40,6 +40,7 @@ interface DatabaseImportModalProps {
   userProfile: UserProfile | null;
   activeWorkspace?: Workspace;
   activeMembers?: WorkspaceMember[];
+  isLocalMode?: boolean;
   lang: Lang;
   onClose: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
@@ -53,6 +54,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   userProfile,
   activeWorkspace,
   activeMembers = [],
+  isLocalMode = false,
   lang,
   onClose,
   onSelectWorkspace,
@@ -395,16 +397,28 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
               <Database className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                {lang === 'vi' ? 'Nhập & Khôi phục dữ liệu (.json)' : 'Import & Restore Backup (.json)'}
-                <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300">
-                  {lang === 'vi' ? 'Toàn hệ thống' : 'System-wide'}
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                <span>
+                  {lang === 'vi' ? 'Nhập & Khôi phục dữ liệu (.json)' : 'Import & Restore Backup (.json)'}
+                </span>
+                <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-300 whitespace-nowrap shrink-0">
+                  {isLocalMode
+                    ? lang === 'vi'
+                      ? 'Trên máy này'
+                      : 'On this device'
+                    : lang === 'vi'
+                      ? 'Theo tài khoản'
+                      : 'Account-scoped'}
                 </span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {lang === 'vi'
-                  ? 'Hỗ trợ tệp sao lưu toàn hệ thống FundHub, bản sao lưu từng quỹ và bản sao lưu từ phiên bản cũ.'
-                  : 'Supports FundHub full-system backups, single-workspace JSON backups, and legacy backups.'}
+                {isLocalMode
+                  ? lang === 'vi'
+                    ? 'Chỉ nhập & khôi phục vào bộ nhớ trên thiết bị này. Hỗ trợ tệp sao lưu nhiều quỹ, từng quỹ hoặc bản sao lưu cũ.'
+                    : "Restores only into this device's local storage. Supports multi-fund, single-fund, and legacy JSON backups."
+                  : lang === 'vi'
+                    ? 'Chỉ nhập & khôi phục vào tài khoản của bạn. Hỗ trợ tệp sao lưu nhiều quỹ, từng quỹ hoặc bản sao lưu cũ.'
+                    : 'Restores only into your own account. Supports multi-fund, single-fund, and legacy JSON backups.'}
               </p>
             </div>
           </div>
@@ -428,8 +442,8 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   {lang === 'vi'
-                    ? 'Hỗ trợ tự nhận diện bản sao lưu toàn hệ thống FundHub, bản xuất JSON của từng quỹ và tệp sao lưu cũ.'
-                    : 'Automatically detects FundHub system backups, single-fund JSON exports, and legacy backup files.'}
+                    ? 'Tự nhận diện tệp sao lưu tất cả quỹ của tài khoản, bản xuất từng quỹ và tệp sao lưu cũ. Quỹ khôi phục luôn được tạo mới trong phạm vi của riêng bạn.'
+                    : 'Automatically detects multi-fund account backups, single-fund exports, and legacy backups. Restored funds are always created under your own workspace.'}
                 </p>
               </div>
 
@@ -449,22 +463,38 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                         <UploadCloud className="w-5 h-5" />
                       </div>
                       <span className="text-[11px] font-semibold tracking-wide uppercase px-2 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
-                        Tối đa 20 MB
+                        {lang === 'vi' ? 'Tối đa 20 MB' : 'Max 20 MB'}
                       </span>
                     </div>
                     <h4 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-blue-600 transition-colors">
-                      Tải lên tệp sao lưu từ máy
+                      {lang === 'vi' ? 'Tải lên tệp sao lưu từ máy' : 'Upload backup file from device'}
                     </h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                      Chọn tệp sao lưu quỹ (.json) trên thiết bị của bạn
+                      {lang === 'vi'
+                        ? 'Chọn tệp sao lưu quỹ (.json) trên thiết bị của bạn'
+                        : 'Select a fund backup file (.json) from your device'}
                     </p>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-3 leading-relaxed">
-                      Dữ liệu được kiểm tra ngay trên thiết bị và tách rõ danh sách Quỹ, Khoản chi, Thành viên trước khi lưu lên tài khoản của bạn.
+                      {isLocalMode
+                        ? lang === 'vi'
+                          ? 'Dữ liệu được kiểm tra ngay trên thiết bị và tách rõ danh sách Quỹ, Khoản chi, Thành viên trước khi lưu vào bộ nhớ cục bộ trên máy này.'
+                          : "Data is inspected locally on your device and broken down by Fund, Expense, and Member before saving to this device's storage."
+                        : lang === 'vi'
+                          ? 'Dữ liệu được kiểm tra ngay trên thiết bị và tách rõ danh sách Quỹ, Khoản chi, Thành viên trước khi lưu vào tài khoản của bạn.'
+                          : 'Data is inspected locally on your device and broken down by Fund, Expense, and Member before saving to your own account.'}
                     </p>
                   </div>
 
                   <div className="mt-5 pt-3 border-t border-blue-200 dark:border-blue-800/40 flex items-center justify-between text-xs font-semibold text-blue-600 dark:text-blue-400">
-                    <span>{loadingFile ? 'Đang đọc dữ liệu...' : 'Chọn tệp sao lưu từ máy'}</span>
+                    <span>
+                      {loadingFile
+                        ? lang === 'vi'
+                          ? 'Đang đọc dữ liệu...'
+                          : 'Reading file...'
+                        : lang === 'vi'
+                          ? 'Chọn tệp sao lưu từ máy'
+                          : 'Choose backup file'}
+                    </span>
                     {loadingFile ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOpen className="w-4 h-4" />}
                   </div>
                 </label>
@@ -490,8 +520,8 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                   {nativeInspection.schema === 'fundhub.system.backup.v1'
                     ? lang === 'vi'
-                      ? `Bản sao lưu toàn hệ thống · ${nativeInspection.totalWorkspaces} quỹ`
-                      : `Full System Backup · ${nativeInspection.totalWorkspaces} workspaces`
+                      ? `Tệp sao lưu nhiều quỹ · ${nativeInspection.totalWorkspaces} quỹ`
+                      : `Multi-Fund Backup · ${nativeInspection.totalWorkspaces} workspaces`
                     : lang === 'vi'
                       ? 'Bản sao lưu quỹ FundHub'
                       : 'FundHub Workspace Backup'}

@@ -42,6 +42,7 @@ import {
   type AppSessionUser,
   clearAllLocalSyncRecords,
   LOCAL_USER_UID,
+  setLocalModePreferred,
 } from './lib/localMode.ts';
 import { clearAllLocalDocuments } from './lib/localDocumentDb.ts';
 import type { LocalWorkspaceSyncCandidate } from './services/localSyncService.ts';
@@ -629,6 +630,12 @@ export function AuthenticatedApp({
       unsub();
     };
   }, [user, isLocalMode, showToast]);
+
+  // Persist auto-entry into Local Mode only while at least 1 local fund exists
+  useEffect(() => {
+    if (!isLocalMode || workspacesLoading) return;
+    setLocalModePreferred(workspaces.length > 0);
+  }, [isLocalMode, workspacesLoading, workspaces.length]);
 
   // Persist the last viewed fund ('' = All Funds) so the next launch reopens it
   useEffect(() => {
@@ -1431,6 +1438,7 @@ export function AuthenticatedApp({
 
     await clearAllLocalDocuments();
     clearAllLocalSyncRecords();
+    setLocalModePreferred(false);
     clearLastWorkspaceId(LOCAL_USER_UID);
     savePinnedWorkspaceIds(LOCAL_USER_UID, []);
 
@@ -2331,6 +2339,7 @@ export function AuthenticatedApp({
               isLocalMode={isLocalMode}
               signingInGoogle={signingInGoogle}
               onRequestGoogleSignIn={onRequestGoogleSignIn ? handleRequestGoogleSignIn : undefined}
+              onExitLocalMode={isLocalMode ? onExitLocalMode : undefined}
               pendingLocalSyncCount={pendingLocalSyncCount}
               onOpenLocalSyncModal={() => {
                 void loadLocalSyncMigrationModal();

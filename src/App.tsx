@@ -89,6 +89,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
   const [localMode, setLocalMode] = useState<boolean>(() => isLocalModePreferred());
+  const [localBootReady, setLocalBootReady] = useState<boolean>(() => !isLocalModePreferred());
   const [localFundCount, setLocalFundCount] = useState<number>(0);
   const localUser = useMemo<AppSessionUser>(() => createLocalAuthUser('vi'), []);
   const { updateAvailable, applyUpdate, dismissUpdate } = useServiceWorkerUpdate();
@@ -160,6 +161,28 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [authLoading, localMode]);
 
+  // Only keep persisted auto-entry into Local Mode if at least 1 local fund exists in IndexedDB
+  useEffect(() => {
+    if (localBootReady) return;
+    let cancelled = false;
+    void countLocalWorkspaces()
+      .then((count) => {
+        if (cancelled) return;
+        setLocalFundCount(count);
+        if (count === 0) {
+          setLocalModePreferred(false);
+          setActiveStorageMode('cloud');
+          setLocalMode(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLocalBootReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [localBootReady]);
+
   // Refresh count of locally saved funds while on landing / unauthenticated routes
   useEffect(() => {
     if (user || localMode) return;
@@ -217,14 +240,20 @@ export default function App() {
     }
   }, []);
 
-  const handleEnterLocalMode = useCallback((openImport = false) => {
-    setLocalModePreferred(true);
-    setActiveStorageMode('local');
-    setLocalMode(true);
-    if (openImport) {
-      setIsImportRoute(true);
-    }
-  }, []);
+  const handleEnterLocalMode = useCallback(
+    (openImport = false) => {
+      if (localFundCount > 0) {
+        setLocalModePreferred(true);
+      }
+      setActiveStorageMode('local');
+      setLocalBootReady(true);
+      setLocalMode(true);
+      if (openImport) {
+        setIsImportRoute(true);
+      }
+    },
+    [localFundCount],
+  );
 
   const handleExitLocalMode = useCallback(() => {
     setLocalModePreferred(false);
@@ -285,8 +314,8 @@ export default function App() {
     );
   }
 
-  // 2. Loading Auth
-  if (authLoading) {
+  // 2. Loading Auth / Local Mode Check
+  if (authLoading || !localBootReady) {
     const sessionHint = getSavedSessionWorkspaceHint();
     if (!joinTokenRoute && !isImportRoute && sessionHint.hasSavedSession) {
       return (

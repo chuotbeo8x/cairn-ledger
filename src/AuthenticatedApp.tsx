@@ -294,6 +294,12 @@ export function AuthenticatedApp({
     action: 'new_tx' | 'share';
   } | null>(null);
   const [newWsModalOpen, setNewWsModalOpen] = useState(false);
+  const [createWsInitialMode, setCreateWsInitialMode] = useState<WorkspaceMode>('GROUP');
+  const openCreateWorkspaceModal = useCallback((presetMode: WorkspaceMode = 'GROUP') => {
+    setCreateWsInitialMode(presetMode);
+    void loadCreateWorkspaceModal();
+    setNewWsModalOpen(true);
+  }, []);
   const [importDbModalOpen, setImportDbModalOpen] = useState(() => initialImportOpen);
 
   useEffect(() => {
@@ -1560,8 +1566,7 @@ export function AuthenticatedApp({
             handleOpenNewComposer();
           }
         } else {
-          void loadCreateWorkspaceModal();
-          setNewWsModalOpen(true);
+          openCreateWorkspaceModal();
         }
         return;
       }
@@ -1593,6 +1598,7 @@ export function AuthenticatedApp({
     mobileMenuOpen,
     navigateTab,
     newWsModalOpen,
+    openCreateWorkspaceModal,
     quickSheetOpen,
     reverseModalState,
     shareSheetState.open,
@@ -1817,7 +1823,7 @@ export function AuthenticatedApp({
           onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
           onOpenCycleHistory={() => navigateTab('cycles')}
           onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
-          onCreateWorkspace={() => setNewWsModalOpen(true)}
+          onCreateWorkspace={() => openCreateWorkspaceModal()}
           onOpenImportDb={() => {
             void loadDatabaseImportModal();
             setImportDbModalOpen(true);
@@ -2042,8 +2048,8 @@ export function AuthenticatedApp({
                   </>
                 ) : (
                   <>
-                    <span className="text-slate-300">/</span>
-                    <span className="text-[11px] font-medium text-slate-500 truncate">Your Funds, One Place</span>
+                    <span className="hidden sm:inline text-slate-300">/</span>
+                    <span className="hidden sm:inline text-[11px] font-medium text-slate-500 truncate">Your Funds, One Place</span>
                   </>
                 )}
               </div>
@@ -2060,7 +2066,7 @@ export function AuthenticatedApp({
                   onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
                   onOpenCycleHistory={() => navigateTab('cycles')}
                   onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
-                  onCreateWorkspace={() => setNewWsModalOpen(true)}
+                  onCreateWorkspace={() => openCreateWorkspaceModal()}
                   onOpenImportDb={() => setImportDbModalOpen(true)}
                 />
               )}
@@ -2081,6 +2087,11 @@ export function AuthenticatedApp({
                 }
               >
                 <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                {!activeWorkspace && (
+                  <span className="sm:hidden">
+                    {signingInGoogle ? '...' : lang === 'vi' ? 'Đồng bộ' : 'Sync'}
+                  </span>
+                )}
                 <span className="hidden sm:inline">
                   {signingInGoogle
                     ? lang === 'vi'
@@ -2113,6 +2124,7 @@ export function AuthenticatedApp({
                 <span className="sm:hidden font-mono">{pendingLocalSyncCount}</span>
               </button>
             )}
+            {(activeWorkspace || workspaces.length > 0) && (
             <motion.button
               type="button"
               whileTap={{ scale: 0.92 }}
@@ -2168,6 +2180,7 @@ export function AuthenticatedApp({
                     : 'Privacy'}
               </span>
             </motion.button>
+            )}
             <motion.button
               type="button"
               whileTap={{ scale: 0.92 }}
@@ -2336,7 +2349,7 @@ export function AuthenticatedApp({
                 selectWorkspaceSmooth(wsId, true);
               }}
               onPrefetchWorkspace={prefetchWorkspaceCache}
-              onCreateWorkspace={() => setNewWsModalOpen(true)}
+              onCreateWorkspace={(mode) => openCreateWorkspaceModal(mode)}
               onImportDb={() => {
                 void loadDatabaseImportModal();
                 setImportDbModalOpen(true);
@@ -2696,7 +2709,7 @@ export function AuthenticatedApp({
         onPreloadTab={preloadTabChunk}
         onSelectCycle={(cycleId) => setActiveCycleId(cycleId)}
         onViewAllWorkspaces={() => selectWorkspaceSmooth('')}
-        onOpenCreateWorkspace={() => setNewWsModalOpen(true)}
+        onOpenCreateWorkspace={() => openCreateWorkspaceModal()}
         onOpenImportDb={() => {
           void loadDatabaseImportModal();
           setImportDbModalOpen(true);
@@ -2719,6 +2732,7 @@ export function AuthenticatedApp({
             open={newWsModalOpen}
             lang={lang}
             creating={creatingWs}
+            initialMode={createWsInitialMode}
             onClose={() => setNewWsModalOpen(false)}
             onSubmit={handleCreateWorkspace}
           />

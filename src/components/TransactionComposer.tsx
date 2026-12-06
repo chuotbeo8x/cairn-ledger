@@ -23,6 +23,7 @@ import {
   formatCurrency,
   generateId,
   getLocalTodayIso,
+  getMemberSubGroupIds,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
 import { parseVietnameseEInvoiceXml } from '../core/exportEngine.ts';
@@ -446,11 +447,13 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       .map((sg) => ({
         id: sg.id,
         name: sg.name,
-        memberIds: activeMembers.filter((m) => m.sub_group_id === sg.id).map((m) => m.id),
+        memberIds: activeMembers
+          .filter((m) => getMemberSubGroupIds(m).includes(sg.id))
+          .map((m) => m.id),
       }))
       .filter((b) => b.memberIds.length > 0);
     const unassignedIds = activeMembers
-      .filter((m) => !m.sub_group_id || !nameMap.has(m.sub_group_id))
+      .filter((m) => !getMemberSubGroupIds(m).some((gid) => nameMap.has(gid)))
       .map((m) => m.id);
     if (buckets.length > 0 && unassignedIds.length > 0) {
       buckets.push({

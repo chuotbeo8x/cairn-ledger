@@ -1,0 +1,513 @@
+// @vitest-environment jsdom
+import 'fake-indexeddb/auto';
+import React from 'react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+type DocMap = Map<string, Record<string, unknown>>;
+
+const store: DocMap = new Map();
+
+function clone<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val)) as T;
+}
+
+function putDoc(path: string, value: object): void {
+  store.set(path, clone(value) as Record<string, unknown>);
+}
+
+function applyPatch(
+  target: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = clone(target);
+  for (const [k, v] of Object.entries(patch)) {
+    if (v && typeof v === 'object' && '__arrayUnion' in (v as Record<string, unknown>)) {
+      const additions = (v as { __arrayUnion: unknown[] }).__arrayUnion;
+      const prev = Array.isArray(next[k]) ? [...(next[k] as unknown[])] : [];
+      for (const item of additions) {
+        if (!prev.includes(item)) prev.push(item);
+      }
+      next[k] = prev;
+      continue;
+    }
+    if (v && typeof v === 'object' && '__arrayRemove' in (v as Record<string, unknown>)) {
+      const removals = new Set((v as { __arrayRemove: unknown[] }).__arrayRemove);
+      const prev = Array.isArray(next[k]) ? (next[k] as unknown[]) : [];
+      next[k] = prev.filter((item) => !removals.has(item));
+      continue;
+    }
+    if (v && typeof v === 'object' && '__deleteField' in (v as Record<string, unknown>)) {
+      if (k.includes('.')) {
+        const parts = k.split('.');
+        let cursor: Record<string, unknown> | undefined = next;
+        for (let i = 0; i < parts.length - 1; i++) {
+          const child = cursor[parts[i]];
+          if (!child || typeof child !== 'object') {
+            cursor = undefined;
+            break;
+          }
+          cursor = child as Record<string, unknown>;
+        }
+        if (cursor) delete cursor[parts[parts.length - 1]];
+      } else {
+        delete next[k];
+      }
+      continue;
+    }
+    if (k.includes('.')) {
+      const parts = k.split('.');
+      let cursor: Record<string, unknown> = next;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i];
+        if (!cursor[part] || typeof cursor[part] !== 'object') {
+          cursor[part] = {};
+        }
+        cursor = cursor[part] as Record<string, unknown>;
+      }
+      cursor[parts[parts.length - 1]] = clone(v);
+    } else {
+      next[k] = clone(v);
+    }
+  }
+  return next;
+}
+
+function makeDocRef(segments: string[]) {
+  const path = segments.join('/');
+  return {
+    path,
+    id: segments[segments.length - 1] || '',
+  };
+}
+
+function makeSnap(path: string, id: string) {
+  const data = store.get(path);
+  return {
+    id,
+    ref: makeDocRef(path.split('/')),
+    exists: () => data !== undefined,
+    data: () => (data ? clone(data) : undefined),
+  };
+}
+
+vi.mock('firebase/firestore', () => ({
+  arrayUnion: (...items: unknown[]) => ({ __arrayUnion: items }),
+  arrayRemove: (...items: unknown[]) => ({ __arrayRemove: items }),
+  deleteField: () => ({ __deleteField: true }),
+  collection: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
+  doc: (_db: unknown, ...segments: string[]) => makeDocRef(segments),
+  where: (field: string, op: string, value: unknown) => ({ type: 'where', field, op, value }),
+  orderBy: (field: string, dir: string) => ({ type: 'orderBy', field, dir }),
+  limit: (n: number) => ({ type: 'limit', n }),
+  query: (ref: { path: string }, ...constraints: unknown[]) => ({ ref, constraints }),
+  getDoc: async (ref: { path: string; id: string }) => makeSnap(ref.path, ref.id),
+  getDocs: async (q: {
+    ref?: { path: string };
+    path?: string;
+    constraints?: Array<{ type: string; field?: string; op?: string; value?: unknown; n?: number }>;
+  }) => {
+    const colPath = q.ref?.path ?? q.path ?? '';
+    const prefix = `${colPath}/`;
+    let docs = Array.from(store.entries())
+      .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+      .map(([k, v]) => {
+        const parts = k.split('/');
+        return {
+          id: parts[parts.length - 1],
+          ref: makeDocRef(parts),
+          data: () => clone(v),
+        };
+      });
+    for (const c of q.constraints ?? []) {
+      if (c.type === 'where' && c.field && c.op === '==') {
+        docs = docs.filter((d) => d.data()[c.field!] === c.value);
+      } else if (c.type === 'where' && c.field && c.op === 'in' && Array.isArray(c.value)) {
+        const allowed = new Set(c.value);
+        docs = docs.filter((d) => allowed.has(d.data()[c.field!]));
+      }
+      if (c.type === 'limit' && typeof c.n === 'number') {
+        docs = docs.slice(0, c.n);
+      }
+    }
+    return { empty: docs.length === 0, size: docs.length, docs };
+  },
+  setDoc: async (ref: { path: string }, data: Record<string, unknown>) => {
+    store.set(ref.path, clone(data));
+  },
+  updateDoc: async (ref: { path: string }, patch: Record<string, unknown>) => {
+    const cur = store.get(ref.path);
+    if (!cur) throw new Error(`Missing doc for update: ${ref.path}`);
+    store.set(ref.path, applyPatch(cur, patch));
+  },
+  deleteDoc: async (ref: { path: string }) => {
+    store.delete(ref.path);
+  },
+  writeBatch: () => {
+    const ops: Array<
+      | { type: 'set'; path: string; data: Record<string, unknown> }
+      | { type: 'update'; path: string; patch: Record<string, unknown> }
+      | { type: 'delete'; path: string }
+    > = [];
+    return {
+      set: (ref: { path: string }, data: Record<string, unknown>) =>
+        ops.push({ type: 'set', path: ref.path, data }),
+      update: (ref: { path: string }, patch: Record<string, unknown>) =>
+        ops.push({ type: 'update', path: ref.path, patch }),
+      delete: (ref: { path: string }) => ops.push({ type: 'delete', path: ref.path }),
+      commit: async () => {
+        const backup = new Map(Array.from(store.entries()).map(([k, v]) => [k, clone(v)]));
+        try {
+          for (const op of ops) {
+            if (op.type === 'set') store.set(op.path, clone(op.data));
+            else if (op.type === 'update') {
+              const cur = store.get(op.path);
+              if (!cur) throw new Error(`Missing doc in batch.update: ${op.path}`);
+              store.set(op.path, applyPatch(cur, op.patch));
+            } else {
+              store.delete(op.path);
+            }
+          }
+        } catch (err) {
+          store.clear();
+          for (const [k, v] of backup.entries()) store.set(k, v);
+          throw err;
+        }
+      },
+    };
+  },
+}));
+
+vi.mock('../src/lib/firebase.ts', () => ({
+  auth: { currentUser: { uid: 'uid_owner', email: 'owner@example.com' } },
+  db: {},
+  OperationType: {
+    CREATE: 'create',
+    UPDATE: 'update',
+    DELETE: 'delete',
+    LIST: 'list',
+    GET: 'get',
+    WRITE: 'write',
+  },
+  handleFirestoreError: (err: unknown) => {
+    throw err instanceof Error ? err : new Error(String(err));
+  },
+}));
+
+import {
+  getMemberSubGroupIds,
+  MAX_MEMBER_SUB_GROUPS,
+  normalizeSubGroupIds,
+} from '../src/core/ledgerMath.ts';
+import {
+  addSubGroup,
+  addWorkspaceMember,
+  assignSubGroupMembers,
+  deleteSubGroup,
+  updateWorkspaceMember,
+} from '../src/services/ledger/memberAndSubGroupService.ts';
+import { MemberSplitGrid } from '../src/components/composer/MemberSplitGrid.tsx';
+import {
+  SubGroup,
+  SYSTEM_POOL_ID,
+  Workspace,
+  WorkspaceMember,
+} from '../src/types/ledger.ts';
+import { MembersSubGroupsView } from '../src/views/MembersSubGroupsView.tsx';
+
+const NOW = '2026-12-01T00:00:00.000Z';
+
+function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: 'ws_1',
+    name: 'CLB Thể Thao',
+    mode: 'GROUP',
+    base_currency: 'VND',
+    approval_required: false,
+    default_settlement_mode: 'POOL_ONLY',
+    default_rollover_mode: 'FULL_ROLLOVER',
+    owner_uid: 'uid_owner',
+    member_uids: ['uid_owner'],
+    member_roles: { uid_owner: 'OWNER' },
+    next_server_seq: 1,
+    last_claimed_member_id: '',
+    archived: false,
+    created_at: NOW,
+    updated_at: NOW,
+    ...overrides,
+  };
+}
+
+function makeMember(
+  id: string,
+  name: string,
+  overrides: Partial<WorkspaceMember> = {},
+): WorkspaceMember {
+  return {
+    id,
+    workspace_id: 'ws_1',
+    user_id: id === 'm_owner' ? 'uid_owner' : '',
+    display_name: name,
+    member_kind: 'REAL',
+    base_role: id === 'm_owner' ? 'OWNER' : 'MEMBER',
+    default_weight: 1,
+    sponsored_by_member_id: '',
+    sub_group_id: '',
+    claim_token: '',
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: '',
+    payment_account_no: '',
+    payment_account_name: '',
+    created_at: NOW,
+    ...overrides,
+  };
+}
+
+function makeSubGroup(id: string, name: string): SubGroup {
+  return {
+    id,
+    workspace_id: 'ws_1',
+    name,
+    kind: 'GROUP',
+    leader_member_id: '',
+    budget_cap: 0,
+    created_at: NOW,
+  };
+}
+
+beforeEach(() => {
+  store.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('ledgerMath sub-group helpers', () => {
+  it('handles legacy fallback, sub_group_ids precedence, deduplication, and cap', () => {
+    expect(getMemberSubGroupIds(null)).toEqual([]);
+    expect(getMemberSubGroupIds({ sub_group_id: 'sg1' })).toEqual(['sg1']);
+    expect(
+      getMemberSubGroupIds({ sub_group_id: 'sg1', sub_group_ids: ['sg2', 'sg1', 'sg2'] }),
+    ).toEqual(['sg2', 'sg1']);
+    expect(getMemberSubGroupIds({ sub_group_id: 'sg1', sub_group_ids: [] })).toEqual([]);
+
+    const oversized = Array.from({ length: 30 }, (_, i) => ` sg_${i} `);
+    const normalized = normalizeSubGroupIds(oversized);
+    expect(normalized).toHaveLength(MAX_MEMBER_SUB_GROUPS);
+    expect(normalized[0]).toBe('sg_0');
+  });
+});
+
+describe('memberAndSubGroupService multi-group operations', () => {
+  it('preserves existing tags across addSubGroup, assignSubGroupMembers, deleteSubGroup, and updateWorkspaceMember', async () => {
+    const owner = makeMember('m_owner', 'Chủ nhóm');
+    putDoc(`workspaces/ws_1/members/m_owner`, owner);
+
+    const added = await addWorkspaceMember({
+      workspaceId: 'ws_1',
+      displayName: 'An',
+      memberKind: 'VIRTUAL_INDIVIDUAL',
+      baseRole: 'MEMBER',
+      defaultWeight: 1,
+      sponsoredByMemberId: '',
+      subGroupIds: ['sg_a', 'sg_b'],
+      actor: owner,
+    });
+    expect(added.sub_group_id).toBe('sg_a');
+    expect(added.sub_group_ids).toEqual(['sg_a', 'sg_b']);
+
+    // Adding An into a new Group C preserves sg_a and sg_b
+    const sgC = await addSubGroup({
+      workspaceId: 'ws_1',
+      name: 'Nhóm C',
+      kind: 'GROUP',
+      leaderMemberId: '',
+      budgetCap: 0,
+      memberIds: [added.id],
+      allMembers: [owner, added],
+      actor: owner,
+    });
+
+    const afterAddSg = store.get(`workspaces/ws_1/members/${added.id}`) as unknown as WorkspaceMember;
+    expect(afterAddSg.sub_group_ids).toEqual(['sg_a', 'sg_b', sgC.id]);
+    expect(afterAddSg.sub_group_id).toBe('sg_a');
+
+    // Assigning sg_d keeps sg_a, sg_b, sgC.id
+    const sgD = makeSubGroup('sg_d', 'Nhóm D');
+    await assignSubGroupMembers({
+      workspaceId: 'ws_1',
+      subGroup: sgD,
+      memberIds: [added.id],
+      allMembers: [owner, afterAddSg],
+      actor: owner,
+    });
+    const afterAssignD = store.get(`workspaces/ws_1/members/${added.id}`) as unknown as WorkspaceMember;
+    expect(afterAssignD.sub_group_ids).toEqual(['sg_a', 'sg_b', sgC.id, 'sg_d']);
+
+    // Unassigning sg_a only removes sg_a and updates sub_group_id to sg_b
+    await assignSubGroupMembers({
+      workspaceId: 'ws_1',
+      subGroup: makeSubGroup('sg_a', 'Nhóm A'),
+      memberIds: [],
+      allMembers: [owner, afterAssignD],
+      actor: owner,
+    });
+    const afterUnassignA = store.get(`workspaces/ws_1/members/${added.id}`) as unknown as WorkspaceMember;
+    expect(afterUnassignA.sub_group_ids).toEqual(['sg_b', sgC.id, 'sg_d']);
+    expect(afterUnassignA.sub_group_id).toBe('sg_b');
+
+    // Deleting Group B removes only sg_b, leaving [sgC.id, sg_d]
+    await deleteSubGroup({
+      workspaceId: 'ws_1',
+      subGroup: makeSubGroup('sg_b', 'Nhóm B'),
+      actor: owner,
+    });
+    const afterDeleteB = store.get(`workspaces/ws_1/members/${added.id}`) as unknown as WorkspaceMember;
+    expect(afterDeleteB.sub_group_ids).toEqual([sgC.id, 'sg_d']);
+    expect(afterDeleteB.sub_group_id).toBe(sgC.id);
+
+    // updateWorkspaceMember directly replaces tag array
+    await updateWorkspaceMember({
+      workspaceId: 'ws_1',
+      member: afterDeleteB,
+      displayName: 'An Updated',
+      baseRole: 'MEMBER',
+      defaultWeight: 1,
+      sponsoredByMemberId: '',
+      subGroupIds: ['sg_final'],
+      actor: owner,
+    });
+    const afterUpdate = store.get(`workspaces/ws_1/members/${added.id}`) as unknown as WorkspaceMember;
+    expect(afterUpdate.sub_group_id).toBe('sg_final');
+    expect(afterUpdate.sub_group_ids).toEqual(['sg_final']);
+  });
+});
+
+describe('MembersSubGroupsView & MemberSplitGrid multi-group UI', () => {
+  it('filters members by tag pills, shows overlapping counts on sub-group cards, and saves multi-select tags inline', async () => {
+    const ws = makeWorkspace();
+    const owner = makeMember('m_owner', 'An', {
+      sub_group_id: 'sg_a',
+      sub_group_ids: ['sg_a', 'sg_b'],
+    });
+    const binh = makeMember('m_binh', 'Bình', {
+      sub_group_id: 'sg_b',
+    });
+    const cuong = makeMember('m_cuong', 'Cường');
+    const sgA = makeSubGroup('sg_a', 'Team Sáng');
+    const sgB = makeSubGroup('sg_b', 'Team Tối');
+
+    putDoc(`workspaces/${ws.id}/members/m_owner`, owner);
+    putDoc(`workspaces/${ws.id}/members/m_binh`, binh);
+    putDoc(`workspaces/${ws.id}/members/m_cuong`, cuong);
+
+    render(
+      <MembersSubGroupsView
+        workspace={ws}
+        cycle={undefined}
+        members={[owner, binh, cuong]}
+        subGroups={[sgA, sgB]}
+        transactions={[]}
+        contributionRequests={[]}
+        settlementItems={[]}
+        actorMember={owner}
+        lang="vi"
+        onOpenPublicRoute={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    const tagBar = screen.getByRole('group', { name: 'Lọc nhanh theo nhóm / tag' });
+    const memberSection = tagBar.closest('section')!;
+    expect(within(tagBar).getByRole('button', { name: /Team Sáng.*\(1\)/i })).toBeTruthy();
+    expect(within(tagBar).getByRole('button', { name: /Team Tối.*\(2\)/i })).toBeTruthy();
+    expect(within(tagBar).getByRole('button', { name: /Chưa gắn nhóm.*\(1\)/i })).toBeTruthy();
+
+    // Filter by Team Sáng -> only An
+    fireEvent.click(within(tagBar).getByRole('button', { name: /Team Sáng/i }));
+    expect(within(memberSection).getByText('An')).toBeTruthy();
+    expect(within(memberSection).queryByText('Bình')).toBeNull();
+    expect(within(memberSection).queryByText('Cường')).toBeNull();
+
+    // Filter by Team Tối -> An and Bình
+    fireEvent.click(within(tagBar).getByRole('button', { name: /Team Tối/i }));
+    expect(within(memberSection).getByText('An')).toBeTruthy();
+    expect(within(memberSection).getByText('Bình')).toBeTruthy();
+    expect(within(memberSection).queryByText('Cường')).toBeNull();
+
+    // Reset filter to Tất cả nhóm
+    fireEvent.click(within(tagBar).getByRole('button', { name: 'Tất cả nhóm' }));
+    expect(within(memberSection).getByText('Cường')).toBeTruthy();
+
+    // Sub-Groups section counts overlapping member An in both Team Sáng (1) and Team Tối (2)
+    expect(screen.getByText('1 người')).toBeTruthy();
+    expect(screen.getByText('2 người')).toBeTruthy();
+
+    // Open inline edit for Cường and assign both Team Sáng + Team Tối
+    fireEvent.click(within(memberSection).getByRole('button', { name: 'Thao tác khác cho Cường' }));
+    fireEvent.click(await screen.findByText('Sửa thông tin thành viên'));
+
+    const chipLabel = within(memberSection).getByText('Nhóm / Tag (chọn nhiều)');
+    const chipContainer = chipLabel.parentElement!;
+    fireEvent.click(within(chipContainer).getByRole('button', { name: 'Team Sáng' }));
+    fireEvent.click(within(chipContainer).getByRole('button', { name: 'Team Tối' }));
+
+    fireEvent.click(within(memberSection).getByRole('button', { name: 'Lưu' }));
+
+    await waitFor(() => {
+      const updated = store.get(`workspaces/${ws.id}/members/m_cuong`) as unknown as WorkspaceMember;
+      expect(updated.sub_group_id).toBe('sg_a');
+      expect(updated.sub_group_ids).toEqual(['sg_a', 'sg_b']);
+    });
+  });
+
+  it('shows compact +N multi-group badge with full tooltip in MemberSplitGrid', () => {
+    const owner = makeMember('m_owner', 'An', {
+      sub_group_id: 'sg_a',
+      sub_group_ids: ['sg_a', 'sg_b'],
+    });
+    const subGroupNameById = new Map([
+      ['sg_a', 'Team Sáng'],
+      ['sg_b', 'Team Tối'],
+    ]);
+
+    render(
+      <MemberSplitGrid
+        txType="EXPENSE"
+        lang="vi"
+        baseCurrency="VND"
+        activeMembers={[owner]}
+        splitMode="EQUAL"
+        onChangeSplitMode={vi.fn()}
+        selectedBeneficiaries={['m_owner']}
+        onChangeSelectedBeneficiaries={vi.fn()}
+        onToggleBeneficiary={vi.fn()}
+        onQuickSelectGroup={vi.fn()}
+        subGroupBuckets={[
+          { id: 'sg_a', name: 'Team Sáng', memberIds: ['m_owner'] },
+          { id: 'sg_b', name: 'Team Tối', memberIds: ['m_owner'] },
+        ]}
+        subGroupNameById={subGroupNameById}
+        weightMap={{ m_owner: '1' }}
+        onChangeWeightMap={vi.fn()}
+        exactMap={{}}
+        onChangeExactMap={vi.fn()}
+        pctMap={{}}
+        onChangePctMap={vi.fn()}
+        splitPreview={{
+          splits: [{ member_id: 'm_owner', weight: 1, amount: 100_000 }],
+          remainderAssignedTo: null,
+          remainderAmount: 0,
+          error: null,
+        }}
+        memberName={(id) => (id === SYSTEM_POOL_ID ? 'Quỹ chung' : id)}
+      />,
+    );
+
+    const badge = screen.getByText('Team Sáng +1');
+    expect(badge.getAttribute('title')).toBe('Team Sáng, Team Tối');
+  });
+});

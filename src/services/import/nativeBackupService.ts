@@ -21,7 +21,13 @@ import {
   Workspace,
   WorkspaceMember,
 } from "../../types/ledger.ts";
-import { generateId, generateToken, getLocalTodayIso } from "../../core/ledgerMath.ts";
+import {
+  generateId,
+  generateToken,
+  getMemberSubGroupIds,
+  getLocalTodayIso,
+  normalizeSubGroupIds,
+} from "../../core/ledgerMath.ts";
 import { ImportFundResult, ImportProgress, nowIso, parseIso } from "./shared.ts";
 
 export interface NativeBackupWorkspaceEntry {
@@ -346,6 +352,11 @@ export async function importNativeWorkspaceBundle(
         finalMemberEmails.add(nextEmail);
       }
 
+      const mappedSubGroupIds = normalizeSubGroupIds(
+        getMemberSubGroupIds(m as Partial<WorkspaceMember> as WorkspaceMember).map(
+          (gid) => subGroupIdMap.get(gid) ?? '',
+        ),
+      );
       const secretClaimToken = nextUid ? '' : String(m.claim_token || generateToken(16)).slice(0, 128);
       const cleanMem: Record<string, unknown> = {
         id: newMid,
@@ -360,7 +371,7 @@ export async function importNativeWorkspaceBundle(
         base_role: nextRole,
         default_weight: Math.min(100, Math.max(0.5, Number(m.default_weight) || 1)),
         sponsored_by_member_id: mapMember(m.sponsored_by_member_id),
-        sub_group_id: m.sub_group_id ? subGroupIdMap.get(m.sub_group_id) ?? '' : '',
+        sub_group_id: mappedSubGroupIds[0] || '',
         claim_token: '',
         status:
           m.status === 'ACTIVE' || m.status === 'MERGED' || m.status === 'ANONYMIZED' || m.status === 'EXITED'
@@ -372,6 +383,7 @@ export async function importNativeWorkspaceBundle(
         payment_account_name: String(m.payment_account_name || '').slice(0, 120),
         created_at: parseIso(m.created_at, now),
       };
+      if (mappedSubGroupIds.length > 1) cleanMem.sub_group_ids = mappedSubGroupIds;
       if (nextEmail) cleanMem.email = nextEmail;
       if (safeAvatar) cleanMem.avatar_url = safeAvatar;
 

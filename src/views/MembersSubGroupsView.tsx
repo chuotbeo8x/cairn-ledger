@@ -31,7 +31,13 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { computeCycleMetrics, formatCurrency, getEffectiveWorkspaceRole, maskDisplayName } from '../core/ledgerMath.ts';
+import {
+  computeCycleMetrics,
+  formatCurrency,
+  getEffectiveWorkspaceRole,
+  getMemberSubGroupIds,
+  maskDisplayName,
+} from '../core/ledgerMath.ts';
 import { normalizeSearchText } from '../core/searchText.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import {
@@ -96,7 +102,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [baseRole, setBaseRole] = useState<BaseRole>('MEMBER');
   const [weight, setWeight] = useState<number>(1);
   const [sponsorId, setSponsorId] = useState('');
-  const [subGroupId, setSubGroupId] = useState('');
+  const [subGroupIds, setSubGroupIds] = useState<string[]>([]);
 
   // Edit / Delete member state
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
@@ -104,7 +110,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [editRole, setEditRole] = useState<BaseRole>('MEMBER');
   const [editWeight, setEditWeight] = useState<string>('1');
   const [editSponsorId, setEditSponsorId] = useState('');
-  const [editSubGroupId, setEditSubGroupId] = useState('');
+  const [editSubGroupIds, setEditSubGroupIds] = useState<string[]>([]);
   const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
 
   // Add sub-group state
@@ -129,6 +135,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'INACTIVE' | 'ALL'>('ACTIVE');
+  const [subGroupFilterId, setSubGroupFilterId] = useState('');
   const [memberQuery, setMemberQuery] = useState('');
   const [showAddMember, setShowAddMember] = useState(false);
   const [showAddAdvanced, setShowAddAdvanced] = useState(false);
@@ -163,15 +170,43 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
     [cycleMetrics.member_positions],
   );
 
+  const subGroupFilterCounts = useMemo(() => {
+    const validSet = new Set(subGroups.map((s) => s.id));
+    const counts = new Map<string, number>();
+    let unassignedCount = 0;
+    for (const m of members) {
+      if (statusFilter === 'ACTIVE' && m.status !== 'ACTIVE') continue;
+      if (statusFilter === 'INACTIVE' && m.status === 'ACTIVE') continue;
+      const gids = getMemberSubGroupIds(m).filter((gid) => validSet.has(gid));
+      if (gids.length === 0) {
+        unassignedCount += 1;
+      } else {
+        for (const gid of gids) {
+          counts.set(gid, (counts.get(gid) || 0) + 1);
+        }
+      }
+    }
+    return { counts, unassignedCount };
+  }, [members, subGroups, statusFilter]);
+
   const filteredMembers = useMemo(() => {
     const q = normalizeSearchText(memberQuery);
+    const validSet = new Set(subGroups.map((s) => s.id));
     return members.filter((m) => {
       if (statusFilter === 'ACTIVE' && m.status !== 'ACTIVE') return false;
       if (statusFilter === 'INACTIVE' && m.status === 'ACTIVE') return false;
+      if (subGroupFilterId) {
+        const gids = getMemberSubGroupIds(m).filter((gid) => validSet.has(gid));
+        if (subGroupFilterId === '__unassigned__') {
+          if (gids.length > 0) return false;
+        } else if (!gids.includes(subGroupFilterId)) {
+          return false;
+        }
+      }
       if (q && !normalizeSearchText(m.display_name).includes(q)) return false;
       return true;
     });
-  }, [members, statusFilter, memberQuery]);
+  }, [members, subGroups, statusFilter, subGroupFilterId, memberQuery]);
 
   const selectedMember = useMemo(
     () => (selectedMemberId ? members.find((m) => m.id === selectedMemberId) ?? null : null),
@@ -197,11 +232,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         baseRole,
         defaultWeight: weight,
         sponsoredByMemberId: sponsorId,
-        subGroupId,
+        subGroupIds,
         actor: actorMember,
       });
       setDisplayName('');
       setWeight(1);
+      setSubGroupIds([]);
       setShowAddAdvanced(false);
       setShowAddMember(false);
       onToast(lang === 'vi' ? 'Đã thêm thành viên vào sổ quỹ.' : 'Member added.');
@@ -218,7 +254,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
     setEditRole(m.base_role);
     setEditWeight(String(m.default_weight));
     setEditSponsorId(m.sponsored_by_member_id || '');
-    setEditSubGroupId(m.sub_group_id || '');
+    setEditSubGroupIds(getMemberSubGroupIds(m));
     setConfirmDeleteMemberId(null);
   };
 
@@ -233,7 +269,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         baseRole: editRole,
         defaultWeight: Number(editWeight) || 1,
         sponsoredByMemberId: editSponsorId,
-        subGroupId: editSubGroupId,
+        subGroupIds: editSubGroupIds,
         actor: actorMember,
       });
       setEditingMemberId(null);
@@ -280,6 +316,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         leaderMemberId: sgLeaderId,
         budgetCap: sgCap,
         memberIds: sgMemberIds,
+        allMembers: members,
         actor: actorMember,
       });
       const assignedCount = sgMemberIds.length;
@@ -310,7 +347,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
     setEditSgLeaderId(sg.leader_member_id || '');
     setEditSgCap(sg.budget_cap);
     setEditSgMemberIds(
-      activeMembers.filter((m) => m.sub_group_id === sg.id).map((m) => m.id),
+      activeMembers
+        .filter((m) => getMemberSubGroupIds(m).includes(sg.id))
+        .map((m) => m.id),
     );
     setEditSgMemberSearch('');
     setConfirmDeleteSgId(null);
@@ -603,6 +642,78 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               )}
             </div>
           </div>
+
+          {subGroups.length > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-1.5 pt-0.5"
+              role="group"
+              aria-label={lang === 'vi' ? 'Lọc nhanh theo nhóm / tag' : 'Filter by sub-group tags'}
+            >
+              <button
+                type="button"
+                aria-pressed={subGroupFilterId === ''}
+                onClick={() => setSubGroupFilterId('')}
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                  subGroupFilterId === ''
+                    ? 'border-brand bg-brand text-white'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {lang === 'vi' ? 'Tất cả nhóm' : 'All groups'}
+              </button>
+              {subGroups.map((sg) => {
+                const isSelected = subGroupFilterId === sg.id;
+                const count = subGroupFilterCounts.counts.get(sg.id) || 0;
+                return (
+                  <button
+                    key={sg.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSubGroupFilterId(isSelected ? '' : sg.id)}
+                    className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                      isSelected
+                        ? 'border-brand bg-brand text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>{sg.name}</span>
+                    <span
+                      className={`font-mono text-[11px] ${
+                        isSelected ? 'text-sky-100' : 'text-slate-400'
+                      }`}
+                    >
+                      ({count})
+                    </span>
+                  </button>
+                );
+              })}
+              {subGroupFilterCounts.unassignedCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={subGroupFilterId === '__unassigned__'}
+                  onClick={() =>
+                    setSubGroupFilterId(
+                      subGroupFilterId === '__unassigned__' ? '' : '__unassigned__',
+                    )
+                  }
+                  className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                    subGroupFilterId === '__unassigned__'
+                      ? 'border-brand bg-brand text-white'
+                      : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{lang === 'vi' ? 'Chưa gắn nhóm' : 'Unassigned'}</span>
+                  <span
+                    className={`font-mono text-[11px] ${
+                      subGroupFilterId === '__unassigned__' ? 'text-sky-100' : 'text-slate-400'
+                    }`}
+                  >
+                    ({subGroupFilterCounts.unassignedCount})
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Collapsible Add Member Form (1-field quick add + optional advanced fields) */}
@@ -685,15 +796,38 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   ]}
                 />
                 {subGroups.length > 0 && (
-                  <AppSelect
-                    value={subGroupId}
-                    onChange={setSubGroupId}
-                    className="h-11 rounded-xl"
-                    options={[
-                      { value: '', label: lang === 'vi' ? 'Không thuộc nhóm con' : 'No sub-group' },
-                      ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
-                    ]}
-                  />
+                  <div className="sm:col-span-2 lg:col-span-5 space-y-1.5 pt-0.5">
+                    <div className="text-[11px] font-semibold text-slate-600">
+                      {lang === 'vi' ? 'Nhóm / Tag (chọn nhiều)' : 'Sub-Groups / Tags'}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {subGroups.map((sg) => {
+                        const selected = subGroupIds.includes(sg.id);
+                        return (
+                          <button
+                            key={sg.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setSubGroupIds((prev) =>
+                                prev.includes(sg.id)
+                                  ? prev.filter((id) => id !== sg.id)
+                                  : [...prev, sg.id],
+                              )
+                            }
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                              selected
+                                ? 'border-brand bg-sky-50 text-brand'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {selected && <Check className="w-3 h-3 stroke-[2.5]" />}
+                            <span>{sg.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -704,7 +838,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
         <div className="p-3 sm:p-4 grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-slate-50/40">
           {filteredMembers.slice(0, visibleMemberCount).map((m) => {
             const sponsor = members.find((x) => x.id === m.sponsored_by_member_id);
-            const sg = subGroups.find((s) => s.id === m.sub_group_id);
+            const memberSubGroups = getMemberSubGroupIds(m)
+              .map((gid) => subGroups.find((s) => s.id === gid))
+              .filter((s): s is SubGroup => Boolean(s));
             const magicUrl =
               !isLocalMode && isAdmin && cycle && m.claim_token
                 ? `${window.location.origin}/p/${cycle.public_token}#m=${m.claim_token}`
@@ -768,17 +904,40 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                     />
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
                     {subGroups.length > 0 ? (
-                      <AppSelect
-                        value={editSubGroupId}
-                        onChange={setEditSubGroupId}
-                        className="h-11 sm:h-9 rounded-xl sm:rounded-lg w-full sm:w-auto"
-                        options={[
-                          { value: '', label: lang === 'vi' ? 'Không thuộc nhóm con' : 'No sub-group' },
-                          ...subGroups.map((s) => ({ value: s.id, label: s.name })),
-                        ]}
-                      />
+                      <div className="space-y-1.5 flex-1">
+                        <div className="text-[11px] font-semibold text-slate-600">
+                          {lang === 'vi' ? 'Nhóm / Tag (chọn nhiều)' : 'Sub-Groups / Tags'}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {subGroups.map((s) => {
+                            const selected = editSubGroupIds.includes(s.id);
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() =>
+                                  setEditSubGroupIds((prev) =>
+                                    prev.includes(s.id)
+                                      ? prev.filter((id) => id !== s.id)
+                                      : [...prev, s.id],
+                                  )
+                                }
+                                className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                                  selected
+                                    ? 'border-brand bg-sky-50 text-brand'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                {selected && <Check className="w-3 h-3 stroke-[2.5]" />}
+                                <span>{s.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     ) : (
                       <span className="hidden sm:inline" />
                     )}
@@ -940,12 +1099,14 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                           </span>
                         </>
                       )}
-                      {sg && (
-                        <>
+                      {memberSubGroups.map((sgItem) => (
+                        <React.Fragment key={sgItem.id}>
                           <span aria-hidden="true" className="text-slate-300">·</span>
-                          <span className="text-brand font-semibold">{sg.name}</span>
-                        </>
-                      )}
+                          <span className="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200/80 text-brand text-[11px] font-semibold">
+                            {sgItem.name}
+                          </span>
+                        </React.Fragment>
+                      ))}
                       {m.merged_into_member_id && (
                         <>
                           <span aria-hidden="true" className="text-slate-300">·</span>
@@ -1189,11 +1350,13 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                     onClick={() =>
                       opts.setSelectedIds(
                         activeMembers
-                          .filter(
-                            (m) =>
-                              !m.sub_group_id ||
-                              (opts.currentSubGroupId && m.sub_group_id === opts.currentSubGroupId),
-                          )
+                          .filter((m) => {
+                            const gids = getMemberSubGroupIds(m);
+                            return (
+                              gids.length === 0 ||
+                              Boolean(opts.currentSubGroupId && gids.includes(opts.currentSubGroupId))
+                            );
+                          })
                           .map((m) => m.id),
                       )
                     }
@@ -1224,6 +1387,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 </div>
               </div>
 
+              <p className="text-[11px] text-slate-500">
+                {lang === 'vi'
+                  ? '1 thành viên có thể thuộc nhiều nhóm cùng lúc để lọc nhanh khi chia tiền.'
+                  : 'Members can belong to multiple groups as quick filter tags.'}
+              </p>
+
               {activeMembers.length > 6 && (
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -1240,10 +1409,14 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 pr-0.5 text-xs">
                 {filteredList.map((m) => {
                   const checked = opts.selectedIds.includes(m.id);
-                  const otherGroup =
-                    m.sub_group_id && m.sub_group_id !== opts.currentSubGroupId
-                      ? subGroups.find((g) => g.id === m.sub_group_id)?.name
-                      : '';
+                  const otherGroupNames = getMemberSubGroupIds(m)
+                    .filter((gid) => gid !== opts.currentSubGroupId)
+                    .map((gid) => subGroups.find((g) => g.id === gid)?.name)
+                    .filter((name): name is string => Boolean(name));
+                  const otherGroupLabel =
+                    otherGroupNames.length <= 1
+                      ? otherGroupNames[0] || ''
+                      : `${otherGroupNames[0]} +${otherGroupNames.length - 1}`;
                   return (
                     <label
                       key={m.id}
@@ -1268,12 +1441,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       <span className="truncate font-medium flex-1">
                         {maskDisplayName(m.display_name)}
                       </span>
-                      {otherGroup && (
+                      {otherGroupLabel && (
                         <span
-                          className="text-[11px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80 truncate max-w-[96px]"
-                          title={otherGroup}
+                          className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80 truncate max-w-[104px]"
+                          title={otherGroupNames.join(', ')}
                         >
-                          {otherGroup}
+                          {otherGroupLabel}
                         </span>
                       )}
                     </label>
@@ -1428,7 +1601,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   {subGroups.map((sg) => {
                     const isEditing = editingSgId === sg.id;
                     const isConfirmingDelete = confirmDeleteSgId === sg.id;
-                    const sgMembers = activeMembers.filter((m) => m.sub_group_id === sg.id);
+                    const sgMembers = activeMembers.filter((m) =>
+                      getMemberSubGroupIds(m).includes(sg.id),
+                    );
                     const kindLabel =
                       sg.kind === 'DEPARTMENT'
                         ? lang === 'vi'

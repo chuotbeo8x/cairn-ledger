@@ -1828,3 +1828,38 @@ export function suggestNextCycleInfo(
     code: ensureUniqueCycleCode(nextRawCode, existingCodes),
   };
 }
+
+export const MAX_MEMBER_SUB_GROUPS = 25;
+
+export function normalizeSubGroupIds(
+  subGroupIds?: ReadonlyArray<string>,
+  fallbackSingleId?: string,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const rawList = Array.isArray(subGroupIds)
+    ? subGroupIds
+    : fallbackSingleId
+      ? [fallbackSingleId]
+      : [];
+  for (const raw of rawList) {
+    if (typeof raw !== 'string') continue;
+    const clean = raw.trim().slice(0, 128);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_MEMBER_SUB_GROUPS) break;
+  }
+  return out;
+}
+
+export function getMemberSubGroupIds(
+  member?: Pick<WorkspaceMember, 'sub_group_id' | 'sub_group_ids'> | null,
+): string[] {
+  if (!member) return [];
+  if (Array.isArray(member.sub_group_ids)) {
+    return normalizeSubGroupIds(member.sub_group_ids);
+  }
+  return normalizeSubGroupIds(undefined, member.sub_group_id);
+}
+

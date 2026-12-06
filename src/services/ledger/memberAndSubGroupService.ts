@@ -28,6 +28,8 @@ import {
 import {
   generateId,
   generateToken,
+  getMemberSubGroupIds,
+  normalizeSubGroupIds,
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
@@ -37,6 +39,16 @@ import {
   nowIso,
 } from "./shared.ts";
 
+function buildMemberSubGroupPatch(
+  nextIds: string[],
+  hadArrayField: boolean,
+): { sub_group_id: string; sub_group_ids?: string[] } {
+  const normalized = normalizeSubGroupIds(nextIds);
+  return normalized.length > 1 || hadArrayField
+    ? { sub_group_id: normalized[0] || '', sub_group_ids: normalized }
+    : { sub_group_id: normalized[0] || '' };
+}
+
 export async function addWorkspaceMember(params: {
   workspaceId: string;
   displayName: string;
@@ -44,7 +56,8 @@ export async function addWorkspaceMember(params: {
   baseRole: BaseRole;
   defaultWeight: number;
   sponsoredByMemberId: string;
-  subGroupId: string;
+  subGroupId?: string;
+  subGroupIds?: string[];
   paymentBankBin?: string;
   paymentAccountNo?: string;
   actor: WorkspaceMember;
@@ -52,6 +65,10 @@ export async function addWorkspaceMember(params: {
   const id = generateId('mem');
   const now = nowIso();
   const secretToken = params.memberKind === 'REAL' ? '' : generateToken(14);
+  const subGroupPatch = buildMemberSubGroupPatch(
+    normalizeSubGroupIds(params.subGroupIds, params.subGroupId),
+    false,
+  );
   const memberDocForDb: WorkspaceMember = {
     id,
     workspace_id: params.workspaceId,
@@ -61,7 +78,7 @@ export async function addWorkspaceMember(params: {
     base_role: params.baseRole,
     default_weight: Math.max(0.1, Number(params.defaultWeight) || 1),
     sponsored_by_member_id: params.memberKind === 'REAL' ? '' : params.sponsoredByMemberId,
-    sub_group_id: params.subGroupId || '',
+    ...subGroupPatch,
     claim_token: '',
     status: 'ACTIVE',
     merged_into_member_id: '',
@@ -333,7 +350,8 @@ export async function updateWorkspaceMember(params: {
   baseRole: BaseRole;
   defaultWeight: number;
   sponsoredByMemberId: string;
-  subGroupId: string;
+  subGroupId?: string;
+  subGroupIds?: string[];
   paymentBankBin?: string;
   paymentAccountNo?: string;
   paymentAccountName?: string;
@@ -343,6 +361,14 @@ export async function updateWorkspaceMember(params: {
   if (!cleanName) throw new Error('Tên thành viên không được để trống.');
   const cleanWeight = Math.min(100, Math.max(0.1, Number(params.defaultWeight) || 1));
   const nextRole: BaseRole = params.member.base_role === 'OWNER' ? 'OWNER' : params.baseRole;
+  const nextSubGroupIds =
+    params.subGroupIds !== undefined
+      ? normalizeSubGroupIds(params.subGroupIds)
+      : normalizeSubGroupIds(undefined, params.subGroupId);
+  const subGroupPatch = buildMemberSubGroupPatch(
+    nextSubGroupIds,
+    Array.isArray(params.member.sub_group_ids),
+  );
   const path = `workspaces/${params.workspaceId}/members/${params.member.id}`;
   try {
     await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.member.id), {
@@ -350,7 +376,7 @@ export async function updateWorkspaceMember(params: {
       base_role: nextRole,
       default_weight: cleanWeight,
       sponsored_by_member_id: params.sponsoredByMemberId || '',
-      sub_group_id: params.subGroupId || '',
+      ...subGroupPatch,
       payment_bank_bin: (params.paymentBankBin ?? params.member.payment_bank_bin).trim().slice(0, 16),
       payment_account_no: (params.paymentAccountNo ?? params.member.payment_account_no).trim().slice(0, 32),
       payment_account_name: (params.paymentAccountName ?? params.member.payment_account_name)
@@ -473,6 +499,7 @@ export async function addSubGroup(params: {
   leaderMemberId: string;
   budgetCap: number;
   memberIds?: string[];
+  allMembers?: WorkspaceMember[];
   actor: WorkspaceMember;
 }): Promise<SubGroup> {
   const id = generateId('sg');
@@ -486,6 +513,14 @@ export async function addSubGroup(params: {
     created_at: nowIso(),
   };
   const uniqueMemberIds = Array.from(new Set((params.memberIds || []).filter(Boolean)));
+  const memberById = new Map((params.allMembers || []).map((m) => [m.id, m]));
+  const buildAddPatch = (memberId: string) => {
+    const existing = memberById.get(memberId);
+    const nextIds = existing
+      ? normalizeSubGroupIds([...getMemberSubGroupIds(existing), id])
+      : [id];
+    return buildMemberSubGroupPatch(nextIds, Array.isArray(existing?.sub_group_ids));
+  };
   try {
     if (uniqueMemberIds.length === 0) {
       await setDoc(doc(db, 'workspaces', params.workspaceId, 'sub_groups', id), sg);
@@ -494,17 +529,19 @@ export async function addSubGroup(params: {
       const batch = writeBatch(db);
       batch.set(doc(db, 'workspaces', params.workspaceId, 'sub_groups', id), sg);
       for (const memberId of firstChunk) {
-        batch.update(doc(db, 'workspaces', params.workspaceId, 'members', memberId), {
-          sub_group_id: id,
-        });
+        batch.update(
+          doc(db, 'workspaces', params.workspaceId, 'members', memberId),
+          buildAddPatch(memberId),
+        );
       }
       await batch.commit();
       for (let i = 400; i < uniqueMemberIds.length; i += 400) {
         const extraBatch = writeBatch(db);
         for (const memberId of uniqueMemberIds.slice(i, i + 400)) {
-          extraBatch.update(doc(db, 'workspaces', params.workspaceId, 'members', memberId), {
-            sub_group_id: id,
-          });
+          extraBatch.update(
+            doc(db, 'workspaces', params.workspaceId, 'members', memberId),
+            buildAddPatch(memberId),
+          );
         }
         await extraBatch.commit();
       }
@@ -535,23 +572,32 @@ export async function assignSubGroupMembers(params: {
   actor: WorkspaceMember;
 }): Promise<{ addedCount: number; removedCount: number }> {
   const nextSet = new Set(params.memberIds.filter(Boolean));
-  const toAssign: string[] = [];
-  const toUnassign: string[] = [];
+  let addedCount = 0;
+  let removedCount = 0;
+  const updates: Array<{ memberId: string; patch: { sub_group_id: string; sub_group_ids?: string[] } }> = [];
 
   for (const m of params.allMembers) {
     if (m.status !== 'ACTIVE') continue;
     const isSelected = nextSet.has(m.id);
-    if (isSelected && m.sub_group_id !== params.subGroup.id) {
-      toAssign.push(m.id);
-    } else if (!isSelected && m.sub_group_id === params.subGroup.id) {
-      toUnassign.push(m.id);
+    const prevIds = getMemberSubGroupIds(m);
+    const hasGroup = prevIds.includes(params.subGroup.id);
+
+    if (isSelected && !hasGroup) {
+      addedCount += 1;
+      const nextIds = normalizeSubGroupIds([...prevIds, params.subGroup.id]);
+      updates.push({
+        memberId: m.id,
+        patch: buildMemberSubGroupPatch(nextIds, Array.isArray(m.sub_group_ids)),
+      });
+    } else if (!isSelected && hasGroup) {
+      removedCount += 1;
+      const nextIds = prevIds.filter((gid) => gid !== params.subGroup.id);
+      updates.push({
+        memberId: m.id,
+        patch: buildMemberSubGroupPatch(nextIds, Array.isArray(m.sub_group_ids)),
+      });
     }
   }
-
-  const updates: Array<{ memberId: string; subGroupId: string }> = [
-    ...toAssign.map((memberId) => ({ memberId, subGroupId: params.subGroup.id })),
-    ...toUnassign.map((memberId) => ({ memberId, subGroupId: '' })),
-  ];
 
   if (updates.length === 0) {
     return { addedCount: 0, removedCount: 0 };
@@ -562,9 +608,7 @@ export async function assignSubGroupMembers(params: {
     for (let i = 0; i < updates.length; i += 400) {
       const batch = writeBatch(db);
       for (const u of updates.slice(i, i + 400)) {
-        batch.update(doc(db, 'workspaces', params.workspaceId, 'members', u.memberId), {
-          sub_group_id: u.subGroupId,
-        });
+        batch.update(doc(db, 'workspaces', params.workspaceId, 'members', u.memberId), u.patch);
       }
       await batch.commit();
     }
@@ -575,9 +619,9 @@ export async function assignSubGroupMembers(params: {
       action: 'ASSIGN_SUB_GROUP_MEMBERS',
       entityType: 'SUB_GROUP',
       entityId: params.subGroup.id,
-      newSummary: `${params.subGroup.name}: +${toAssign.length} / -${toUnassign.length} thành viên`,
+      newSummary: `${params.subGroup.name}: +${addedCount} / -${removedCount} thành viên`,
     });
-    return { addedCount: toAssign.length, removedCount: toUnassign.length };
+    return { addedCount, removedCount };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -634,8 +678,15 @@ export async function deleteSubGroup(params: {
       },
     ];
     for (const d of memSnap.docs) {
-      if ((d.data() as WorkspaceMember).sub_group_id === params.subGroup.id) {
-        ops.push({ type: 'update', ref: d.ref, data: { sub_group_id: '' } });
+      const m = d.data() as WorkspaceMember;
+      const prevIds = getMemberSubGroupIds(m);
+      if (prevIds.includes(params.subGroup.id)) {
+        const nextIds = prevIds.filter((gid) => gid !== params.subGroup.id);
+        ops.push({
+          type: 'update',
+          ref: d.ref,
+          data: buildMemberSubGroupPatch(nextIds, Array.isArray(m.sub_group_ids)),
+        });
       }
     }
     for (const d of fundSnap.docs) {

@@ -35,6 +35,7 @@ import {
   formatCurrency,
   formatDate,
   getEffectiveWorkspaceRole,
+  getMemberSubGroupIds,
   isGlobalPrivacyDisplayMaskEnabled,
   maskBankAccount,
   maskDisplayName,
@@ -101,8 +102,11 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   const [editName, setEditName] = useState(member.display_name);
   const [editRole, setEditRole] = useState<BaseRole>(member.base_role);
   const [editWeight, setEditWeight] = useState(String(member.default_weight));
+  const memberSubGroupIdsKey = getMemberSubGroupIds(member).join('\n');
   const [editSponsorId, setEditSponsorId] = useState(member.sponsored_by_member_id || '');
-  const [editSubGroupId, setEditSubGroupId] = useState(member.sub_group_id || '');
+  const [editSubGroupIds, setEditSubGroupIds] = useState<string[]>(() =>
+    memberSubGroupIdsKey ? memberSubGroupIdsKey.split('\n') : [],
+  );
   const [editBankBin, setEditBankBin] = useState(member.payment_bank_bin || '970436');
   const [editAccountNo, setEditAccountNo] = useState(member.payment_account_no || '');
   const [editAccountName, setEditAccountName] = useState(member.payment_account_name || '');
@@ -131,7 +135,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
     setEditRole(member.base_role);
     setEditWeight(String(member.default_weight));
     setEditSponsorId(member.sponsored_by_member_id || '');
-    setEditSubGroupId(member.sub_group_id || '');
+    setEditSubGroupIds(memberSubGroupIdsKey ? memberSubGroupIdsKey.split('\n') : []);
     setEditBankBin(member.payment_bank_bin || '970436');
     setEditAccountNo(member.payment_account_no || '');
     setEditAccountName(member.payment_account_name || '');
@@ -145,7 +149,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
     member.base_role,
     member.default_weight,
     member.sponsored_by_member_id,
-    member.sub_group_id,
+    memberSubGroupIdsKey,
     member.payment_bank_bin,
     member.payment_account_no,
     member.payment_account_name,
@@ -253,7 +257,13 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   );
 
   const sponsor = members.find((x) => x.id === member.sponsored_by_member_id);
-  const subGroup = subGroups.find((s) => s.id === member.sub_group_id);
+  const memberSubGroups = useMemo(
+    () =>
+      getMemberSubGroupIds(member)
+        .map((gid) => subGroups.find((s) => s.id === gid))
+        .filter((s): s is SubGroup => Boolean(s)),
+    [member, subGroups],
+  );
   const mergedTarget = member.merged_into_member_id
     ? members.find((x) => x.id === member.merged_into_member_id)
     : undefined;
@@ -312,7 +322,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
         baseRole: editRole,
         defaultWeight: Number(editWeight) || 1,
         sponsoredByMemberId: editSponsorId,
-        subGroupId: editSubGroupId,
+        subGroupIds: editSubGroupIds,
         paymentBankBin: editBankBin,
         paymentAccountNo: editAccountNo,
         paymentAccountName: editAccountName,
@@ -485,12 +495,14 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                     <span className="font-mono">×{member.default_weight}</span>
                   </>
                 )}
-                {subGroup && (
-                  <>
+                {memberSubGroups.map((sg) => (
+                  <React.Fragment key={sg.id}>
                     <span aria-hidden="true">·</span>
-                    <span>{subGroup.name}</span>
-                  </>
-                )}
+                    <span className="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200/80 text-brand text-[11px] font-semibold">
+                      {sg.name}
+                    </span>
+                  </React.Fragment>
+                ))}
                 {sponsor && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -950,19 +962,48 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
               </div>
 
               {subGroups.length > 0 && (
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-600">
-                    {lang === 'vi' ? 'Phòng ban / Nhóm nhỏ' : 'Sub-Group'}
-                  </label>
-                  <AppSelect
-                    value={editSubGroupId}
-                    onChange={setEditSubGroupId}
-                    className="w-full"
-                    options={[
-                      { value: '', label: lang === 'vi' ? 'Không thuộc nhóm con' : 'None' },
-                      ...subGroups.map((sg) => ({ value: sg.id, label: sg.name })),
-                    ]}
-                  />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-slate-600">
+                      {lang === 'vi' ? 'Nhóm / Tag (chọn nhiều)' : 'Sub-Groups / Tags'}
+                    </label>
+                    {editSubGroupIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setEditSubGroupIds([])}
+                        className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                      >
+                        {lang === 'vi' ? 'Bỏ chọn tất cả' : 'Clear all'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {subGroups.map((sg) => {
+                      const selected = editSubGroupIds.includes(sg.id);
+                      return (
+                        <button
+                          key={sg.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() =>
+                            setEditSubGroupIds((prev) =>
+                              prev.includes(sg.id)
+                                ? prev.filter((id) => id !== sg.id)
+                                : [...prev, sg.id],
+                            )
+                          }
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                            selected
+                              ? 'border-brand bg-sky-50 text-brand'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {selected && <Check className="w-3 h-3 stroke-[2.5]" />}
+                          <span>{sg.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 

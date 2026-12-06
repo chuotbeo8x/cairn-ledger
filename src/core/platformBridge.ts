@@ -11,7 +11,22 @@ interface CapacitorWindow extends Window {
     getPlatform?: () => string;
     Plugins?: {
       Share?: {
-        share: (opts: { title?: string; text?: string; url?: string; dialogTitle?: string }) => Promise<void>;
+        share: (opts: {
+          title?: string;
+          text?: string;
+          url?: string;
+          files?: string[];
+          dialogTitle?: string;
+        }) => Promise<void>;
+      };
+      Filesystem?: {
+        writeFile: (opts: {
+          path: string;
+          data: string;
+          directory?: string;
+          recursive?: boolean;
+        }) => Promise<{ uri: string }>;
+        getUri: (opts: { path: string; directory?: string }) => Promise<{ uri: string }>;
       };
       Haptics?: {
         impact: (opts: { style?: string }) => Promise<void>;
@@ -111,7 +126,41 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string): void {
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const idx = result.indexOf(',');
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to encode file for sharing'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function writeCacheBlobForNativeShare(blob: Blob, filename: string): Promise<string | null> {
+  const win = window as CapacitorWindow;
+  const fsPlugin = win.Capacitor?.Plugins?.Filesystem;
+  if (!win.Capacitor?.isNativePlatform?.() || !fsPlugin) return null;
+  const safeName = `${Date.now()}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+  try {
+    const base64 = await blobToBase64(blob);
+    const res = await fsPlugin.writeFile({
+      path: safeName,
+      data: base64,
+      directory: 'CACHE',
+      recursive: true,
+    });
+    if (res?.uri) return res.uri;
+    const uriRes = await fsPlugin.getUri({ path: safeName, directory: 'CACHE' });
+    return uriRes?.uri || null;
+  } catch {
+    return null;
+  }
+}
+
+function downloadBlobViaAnchor(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -120,6 +169,34 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const win = window as CapacitorWindow;
+  if (
+    win.Capacitor?.isNativePlatform?.() &&
+    win.Capacitor?.Plugins?.Filesystem &&
+    win.Capacitor?.Plugins?.Share
+  ) {
+    void (async () => {
+      const uri = await writeCacheBlobForNativeShare(blob, filename);
+      if (uri && win.Capacitor?.Plugins?.Share) {
+        try {
+          await win.Capacitor.Plugins.Share.share({
+            title: filename,
+            files: [uri],
+            dialogTitle: filename,
+          });
+          return;
+        } catch {
+          // Fall through to anchor download
+        }
+      }
+      downloadBlobViaAnchor(blob, filename);
+    })();
+    return;
+  }
+  downloadBlobViaAnchor(blob, filename);
 }
 
 export interface SharePayload {
@@ -143,10 +220,16 @@ export async function shareContent(payload: SharePayload): Promise<{ method: 'ca
   // 1. Capacitor Native Share
   if (win.Capacitor?.isNativePlatform?.() && win.Capacitor?.Plugins?.Share) {
     try {
+      let fileUris: string[] | undefined;
+      if (payload.fileBlob && payload.filename) {
+        const uri = await writeCacheBlobForNativeShare(payload.fileBlob, payload.filename);
+        if (uri) fileUris = [uri];
+      }
       await win.Capacitor.Plugins.Share.share({
         title: payload.title,
         text: payload.text,
         url: payload.url,
+        ...(fileUris ? { files: fileUris } : {}),
         dialogTitle: payload.title,
       });
       return { method: 'capacitor', ok: true };

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useDragControls } from 'motion/react';
 import {
   Building2,
@@ -16,6 +16,7 @@ interface CreateWorkspaceModalProps {
   open: boolean;
   lang: Lang;
   creating: boolean;
+  initialMode?: WorkspaceMode;
   onClose: () => void;
   onSubmit: (payload: { name: string; mode: WorkspaceMode; baseCurrency: string }) => Promise<void>;
 }
@@ -125,15 +126,22 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
   open,
   lang,
   creating,
+  initialMode = 'GROUP',
   onClose,
   onSubmit,
 }) => {
   const [name, setName] = useState('');
-  const [mode, setMode] = useState<WorkspaceMode>('GROUP');
+  const [mode, setMode] = useState<WorkspaceMode>(initialMode);
   const [currency, setCurrency] = useState('VND');
   const dragControls = useDragControls();
   useBodyScrollLock(open);
   useEscapeKey(open && !creating, onClose);
+
+  useEffect(() => {
+    if (open) {
+      setMode(initialMode);
+    }
+  }, [open, initialMode]);
 
   const selectedOption = FUND_TYPES.find((f) => f.mode === mode) || FUND_TYPES[0];
 

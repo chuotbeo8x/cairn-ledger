@@ -30,5 +30,14 @@ export const auth = getAuth(firebaseApp);
 export const googleProvider = new GoogleAuthProvider();
 
 export async function signInWithGoogle() {
+  const cap =
+    typeof window !== 'undefined'
+      ? (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
+      : undefined;
+  if (cap?.isNativePlatform?.()) {
+    throw new Error(
+      'Bản APK Android hiện ưu tiên chế độ Lưu trên máy (offline). Đăng nhập Google trong APK cần cấu hình Firebase Android Native (google-services.json & SHA-1), hoặc bạn có thể mở FundHub trên Chrome để đồng bộ Google Cloud.',
+    );
+  }
   return signInWithPopup(auth, googleProvider);
 }

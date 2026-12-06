@@ -15,9 +15,17 @@
     "test:all": "npm run lint && npm test && npm run test:rules && npm run build && npm run test:e2e",
     "test:watch": "vitest",
     "import:inspect": "node scripts/importDbCli.mjs",
-    "icons:generate": "node scripts/generate-pwa-icons.mjs"
+    "icons:generate": "node scripts/generate-pwa-icons.mjs",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:build": "npm run android:sync && ./android/gradlew -p android assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/filesystem": "^7.1.9",
+    "@capacitor/haptics": "^7.0.5",
+    "@capacitor/share": "^7.0.4",
     "exceljs": "^4.4.0",
     "firebase": "^13.4.0",
     "jsqr": "^1.4.0",
@@ -29,6 +37,7 @@
     "react-dom": "^19.0.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^7.6.11",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@firebase/rules-unit-testing": "^6.0.0",
     "@playwright/test": "^1.65.2",

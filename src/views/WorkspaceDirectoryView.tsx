@@ -62,7 +62,7 @@ interface WorkspaceDirectoryViewProps {
   onQuickAddTransaction?: (workspaceId: string) => void;
   onQuickShareWorkspace?: (workspaceId: string) => void;
   onPrefetchWorkspace?: (workspaceId: string) => void;
-  onCreateWorkspace: () => void;
+  onCreateWorkspace: (presetMode?: WorkspaceMode) => void;
   onImportDb: () => void;
   onOpenSystemBackup?: () => void;
   onRestoreWorkspace?: (ws: Workspace) => Promise<void>;
@@ -420,102 +420,194 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
   }
 
   if (workspaces.length === 0) {
+    const quickFundTypes: Array<{
+      mode: WorkspaceMode;
+      icon: React.ReactNode;
+      accentClass: string;
+      title: string;
+      subtitle: string;
+    }> = [
+      {
+        mode: 'GROUP',
+        icon: <Users className="w-4 h-4" />,
+        accentClass: 'bg-sky-50 text-[#0080EE]',
+        title: lang === 'vi' ? 'Quỹ nhóm / Gia đình' : 'Group / Family Fund',
+        subtitle:
+          lang === 'vi'
+            ? 'Chia tiền, VietQR & quyết toán'
+            : 'Cost splitting, VietQR & settlements',
+      },
+      {
+        mode: 'PERSONAL',
+        icon: <Wallet className="w-4 h-4" />,
+        accentClass: 'bg-violet-50 text-violet-600',
+        title: lang === 'vi' ? 'Quỹ cá nhân' : 'Personal Fund',
+        subtitle:
+          lang === 'vi'
+            ? 'Thu chi hằng ngày, nhiều ví & hũ'
+            : 'Daily tracking, wallets & savings',
+      },
+      {
+        mode: 'ORGANIZATION',
+        icon: <Building2 className="w-4 h-4" />,
+        accentClass: 'bg-amber-50 text-amber-700',
+        title: lang === 'vi' ? 'Quỹ tổ chức / CLB' : 'Organization / Club',
+        subtitle:
+          lang === 'vi'
+            ? 'Duyệt chi, tạm ứng & xuất báo cáo'
+            : 'Approvals, advances & audit exports',
+      },
+    ];
+
     return (
       <motion.div
-        initial={{ opacity: 0, y: 14, scale: 0.97 }}
+        initial={{ opacity: 0, y: 12, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-        className="max-w-xl mx-auto mt-8 bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 text-center space-y-5 shadow-xs"
+        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+        className="max-w-lg mx-auto pt-0.5 sm:pt-5 space-y-2.5 sm:space-y-4"
       >
-        <div className="w-14 h-14 rounded-2xl bg-sky-50/70 border border-slate-200/80 flex items-center justify-center mx-auto p-2.5">
-          <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-full h-full object-contain" />
-        </div>
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-brand">{t.tagline}</span>
-            {isLocalMode && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[11px] font-semibold text-sky-800">
-                <HardDrive className="w-3 h-3" />
-                <span>{lang === 'vi' ? 'Lưu trên máy' : 'Local Mode'}</span>
-              </span>
-            )}
+        {/* 1. Primary Welcome & Uniform Actions Card */}
+        <div className="bg-white border border-slate-200/95 rounded-3xl p-4 sm:p-7 text-center space-y-3.5 sm:space-y-4 shadow-xs">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-sky-50/80 border border-sky-100 flex items-center justify-center mx-auto p-2">
+            <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-full h-full object-contain" />
           </div>
-          <h2 className="text-xl font-bold text-slate-900">
-            {lang === 'vi' ? 'Chưa có Quỹ nào' : 'No Funds Yet'}
-          </h2>
-          <p className="text-sm text-slate-600">
-            {isLocalMode
-              ? lang === 'vi'
-                ? 'Tạo quỹ mới ngay để dùng trực tiếp trên máy (IndexedDB), không cần tài khoản Google. Khi cần đồng bộ đa máy, hãy đăng nhập Google bất cứ lúc nào.'
-                : 'Create your first fund right away on this device (IndexedDB) with no sign-in required. Connect Google anytime for Cloud sync.'
-              : lang === 'vi'
-                ? 'Bắt đầu bằng việc tạo quỹ cá nhân, quỹ nhóm gia đình hoặc quỹ tổ chức đầu tiên của bạn.'
-                : 'Get started by creating your first personal, group, or organization fund.'}
-          </p>
+
+          <div className="space-y-1.5 sm:space-y-2">
+            {isLocalMode && (
+              <div className="flex justify-center">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200/90 text-[11px] font-semibold text-sky-800">
+                  <HardDrive className="w-3 h-3 shrink-0" />
+                  <span>
+                    {lang === 'vi'
+                      ? 'Lưu trên thiết bị · Ngoại tuyến'
+                      : 'On this device · Offline ready'}
+                  </span>
+                </span>
+              </div>
+            )}
+
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+              {lang === 'vi' ? 'Chưa có quỹ nào' : 'No Funds Yet'}
+            </h2>
+
+            <p className="text-[13px] sm:text-sm text-slate-600 leading-relaxed max-w-sm mx-auto">
+              {isLocalMode
+                ? lang === 'vi'
+                  ? 'Tạo quỹ đầu tiên và ghi thu chi ngay trên thiết bị, không cần đăng nhập. Bạn có thể đồng bộ Google bất cứ lúc nào.'
+                  : 'Create your first fund and track expenses right on this device—no sign-in needed. Connect Google anytime to sync.'
+                : lang === 'vi'
+                  ? 'Bắt đầu bằng việc tạo quỹ cá nhân, quỹ nhóm gia đình hoặc quỹ tổ chức đầu tiên của bạn.'
+                  : 'Get started by creating your first personal, group, or organization fund.'}
+            </p>
+          </div>
+
+          {!isLocalMode && pendingLocalSyncCount > 0 && onOpenLocalSyncModal && (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-emerald-950 space-y-0.5">
+                <div className="font-bold">
+                  {lang === 'vi'
+                    ? `Có ${pendingLocalSyncCount} quỹ lưu trên máy sẵn sàng đưa lên Cloud`
+                    : `${pendingLocalSyncCount} local fund(s) ready to sync to Cloud`}
+                </div>
+                <div className="text-[11px] text-emerald-800">
+                  {lang === 'vi'
+                    ? 'Tải ngay dữ liệu quỹ bạn đã tạo trên máy vào tài khoản Google này.'
+                    : 'Upload funds you created locally to this Google account.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenLocalSyncModal}
+                className="w-full sm:w-auto shrink-0 min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Đồng bộ ngay' : 'Sync Now'}</span>
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => onCreateWorkspace()}
+              className="w-full min-h-[46px] sm:min-h-[48px] px-5 rounded-2xl bg-brand text-white text-sm font-bold hover:bg-brand-hover shadow-sm shadow-brand/25 inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
+              <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onImportDb}
+              className="w-full min-h-[44px] sm:min-h-[46px] px-4 rounded-2xl bg-slate-50 border border-slate-200/95 text-slate-800 text-sm font-semibold hover:bg-slate-100 inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+            >
+              <Database className="w-4 h-4 text-brand shrink-0" />
+              <span>{lang === 'vi' ? 'Khôi phục tệp sao lưu' : 'Restore Backup'}</span>
+            </button>
+          </div>
         </div>
 
-        {!isLocalMode && pendingLocalSyncCount > 0 && onOpenLocalSyncModal && (
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs text-emerald-950 space-y-0.5">
-              <div className="font-bold">
-                {lang === 'vi'
-                  ? `Có ${pendingLocalSyncCount} quỹ lưu trên máy sẵn sàng đưa lên Cloud`
-                  : `${pendingLocalSyncCount} local fund(s) ready to sync to Cloud`}
+        {/* 2. Quick-Start Fund Types Card */}
+        <div className="bg-white border border-slate-200/95 rounded-2xl overflow-hidden shadow-xs text-left">
+          <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            {lang === 'vi' ? 'Chọn nhanh loại quỹ' : 'Quick start by fund type'}
+          </div>
+          <div className="divide-y divide-slate-100">
+            {quickFundTypes.map((item) => (
+              <button
+                key={item.mode}
+                type="button"
+                onClick={() => onCreateWorkspace(item.mode)}
+                className="w-full px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center gap-3 hover:bg-slate-50/90 active:bg-slate-100/80 transition-colors text-left"
+              >
+                <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${item.accentClass}`}>
+                  {item.icon}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13.5px] font-bold text-slate-900 leading-snug">
+                    {item.title}
+                  </span>
+                  <span className="block text-xs text-slate-500 leading-snug">
+                    {item.subtitle}
+                  </span>
+                </span>
+                <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 3. Cloud Sync Footer Strip */}
+        {isLocalMode && onRequestGoogleSignIn && (
+          <div className="bg-sky-50/80 border border-sky-200/80 rounded-2xl px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3 text-left">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-white border border-sky-200/80 text-brand flex items-center justify-center shrink-0">
+                <CloudUpload className="w-4 h-4" />
               </div>
-              <div className="text-[11px] text-emerald-800">
-                {lang === 'vi'
-                  ? 'Tải ngay dữ liệu quỹ bạn đã tạo trên máy vào tài khoản Google này.'
-                  : 'Upload funds you created locally to this Google account.'}
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 leading-snug">
+                  {lang === 'vi' ? 'Đồng bộ đa máy?' : 'Sync across devices?'}
+                </div>
+                <div className="text-[11px] text-slate-600 leading-snug">
+                  {lang === 'vi' ? 'Đăng nhập Google Cloud' : 'Use Google Cloud backup'}
+                </div>
               </div>
             </div>
             <button
               type="button"
-              onClick={onOpenLocalSyncModal}
-              className="shrink-0 min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              disabled={signingInGoogle}
+              onClick={onRequestGoogleSignIn}
+              className="shrink-0 min-h-[36px] px-3.5 rounded-xl bg-white border border-sky-200 hover:bg-sky-100/60 disabled:opacity-60 text-brand text-xs font-bold inline-flex items-center justify-center transition-colors shadow-2xs"
             >
-              <CloudUpload className="w-3.5 h-3.5" />
-              <span>{lang === 'vi' ? 'Đồng bộ ngay' : 'Sync Now'}</span>
+              {signingInGoogle
+                ? lang === 'vi'
+                  ? 'Đang mở...'
+                  : 'Opening...'
+                : lang === 'vi'
+                  ? 'Đăng nhập'
+                  : 'Sign in'}
             </button>
           </div>
         )}
-
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            onClick={onCreateWorkspace}
-            className="min-h-[48px] px-6 rounded-xl bg-brand text-white text-sm font-bold hover:bg-brand-hover shadow-sm shadow-brand/25 inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onImportDb}
-            className="min-h-[48px] px-5 rounded-xl bg-white border border-slate-300 text-slate-800 text-sm font-semibold hover:bg-slate-50 inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
-          >
-            <Database className="w-4 h-4 text-brand" />
-            <span>{lang === 'vi' ? 'Khôi phục từ tệp sao lưu' : 'Restore Backup'}</span>
-          </button>
-          {isLocalMode && onRequestGoogleSignIn && (
-            <button
-              type="button"
-              disabled={signingInGoogle}
-              onClick={onRequestGoogleSignIn}
-              className="min-h-[44px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-semibold hover:bg-sky-100 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition-all"
-            >
-              <CloudUpload className="w-4 h-4 text-brand" />
-              <span>
-                {signingInGoogle
-                  ? lang === 'vi'
-                    ? 'Đang mở Google...'
-                    : 'Signing in...'
-                  : lang === 'vi'
-                    ? 'Hoặc đăng nhập Google ngay'
-                    : 'Or Sign in with Google'}
-              </span>
-            </button>
-          )}
-        </div>
       </motion.div>
     );
   }
@@ -1128,8 +1220,10 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               className="min-h-[40px] sm:min-h-[44px] px-3.5 rounded-xl bg-white/14 hover:bg-white/24 border border-white/25 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
               title={
                 lang === 'vi'
-                  ? 'Xuất sao lưu toàn hệ thống hoặc khôi phục từ tệp JSON'
-                  : 'Export full system backup or restore from JSON'
+                  ? isLocalMode
+                    ? 'Xuất sao lưu các quỹ trên máy hoặc khôi phục từ tệp JSON'
+                    : 'Xuất sao lưu các quỹ trong tài khoản hoặc khôi phục từ tệp JSON'
+                  : 'Export your workspaces backup or restore from JSON'
               }
             >
               <Database className="w-4 h-4 text-sky-200" />
@@ -1138,7 +1232,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             <motion.button
               type="button"
               whileTap={{ scale: 0.96 }}
-              onClick={onCreateWorkspace}
+              onClick={() => onCreateWorkspace()}
               className="min-h-[40px] sm:min-h-[44px] px-4 rounded-xl bg-white hover:bg-sky-50 text-[#0066CC] text-xs sm:text-sm font-bold shadow-sm shadow-slate-950/15 inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />

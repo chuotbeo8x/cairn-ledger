@@ -178,4 +178,47 @@ test.describe('Cairn Ledger public routes & PWA E2E smoke tests', () => {
     const swBody = await swRes.text();
     expect(swBody.length).toBeGreaterThan(100);
   });
+
+  test('Local-First empty directory renders balanced mobile/desktop layout and quick-start preset selection', async ({
+    page,
+  }, testInfo) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.route('**/*googleapis.com/**', (route) => route.abort());
+    await page.route('**/*firebaseio.com/**', (route) => route.abort());
+
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: /Dùng ngay trên máy/i }).first().click();
+
+    await expect(
+      page.getByRole('heading', { level: 2, name: 'Chưa có quỹ nào' }),
+    ).toBeVisible();
+
+    if (testInfo.project.name === 'mobile') {
+      await page.setViewportSize({ width: 360, height: 800 });
+      await expect(page.locator('header').getByText('Your Funds, One Place')).toBeHidden();
+      await expect(page.locator('button[aria-label*="chế độ riêng tư"]')).toHaveCount(0);
+
+      const createBtn = page.locator('main').getByRole('button', { name: 'Tạo quỹ mới', exact: true });
+      const restoreBtn = page
+        .locator('main')
+        .getByRole('button', { name: 'Khôi phục tệp sao lưu', exact: true });
+      const createBox = await createBtn.boundingBox();
+      const restoreBox = await restoreBtn.boundingBox();
+      expect(createBox).not.toBeNull();
+      expect(restoreBox).not.toBeNull();
+      expect(Math.abs((createBox?.width ?? 0) - (restoreBox?.width ?? 0))).toBeLessThanOrEqual(2);
+    }
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    await page.locator('main').getByRole('button', { name: /Quỹ cá nhân/i }).click();
+    await expect(page.getByRole('button', { name: /Quỹ cá nhân/i, pressed: true })).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
 });

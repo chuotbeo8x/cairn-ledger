@@ -28,19 +28,22 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.admin == true;
     }
 
-    function isWorkspaceEmailMember(wsData) {
-      return isSignedIn() &&
-        'member_emails' in wsData &&
+    function hasWorkspaceEmail(wsData) {
+      return 'member_emails' in wsData &&
         wsData.member_emails is list &&
         request.auth.token.email != null &&
         request.auth.token.email.lower() in wsData.member_emails;
+    }
+
+    function isWorkspaceEmailMember(wsData) {
+      return isSignedIn() && hasWorkspaceEmail(wsData);
     }
 
     function isWorkspaceMemberDoc(wsData) {
       return isSignedIn() && (
         wsData.owner_uid == request.auth.uid ||
         request.auth.uid in wsData.member_uids ||
-        isWorkspaceEmailMember(wsData)
+        hasWorkspaceEmail(wsData)
       );
     }
 
@@ -335,22 +338,47 @@ service cloud.firestore {
 
     function isValidSplitItem(sp, allowNeg) {
       return sp is map &&
+        sp.keys().size() == 3 &&
         sp.keys().hasOnly(['member_id', 'weight', 'amount']) &&
         sp.member_id is string && sp.member_id.size() >= 1 && sp.member_id.size() <= 128 &&
         sp.weight is number && sp.weight >= 0 &&
         sp.amount is int && (allowNeg || sp.amount >= 0);
     }
 
+    function isValidEditableTxFields(data) {
+      let allowNeg = data.transfer_tag == 'CARRY_OVER_IN';
+      let sp = data.splits;
+      let n = sp.size();
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.payer_member_id is string && data.payer_member_id.size() >= 1 && data.payer_member_id.size() <= 128 &&
+        data.fund_id is string && data.fund_id.size() <= 128 &&
+        data.to_fund_id is string && data.to_fund_id.size() <= 128 &&
+        data.payment_account_id is string && data.payment_account_id.size() <= 128 &&
+        data.to_payment_account_id is string && data.to_payment_account_id.size() <= 128 &&
+        data.original_amount is int && data.original_amount >= 0 &&
+        data.original_currency is string && data.original_currency.size() >= 3 && data.original_currency.size() <= 8 &&
+        data.exchange_rate is number && data.exchange_rate > 0 &&
+        data.base_amount is int && data.base_amount >= 0 &&
+        data.split_mode in ['EQUAL', 'EXACT_AMOUNT', 'PERCENTAGE', 'WEIGHTED', 'NONE'] &&
+        sp is list && n <= 50 &&
+        (n == 0 || (
+          isValidSplitItem(sp[0], allowNeg) &&
+          (n <= 1 || (isValidSplitItem(sp[1], allowNeg) && isValidSplitItem(sp[n - 1], allowNeg))) &&
+          (n <= 2 || isValidSplitItem(sp[2], allowNeg)) &&
+          (n <= 3 || isValidSplitItem(sp[3], allowNeg))
+        )) &&
+        data.e_invoice_tax_code is string && data.e_invoice_tax_code.size() <= 32 &&
+        data.e_invoice_number is string && data.e_invoice_number.size() <= 64 &&
+        data.receipt_filename is string && data.receipt_filename.size() <= 200 &&
+        data.occurred_at is string && data.occurred_at.size() <= 64 &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
     function isValidTransaction(data, workspaceId) {
-      return data.keys().hasAll([
-          'id', 'workspace_id', 'cycle_id', 'server_seq', 'tx_type', 'status', 'title',
-          'notes', 'payer_member_id', 'fund_id', 'to_fund_id', 'payment_account_id',
-          'to_payment_account_id', 'original_amount', 'original_currency', 'exchange_rate',
-          'base_amount', 'split_mode', 'splits', 'parent_transaction_id', 'transfer_tag',
-          'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename', 'created_by_uid',
-          'created_by_member_id', 'approved_by_member_id', 'occurred_at', 'created_at', 'updated_at'
-        ]) &&
-        data.keys().hasOnly([
+      let keys = data.keys();
+      return keys.size() == 30 &&
+        keys.hasOnly([
           'id', 'workspace_id', 'cycle_id', 'server_seq', 'tx_type', 'status', 'title',
           'notes', 'payer_member_id', 'fund_id', 'to_fund_id', 'payment_account_id',
           'to_payment_account_id', 'original_amount', 'original_currency', 'exchange_rate',
@@ -364,39 +392,13 @@ service cloud.firestore {
         data.server_seq is int && data.server_seq >= 1 &&
         data.tx_type in ['CONTRIBUTION', 'EXPENSE', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER'] &&
         data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
-        data.notes is string && data.notes.size() <= 500 &&
-        data.payer_member_id is string && data.payer_member_id.size() >= 1 && data.payer_member_id.size() <= 128 &&
-        data.fund_id is string && data.fund_id.size() <= 128 &&
-        data.to_fund_id is string && data.to_fund_id.size() <= 128 &&
-        data.payment_account_id is string && data.payment_account_id.size() <= 128 &&
-        data.to_payment_account_id is string && data.to_payment_account_id.size() <= 128 &&
-        data.original_amount is int && data.original_amount >= 0 &&
-        data.original_currency is string && data.original_currency.size() >= 3 && data.original_currency.size() <= 8 &&
-        data.exchange_rate is number && data.exchange_rate > 0 &&
-        data.base_amount is int && data.base_amount >= 0 &&
-        data.split_mode in ['EQUAL', 'EXACT_AMOUNT', 'PERCENTAGE', 'WEIGHTED', 'NONE'] &&
-        data.splits is list && data.splits.size() <= 50 &&
-        (data.splits.size() == 0 || (
-          isValidSplitItem(data.splits[0], data.transfer_tag == 'CARRY_OVER_IN') &&
-          (data.splits.size() <= 1 || (
-            isValidSplitItem(data.splits[1], data.transfer_tag == 'CARRY_OVER_IN') &&
-            isValidSplitItem(data.splits[data.splits.size() - 1], data.transfer_tag == 'CARRY_OVER_IN')
-          )) &&
-          (data.splits.size() <= 2 || isValidSplitItem(data.splits[2], data.transfer_tag == 'CARRY_OVER_IN')) &&
-          (data.splits.size() <= 3 || isValidSplitItem(data.splits[3], data.transfer_tag == 'CARRY_OVER_IN'))
-        )) &&
         data.parent_transaction_id is string && data.parent_transaction_id.size() <= 128 &&
         data.transfer_tag in ['', 'INTERNAL', 'CARRY_OVER_OUT', 'CARRY_OVER_IN'] &&
-        data.e_invoice_tax_code is string && data.e_invoice_tax_code.size() <= 32 &&
-        data.e_invoice_number is string && data.e_invoice_number.size() <= 64 &&
-        data.receipt_filename is string && data.receipt_filename.size() <= 200 &&
         data.created_by_uid is string && data.created_by_uid.size() <= 128 &&
         data.created_by_member_id is string && data.created_by_member_id.size() <= 128 &&
         data.approved_by_member_id is string && data.approved_by_member_id.size() <= 128 &&
-        data.occurred_at is string && data.occurred_at.size() <= 64 &&
         data.created_at is string && data.created_at.size() <= 64 &&
-        data.updated_at is string && data.updated_at.size() <= 64;
+        isValidEditableTxFields(data);
     }
 
     function isGovernedTransactionType(data) {
@@ -404,12 +406,12 @@ service cloud.firestore {
         (data.tx_type == 'TRANSFER' && data.parent_transaction_id != '');
     }
 
-    function isAllowedCreateTxStatus(wsData, txData) {
+    function isAllowedCreateTxStatus(wsData, role, txData) {
       return txData.status in ['PENDING', 'APPROVED'] && (
         txData.status == 'PENDING' ||
         wsData.mode == 'PERSONAL' ||
         !wsData.approval_required ||
-        (isWorkspaceAdminDoc(wsData) && (
+        (role in ['OWNER', 'ADMIN'] && (
           !isGovernedTransactionType(txData) ||
           wsData.mode != 'ORGANIZATION' ||
           wsData.member_uids.size() <= 1
@@ -732,108 +734,139 @@ service cloud.firestore {
         incoming().id == workspaceId &&
         incoming().owner_uid == request.auth.uid &&
         request.auth.uid in incoming().member_uids;
-      allow update: if isSignedIn() && isValidId(workspaceId) &&
-        isValidWorkspace(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().created_at == existing().created_at && (
-          // Action 1a: OWNER / ADMIN updating workspace settings or membership rosters
-          (isWorkspaceAdminDoc(existing()) &&
-            incoming().owner_uid == existing().owner_uid &&
-            existing().owner_uid in incoming().member_uids &&
-            (!('member_roles' in incoming()) ||
-              !(existing().owner_uid in incoming().member_roles) ||
-              incoming().member_roles[existing().owner_uid] == 'OWNER') &&
-            (existing().owner_uid == request.auth.uid ||
-              !('member_roles' in incoming()) ||
-              !(request.auth.uid in incoming().member_roles) ||
-              incoming().member_roles[request.auth.uid] != 'OWNER') &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'approval_required', 'default_settlement_mode', 'default_rollover_mode',
-              'member_uids', 'member_emails', 'member_roles', 'join_token', 'archived', 'updated_at'
-            ])) ||
-          // Action 1b: Monotonic +1 increment of next_server_seq by non-VIEWER workspace member
-          (canWorkspaceWriteDoc(existing()) &&
-            incoming().owner_uid == existing().owner_uid &&
-            incoming().next_server_seq == existing().next_server_seq + 1 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['next_server_seq', 'updated_at'])) ||
-          // Action 1c: Verified email member auto-linking their own UID, role & migrated ownership (strict self-only diff)
-          (isWorkspaceEmailMember(existing()) &&
-            (request.auth.uid in existing().member_uids
-              ? incoming().member_uids == existing().member_uids
-              : (request.auth.uid in incoming().member_uids &&
-                  incoming().member_uids.hasAll(existing().member_uids) &&
-                  incoming().member_uids.size() == existing().member_uids.size() + 1)) &&
-            isValidId(incoming().last_claimed_member_id) &&
-            get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.status == 'ACTIVE' &&
-            get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.email == request.auth.token.email.lower() &&
-            'member_roles' in incoming() &&
-            incoming().member_roles[request.auth.uid] == get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.base_role &&
-            incoming().member_roles[request.auth.uid] in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER', 'VIEWER'] &&
-            (!('member_roles' in existing())
-              ? incoming().member_roles.keys().hasOnly([request.auth.uid])
-              : incoming().member_roles.diff(existing().member_roles).affectedKeys().hasOnly([request.auth.uid])) &&
-            ((incoming().owner_uid == existing().owner_uid &&
-              (!('migrated_pending_claim' in incoming())
-                ? !('migrated_pending_claim' in existing())
-                : ('migrated_pending_claim' in existing() && incoming().migrated_pending_claim == existing().migrated_pending_claim))) ||
-              ('migrated_pending_claim' in existing() &&
-                existing().migrated_pending_claim == true &&
-                'migrated_pending_claim' in incoming() &&
-                incoming().migrated_pending_claim == false &&
-                get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.base_role == 'OWNER' &&
-                incoming().owner_uid == request.auth.uid)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'member_uids', 'member_roles', 'last_claimed_member_id', 'owner_uid', 'migrated_pending_claim', 'updated_at'
-            ])) ||
-          // Action 2: Owner transferring ownership
-          (existing().owner_uid == request.auth.uid &&
-            incoming().owner_uid in incoming().member_uids &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['owner_uid', 'member_uids', 'member_roles', 'updated_at'])) ||
-          // Action 3: Atomic Self-Claim join verified via pre/post state on claimed virtual member (strict non-member + self-only role sync)
-          (incoming().owner_uid == existing().owner_uid &&
-            existing().archived == false &&
-            !(request.auth.uid in existing().member_uids) &&
-            isValidId(incoming().last_claimed_member_id) &&
-            request.auth.uid in incoming().member_uids &&
-            incoming().member_uids.hasAll(existing().member_uids) &&
-            incoming().member_uids.size() == existing().member_uids.size() + 1 &&
-            'member_roles' in incoming() &&
-            incoming().member_roles[request.auth.uid] == (
-              get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.base_role == 'VIEWER'
-                ? 'VIEWER'
-                : 'MEMBER'
-            ) &&
-            (!('member_roles' in existing())
-              ? incoming().member_roles.keys().hasOnly([request.auth.uid])
-              : incoming().member_roles.diff(existing().member_roles).affectedKeys().hasOnly([request.auth.uid])) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['member_uids', 'member_roles', 'last_claimed_member_id', 'updated_at']) &&
-            get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.status == 'ACTIVE' &&
-            get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.member_kind != 'REAL' &&
-            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.user_id == request.auth.uid) ||
-          // Action 4: Atomic Quick Join via active workspace join_token (QR deep-link)
-          (incoming().owner_uid == existing().owner_uid &&
-            existing().mode != 'PERSONAL' &&
-            existing().archived == false &&
-            'join_token' in existing() &&
-            existing().join_token is string &&
-            existing().join_token.size() >= 12 &&
-            !(request.auth.uid in existing().member_uids) &&
-            incoming().last_claimed_member_id == 'mem_join_' + request.auth.uid &&
-            request.auth.uid in incoming().member_uids &&
-            incoming().member_uids.hasAll(existing().member_uids) &&
-            incoming().member_uids.size() == existing().member_uids.size() + 1 &&
-            exists(/databases/$(database)/documents/workspace_invites/$(existing().join_token)) &&
-            get(/databases/$(database)/documents/workspace_invites/$(existing().join_token)).data.workspace_id == workspaceId &&
-            get(/databases/$(database)/documents/workspace_invites/$(existing().join_token)).data.is_active == true &&
-            'member_roles' in incoming() &&
-            incoming().member_roles[request.auth.uid] == get(/databases/$(database)/documents/workspace_invites/$(existing().join_token)).data.default_role &&
-            (!('member_roles' in existing())
-              ? incoming().member_roles.keys().hasOnly([request.auth.uid])
-              : incoming().member_roles.diff(existing().member_roles).affectedKeys().hasOnly([request.auth.uid])) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['member_uids', 'member_roles', 'last_claimed_member_id', 'updated_at']) &&
-            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.user_id == request.auth.uid &&
-            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incoming().last_claimed_member_id)).data.claimed_with_token == existing().join_token)
-        );
+      function isValidWorkspaceBaseUpdate(existingData, incomingData) {
+        return isValidWorkspace(incomingData) &&
+          incomingData.id == existingData.id &&
+          incomingData.created_at == existingData.created_at;
+      }
+
+      function canUpdateWorkspaceAdminOrSeq(existingData, incomingData) {
+        let diffKeys = incomingData.diff(existingData).affectedKeys();
+        let uid = request.auth.uid;
+        let role = getWorkspaceRoleDoc(existingData);
+        let hasNewRoles = 'member_roles' in incomingData;
+        return isSignedIn() &&
+          isValidId(workspaceId) &&
+          (existingData.owner_uid == uid ||
+            (isWorkspaceMemberDoc(existingData) && role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'])) && (
+            // Action 1a: OWNER / ADMIN updating workspace settings or membership rosters
+            (role in ['OWNER', 'ADMIN'] &&
+              incomingData.owner_uid == existingData.owner_uid &&
+              existingData.owner_uid in incomingData.member_uids &&
+              (!hasNewRoles ||
+                !(existingData.owner_uid in incomingData.member_roles) ||
+                incomingData.member_roles[existingData.owner_uid] == 'OWNER') &&
+              (existingData.owner_uid == uid ||
+                !hasNewRoles ||
+                !(uid in incomingData.member_roles) ||
+                incomingData.member_roles[uid] != 'OWNER') &&
+              diffKeys.hasOnly([
+                'name', 'approval_required', 'default_settlement_mode', 'default_rollover_mode',
+                'member_uids', 'member_emails', 'member_roles', 'join_token', 'archived', 'updated_at'
+              ])) ||
+            // Action 1b: Monotonic +1 increment of next_server_seq by non-VIEWER workspace member
+            (role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
+              incomingData.owner_uid == existingData.owner_uid &&
+              incomingData.next_server_seq == existingData.next_server_seq + 1 &&
+              diffKeys.hasOnly(['next_server_seq', 'updated_at'])) ||
+            // Action 2: Owner transferring ownership
+            (existingData.owner_uid == uid &&
+              incomingData.owner_uid in incomingData.member_uids &&
+              diffKeys.hasOnly(['owner_uid', 'member_uids', 'member_roles', 'updated_at']))
+          ) &&
+          isValidWorkspaceBaseUpdate(existingData, incomingData);
+      }
+
+      function canUpdateWorkspaceEmailAutoLink(existingData, incomingData) {
+        let diffKeys = incomingData.diff(existingData).affectedKeys();
+        let uid = request.auth.uid;
+        let claimedMemPath = /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incomingData.last_claimed_member_id);
+        let claimedMem = get(claimedMemPath).data;
+        let selfOnlyRoleDiff = !('member_roles' in existingData)
+          ? incomingData.member_roles.keys().hasOnly([uid])
+          : incomingData.member_roles.diff(existingData.member_roles).affectedKeys().hasOnly([uid]);
+        let appendSelfUid = uid in incomingData.member_uids &&
+          incomingData.member_uids.hasAll(existingData.member_uids) &&
+          incomingData.member_uids.size() == existingData.member_uids.size() + 1;
+        return isSignedIn() &&
+          isValidId(workspaceId) &&
+          hasWorkspaceEmail(existingData) &&
+          diffKeys.hasOnly([
+            'member_uids', 'member_roles', 'last_claimed_member_id', 'owner_uid', 'migrated_pending_claim', 'updated_at'
+          ]) &&
+          (uid in existingData.member_uids
+            ? incomingData.member_uids == existingData.member_uids
+            : appendSelfUid) &&
+          isValidId(incomingData.last_claimed_member_id) &&
+          'member_roles' in incomingData &&
+          selfOnlyRoleDiff &&
+          exists(claimedMemPath) &&
+          claimedMem.status == 'ACTIVE' &&
+          claimedMem.email == request.auth.token.email.lower() &&
+          incomingData.member_roles[uid] == claimedMem.base_role &&
+          incomingData.member_roles[uid] in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER', 'VIEWER'] &&
+          ((incomingData.owner_uid == existingData.owner_uid &&
+            (!('migrated_pending_claim' in incomingData)
+              ? !('migrated_pending_claim' in existingData)
+              : ('migrated_pending_claim' in existingData && incomingData.migrated_pending_claim == existingData.migrated_pending_claim))) ||
+            ('migrated_pending_claim' in existingData &&
+              existingData.migrated_pending_claim == true &&
+              'migrated_pending_claim' in incomingData &&
+              incomingData.migrated_pending_claim == false &&
+              claimedMem.base_role == 'OWNER' &&
+              incomingData.owner_uid == uid)) &&
+          isValidWorkspaceBaseUpdate(existingData, incomingData);
+      }
+
+      function canUpdateWorkspaceSelfClaimOrQuickJoin(existingData, incomingData) {
+        let diffKeys = incomingData.diff(existingData).affectedKeys();
+        let uid = request.auth.uid;
+        let claimedMemPath = /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incomingData.last_claimed_member_id);
+        let claimedMem = get(claimedMemPath).data;
+        let claimedMemAfter = getAfter(claimedMemPath).data;
+        let invitePath = /databases/$(database)/documents/workspace_invites/$(existingData.join_token);
+        let inviteDoc = get(invitePath).data;
+        let selfOnlyRoleDiff = !('member_roles' in existingData)
+          ? incomingData.member_roles.keys().hasOnly([uid])
+          : incomingData.member_roles.diff(existingData.member_roles).affectedKeys().hasOnly([uid]);
+        let appendSelfUid = uid in incomingData.member_uids &&
+          incomingData.member_uids.hasAll(existingData.member_uids) &&
+          incomingData.member_uids.size() == existingData.member_uids.size() + 1;
+        return isSignedIn() &&
+          isValidId(workspaceId) &&
+          existingData.archived == false &&
+          !(uid in existingData.member_uids) &&
+          diffKeys.hasOnly(['member_uids', 'member_roles', 'last_claimed_member_id', 'updated_at']) &&
+          incomingData.owner_uid == existingData.owner_uid &&
+          appendSelfUid &&
+          'member_roles' in incomingData &&
+          selfOnlyRoleDiff && (
+            // Action 3: Atomic Self-Claim join verified via pre/post state on claimed virtual member (strict non-member + self-only role sync)
+            (isValidId(incomingData.last_claimed_member_id) &&
+              exists(claimedMemPath) &&
+              claimedMem.status == 'ACTIVE' &&
+              claimedMem.member_kind != 'REAL' &&
+              incomingData.member_roles[uid] == (claimedMem.base_role == 'VIEWER' ? 'VIEWER' : 'MEMBER') &&
+              claimedMemAfter.user_id == uid) ||
+            // Action 4: Atomic Quick Join via active workspace join_token (QR deep-link)
+            (existingData.mode != 'PERSONAL' &&
+              'join_token' in existingData &&
+              existingData.join_token is string &&
+              existingData.join_token.size() >= 12 &&
+              incomingData.last_claimed_member_id == 'mem_join_' + uid &&
+              exists(invitePath) &&
+              inviteDoc.workspace_id == workspaceId &&
+              inviteDoc.is_active == true &&
+              incomingData.member_roles[uid] == inviteDoc.default_role &&
+              claimedMemAfter.user_id == uid &&
+              claimedMemAfter.claimed_with_token == existingData.join_token)
+          ) &&
+          isValidWorkspaceBaseUpdate(existingData, incomingData);
+      }
+
+      allow update: if canUpdateWorkspaceAdminOrSeq(existing(), incoming());
+      allow update: if isSignedIn() && hasWorkspaceEmail(existing()) && canUpdateWorkspaceEmailAutoLink(existing(), incoming());
+      allow update: if isSignedIn() && existing().archived == false && !(request.auth.uid in existing().member_uids) && canUpdateWorkspaceSelfClaimOrQuickJoin(existing(), incoming());
       allow delete: if false;
 
       match /sub_groups/{subGroupId} {
@@ -876,84 +909,100 @@ service cloud.firestore {
               incoming().base_role == get(/databases/$(database)/documents/workspace_invites/$(incoming().claimed_with_token)).data.default_role &&
               request.auth.uid in getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.member_uids)
           );
-        allow update: if isValidId(workspaceId) && isValidId(memberId) &&
-          isValidMember(incoming(), workspaceId) &&
-          incoming().id == existing().id && incoming().created_at == existing().created_at && (
-            // Action 1: OWNER / ADMIN managing member details, roles, merge, or anonymization
-            (isWorkspaceAdmin(workspaceId) &&
-              (existing().base_role != 'OWNER' || incoming().base_role == 'OWNER' || isWorkspaceOwner(workspaceId)) &&
-              (incoming().base_role != 'OWNER' || existing().base_role == 'OWNER' || isWorkspaceOwner(workspaceId)) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'user_id', 'display_name', 'member_kind', 'base_role', 'default_weight',
-                'sponsored_by_member_id', 'sub_group_id', 'claim_token', 'status',
-                'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
-                'payment_account_name', 'email', 'avatar_url'
-              ])) ||
-            // Action 2: Authenticated member editing their own safe profile & payout info only
-            (isWorkspaceMember(workspaceId) &&
-              existing().user_id == request.auth.uid &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'display_name', 'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'avatar_url'
-              ])) ||
-            // Action 3: Verified email auto-link for active migrated member matched by email
-            (isSignedIn() &&
-              isWorkspaceMember(workspaceId) &&
-              existing().status == 'ACTIVE' &&
-              'email' in existing() &&
-              request.auth.token.email != null &&
-              existing().email == request.auth.token.email.lower() &&
-              (existing().user_id == '' || existing().user_id == request.auth.uid) &&
-              incoming().user_id == request.auth.uid &&
-              incoming().member_kind == 'REAL' &&
-              incoming().claim_token == '' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['user_id', 'member_kind', 'claim_token'])) ||
-            // Action 4: Single-use Secret Claim Token verification converting active VIRTUAL_* -> REAL
-            // Supports admin-only member_secrets/{memberId} (primary) and legacy members/{memberId}.claim_token
-            (isSignedIn() &&
-              existing().status == 'ACTIVE' &&
-              existing().member_kind != 'REAL' &&
-              existing().user_id == '' &&
-              (!('claimed_with_token' in existing()) || existing().claimed_with_token == '') &&
-              getWorkspace(workspaceId) != null &&
-              !(request.auth.uid in getWorkspace(workspaceId).data.member_uids) &&
-              request.auth.uid in getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.member_uids &&
-              'claimed_with_token' in incoming() &&
-              incoming().claimed_with_token is string &&
-              incoming().claimed_with_token.size() >= 12 &&
-              (
-                (exists(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId)) &&
-                  get(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId)).data.claim_token.size() >= 12 &&
-                  incoming().claimed_with_token == get(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId)).data.claim_token &&
-                  !existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId))) ||
-                (!exists(/databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId)) &&
-                  existing().claim_token.size() >= 12 &&
-                  incoming().claimed_with_token == existing().claim_token)
-              ) &&
-              incoming().claim_token == '' &&
-              incoming().user_id == request.auth.uid &&
-              incoming().member_kind == 'REAL' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['user_id', 'member_kind', 'claim_token', 'claimed_with_token'])) ||
-            // Action 5: Self-reactivation of EXITED / ANONYMIZED QR join member via active workspace join_token
-            (isSignedIn() &&
-              memberId == 'mem_join_' + request.auth.uid &&
-              existing().status in ['EXITED', 'ANONYMIZED'] &&
-              getWorkspace(workspaceId) != null &&
-              (!('archived' in getWorkspace(workspaceId).data) || getWorkspace(workspaceId).data.archived != true) &&
-              'join_token' in getWorkspace(workspaceId).data &&
-              getWorkspace(workspaceId).data.join_token is string &&
-              getWorkspace(workspaceId).data.join_token.size() >= 12 &&
-              !(request.auth.uid in getWorkspace(workspaceId).data.member_uids) &&
-              request.auth.uid in getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.member_uids &&
-              incoming().user_id == request.auth.uid &&
-              incoming().member_kind == 'REAL' &&
-              incoming().status == 'ACTIVE' &&
-              incoming().claim_token == '' &&
-              incoming().claimed_with_token == getWorkspace(workspaceId).data.join_token &&
-              incoming().base_role == getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.member_roles[request.auth.uid] &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'base_role', 'display_name', 'avatar_url', 'user_id', 'member_kind', 'claim_token', 'claimed_with_token'
-              ]))
-          );
+        function canUpdateMember(existingData, incomingData) {
+          let diffKeys = incomingData.diff(existingData).affectedKeys();
+          let uid = request.auth.uid;
+          let wsSnap = getWorkspace(workspaceId);
+          let wsData = wsSnap.data;
+          let isWsMem = wsSnap != null && isWorkspaceMemberDoc(wsData);
+          let role = getWorkspaceRoleDoc(wsData);
+          let isWsAdmin = isWsMem && role in ['OWNER', 'ADMIN'];
+          let secretPath = /databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId);
+          let hasSecret = exists(secretPath);
+          let secretToken = get(secretPath).data.claim_token;
+          let wsAfter = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+          return isValidId(workspaceId) &&
+            isValidId(memberId) &&
+            isValidMember(incomingData, workspaceId) &&
+            incomingData.id == existingData.id &&
+            incomingData.created_at == existingData.created_at && (
+              // Action 1: OWNER / ADMIN managing member details, roles, merge, or anonymization
+              (isWsAdmin &&
+                (existingData.base_role != 'OWNER' || incomingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
+                (incomingData.base_role != 'OWNER' || existingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
+                diffKeys.hasOnly([
+                  'user_id', 'display_name', 'member_kind', 'base_role', 'default_weight',
+                  'sponsored_by_member_id', 'sub_group_id', 'claim_token', 'status',
+                  'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
+                  'payment_account_name', 'email', 'avatar_url'
+                ])) ||
+              // Action 2: Authenticated member editing their own safe profile & payout info only
+              (isWsMem &&
+                existingData.user_id == uid &&
+                diffKeys.hasOnly([
+                  'display_name', 'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'avatar_url'
+                ])) ||
+              // Action 3: Verified email auto-link for active migrated member matched by email
+              (isWsMem &&
+                existingData.status == 'ACTIVE' &&
+                'email' in existingData &&
+                request.auth.token.email != null &&
+                existingData.email == request.auth.token.email.lower() &&
+                (existingData.user_id == '' || existingData.user_id == uid) &&
+                incomingData.user_id == uid &&
+                incomingData.member_kind == 'REAL' &&
+                incomingData.claim_token == '' &&
+                diffKeys.hasOnly(['user_id', 'member_kind', 'claim_token'])) ||
+              // Action 4: Single-use Secret Claim Token verification converting active VIRTUAL_* -> REAL
+              // Supports admin-only member_secrets/{memberId} (primary) and legacy members/{memberId}.claim_token
+              (isSignedIn() &&
+                existingData.status == 'ACTIVE' &&
+                existingData.member_kind != 'REAL' &&
+                existingData.user_id == '' &&
+                (!('claimed_with_token' in existingData) || existingData.claimed_with_token == '') &&
+                wsSnap != null &&
+                !(uid in wsData.member_uids) &&
+                uid in wsAfter.member_uids &&
+                'claimed_with_token' in incomingData &&
+                incomingData.claimed_with_token is string &&
+                incomingData.claimed_with_token.size() >= 12 &&
+                (
+                  (hasSecret &&
+                    secretToken.size() >= 12 &&
+                    incomingData.claimed_with_token == secretToken &&
+                    !existsAfter(secretPath)) ||
+                  (!hasSecret &&
+                    existingData.claim_token.size() >= 12 &&
+                    incomingData.claimed_with_token == existingData.claim_token)
+                ) &&
+                incomingData.claim_token == '' &&
+                incomingData.user_id == uid &&
+                incomingData.member_kind == 'REAL' &&
+                diffKeys.hasOnly(['user_id', 'member_kind', 'claim_token', 'claimed_with_token'])) ||
+              // Action 5: Self-reactivation of EXITED / ANONYMIZED QR join member via active workspace join_token
+              (isSignedIn() &&
+                memberId == 'mem_join_' + uid &&
+                existingData.status in ['EXITED', 'ANONYMIZED'] &&
+                wsSnap != null &&
+                (!('archived' in wsData) || wsData.archived != true) &&
+                'join_token' in wsData &&
+                wsData.join_token is string &&
+                wsData.join_token.size() >= 12 &&
+                !(uid in wsData.member_uids) &&
+                uid in wsAfter.member_uids &&
+                incomingData.user_id == uid &&
+                incomingData.member_kind == 'REAL' &&
+                incomingData.status == 'ACTIVE' &&
+                incomingData.claim_token == '' &&
+                incomingData.claimed_with_token == wsData.join_token &&
+                incomingData.base_role == wsAfter.member_roles[uid] &&
+                diffKeys.hasOnly([
+                  'status', 'base_role', 'display_name', 'avatar_url', 'user_id', 'member_kind', 'claim_token', 'claimed_with_token'
+                ]))
+            );
+        }
+
+        allow update: if canUpdateMember(existing(), incoming());
         allow delete: if isValidId(workspaceId) && isValidId(memberId) &&
           existing().base_role != 'OWNER' &&
           isWorkspaceAdmin(workspaceId);
@@ -1063,10 +1112,10 @@ service cloud.firestore {
       // - APPROVED and REJECTED transactions are 100% immutable forever
       // - VIEWER role is strictly read-only
       // - Approval workflow and Maker-Checker enforced at database layer
-    function canWriteFundByPermission(workspaceId, wsData, fundId, memberId, txType) {
-      let role = getWorkspaceRoleDoc(wsData);
+    function canWriteFundByPermission(workspaceId, role, fundId, memberId, txType) {
       let memberRef = /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(memberId);
       let fpPath = /databases/$(database)/documents/workspaces/$(workspaceId)/fund_permissions/$(fundId + '_' + memberId);
+      let fpRole = get(fpPath).data.role;
       return role in ['OWNER', 'ADMIN'] ||
         fundId == '' ||
         (
@@ -1075,17 +1124,18 @@ service cloud.firestore {
           exists(memberRef) &&
           get(memberRef).data.user_id == request.auth.uid && (
             !exists(fpPath) || (
-              get(fpPath).data.role != 'VIEWER' &&
-              (get(fpPath).data.role != 'CONTRIBUTOR' || txType in ['CONTRIBUTION', 'EXPENSE', 'REFUND'])
+              fpRole != 'VIEWER' &&
+              (fpRole != 'CONTRIBUTOR' || txType in ['CONTRIBUTION', 'EXPENSE', 'REFUND'])
             )
           )
         );
     }
 
-    function canApproveFundByPermission(workspaceId, wsData, fundId, approverMemberId) {
-      let role = getWorkspaceRoleDoc(wsData);
+    function canApproveFundByPermission(workspaceId, role, fundId, approverMemberId) {
       let memberRef = /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(approverMemberId);
       let fpPath = /databases/$(database)/documents/workspaces/$(workspaceId)/fund_permissions/$(fundId + '_' + approverMemberId);
+      let hasFp = exists(fpPath);
+      let fpRole = get(fpPath).data.role;
       return role in ['OWNER', 'ADMIN'] || (
         role in ['APPROVER', 'MEMBER'] &&
         isValidId(approverMemberId) &&
@@ -1096,8 +1146,8 @@ service cloud.firestore {
             : (
                 isValidId(fundId) && (
                   role == 'APPROVER'
-                    ? (!exists(fpPath) || get(fpPath).data.role in ['APPROVER', 'TREASURER'])
-                    : (exists(fpPath) && get(fpPath).data.role == 'APPROVER')
+                    ? (!hasFp || fpRole in ['APPROVER', 'TREASURER'])
+                    : (hasFp && fpRole == 'APPROVER')
                 )
               )
         )
@@ -1106,79 +1156,90 @@ service cloud.firestore {
 
     function canCreateTransaction(workspaceId, txId, incomingData) {
       let wsSnap = getWorkspace(workspaceId);
+      let wsData = wsSnap.data;
+      let role = getWorkspaceRoleDoc(wsData);
+      let cycStatus = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incomingData.cycle_id)).data.status;
       return isValidId(workspaceId) &&
         isValidId(txId) &&
         wsSnap != null &&
-        (!('archived' in wsSnap.data) || wsSnap.data.archived != true) &&
+        (!('archived' in wsData) || wsData.archived != true) &&
         incomingData.id == txId &&
         incomingData.created_by_uid == request.auth.uid &&
-        isValidTransaction(incomingData, workspaceId) &&
-        isWorkspaceMemberDoc(wsSnap.data) &&
-        getWorkspaceRoleDoc(wsSnap.data) in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
-        isAllowedCreateTxStatus(wsSnap.data, incomingData) &&
-        canWriteFundByPermission(workspaceId, wsSnap.data, incomingData.fund_id, incomingData.created_by_member_id, incomingData.tx_type) && (
-          getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incomingData.cycle_id)).data.status == 'OPEN' ||
-          (getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incomingData.cycle_id)).data.status == 'SETTLING' &&
-            getWorkspaceRoleDoc(wsSnap.data) in ['OWNER', 'ADMIN'] &&
+        isWorkspaceMemberDoc(wsData) &&
+        role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
+        isAllowedCreateTxStatus(wsData, role, incomingData) &&
+        canWriteFundByPermission(workspaceId, role, incomingData.fund_id, incomingData.created_by_member_id, incomingData.tx_type) &&
+        isValidTransaction(incomingData, workspaceId) && (
+          cycStatus == 'OPEN' ||
+          (cycStatus == 'SETTLING' &&
+            role in ['OWNER', 'ADMIN'] &&
             (incomingData.tx_type == 'CONTRIBUTION' ||
               (incomingData.tx_type == 'TRANSFER' && incomingData.transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN'])))
         );
     }
 
-    function canUpdateTransaction(workspaceId, txId, existingData, incomingData) {
+    function canReviewPendingTransaction(workspaceId, txId, existingData, incomingData) {
       let wsSnap = getWorkspace(workspaceId);
+      let wsData = wsSnap.data;
+      let role = getWorkspaceRoleDoc(wsData);
+      let diffKeys = incomingData.diff(existingData).affectedKeys();
       return isValidId(workspaceId) &&
         isValidId(txId) &&
         wsSnap != null &&
-        (!('archived' in wsSnap.data) || wsSnap.data.archived != true) &&
+        (!('archived' in wsData) || wsData.archived != true) &&
         existingData.status == 'PENDING' &&
-        incomingData.id == existingData.id &&
-        incomingData.workspace_id == existingData.workspace_id &&
-        incomingData.cycle_id == existingData.cycle_id &&
-        incomingData.server_seq == existingData.server_seq &&
-        incomingData.tx_type == existingData.tx_type &&
-        incomingData.parent_transaction_id == existingData.parent_transaction_id &&
-        incomingData.transfer_tag == existingData.transfer_tag &&
-        incomingData.created_by_uid == existingData.created_by_uid &&
-        incomingData.created_by_member_id == existingData.created_by_member_id &&
-        incomingData.created_at == existingData.created_at &&
-        isValidTransaction(incomingData, workspaceId) &&
-        isWorkspaceMemberDoc(wsSnap.data) &&
-        get(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(existingData.cycle_id)).data.status != 'CLOSED' && (
-          // Action 1: Approve or Reject a PENDING transaction (Owner/Admin or fund-permitted Approver + Maker-Checker in multi-user Org)
-          (incomingData.status in ['APPROVED', 'REJECTED'] &&
-            (getWorkspaceRoleDoc(wsSnap.data) in ['OWNER', 'ADMIN'] ||
-              canApproveFundByPermission(workspaceId, wsSnap.data, existingData.fund_id, incomingData.approved_by_member_id)) &&
-            (wsSnap.data.mode != 'ORGANIZATION' ||
-              wsSnap.data.member_uids.size() <= 1 ||
-              existingData.created_by_uid != request.auth.uid) &&
-            incomingData.base_amount == existingData.base_amount &&
-            incomingData.original_amount == existingData.original_amount &&
-            incomingData.exchange_rate == existingData.exchange_rate &&
-            incomingData.payer_member_id == existingData.payer_member_id &&
-            incomingData.splits == existingData.splits &&
-            incomingData.diff(existingData).affectedKeys().hasOnly(['status', 'approved_by_member_id', 'updated_at'])) ||
-          // Action 2: Edit a PENDING draft before approval (creator or Admin/Owner only; status must remain PENDING)
-          (incomingData.status == 'PENDING' &&
-            getWorkspaceRoleDoc(wsSnap.data) in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
-            (existingData.created_by_uid == request.auth.uid || getWorkspaceRoleDoc(wsSnap.data) in ['OWNER', 'ADMIN']) &&
-            canWriteFundByPermission(workspaceId, wsSnap.data, incomingData.fund_id, existingData.created_by_member_id, incomingData.tx_type) &&
-            incomingData.approved_by_member_id == existingData.approved_by_member_id &&
-            incomingData.diff(existingData).affectedKeys().hasOnly([
-              'title', 'notes', 'payer_member_id', 'fund_id', 'to_fund_id',
-              'payment_account_id', 'to_payment_account_id', 'original_amount',
-              'original_currency', 'exchange_rate', 'base_amount', 'split_mode',
-              'splits', 'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename',
-              'occurred_at', 'updated_at'
-            ]))
-        );
+        incomingData.status in ['APPROVED', 'REJECTED'] &&
+        diffKeys.hasOnly(['status', 'approved_by_member_id', 'updated_at']) &&
+        incomingData.approved_by_member_id is string &&
+        incomingData.approved_by_member_id.size() <= 128 &&
+        incomingData.updated_at is string &&
+        incomingData.updated_at.size() <= 64 &&
+        isWorkspaceMemberDoc(wsData) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(existingData.cycle_id)).data.status != 'CLOSED' &&
+        (role in ['OWNER', 'ADMIN'] ||
+          canApproveFundByPermission(workspaceId, role, existingData.fund_id, incomingData.approved_by_member_id)) &&
+        (wsData.mode != 'ORGANIZATION' ||
+          wsData.member_uids.size() <= 1 ||
+          existingData.created_by_uid != request.auth.uid);
+    }
+
+    function canEditPendingTransaction(workspaceId, txId, existingData, incomingData) {
+      let wsSnap = getWorkspace(workspaceId);
+      let wsData = wsSnap.data;
+      let role = getWorkspaceRoleDoc(wsData);
+      let diffKeys = incomingData.diff(existingData).affectedKeys();
+      return isValidId(workspaceId) &&
+        isValidId(txId) &&
+        wsSnap != null &&
+        (!('archived' in wsData) || wsData.archived != true) &&
+        existingData.status == 'PENDING' &&
+        incomingData.status == 'PENDING' &&
+        diffKeys.hasOnly([
+          'title', 'notes', 'payer_member_id', 'fund_id', 'to_fund_id',
+          'payment_account_id', 'to_payment_account_id', 'original_amount',
+          'original_currency', 'exchange_rate', 'base_amount', 'split_mode',
+          'splits', 'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename',
+          'occurred_at', 'updated_at'
+        ]) &&
+        isWorkspaceMemberDoc(wsData) &&
+        role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
+        (existingData.created_by_uid == request.auth.uid || role in ['OWNER', 'ADMIN']) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(existingData.cycle_id)).data.status != 'CLOSED' &&
+        canWriteFundByPermission(workspaceId, role, incomingData.fund_id, existingData.created_by_member_id, incomingData.tx_type) &&
+        incomingData.keys().size() == 30 &&
+        isValidEditableTxFields(incomingData);
     }
 
       match /transactions/{txId} {
         allow get: if isValidId(workspaceId) && isValidId(txId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if canCreateTransaction(workspaceId, txId, incoming());
-        allow update: if canUpdateTransaction(workspaceId, txId, existing(), incoming());
+        allow update: if existing().status == 'PENDING' &&
+          incoming().status in ['APPROVED', 'REJECTED'] &&
+          canReviewPendingTransaction(workspaceId, txId, existing(), incoming());
+        allow update: if existing().status == 'PENDING' &&
+          incoming().status == 'PENDING' &&
+          canEditPendingTransaction(workspaceId, txId, existing(), incoming());
         allow delete: if false;
       }
 

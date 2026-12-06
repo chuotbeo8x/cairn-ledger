@@ -9,8 +9,10 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit && oxlint src tests && eslint --config eslint.config.js firestore.rules",
-    "test": "vitest run --exclude tests/rules/**",
+    "test": "vitest run --exclude tests/rules/** --exclude tests/e2e/**",
     "test:rules": "node scripts/runFirestoreRulesTests.mjs",
+    "test:e2e": "playwright test",
+    "test:all": "npm run lint && npm test && npm run test:rules && npm run build && npm run test:e2e",
     "test:watch": "vitest",
     "import:inspect": "node scripts/importDbCli.mjs",
     "icons:generate": "node scripts/generate-pwa-icons.mjs"
@@ -29,6 +31,7 @@
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@firebase/rules-unit-testing": "^6.0.0",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.3",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
@@ -39,6 +42,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "autoprefixer": "^10.4.21",
     "eslint": "^10.16.0",
+    "fake-indexeddb": "^6.2.9",
     "jsdom": "^31.0.1",
     "lru-cache": "^11.5.4",
     "oxlint": "^1.96.0",

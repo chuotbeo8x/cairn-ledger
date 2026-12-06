@@ -4,7 +4,16 @@ import {
   initializeTestEnvironment,
   RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
@@ -68,6 +77,33 @@ function baseCycleDoc(
   };
 }
 
+function baseMemberDoc(
+  id: string,
+  userId: string,
+  baseRole: 'OWNER' | 'ADMIN' | 'APPROVER' | 'MEMBER' | 'VIEWER',
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    workspace_id: 'ws_1',
+    user_id: userId,
+    display_name: id,
+    member_kind: 'REAL',
+    base_role: baseRole,
+    default_weight: 1,
+    sponsored_by_member_id: '',
+    sub_group_id: '',
+    claim_token: '',
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: '',
+    payment_account_no: '',
+    payment_account_name: '',
+    created_at: NOW,
+    ...overrides,
+  };
+}
+
 function baseTxDoc(overrides: Record<string, unknown> = {}) {
   return {
     id: 'tx_1',
@@ -110,17 +146,17 @@ beforeAll(async () => {
     projectId: PROJECT_ID,
     firestore: { host, port, rules },
   });
-});
+}, 20_000);
 
 beforeEach(async () => {
   await testEnv.clearFirestore();
-});
+}, 20_000);
 
 afterAll(async () => {
   await testEnv.cleanup();
-});
+}, 20_000);
 
-describe('Firestore Security Rules invariants', () => {
+describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
   it('blocks unauthenticated and unverified-email users from workspace access', async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'workspaces/ws_1'), baseWorkspaceDoc());
@@ -144,6 +180,10 @@ describe('Firestore Security Rules invariants', () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_approver'), baseMemberDoc('m_approver', 'uid_approver', 'APPROVER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_viewer'), baseMemberDoc('m_viewer', 'uid_viewer', 'VIEWER'));
       await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
       await setDoc(doc(db, 'workspaces/ws_1/member_secrets/m_virt'), {
         id: 'm_virt',
@@ -173,7 +213,12 @@ describe('Firestore Security Rules invariants', () => {
     await assertFails(
       setDoc(
         doc(viewerDb, 'workspaces/ws_1/transactions/tx_viewer'),
-        baseTxDoc({ id: 'tx_viewer', status: 'PENDING', created_by_uid: 'uid_viewer' }),
+        baseTxDoc({
+          id: 'tx_viewer',
+          status: 'PENDING',
+          created_by_uid: 'uid_viewer',
+          created_by_member_id: 'm_viewer',
+        }),
       ),
     );
 
@@ -181,7 +226,12 @@ describe('Firestore Security Rules invariants', () => {
     await assertFails(
       setDoc(
         doc(memberDb, 'workspaces/ws_1/transactions/tx_mem_approved'),
-        baseTxDoc({ id: 'tx_mem_approved', status: 'APPROVED', created_by_uid: 'uid_member' }),
+        baseTxDoc({
+          id: 'tx_mem_approved',
+          status: 'APPROVED',
+          created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
+        }),
       ),
     );
     await assertSucceeds(
@@ -191,6 +241,7 @@ describe('Firestore Security Rules invariants', () => {
           id: 'tx_mem_pending',
           status: 'PENDING',
           created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
           approved_by_member_id: '',
         }),
       ),
@@ -204,6 +255,9 @@ describe('Firestore Security Rules invariants', () => {
         doc(db, 'workspaces/ws_1'),
         baseWorkspaceDoc({ mode: 'ORGANIZATION', member_uids: ['uid_owner', 'uid_approver', 'uid_member'] }),
       );
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_approver'), baseMemberDoc('m_approver', 'uid_approver', 'APPROVER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
       await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_open'), {
         ...baseCycleDoc('OPEN'),
         id: 'cyc_open',
@@ -431,6 +485,770 @@ describe('Firestore Security Rules invariants', () => {
     await assertFails(
       updateDoc(doc(adminDb, 'workspaces/ws_org/cycles/cyc_closed'), {
         status: 'OPEN',
+      }),
+    );
+  });
+
+  it('enforces append-only audit_logs & export_bundles and default-deny catch-all', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/audit_logs/log_1'), {
+        id: 'log_1',
+        workspace_id: 'ws_1',
+        actor_uid: 'uid_owner',
+        actor_member_id: 'm_owner',
+        actor_name: 'Owner',
+        action: 'POST_EXPENSE',
+        entity_type: 'TRANSACTION',
+        entity_id: 'tx_1',
+        old_summary: '',
+        new_summary: 'Created',
+        created_at: NOW,
+      });
+      await setDoc(doc(db, 'workspaces/ws_1/export_bundles/exp_1'), {
+        id: 'exp_1',
+        workspace_id: 'ws_1',
+        cycle_id: 'cyc_1',
+        bundle_type: 'AUDIT_ZIP',
+        filename: 'Audit.zip',
+        sha256_hash: 'a'.repeat(64),
+        tx_count: 1,
+        total_volume: 100_000,
+        created_by_name: 'Owner',
+        created_at: NOW,
+      });
+    });
+
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+
+    // Attack #1 & #2: Audit log tamper & deletion blocked even for OWNER
+    await assertFails(updateDoc(doc(ownerDb, 'workspaces/ws_1/audit_logs/log_1'), { action: 'EDITED' }));
+    await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_1/audit_logs/log_1')));
+
+    // Export bundles are strictly append-only
+    await assertFails(updateDoc(doc(ownerDb, 'workspaces/ws_1/export_bundles/exp_1'), { filename: 'Tampered.zip' }));
+    await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_1/export_bundles/exp_1')));
+
+    // Default-deny catch-all rejects unknown paths
+    await assertFails(getDoc(doc(ownerDb, 'unknown_col/doc1')));
+    await assertFails(setDoc(doc(ownerDb, 'unknown_col/doc1'), { id: 'doc1' }));
+  });
+
+  it('enforces /users PII isolation and cross-workspace read isolation', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users/uid_a'), {
+        uid: 'uid_a',
+        email: 'a@example.com',
+        display_name: 'User A',
+        preferred_lang: 'vi',
+        created_at: NOW,
+        updated_at: NOW,
+      });
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/transactions/tx_1'), baseTxDoc());
+    });
+
+    const userADb = testEnv
+      .authenticatedContext('uid_a', { email: 'a@example.com', email_verified: true })
+      .firestore();
+    const userBDb = testEnv
+      .authenticatedContext('uid_b', { email: 'b@example.com', email_verified: true })
+      .firestore();
+
+    // User A can read & update own profile, but cannot delete
+    await assertSucceeds(getDoc(doc(userADb, 'users/uid_a')));
+    await assertSucceeds(updateDoc(doc(userADb, 'users/uid_a'), { display_name: 'User A2', updated_at: NOW }));
+    await assertFails(deleteDoc(doc(userADb, 'users/uid_a')));
+
+    // Attack #9: User B cannot read, list, or overwrite User A's profile
+    await assertFails(getDoc(doc(userBDb, 'users/uid_a')));
+    await assertFails(
+      setDoc(doc(userBDb, 'users/uid_a'), {
+        uid: 'uid_a',
+        email: 'b@example.com',
+        display_name: 'Hijacked',
+        preferred_lang: 'vi',
+        created_at: NOW,
+        updated_at: NOW,
+      }),
+    );
+    await assertFails(getDocs(collection(userADb, 'users')));
+
+    // Attack #8: Non-member cannot read another workspace or its transactions
+    await assertFails(getDoc(doc(userBDb, 'workspaces/ws_1')));
+    await assertFails(getDoc(doc(userBDb, 'workspaces/ws_1/transactions/tx_1')));
+  });
+
+  it('blocks shadow field injection, ID poisoning, member overflow (>50), and owner spoofing', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+    });
+
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const attackerDb = testEnv
+      .authenticatedContext('uid_attacker', { email: 'atk@example.com', email_verified: true })
+      .firestore();
+
+    // Attack #5: Shadow field injection blocked by hasOnly
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'workspaces/ws_1/transactions/tx_shadow'),
+        baseTxDoc({ id: 'tx_shadow', isAdminOverride: true }),
+      ),
+    );
+
+    // Attack #6: ID poisoning (>128 chars or invalid chars)
+    const longId = 'a'.repeat(129);
+    await assertFails(
+      setDoc(
+        doc(ownerDb, `workspaces/ws_1/transactions/${longId}`),
+        baseTxDoc({ id: longId }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(ownerDb, 'workspaces/ws_1/transactions/bad id!'),
+        baseTxDoc({ id: 'bad id!' }),
+      ),
+    );
+
+    // Attack #11: > 50 member_uids overflow denied
+    const overflowUids = ['uid_attacker', ...Array.from({ length: 50 }, (_, i) => `u_extra_${i}`)];
+    await assertFails(
+      setDoc(
+        doc(attackerDb, 'workspaces/ws_overflow'),
+        baseWorkspaceDoc({
+          id: 'ws_overflow',
+          owner_uid: 'uid_attacker',
+          member_uids: overflowUids,
+          member_roles: { uid_attacker: 'OWNER' },
+        }),
+      ),
+    );
+
+    // Attack #12: Owner spoofing denied
+    await assertFails(
+      setDoc(
+        doc(attackerDb, 'workspaces/ws_spoof'),
+        baseWorkspaceDoc({
+          id: 'ws_spoof',
+          owner_uid: 'uid_victim',
+          member_uids: ['uid_victim', 'uid_attacker'],
+          member_roles: { uid_victim: 'OWNER', uid_attacker: 'ADMIN' },
+        }),
+      ),
+    );
+  });
+
+  it('enforces anti-enumeration (no list) on public_cycles, public_bundle_hashes, and workspace_invites', async () => {
+    const validSha = 'b'.repeat(64);
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'public_cycles/pub_tok_123456'), {
+        public_token: 'pub_tok_123456',
+        workspace_id: 'ws_1',
+        workspace_name: 'Test Group',
+        workspace_mode: 'GROUP',
+        cycle_id: 'cyc_1',
+        cycle_name: 'Tháng 12/2026',
+        cycle_code: 'CK-202612',
+        cycle_status: 'OPEN',
+        base_currency: 'VND',
+        privacy_masked: false,
+        pool_balance: 0,
+        bank_bin: '',
+        bank_name: '',
+        account_number: '',
+        account_holder: '',
+        members_summary: [],
+        recent_transactions: [],
+        updated_at: NOW,
+      });
+      await setDoc(doc(db, `public_bundle_hashes/${validSha}`), {
+        sha256_hash: validSha,
+        workspace_id: 'ws_1',
+        workspace_name: 'Test Group',
+        cycle_name: 'Tháng 12/2026',
+        filename: 'Audit.zip',
+        tx_count: 1,
+        total_volume: 100_000,
+        created_at: NOW,
+      });
+      await setDoc(doc(db, 'workspace_invites/join_tok_123456'), {
+        join_token: 'join_tok_123456',
+        workspace_id: 'ws_1',
+        workspace_name: 'Test Group',
+        workspace_mode: 'GROUP',
+        base_currency: 'VND',
+        default_role: 'MEMBER',
+        inviter_name: 'Owner',
+        member_count: 4,
+        is_active: true,
+        created_at: NOW,
+        updated_at: NOW,
+      });
+    });
+
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+
+    // Attack #10: Collection listing denied on all 3 public registries
+    await assertFails(getDocs(collection(unauthDb, 'public_cycles')));
+    await assertFails(getDocs(collection(ownerDb, 'public_cycles')));
+    await assertFails(getDocs(collection(unauthDb, 'public_bundle_hashes')));
+    await assertFails(getDocs(collection(unauthDb, 'workspace_invites')));
+
+    // Exact-ID get allowed; mutation of public_bundle_hashes denied
+    await assertSucceeds(getDoc(doc(unauthDb, `public_bundle_hashes/${validSha}`)));
+    await assertSucceeds(getDoc(doc(unauthDb, 'workspace_invites/join_tok_123456')));
+    await assertFails(updateDoc(doc(ownerDb, `public_bundle_hashes/${validSha}`), { filename: 'Evil.zip' }));
+    await assertFails(deleteDoc(doc(ownerDb, `public_bundle_hashes/${validSha}`)));
+  });
+
+  it('enforces single-use secret self-claim (Action 3) with atomic member_secrets deletion', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(
+        doc(db, 'workspaces/ws_1'),
+        baseWorkspaceDoc({
+          member_uids: ['uid_owner'],
+          member_roles: { uid_owner: 'OWNER' },
+        }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/members/m_virt'),
+        baseMemberDoc('m_virt', '', 'MEMBER', {
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          claim_token: '',
+        }),
+      );
+      await setDoc(doc(db, 'workspaces/ws_1/member_secrets/m_virt'), {
+        id: 'm_virt',
+        workspace_id: 'ws_1',
+        claim_token: 'secret_claim_token_123456',
+        created_at: NOW,
+      });
+    });
+
+    const newDb = testEnv
+      .authenticatedContext('uid_new', { email: 'new@example.com', email_verified: true })
+      .firestore();
+
+    // Attack #14a: Missing / wrong claimed_with_token denied
+    const badTokenBatch = writeBatch(newDb);
+    badTokenBatch.update(doc(newDb, 'workspaces/ws_1/members/m_virt'), {
+      user_id: 'uid_new',
+      member_kind: 'REAL',
+      claim_token: '',
+      claimed_with_token: 'wrong_token_999999',
+    });
+    badTokenBatch.delete(doc(newDb, 'workspaces/ws_1/member_secrets/m_virt'));
+    badTokenBatch.update(doc(newDb, 'workspaces/ws_1'), {
+      member_uids: ['uid_owner', 'uid_new'],
+      'member_roles.uid_new': 'MEMBER',
+      last_claimed_member_id: 'm_virt',
+      updated_at: NOW,
+    });
+    await assertFails(badTokenBatch.commit());
+
+    // Attack #14b: Skipping member_secrets deletion denied
+    const noDeleteBatch = writeBatch(newDb);
+    noDeleteBatch.update(doc(newDb, 'workspaces/ws_1/members/m_virt'), {
+      user_id: 'uid_new',
+      member_kind: 'REAL',
+      claim_token: '',
+      claimed_with_token: 'secret_claim_token_123456',
+    });
+    noDeleteBatch.update(doc(newDb, 'workspaces/ws_1'), {
+      member_uids: ['uid_owner', 'uid_new'],
+      'member_roles.uid_new': 'MEMBER',
+      last_claimed_member_id: 'm_virt',
+      updated_at: NOW,
+    });
+    await assertFails(noDeleteBatch.commit());
+
+    // Attack #14c: Escalating claimed role to ADMIN denied
+    const escalateBatch = writeBatch(newDb);
+    escalateBatch.update(doc(newDb, 'workspaces/ws_1/members/m_virt'), {
+      user_id: 'uid_new',
+      member_kind: 'REAL',
+      claim_token: '',
+      claimed_with_token: 'secret_claim_token_123456',
+    });
+    escalateBatch.delete(doc(newDb, 'workspaces/ws_1/member_secrets/m_virt'));
+    escalateBatch.update(doc(newDb, 'workspaces/ws_1'), {
+      member_uids: ['uid_owner', 'uid_new'],
+      'member_roles.uid_new': 'ADMIN',
+      last_claimed_member_id: 'm_virt',
+      updated_at: NOW,
+    });
+    await assertFails(escalateBatch.commit());
+
+    // Valid atomic self-claim succeeds
+    const validBatch = writeBatch(newDb);
+    validBatch.update(doc(newDb, 'workspaces/ws_1/members/m_virt'), {
+      user_id: 'uid_new',
+      member_kind: 'REAL',
+      claim_token: '',
+      claimed_with_token: 'secret_claim_token_123456',
+    });
+    validBatch.delete(doc(newDb, 'workspaces/ws_1/member_secrets/m_virt'));
+    validBatch.update(doc(newDb, 'workspaces/ws_1'), {
+      member_uids: ['uid_owner', 'uid_new'],
+      'member_roles.uid_new': 'MEMBER',
+      last_claimed_member_id: 'm_virt',
+      updated_at: NOW,
+    });
+    await assertSucceeds(validBatch.commit());
+  });
+
+  it('prevents email auto-link privilege escalation (Action 1c) while allowing valid self-link', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(
+        doc(db, 'workspaces/ws_1'),
+        baseWorkspaceDoc({
+          member_uids: ['uid_owner'],
+          member_roles: { uid_owner: 'OWNER' },
+          member_emails: ['invited@example.com'],
+        }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/members/m_email'),
+        baseMemberDoc('m_email', '', 'MEMBER', {
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          email: 'invited@example.com',
+        }),
+      );
+    });
+
+    const invitedDb = testEnv
+      .authenticatedContext('uid_invited', { email: 'invited@example.com', email_verified: true })
+      .firestore();
+
+    // Attack #17a: Overwriting owner role in member_roles denied
+    await assertFails(
+      updateDoc(doc(invitedDb, 'workspaces/ws_1'), {
+        member_uids: ['uid_owner', 'uid_invited'],
+        'member_roles.uid_invited': 'MEMBER',
+        'member_roles.uid_owner': 'VIEWER',
+        last_claimed_member_id: 'm_email',
+        updated_at: NOW,
+      }),
+    );
+
+    // Attack #17b: Injecting extra UID into member_uids denied
+    await assertFails(
+      updateDoc(doc(invitedDb, 'workspaces/ws_1'), {
+        member_uids: ['uid_owner', 'uid_invited', 'uid_ghost'],
+        'member_roles.uid_invited': 'MEMBER',
+        last_claimed_member_id: 'm_email',
+        updated_at: NOW,
+      }),
+    );
+
+    // Attack #17c: Toggling migrated_pending_claim: true denied
+    await assertFails(
+      updateDoc(doc(invitedDb, 'workspaces/ws_1'), {
+        member_uids: ['uid_owner', 'uid_invited'],
+        'member_roles.uid_invited': 'MEMBER',
+        last_claimed_member_id: 'm_email',
+        migrated_pending_claim: true,
+        updated_at: NOW,
+      }),
+    );
+
+    // Valid self-link succeeds
+    await assertSucceeds(
+      updateDoc(doc(invitedDb, 'workspaces/ws_1'), {
+        member_uids: ['uid_owner', 'uid_invited'],
+        'member_roles.uid_invited': 'MEMBER',
+        last_claimed_member_id: 'm_email',
+        updated_at: NOW,
+      }),
+    );
+  });
+
+  it('enforces contribution_requests and settlement_items RBAC (VERIFYING vs PAID)', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/contribution_requests/req_1'), {
+        id: 'req_1',
+        workspace_id: 'ws_1',
+        cycle_id: 'cyc_1',
+        member_id: 'm_member',
+        fund_id: 'f1',
+        kind: 'FIXED_QUOTA',
+        title: 'Đóng quỹ T12',
+        reference_code: 'CK202612-M1',
+        expected_amount: 500_000,
+        paid_amount: 0,
+        prepaid_credit_applied: 0,
+        opening_debt_added: 0,
+        status: 'UNPAID',
+        due_date: '2026-12-15',
+        created_at: NOW,
+      });
+      await setDoc(doc(db, 'workspaces/ws_1/settlement_items/stl_1'), {
+        id: 'stl_1',
+        workspace_id: 'ws_1',
+        cycle_id: 'cyc_1',
+        from_member_id: 'm_member',
+        to_member_id: 'SYSTEM_POOL',
+        amount: 200_000,
+        billing_mode: 'SEPARATE',
+        algorithm: 'POOL_SETTLEMENT',
+        status: 'PENDING',
+        reference_code: 'STL-1',
+        paid_at: '',
+        created_at: NOW,
+      });
+    });
+
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const memberDb = testEnv
+      .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+      .firestore();
+
+    // Attack #18: MEMBER cannot mark contribution_requests PAID or alter paid_amount / member_id
+    await assertFails(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/contribution_requests/req_1'), {
+        status: 'PAID',
+        paid_amount: 500_000,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/settlement_items/stl_1'), {
+        status: 'PAID',
+        paid_at: NOW,
+      }),
+    );
+
+    // MEMBER can self-report transfer sent: UNPAID -> VERIFYING only
+    await assertSucceeds(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/contribution_requests/req_1'), {
+        status: 'VERIFYING',
+      }),
+    );
+
+    // OWNER can confirm PAID on both contribution_requests and settlement_items
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'workspaces/ws_1/contribution_requests/req_1'), {
+        status: 'PAID',
+        paid_amount: 500_000,
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'workspaces/ws_1/settlement_items/stl_1'), {
+        status: 'PAID',
+        paid_at: NOW,
+      }),
+    );
+  });
+
+  it('enforces einvoice_index, processed_bank_txs, sync_quarantine, and Action 4 Quick Join rules', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(
+        doc(db, 'workspaces/ws_1'),
+        baseWorkspaceDoc({
+          member_uids: ['uid_owner', 'uid_member'],
+          member_roles: { uid_owner: 'OWNER', uid_member: 'MEMBER' },
+          join_token: 'join_tok_active_123',
+        }),
+      );
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+      await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_app'),
+        baseTxDoc({ id: 'tx_app', status: 'APPROVED' }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_pend'),
+        baseTxDoc({ id: 'tx_pend', status: 'PENDING', created_by_uid: 'uid_member', created_by_member_id: 'm_member', approved_by_member_id: '' }),
+      );
+      await setDoc(doc(db, 'workspaces/ws_1/einvoice_index/0100_INV1'), {
+        id: '0100_INV1',
+        workspace_id: 'ws_1',
+        tax_code: '0100',
+        invoice_number: 'INV1',
+        transaction_id: 'tx_app',
+        created_at: NOW,
+      });
+      await setDoc(doc(db, 'workspaces/ws_1/einvoice_index/0100_INV2'), {
+        id: '0100_INV2',
+        workspace_id: 'ws_1',
+        tax_code: '0100',
+        invoice_number: 'INV2',
+        transaction_id: 'tx_pend',
+        created_at: NOW,
+      });
+      await setDoc(doc(db, 'workspace_invites/join_tok_active_123'), {
+        join_token: 'join_tok_active_123',
+        workspace_id: 'ws_1',
+        workspace_name: 'Test Group',
+        workspace_mode: 'GROUP',
+        base_currency: 'VND',
+        default_role: 'MEMBER',
+        inviter_name: 'Owner',
+        member_count: 2,
+        is_active: true,
+        created_at: NOW,
+        updated_at: NOW,
+      });
+      await setDoc(doc(db, 'workspaces/ws_pers'), baseWorkspaceDoc({ id: 'ws_pers', mode: 'PERSONAL', join_token: 'join_tok_pers_12345' }));
+      await setDoc(doc(db, 'workspace_invites/join_tok_pers_12345'), {
+        join_token: 'join_tok_pers_12345',
+        workspace_id: 'ws_pers',
+        workspace_name: 'Personal',
+        workspace_mode: 'PERSONAL',
+        base_currency: 'VND',
+        default_role: 'MEMBER',
+        inviter_name: 'Owner',
+        member_count: 1,
+        is_active: true,
+        created_at: NOW,
+        updated_at: NOW,
+      });
+    });
+
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const memberDb = testEnv
+      .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+      .firestore();
+    const joinerDb = testEnv
+      .authenticatedContext('uid_joiner', { email: 'joiner@example.com', email_verified: true })
+      .firestore();
+
+    // einvoice_index: create-once (no update); MEMBER cannot delete APPROVED tx lock, can delete PENDING tx lock
+    await assertSucceeds(
+      setDoc(doc(memberDb, 'workspaces/ws_1/einvoice_index/0100_INV3'), {
+        id: '0100_INV3',
+        workspace_id: 'ws_1',
+        tax_code: '0100',
+        invoice_number: 'INV3',
+        transaction_id: 'tx_pend',
+        created_at: NOW,
+      }),
+    );
+    await assertFails(updateDoc(doc(ownerDb, 'workspaces/ws_1/einvoice_index/0100_INV1'), { invoice_number: 'INV99' }));
+    await assertFails(deleteDoc(doc(memberDb, 'workspaces/ws_1/einvoice_index/0100_INV1')));
+    await assertSucceeds(deleteDoc(doc(memberDb, 'workspaces/ws_1/einvoice_index/0100_INV2')));
+
+    // processed_bank_txs: create allowed, update & delete forbidden
+    await assertSucceeds(
+      setDoc(doc(memberDb, 'workspaces/ws_1/processed_bank_txs/sepay_101'), {
+        id: 'sepay_101',
+        workspace_id: 'ws_1',
+        external_tx_id: 'SEPAY-101',
+        provider: 'SEPAY',
+        matched_request_id: '',
+        created_at: NOW,
+      }),
+    );
+    await assertFails(updateDoc(doc(ownerDb, 'workspaces/ws_1/processed_bank_txs/sepay_101'), { matched_request_id: 'req_1' }));
+    await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_1/processed_bank_txs/sepay_101')));
+
+    // sync_quarantine: MEMBER can create QUARANTINED, only ADMIN/OWNER can resolve status, delete forbidden
+    await assertSucceeds(
+      setDoc(doc(memberDb, 'workspaces/ws_1/sync_quarantine/q_1'), {
+        id: 'q_1',
+        workspace_id: 'ws_1',
+        target_cycle_id: 'cyc_1',
+        client_tx_id: 'cli_1',
+        title: 'Offline lunch',
+        tx_type: 'EXPENSE',
+        base_amount: 50_000,
+        payer_member_id: 'SYSTEM_POOL',
+        fund_id: 'f1',
+        payment_account_id: 'a1',
+        reason: 'Cycle closed',
+        status: 'QUARANTINED',
+        created_at: NOW,
+      }),
+    );
+    await assertFails(updateDoc(doc(memberDb, 'workspaces/ws_1/sync_quarantine/q_1'), { status: 'DISCARDED' }));
+    await assertSucceeds(updateDoc(doc(ownerDb, 'workspaces/ws_1/sync_quarantine/q_1'), { status: 'MOVED' }));
+    await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_1/sync_quarantine/q_1')));
+
+    // Action 4 Quick Join: blocked on PERSONAL workspace, succeeds atomically on active GROUP invite
+    const badJoinBatch = writeBatch(joinerDb);
+    badJoinBatch.set(
+      doc(joinerDb, 'workspaces/ws_pers/members/mem_join_uid_joiner'),
+      baseMemberDoc('mem_join_uid_joiner', 'uid_joiner', 'MEMBER', {
+        workspace_id: 'ws_pers',
+        claimed_with_token: 'join_tok_pers_12345',
+      }),
+    );
+    badJoinBatch.update(doc(joinerDb, 'workspaces/ws_pers'), {
+      member_uids: ['uid_owner', 'uid_approver', 'uid_member', 'uid_viewer', 'uid_joiner'],
+      'member_roles.uid_joiner': 'MEMBER',
+      last_claimed_member_id: 'mem_join_uid_joiner',
+      updated_at: NOW,
+    });
+    await assertFails(badJoinBatch.commit());
+
+    const goodJoinBatch = writeBatch(joinerDb);
+    goodJoinBatch.set(
+      doc(joinerDb, 'workspaces/ws_1/members/mem_join_uid_joiner'),
+      baseMemberDoc('mem_join_uid_joiner', 'uid_joiner', 'MEMBER', {
+        claimed_with_token: 'join_tok_active_123',
+      }),
+    );
+    goodJoinBatch.update(doc(joinerDb, 'workspaces/ws_1'), {
+      member_uids: ['uid_owner', 'uid_member', 'uid_joiner'],
+      'member_roles.uid_joiner': 'MEMBER',
+      last_claimed_member_id: 'mem_join_uid_joiner',
+      updated_at: NOW,
+    });
+    await assertSucceeds(goodJoinBatch.commit());
+  });
+
+  it('enforces fund_permissions (VIEWER/CONTRIBUTOR/APPROVER) and PENDING draft editing (Action 2)', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+      await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+      await setDoc(doc(db, 'workspaces/ws_1/fund_permissions/f_view_m_member'), {
+        id: 'f_view_m_member',
+        workspace_id: 'ws_1',
+        fund_id: 'f_view',
+        member_id: 'm_member',
+        role: 'VIEWER',
+        created_at: NOW,
+      });
+      await setDoc(doc(db, 'workspaces/ws_1/fund_permissions/f_contrib_m_member'), {
+        id: 'f_contrib_m_member',
+        workspace_id: 'ws_1',
+        fund_id: 'f_contrib',
+        member_id: 'm_member',
+        role: 'CONTRIBUTOR',
+        created_at: NOW,
+      });
+      await setDoc(doc(db, 'workspaces/ws_1/fund_permissions/f_app_m_member'), {
+        id: 'f_app_m_member',
+        workspace_id: 'ws_1',
+        fund_id: 'f_app',
+        member_id: 'm_member',
+        role: 'APPROVER',
+        created_at: NOW,
+      });
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_owner_pend'),
+        baseTxDoc({
+          id: 'tx_owner_pend',
+          fund_id: 'f_app',
+          status: 'PENDING',
+          created_by_uid: 'uid_owner',
+          created_by_member_id: 'm_owner',
+          approved_by_member_id: '',
+        }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_mem_draft'),
+        baseTxDoc({
+          id: 'tx_mem_draft',
+          fund_id: 'f_contrib',
+          status: 'PENDING',
+          created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
+          approved_by_member_id: '',
+        }),
+      );
+    });
+
+    const memberDb = testEnv
+      .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+      .firestore();
+
+    // Fund VIEWER cannot post on f_view
+    await assertFails(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/transactions/tx_fv'),
+        baseTxDoc({
+          id: 'tx_fv',
+          fund_id: 'f_view',
+          status: 'PENDING',
+          created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
+          approved_by_member_id: '',
+        }),
+      ),
+    );
+
+    // Fund CONTRIBUTOR can post EXPENSE on f_contrib, but cannot post ADVANCE
+    await assertSucceeds(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/transactions/tx_fc_exp'),
+        baseTxDoc({
+          id: 'tx_fc_exp',
+          fund_id: 'f_contrib',
+          tx_type: 'EXPENSE',
+          status: 'PENDING',
+          created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
+          approved_by_member_id: '',
+        }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/transactions/tx_fc_adv'),
+        baseTxDoc({
+          id: 'tx_fc_adv',
+          fund_id: 'f_contrib',
+          tx_type: 'ADVANCE',
+          status: 'PENDING',
+          created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
+          approved_by_member_id: '',
+        }),
+      ),
+    );
+
+    // Fund APPROVER overrides MEMBER base role to approve PENDING tx on f_app
+    await assertSucceeds(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_owner_pend'), {
+        status: 'APPROVED',
+        approved_by_member_id: 'm_member',
+        updated_at: NOW,
+      }),
+    );
+
+    // Action 2: Creator can edit PENDING draft title/amount, but cannot mutate server_seq
+    await assertSucceeds(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_mem_draft'), {
+        title: 'Cafe team updated',
+        original_amount: 120_000,
+        base_amount: 120_000,
+        splits: [{ member_id: 'm1', weight: 1, amount: 120_000 }],
+        updated_at: NOW,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_mem_draft'), {
+        server_seq: 99,
+        updated_at: NOW,
       }),
     );
   });

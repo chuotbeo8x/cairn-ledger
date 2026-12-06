@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Archive,
+  ArrowLeft,
   ArrowRight,
   ArrowUpDown,
   Building2,
@@ -55,6 +56,7 @@ interface WorkspaceDirectoryViewProps {
   isLocalMode?: boolean;
   signingInGoogle?: boolean;
   onRequestGoogleSignIn?: () => void;
+  onExitLocalMode?: () => void;
   pendingLocalSyncCount?: number;
   onOpenLocalSyncModal?: () => void;
   getMemoryCachedData?: (workspaceId: string) => WorkspaceHydratedData | undefined;
@@ -113,6 +115,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
   isLocalMode = false,
   signingInGoogle = false,
   onRequestGoogleSignIn,
+  onExitLocalMode,
   pendingLocalSyncCount = 0,
   onOpenLocalSyncModal,
   getMemoryCachedData,
@@ -490,14 +493,32 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               {lang === 'vi' ? 'Chưa có quỹ nào' : 'No Funds Yet'}
             </h2>
 
-            <p className="text-[13px] sm:text-sm text-slate-600 leading-relaxed max-w-sm mx-auto">
-              {isLocalMode
-                ? lang === 'vi'
-                  ? 'Tạo quỹ đầu tiên và ghi thu chi ngay trên thiết bị, không cần đăng nhập. Bạn có thể đồng bộ Google bất cứ lúc nào.'
-                  : 'Create your first fund and track expenses right on this device—no sign-in needed. Connect Google anytime to sync.'
-                : lang === 'vi'
-                  ? 'Bắt đầu bằng việc tạo quỹ cá nhân, quỹ nhóm gia đình hoặc quỹ tổ chức đầu tiên của bạn.'
-                  : 'Get started by creating your first personal, group, or organization fund.'}
+            <p className="text-[13px] sm:text-sm text-slate-600 leading-relaxed max-w-sm mx-auto [text-wrap:balance]">
+              {isLocalMode ? (
+                lang === 'vi' ? (
+                  <>
+                    <span className="block">
+                      Tạo quỹ đầu tiên và ghi thu chi ngay trên thiết bị, không cần đăng nhập.
+                    </span>
+                    <span className="block mt-1">
+                      Bạn có thể đồng bộ Google bất cứ lúc nào.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="block">
+                      Create your first fund and track expenses right on this device—no sign-in needed.
+                    </span>
+                    <span className="block mt-1">
+                      You can sync with Google anytime.
+                    </span>
+                  </>
+                )
+              ) : lang === 'vi' ? (
+                'Bắt đầu bằng việc tạo quỹ cá nhân, quỹ nhóm gia đình hoặc quỹ tổ chức đầu tiên của bạn.'
+              ) : (
+                'Get started by creating your first personal, group, or organization fund.'
+              )}
             </p>
           </div>
 
@@ -605,6 +626,19 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                 : lang === 'vi'
                   ? 'Đăng nhập'
                   : 'Sign in'}
+            </button>
+          </div>
+        )}
+
+        {isLocalMode && onExitLocalMode && (
+          <div className="text-center pt-0.5">
+            <button
+              type="button"
+              onClick={onExitLocalMode}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 px-3 py-1.5 rounded-lg transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>{lang === 'vi' ? 'Về trang giới thiệu' : 'Back to Landing Page'}</span>
             </button>
           </div>
         )}
@@ -1217,7 +1251,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               type="button"
               whileTap={{ scale: 0.96 }}
               onClick={onOpenSystemBackup || onImportDb}
-              className="min-h-[40px] sm:min-h-[44px] px-3.5 rounded-xl bg-white/14 hover:bg-white/24 border border-white/25 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              className="min-h-[40px] sm:min-h-[44px] px-3 sm:px-3.5 rounded-xl bg-white/14 hover:bg-white/24 border border-white/25 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               title={
                 lang === 'vi'
                   ? isLocalMode
@@ -1226,17 +1260,24 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
                   : 'Export your workspaces backup or restore from JSON'
               }
             >
-              <Database className="w-4 h-4 text-sky-200" />
+              <Database className="w-4 h-4 text-sky-200 shrink-0" />
               <span>{lang === 'vi' ? 'Sao lưu / Nhập' : 'Backup / Import'}</span>
             </motion.button>
             <motion.button
               type="button"
               whileTap={{ scale: 0.96 }}
               onClick={() => onCreateWorkspace()}
-              className="min-h-[40px] sm:min-h-[44px] px-4 rounded-xl bg-white hover:bg-sky-50 text-[#0066CC] text-xs sm:text-sm font-bold shadow-sm shadow-slate-950/15 inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
+              className="min-h-[40px] sm:min-h-[44px] px-3 sm:px-4 rounded-xl bg-white hover:bg-sky-50 text-[#0066CC] text-xs sm:text-sm font-bold shadow-sm shadow-slate-950/15 inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>{lang === 'vi' ? 'Tạo quỹ mới' : 'Create New Fund'}</span>
+              <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
+              {lang === 'vi' ? (
+                <span>Tạo quỹ mới</span>
+              ) : (
+                <>
+                  <span className="sm:hidden">New Fund</span>
+                  <span className="hidden sm:inline">Create New Fund</span>
+                </>
+              )}
             </motion.button>
           </div>
         </div>

@@ -209,6 +209,13 @@ test.describe('Cairn Ledger public routes & PWA E2E smoke tests', () => {
       expect(createBox).not.toBeNull();
       expect(restoreBox).not.toBeNull();
       expect(Math.abs((createBox?.width ?? 0) - (restoreBox?.width ?? 0))).toBeLessThanOrEqual(2);
+
+      const syncSentenceBox = await page
+        .locator('main')
+        .getByText('Bạn có thể đồng bộ Google bất cứ lúc nào.')
+        .boundingBox();
+      expect(syncSentenceBox).not.toBeNull();
+      expect(syncSentenceBox?.height ?? 99).toBeLessThan(28);
     }
 
     const overflow = await page.evaluate(
@@ -218,6 +225,27 @@ test.describe('Cairn Ledger public routes & PWA E2E smoke tests', () => {
 
     await page.locator('main').getByRole('button', { name: /Quỹ cá nhân/i }).click();
     await expect(page.getByRole('button', { name: /Quỹ cá nhân/i, pressed: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Đóng' }).click();
+
+    await page.locator('main').getByRole('button', { name: /Về trang giới thiệu/i }).click();
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: 'Một nơi duy nhất cho mọi quỹ chung, quỹ nhóm và chi tiêu.',
+      }),
+    ).toBeVisible();
+
+    await page.getByRole('button', { name: /Dùng ngay trên máy/i }).first().click();
+    await expect(
+      page.getByRole('heading', { level: 2, name: 'Chưa có quỹ nào' }),
+    ).toBeVisible();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: 'Một nơi duy nhất cho mọi quỹ chung, quỹ nhóm và chi tiêu.',
+      }),
+    ).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });

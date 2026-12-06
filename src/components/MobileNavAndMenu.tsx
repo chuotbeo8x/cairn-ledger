@@ -6,9 +6,11 @@ import {
   Calendar,
   CalendarClock,
   ChevronRight,
+  CloudUpload,
   Database,
   Eye,
   EyeOff,
+  HardDrive,
   Landmark,
   LayoutDashboard,
   LayoutGrid,
@@ -52,6 +54,10 @@ interface MobileNavAndMenuProps {
   privacyMode: boolean;
   advancedMode: boolean;
   simulatedOffline: boolean;
+  isLocalMode?: boolean;
+  signingInGoogle?: boolean;
+  onRequestGoogleSignIn?: () => void;
+  onExitLocalMode?: () => void;
   userDisplayName: string;
   userEmail: string;
   userAvatarUrl?: string;
@@ -207,6 +213,10 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = React.memo(({
   privacyMode,
   advancedMode,
   simulatedOffline,
+  isLocalMode = false,
+  signingInGoogle = false,
+  onRequestGoogleSignIn,
+  onExitLocalMode,
   userDisplayName,
   userEmail,
   userAvatarUrl = '',
@@ -834,51 +844,94 @@ export const MobileNavAndMenu: React.FC<MobileNavAndMenuProps> = React.memo(({
                 </div>
 
                 {/* Account Footer Card */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-3 flex items-center justify-between gap-2.5 shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenSettings('personal_profile');
-                      onSetMenuOpen(false);
-                    }}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-left active:opacity-80"
-                  >
-                    {showAvatarImg ? (
-                      <img
-                        src={userAvatarUrl}
-                        alt={userDisplayName}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={() => setFailedAvatarUrl(userAvatarUrl)}
-                        className="w-10 h-10 rounded-full border border-slate-200 object-cover shrink-0"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full bg-brand/10 border border-brand/20 text-brand font-semibold text-xs flex items-center justify-center shrink-0">
-                        {initials}
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-3 space-y-2.5 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenSettings('personal_profile');
+                        onSetMenuOpen(false);
+                      }}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left active:opacity-80"
+                    >
+                      {showAvatarImg && !isLocalMode ? (
+                        <img
+                          src={userAvatarUrl}
+                          alt={userDisplayName}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={() => setFailedAvatarUrl(userAvatarUrl)}
+                          className="w-10 h-10 rounded-full border border-slate-200 object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-brand/10 border border-brand/20 text-brand font-semibold text-xs flex items-center justify-center shrink-0">
+                          {isLocalMode ? <HardDrive className="w-4 h-4" /> : initials}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-900 truncate">
+                          {userDisplayName}
+                        </div>
+                        <div className="text-xs text-slate-500 truncate">
+                          {isLocalMode
+                            ? lang === 'vi'
+                              ? 'Đang lưu trên máy'
+                              : 'Stored on device'
+                            : maskEmailAddress(userEmail)}
+                        </div>
                       </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-900 truncate">
-                        {userDisplayName}
-                      </div>
-                      <div className="text-xs text-slate-500 truncate">
-                        {maskEmailAddress(userEmail)}
-                      </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSetMenuOpen(false);
-                      onSignOut();
-                    }}
-                    className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-red-50 hover:border-red-200 text-xs font-semibold text-red-600 inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'Thoát' : 'Sign out'}</span>
-                  </button>
+                    {isLocalMode ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetMenuOpen(false);
+                          (onExitLocalMode || onSignOut)();
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>{lang === 'vi' ? 'Trang chủ' : 'Home'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetMenuOpen(false);
+                          onSignOut();
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-red-50 hover:border-red-200 text-xs font-semibold text-red-600 inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>{lang === 'vi' ? 'Thoát' : 'Sign out'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {isLocalMode && onRequestGoogleSignIn && (
+                    <button
+                      type="button"
+                      disabled={signingInGoogle}
+                      onClick={() => {
+                        onSetMenuOpen(false);
+                        onRequestGoogleSignIn();
+                      }}
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-2xs"
+                    >
+                      <CloudUpload className="w-4 h-4" />
+                      <span>
+                        {signingInGoogle
+                          ? lang === 'vi'
+                            ? 'Đang mở Google...'
+                            : 'Opening Google...'
+                          : lang === 'vi'
+                            ? 'Đăng nhập Google'
+                            : 'Sign in with Google'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
           </motion.div>

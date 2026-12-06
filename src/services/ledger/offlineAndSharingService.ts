@@ -1,13 +1,18 @@
 import {
-  arrayUnion,
   deleteDoc,
   doc,
   getDoc,
   setDoc,
   updateDoc,
   writeBatch,
-} from "firebase/firestore";
+  cloudArrayUnion,
+  cloudDoc,
+  cloudGetDoc,
+  cloudUpdateDoc,
+  cloudWriteBatch,
+} from "../../lib/dataStore.ts";
 import { auth, db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
+import { isLocalStorageMode } from "../../lib/localMode.ts";
 import {
   AuditLog,
   ContributionRequest,
@@ -50,7 +55,6 @@ import {
   hashClaimToken,
   isFirestorePermissionDenied,
   nowIso,
-  requireUid,
   WorkspaceHydratedData,
 } from "./shared.ts";
 import { postLedgerTransaction } from "./transactionService.ts";
@@ -261,6 +265,9 @@ export interface PublishPublicCycleParams {
 export async function publishPublicCycleProjection(
   params: PublishPublicCycleParams,
 ): Promise<PublicCycleProjection> {
+  if (isLocalStorageMode()) {
+    throw new Error('Vui lòng đăng nhập Google để tạo và chia sẻ đường dẫn công khai.');
+  }
   if (!params.cycle.public_token || params.cycle.public_token.length < 12) {
     throw new Error('Kỳ quỹ chưa có mã liên kết công khai hợp lệ.');
   }
@@ -454,6 +461,7 @@ export async function publishPublicCycleProjection(
 export async function refreshPublicCycleIfPublished(
   params: Omit<PublishPublicCycleParams, 'persistCyclePrivacy'>,
 ): Promise<boolean> {
+  if (isLocalStorageMode()) return false;
   const token = params.cycle?.public_token || '';
   if (token.length < 12) return false;
   if (!publishedPublicTokenCache.has(token)) {
@@ -472,7 +480,7 @@ export async function refreshPublicCycleIfPublished(
 export async function fetchPublicCycle(publicToken: string): Promise<PublicCycleProjection | null> {
   const clean = publicToken.trim();
   if (!/^[a-zA-Z0-9_-]{12,64}$/.test(clean)) return null;
-  const snap = await getDoc(doc(db, 'public_cycles', clean));
+  const snap = await cloudGetDoc(cloudDoc(db, 'public_cycles', clean));
   if (!snap.exists()) return null;
   publishedPublicTokenCache.set(clean, true);
   return snap.data() as PublicCycleProjection;
@@ -484,22 +492,23 @@ export async function claimVirtualMemberViaMagicLink(params: {
   claimToken: string;
   targetRole?: 'MEMBER' | 'VIEWER';
 }): Promise<void> {
-  const uid = requireUid();
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Chưa đăng nhập tài khoản.');
   const cleanToken = params.claimToken.trim();
   if (cleanToken.length < 12) {
     throw new Error('Mã xác thực liên kết tài khoản không hợp lệ.');
   }
   const safeRole: 'MEMBER' | 'VIEWER' = params.targetRole === 'VIEWER' ? 'VIEWER' : 'MEMBER';
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'workspaces', params.workspaceId, 'members', params.memberId), {
+  const batch = cloudWriteBatch(db);
+  batch.update(cloudDoc(db, 'workspaces', params.workspaceId, 'members', params.memberId), {
     user_id: uid,
     member_kind: 'REAL',
     claim_token: '',
     claimed_with_token: cleanToken,
   });
-  batch.delete(doc(db, 'workspaces', params.workspaceId, 'member_secrets', params.memberId));
-  batch.update(doc(db, 'workspaces', params.workspaceId), {
-    member_uids: arrayUnion(uid),
+  batch.delete(cloudDoc(db, 'workspaces', params.workspaceId, 'member_secrets', params.memberId));
+  batch.update(cloudDoc(db, 'workspaces', params.workspaceId), {
+    member_uids: cloudArrayUnion(uid),
     [`member_roles.${uid}`]: safeRole,
     last_claimed_member_id: params.memberId,
     updated_at: nowIso(),
@@ -511,7 +520,7 @@ export async function claimVirtualMemberViaMagicLink(params: {
       let alreadyMember = false;
       let workspaceFull = false;
       try {
-        const wsSnap = await getDoc(doc(db, 'workspaces', params.workspaceId));
+        const wsSnap = await cloudGetDoc(cloudDoc(db, 'workspaces', params.workspaceId));
         alreadyMember = wsSnap.exists();
         const wsData = wsSnap.data() as Workspace | undefined;
         workspaceFull = Boolean(
@@ -536,14 +545,14 @@ export async function claimVirtualMemberViaMagicLink(params: {
   // Inherit personal payout bank info from /users/{uid} if the claimed member record has none yet
   try {
     const [userSnap, memSnap] = await Promise.all([
-      getDoc(doc(db, 'users', uid)),
-      getDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.memberId)),
+      cloudGetDoc(cloudDoc(db, 'users', uid)),
+      cloudGetDoc(cloudDoc(db, 'workspaces', params.workspaceId, 'members', params.memberId)),
     ]);
     if (userSnap.exists() && memSnap.exists()) {
       const prof = userSnap.data() as UserProfile;
       const mem = memSnap.data() as WorkspaceMember;
       if (prof.payment_account_no && !mem.payment_account_no) {
-        await updateDoc(doc(db, 'workspaces', params.workspaceId, 'members', params.memberId), {
+        await cloudUpdateDoc(cloudDoc(db, 'workspaces', params.workspaceId, 'members', params.memberId), {
           payment_bank_bin: (prof.payment_bank_bin || '').trim().slice(0, 16),
           payment_account_no: prof.payment_account_no.trim().slice(0, 32),
           payment_account_name: (prof.payment_account_name || prof.display_name || mem.display_name)
@@ -572,7 +581,7 @@ export async function fetchWorkspaceInvite(joinToken: string): Promise<Workspace
   if (!/^[a-zA-Z0-9_-]{12,64}$/.test(clean)) return null;
   const path = `workspace_invites/${clean}`;
   try {
-    const snap = await getDoc(doc(db, 'workspace_invites', clean));
+    const snap = await cloudGetDoc(cloudDoc(db, 'workspace_invites', clean));
     if (!snap.exists()) return null;
     return snap.data() as WorkspaceInvite;
   } catch (err) {
@@ -586,6 +595,9 @@ export async function ensureWorkspaceJoinInvite(params: {
   actor: WorkspaceMember;
   defaultRole?: 'MEMBER' | 'VIEWER';
 }): Promise<WorkspaceInvite> {
+  if (isLocalStorageMode()) {
+    throw new Error('Vui lòng đăng nhập Google để tạo mã QR mời thành viên.');
+  }
   if (params.workspace.mode === 'PERSONAL') {
     throw new Error('Quỹ cá nhân không hỗ trợ mã QR mời tham gia.');
   }
@@ -657,6 +669,9 @@ export async function updateWorkspaceJoinInvite(params: {
   defaultRole?: 'MEMBER' | 'VIEWER';
   isActive?: boolean;
 }): Promise<void> {
+  if (isLocalStorageMode()) {
+    throw new Error('Vui lòng đăng nhập Google để cập nhật mã QR mời thành viên.');
+  }
   const clean = params.joinToken.trim();
   const path = `workspace_invites/${clean}`;
   const patch: Record<string, unknown> = { updated_at: nowIso() };
@@ -676,6 +691,9 @@ export async function rotateWorkspaceJoinToken(params: {
   activeMemberCount: number;
   actor: WorkspaceMember;
 }): Promise<WorkspaceInvite> {
+  if (isLocalStorageMode()) {
+    throw new Error('Vui lòng đăng nhập Google để đổi mã QR mời thành viên.');
+  }
   if (params.workspace.mode === 'PERSONAL') {
     throw new Error('Quỹ cá nhân không hỗ trợ mã QR mời tham gia.');
   }
@@ -747,7 +765,8 @@ export async function joinWorkspaceViaToken(params: {
   avatarUrl?: string;
   userProfile?: UserProfile | null;
 }): Promise<{ workspaceId: string; memberId: string; role: 'MEMBER' | 'VIEWER' }> {
-  const uid = requireUid();
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Chưa đăng nhập tài khoản.');
   const cleanToken = params.joinToken.trim();
   if (!/^[a-zA-Z0-9_-]{12,64}$/.test(cleanToken)) {
     throw new Error('Mã mời tham gia không hợp lệ.');
@@ -777,7 +796,7 @@ export async function joinWorkspaceViaToken(params: {
   let accountName = (params.userProfile?.payment_account_name || '').trim().toUpperCase().slice(0, 120);
   if (!accountNo) {
     try {
-      const userSnap = await getDoc(doc(db, 'users', uid));
+      const userSnap = await cloudGetDoc(cloudDoc(db, 'users', uid));
       if (userSnap.exists()) {
         const prof = userSnap.data() as UserProfile;
         bankBin = (prof.payment_bank_bin || '').trim().slice(0, 16);
@@ -818,11 +837,11 @@ export async function joinWorkspaceViaToken(params: {
   };
 
   const path = `workspaces/${invite.workspace_id}/members/${memberId}`;
-  const memberRef = doc(db, 'workspaces', invite.workspace_id, 'members', memberId);
+  const memberRef = cloudDoc(db, 'workspaces', invite.workspace_id, 'members', memberId);
   try {
     let existingMemberSnap = null;
     try {
-      existingMemberSnap = await getDoc(memberRef);
+      existingMemberSnap = await cloudGetDoc(memberRef);
     } catch {
       existingMemberSnap = null;
     }
@@ -830,7 +849,7 @@ export async function joinWorkspaceViaToken(params: {
       ? (existingMemberSnap.data() as WorkspaceMember)
       : null;
 
-    const batch = writeBatch(db);
+    const batch = cloudWriteBatch(db);
     if (existingMemberData && (existingMemberData.status === 'EXITED' || existingMemberData.status === 'ANONYMIZED')) {
       batch.update(memberRef, {
         status: 'ACTIVE',
@@ -845,15 +864,15 @@ export async function joinWorkspaceViaToken(params: {
     } else {
       batch.set(memberRef, newMember);
     }
-    batch.update(doc(db, 'workspaces', invite.workspace_id), {
-      member_uids: arrayUnion(uid),
+    batch.update(cloudDoc(db, 'workspaces', invite.workspace_id), {
+      member_uids: cloudArrayUnion(uid),
       [`member_roles.${uid}`]: invite.default_role,
       last_claimed_member_id: memberId,
       updated_at: now,
     });
     await batch.commit();
 
-    if (invite.default_role !== 'VIEWER') {
+    if (invite.default_role !== 'VIEWER' && !isLocalStorageMode()) {
       try {
         await appendAuditLog({
           workspaceId: invite.workspace_id,
@@ -954,6 +973,11 @@ export async function runLiveDatabaseImmutabilityProbe(
   approvedTxId?: string,
 ): Promise<ImmutabilityProbeResult> {
   const details: string[] = [];
+  if (isLocalStorageMode()) {
+    details.push(
+      'Chế độ lưu trên máy: đang kiểm tra khóa bảo vệ của IndexedDB cục bộ (quy tắc bảo mật Firestore sẽ tự động áp dụng khi bạn đồng bộ lên Google).',
+    );
+  }
   let auditUpdateBlocked = false;
   let auditDeleteBlocked = false;
   let approvedTxAmountEditBlocked = false;

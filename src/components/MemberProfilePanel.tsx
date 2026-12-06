@@ -64,6 +64,8 @@ interface MemberProfilePanelProps {
   settlementItems: SettlementItem[];
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
+  isLocalMode?: boolean;
+  onRequestGoogleSignIn?: () => void;
   onBack: () => void;
   onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
   onOpenShareSheet?: (opts?: { scenario?: 'summary' | 'reminder' | 'member'; memberId?: string }) => void;
@@ -81,6 +83,8 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   settlementItems,
   actorMember,
   lang,
+  isLocalMode = false,
+  onRequestGoogleSignIn: _onRequestGoogleSignIn,
   onBack,
   onOpenPublicRoute,
   onOpenShareSheet,
@@ -257,7 +261,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
   const canManage = isAdmin && !workspace.archived;
   const bankInfo = findBankByBin(member.payment_bank_bin);
   const magicUrl =
-    isAdmin && cycle && member.claim_token
+    !isLocalMode && isAdmin && cycle && member.claim_token
       ? `${window.location.origin}/p/${cycle.public_token}#m=${member.claim_token}`
       : '';
 
@@ -521,7 +525,9 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                     <span>{lang === 'vi' ? 'Gửi riêng & QR' : 'Share Personal'}</span>
                   </button>
                 ) : (
-                  isAdmin && member.claim_token && (
+                  !isLocalMode &&
+                  isAdmin &&
+                  member.claim_token && (
                     <button
                       type="button"
                       onClick={async () => {
@@ -539,7 +545,7 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                     </button>
                   )
                 )}
-                {isAdmin && member.claim_token && (
+                {!isLocalMode && isAdmin && member.claim_token && (
                   <button
                     type="button"
                     onClick={() => onOpenPublicRoute(cycle.public_token, member.claim_token)}

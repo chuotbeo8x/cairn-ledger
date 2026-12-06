@@ -4,6 +4,7 @@ import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import {
   BellRing,
   Check,
+  CloudUpload,
   Copy,
   Download,
   ExternalLink,
@@ -66,6 +67,8 @@ export interface ShareSheetModalProps {
   lang: Lang;
   initialScenario?: ShareScenario;
   initialMemberId?: string;
+  isLocalMode?: boolean;
+  onRequestGoogleSignIn?: () => void;
   onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
   onToast: (msg: string) => void;
 }
@@ -84,11 +87,13 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   lang,
   initialScenario = 'summary',
   initialMemberId,
+  isLocalMode = false,
+  onRequestGoogleSignIn,
   onOpenPublicRoute,
   onToast,
 }) => {
   const canPublishPublic =
-    actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+    !isLocalMode && (actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN');
   const [scenario, setScenario] = useState<ShareScenario>(initialScenario);
   useBodyScrollLock(open);
   useEscapeKey(open, onClose);
@@ -270,7 +275,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   }, [open, activeCycleId, privacyMasked, canPublishPublic]);
 
   const activeShareUrl = useMemo(() => {
-    if (!cycle) return '';
+    if (isLocalMode || !cycle) return '';
     if (scenario === 'member' && selectedMember) {
       return buildPublicShareUrl({
         publicToken: cycle.public_token,
@@ -279,7 +284,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
       });
     }
     return buildPublicShareUrl({ publicToken: cycle.public_token });
-  }, [cycle, scenario, selectedMember]);
+  }, [isLocalMode, cycle, scenario, selectedMember]);
 
   const maskedBankHolder = useMemo(() => {
     const raw = (bankAcc?.account_holder || '').trim();
@@ -558,7 +563,11 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
               <span aria-hidden="true" className="text-slate-400">·</span>
               <span className="truncate">{cycle.name}</span>
               <span aria-hidden="true" className="text-slate-400">·</span>
-              {!canPublishPublic ? (
+              {isLocalMode ? (
+                <span className="text-slate-500 font-medium">
+                  {lang === 'vi' ? 'Lưu trên máy' : 'Local device'}
+                </span>
+              ) : !canPublishPublic ? (
                 <span className="text-slate-500 font-medium">
                   {lang === 'vi' ? 'Chỉ chia sẻ (xem)' : 'Share view'}
                 </span>
@@ -904,45 +913,67 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
             {/* FORMAT 3: Public Link */}
             {formatTab === 'link' && (
               <div className="space-y-3">
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-                  <div className="text-xs font-semibold text-slate-800">
-                    {scenario === 'member' && selectedMember
-                      ? lang === 'vi'
-                        ? `Đường dẫn riêng cho ${selectedMember.display_name}`
-                        : `Personal link for ${selectedMember.display_name}`
-                      : lang === 'vi'
-                        ? 'Đường dẫn trang công khai của kỳ quỹ'
-                        : 'Public cycle page link'}
+                {isLocalMode ? (
+                  <div className="rounded-2xl border border-sky-200/80 bg-sky-50/70 p-4 sm:p-5 space-y-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-white border border-sky-200 text-brand flex items-center justify-center shrink-0">
+                        <CloudUpload className="w-4 h-4" />
+                      </div>
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-sm font-bold text-slate-900">
+                          {lang === 'vi'
+                            ? 'Đăng nhập Google để bật đường dẫn công khai'
+                            : 'Sign in with Google for Public Share Links'}
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          {lang === 'vi'
+                            ? 'Quỹ này hiện đang lưu trên thiết bị của bạn. Bạn vẫn có thể gửi Tin nhắn Zalo hoặc Ảnh báo cáo VietQR ngay lập tức; để tạo đường dẫn công khai cho người khác mở từ xa, hãy đăng nhập Google để đồng bộ quỹ lên đám mây.'
+                            : 'This fund is currently stored locally on your device. You can still share Zalo messages and PNG VietQR cards right now; sign in with Google to sync to the cloud and publish live web links.'}
+                        </p>
+                      </div>
+                    </div>
                   </div>
+                ) : (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                    <div className="text-xs font-semibold text-slate-800">
+                      {scenario === 'member' && selectedMember
+                        ? lang === 'vi'
+                          ? `Đường dẫn riêng cho ${selectedMember.display_name}`
+                          : `Personal link for ${selectedMember.display_name}`
+                        : lang === 'vi'
+                          ? 'Đường dẫn trang công khai của kỳ quỹ'
+                          : 'Public cycle page link'}
+                    </div>
 
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={activeShareUrl}
-                      onFocus={(e) => e.currentTarget.select()}
-                      className="flex-1 min-w-0 h-11 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono text-slate-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleCopyLink}
-                      className="min-h-[44px] px-3.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-                    >
-                      {copiedKey === 'link' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                      <span>{copiedKey === 'link' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép' : 'Copy'}</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={activeShareUrl}
+                        onFocus={(e) => e.currentTarget.select()}
+                        className="flex-1 min-w-0 h-11 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono text-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCopyLink}
+                        className="min-h-[44px] px-3.5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        {copiedKey === 'link' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                        <span>{copiedKey === 'link' ? (lang === 'vi' ? 'Đã chép' : 'Copied') : lang === 'vi' ? 'Chép' : 'Copy'}</span>
+                      </button>
+                    </div>
+
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {scenario === 'member' && selectedMember
+                        ? lang === 'vi'
+                          ? 'Khi mở đường dẫn này, thành viên sẽ thấy ngay phần chi tiết của riêng mình và mã VietQR tự điền sẵn số tiền cần đóng, không cần đăng nhập.'
+                          : 'Opening this link highlights their balance and pre-fills VietQR with their exact amount due.'
+                        : lang === 'vi'
+                          ? 'Thành viên mở đường dẫn này chỉ cần chạm vào tên của mình để xem phần đóng góp, lịch sử thu chi và lấy mã VietQR tự điền sẵn số tiền.'
+                          : 'Members can open this link, tap their name to inspect their share, and pay with pre-filled VietQR without signing in.'}
+                    </p>
                   </div>
-
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {scenario === 'member' && selectedMember
-                      ? lang === 'vi'
-                        ? 'Khi mở đường dẫn này, thành viên sẽ thấy ngay phần chi tiết của riêng mình và mã VietQR tự điền sẵn số tiền cần đóng, không cần đăng nhập.'
-                        : 'Opening this link highlights their balance and pre-fills VietQR with their exact amount due.'
-                      : lang === 'vi'
-                        ? 'Thành viên mở đường dẫn này chỉ cần chạm vào tên của mình để xem phần đóng góp, lịch sử thu chi và lấy mã VietQR tự điền sẵn số tiền.'
-                        : 'Members can open this link, tap their name to inspect their share, and pay with pre-filled VietQR without signing in.'}
-                  </p>
-                </div>
+                )}
               </div>
             )}
           </div>
@@ -1014,24 +1045,54 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
           )}
 
           {formatTab === 'link' && (
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={handleCopyLink}
-                className="flex-1 min-h-[46px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs"
-              >
-                {copiedKey === 'link' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span>{lang === 'vi' ? 'Chép đường dẫn' : 'Copy Link'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handlePreviewPublic}
-                className="min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
-              >
-                <ExternalLink className="w-4 h-4 text-brand" />
-                <span>{lang === 'vi' ? 'Mở xem trước' : 'Preview'}</span>
-              </button>
-            </div>
+            isLocalMode ? (
+              <div className="flex items-center gap-2.5">
+                {onRequestGoogleSignIn ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onRequestGoogleSignIn();
+                    }}
+                    className="flex-1 min-h-[46px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs"
+                  >
+                    <CloudUpload className="w-4 h-4" />
+                    <span>
+                      {lang === 'vi'
+                        ? 'Đăng nhập Google để bật đường dẫn công khai'
+                        : 'Sign in with Google to Enable Public Link'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="flex-1 min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold"
+                  >
+                    {lang === 'vi' ? 'Đóng' : 'Close'}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-brand hover:bg-brand-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-xs"
+                >
+                  {copiedKey === 'link' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedKey === 'link' ? (lang === 'vi' ? 'Đã chép đường dẫn' : 'Copied Link') : lang === 'vi' ? 'Chép đường dẫn' : 'Copy Link'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePreviewPublic}
+                  className="min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  <ExternalLink className="w-4 h-4 text-brand" />
+                  <span>{lang === 'vi' ? 'Mở xem trước' : 'Preview'}</span>
+                </button>
+              </div>
+            )
           )}
         </div>
       </div>

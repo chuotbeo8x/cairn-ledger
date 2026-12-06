@@ -9,8 +9,8 @@ import {
   updateDoc,
   where,
   writeBatch,
-} from "firebase/firestore";
-import { auth, db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
+} from "../../lib/dataStore.ts";
+import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
 import {
   AuditLog,
   ContributionRequest,
@@ -34,6 +34,7 @@ import {
   computeCycleMetrics,
 } from "../../core/ledgerMath.ts";
 import {
+  getActiveUid,
   isFirestoreIndexPrecondition,
   isFirestorePermissionDenied,
   nowIso,
@@ -221,7 +222,7 @@ export function subscribeWorkspaceData(
         scheduleFlush(coreReadyFired ? 16 : 30);
       },
       (error) => {
-        if (disposed || !auth.currentUser) return;
+        if (disposed || !getActiveUid()) return;
         if (isFirestorePermissionDenied(error)) {
           disposeAll();
           if (!permissionDeniedHandled) {
@@ -353,7 +354,7 @@ export function subscribeOptionalWorkspaceCollection(
         onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
       },
       (error) => {
-        if (disposed || !auth.currentUser) return;
+        if (disposed || !getActiveUid()) return;
         if (useOptimizedQuery && isFirestoreIndexPrecondition(error)) {
           attach(false);
           return;
@@ -448,7 +449,7 @@ export function subscribeCycleTransactions(
         if (!disposed) onUpdate(items);
       })
       .catch((err) => {
-        if (disposed || !auth.currentUser) return;
+        if (disposed || !getActiveUid()) return;
         if (isFirestorePermissionDenied(err) && options.onPermissionDenied) {
           options.onPermissionDenied();
           return;
@@ -494,7 +495,7 @@ export function subscribeCycleTransactions(
         onUpdate(items);
       },
       (error) => {
-        if (disposed || !auth.currentUser) return;
+        if (disposed || !getActiveUid()) return;
         if (useCycleWhere && isFirestoreIndexPrecondition(error)) {
           attach(false);
           return;
@@ -561,7 +562,7 @@ export function subscribeAllWorkspaceTransactions(
       onUpdate(items);
     },
     (error) => {
-      if (disposed || !auth.currentUser) return;
+      if (disposed || !getActiveUid()) return;
       if (isFirestorePermissionDenied(error) && onPermissionDenied) {
         disposed = true;
         unsub();
@@ -688,7 +689,7 @@ export function subscribeWorkspaceRecurringRules(
       onUpdate({ recurringRules: items });
     },
     (error) => {
-      if (disposed || !auth.currentUser) return;
+      if (disposed || !getActiveUid()) return;
       if (isFirestorePermissionDenied(error) && onPermissionDenied) {
         disposed = true;
         unsub();
@@ -769,7 +770,7 @@ export function subscribeWorkspaceAuditData(
           onUpdate({ [key]: items } as Partial<WorkspaceHydratedData>);
         },
         (error) => {
-          if (disposed || !auth.currentUser) return;
+          if (disposed || !getActiveUid()) return;
           if (useOrdered && isFirestoreIndexPrecondition(error)) {
             attach(false);
             return;

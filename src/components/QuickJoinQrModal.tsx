@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
+  CloudUpload,
   Copy,
   Download,
   ExternalLink,
@@ -32,6 +33,8 @@ interface QuickJoinQrModalProps {
   activeMemberCount: number;
   actorMember: WorkspaceMember;
   lang: Lang;
+  isLocalMode?: boolean;
+  onRequestGoogleSignIn?: () => void;
   onClose: () => void;
   onPreviewJoinLink: (joinToken: string) => void;
   onToast: (msg: string) => void;
@@ -42,6 +45,8 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
   activeMemberCount,
   actorMember,
   lang,
+  isLocalMode = false,
+  onRequestGoogleSignIn,
   onClose,
   onPreviewJoinLink,
   onToast,
@@ -63,6 +68,12 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
 
   useEffect(() => {
     let active = true;
+    if (isLocalMode) {
+      setLoading(false);
+      setInvite(null);
+      setErrorMsg('');
+      return;
+    }
     setLoading(true);
     setErrorMsg('');
     const {
@@ -106,7 +117,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
     return () => {
       active = false;
     };
-  }, [workspace.id, workspace.join_token, isAdmin]);
+  }, [workspace.id, workspace.join_token, isAdmin, isLocalMode]);
 
   const joinUrl = invite ? buildWorkspaceJoinUrl(invite.join_token) : '';
 
@@ -284,7 +295,39 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
         </div>
 
         <div className="p-3.5 sm:p-5 space-y-3 sm:space-y-3.5">
-          {loading ? (
+          {isLocalMode ? (
+            <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 text-sky-950 space-y-3">
+              <div className="space-y-1">
+                <p className="text-sm font-bold">
+                  {lang === 'vi'
+                    ? 'Mã mời QR cần đồng bộ Cloud'
+                    : 'Quick Join QR requires Cloud Sync'}
+                </p>
+                <p className="text-xs text-sky-800 leading-relaxed">
+                  {lang === 'vi'
+                    ? 'Quỹ này đang lưu trực tiếp trên máy của bạn. Hãy đăng nhập Google để đưa quỹ lên Cloud, tạo mã QR mời thành viên và cho phép mọi người dùng trên thiết bị khác.'
+                    : 'This fund is stored locally on your device. Sign in with Google to sync it to the Cloud and generate invite QR codes for members on other devices.'}
+                </p>
+              </div>
+              {onRequestGoogleSignIn && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onRequestGoogleSignIn();
+                  }}
+                  className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
+                >
+                  <CloudUpload className="w-4 h-4" />
+                  <span>
+                    {lang === 'vi'
+                      ? 'Đăng nhập Google & đồng bộ Cloud'
+                      : 'Sign in with Google & Sync to Cloud'}
+                  </span>
+                </button>
+              )}
+            </div>
+          ) : loading ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
               <Loader2 className="w-6 h-6 animate-spin text-brand" />
               <span>{lang === 'vi' ? 'Đang tạo mã QR tham gia nhanh...' : 'Preparing Quick Join QR...'}</span>

@@ -38,6 +38,7 @@ import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
+import { isLocalStorageMode } from '../lib/localMode.ts';
 
 interface ReverseTransactionModalProps {
   open: boolean;
@@ -75,7 +76,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
   const t = useDict(lang);
   useBodyScrollLock(open);
   const browserOnline = useOnlineStatus();
-  const isOffline = !browserOnline || simulatedOffline;
+  const isOffline = !isLocalStorageMode() && (!browserOnline || simulatedOffline);
   const userPrefs = useMemo(() => loadUserPreferences(), []);
 
   const { alreadyRefundedOriginal, alreadyRefundedBase } = useMemo(() => {

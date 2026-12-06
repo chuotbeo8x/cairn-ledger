@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Building2,
+  CloudUpload,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
   Globe,
+  HardDrive,
   LogOut,
   QrCode,
   Save,
@@ -95,6 +97,13 @@ interface SettingsProfileViewProps {
   userEmail: string;
   userPhotoUrl?: string;
   userProfile: UserProfile | null;
+  isLocalMode?: boolean;
+  signingInGoogle?: boolean;
+  onRequestGoogleSignIn?: () => void;
+  localSyncCount?: number;
+  onOpenLocalSyncModal?: () => void;
+  onClearAllLocalData?: () => Promise<void> | void;
+  onExitLocalMode?: () => void;
   workspaces: Workspace[];
   workspace: Workspace | undefined;
   cycle: Cycle | undefined;
@@ -138,6 +147,13 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   userEmail,
   userPhotoUrl = '',
   userProfile,
+  isLocalMode = false,
+  signingInGoogle = false,
+  onRequestGoogleSignIn,
+  localSyncCount = 0,
+  onOpenLocalSyncModal,
+  onClearAllLocalData,
+  onExitLocalMode,
   workspaces,
   workspace,
   cycle,
@@ -333,8 +349,12 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   const platform = useMemo(() => PlatformBridge.getPlatformInfo(), []);
 
   useEffect(() => {
+    if (isLocalMode) {
+      setCachedWsCount(0);
+      return;
+    }
     countCachedWorkspaces().then(setCachedWsCount);
-  }, [workspaces.length, activeTab]);
+  }, [workspaces.length, activeTab, isLocalMode]);
 
   const isOwner = Boolean(workspace && workspace.owner_uid === userUid);
   const canManageWorkspace =
@@ -482,6 +502,14 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
 
   const handleOpenSyncedPublicLink = async () => {
     if (!workspace || !cycle) return;
+    if (isLocalMode) {
+      onToast(
+        lang === 'vi'
+          ? 'Chế độ lưu trên máy chưa hỗ trợ trang chia sẻ công khai. Hãy đăng nhập Google để đồng bộ Cloud.'
+          : 'Public share pages require Cloud Sync. Sign in with Google to sync.',
+      );
+      return;
+    }
     if (!canManageWorkspace) {
       onOpenPublicRoute(cycle.public_token);
       return;
@@ -800,10 +828,16 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 {renderUserAvatar('w-12 h-12')}
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-slate-900 truncate">
-                    {displayName || userEmail}
+                    {displayName || (isLocalMode ? (lang === 'vi' ? 'Người dùng trên máy' : 'Local Device User') : userEmail)}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 mt-0.5">
-                    <span className="truncate">{maskEmailAddress(userEmail)}</span>
+                    <span className="truncate">
+                      {isLocalMode
+                        ? lang === 'vi'
+                          ? 'Đang lưu trên máy (IndexedDB)'
+                          : 'Saved locally (IndexedDB)'
+                        : maskEmailAddress(userEmail)}
+                    </span>
                     {actorMember && (
                       <>
                         <span>·</span>
@@ -1196,22 +1230,64 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
 
             {/* Session & Optional Anonymize */}
             <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3 shadow-xs">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0 text-xs">
-                  <Globe className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span className="font-semibold text-slate-800 truncate">{maskEmailAddress(userEmail)}</span>
+              {isLocalMode ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 text-xs">
+                      <HardDrive className="w-4 h-4 text-brand shrink-0" />
+                      <span className="font-semibold text-slate-800 truncate">
+                        {lang === 'vi'
+                          ? 'Đang lưu trên máy (chưa đăng nhập Google)'
+                          : 'Stored on device (Not signed in to Google)'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void (onExitLocalMode ? onExitLocalMode() : onSignOut())}
+                      className="h-8 px-3 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>{lang === 'vi' ? 'Về trang chủ' : 'Back to Home'}</span>
+                    </button>
+                  </div>
+                  {onRequestGoogleSignIn && (
+                    <button
+                      type="button"
+                      disabled={signingInGoogle}
+                      onClick={onRequestGoogleSignIn}
+                      className="w-full min-h-[40px] px-3.5 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-2xs"
+                    >
+                      <CloudUpload className="w-4 h-4" />
+                      <span>
+                        {signingInGoogle
+                          ? lang === 'vi'
+                            ? 'Đang kết nối Google...'
+                            : 'Signing in...'
+                          : lang === 'vi'
+                            ? 'Đăng nhập Google & đồng bộ toàn bộ lên Cloud'
+                            : 'Sign in with Google & Sync to Cloud'}
+                      </span>
+                    </button>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={onSignOut}
-                  className="h-8 px-3 rounded-lg border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 inline-flex items-center gap-1.5 shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>{t.signOut}</span>
-                </button>
-              </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 text-xs">
+                    <Globe className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className="font-semibold text-slate-800 truncate">{maskEmailAddress(userEmail)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="h-8 px-3 rounded-lg border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{t.signOut}</span>
+                  </button>
+                </div>
+              )}
 
-              {workspace && !isPersonalWorkspace && actorMember && actorMember.status === 'ACTIVE' && (() => {
+              {!isLocalMode && workspace && !isPersonalWorkspace && actorMember && actorMember.status === 'ACTIVE' && (() => {
                 const previewAnonCode = buildAnonymizedMemberLabel(actorMember.id);
                 const isMemberOwner = actorMember.base_role === 'OWNER';
                 const canSelfAnonymize = !isMemberOwner && actorMember.base_role === 'ADMIN' && !isArchivedWorkspace;
@@ -1351,7 +1427,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                         <Share2 className="w-3.5 h-3.5" />
                         <span>{lang === 'vi' ? 'Chia sẻ' : 'Share'}</span>
                       </button>
-                    ) : (
+                    ) : !isLocalMode ? (
                       <button
                         type="button"
                         onClick={async () => {
@@ -1363,16 +1439,18 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                         <Copy className="w-3.5 h-3.5" />
                         <span>{t.common.copyPublicLink}</span>
                       </button>
+                    ) : null}
+                    {!isLocalMode && (
+                      <button
+                        type="button"
+                        disabled={syncingPublicLink}
+                        onClick={() => void handleOpenSyncedPublicLink()}
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>{syncingPublicLink ? '...' : t.common.publicLink}</span>
+                      </button>
                     )}
-                    <button
-                      type="button"
-                      disabled={syncingPublicLink}
-                      onClick={() => void handleOpenSyncedPublicLink()}
-                      className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>{syncingPublicLink ? '...' : t.common.publicLink}</span>
-                    </button>
                   </div>
                 )}
               </div>
@@ -1871,6 +1949,12 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
         <SystemSettingsTab
           lang={lang}
           isOnline={isOnline}
+          isLocalMode={isLocalMode}
+          signingInGoogle={signingInGoogle}
+          onRequestGoogleSignIn={onRequestGoogleSignIn}
+          localSyncCount={localSyncCount}
+          onOpenLocalSyncModal={onOpenLocalSyncModal}
+          onClearAllLocalData={onClearAllLocalData}
           onlineStatusLabel={t.onlineStatus}
           offlineStatusLabel={t.offlineStatus}
           workspacesCount={workspaces.length}

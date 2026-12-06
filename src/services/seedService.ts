@@ -1,5 +1,7 @@
-import { doc, setDoc, writeBatch } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase.ts';
+import { doc, setDoc, writeBatch } from '../lib/dataStore.ts';
+import { db } from '../lib/firebase.ts';
+import { isLocalStorageMode } from '../lib/localMode.ts';
+import { getActiveUid } from './ledger/shared.ts';
 import {
   AuditLog,
   ContributionRequest,
@@ -25,7 +27,7 @@ import { publishPublicCycleProjection } from './ledger/offlineAndSharingService.
  * 3. Công ty TNHH Kestrel Studio (ORGANIZATION - with Departments, Fund Permissions, PENDING approval, Unsettled ADVANCE, E-Invoice Lock, Recurring Office Rent)
  */
 export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise<string> {
-  const uid = auth.currentUser?.uid;
+  const uid = getActiveUid();
   if (!uid) throw new Error('Vui lòng đăng nhập trước khi khởi tạo dữ liệu mẫu.');
   const now = new Date().toISOString();
   const today = now.slice(0, 10);
@@ -550,14 +552,16 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
   b1.set(doc(db, 'workspaces', grpWsId, 'audit_logs', cleanGrpAudit.id), cleanGrpAudit);
   await b1.commit();
 
-  await publishPublicCycleProjection({
-    workspace: grpWs,
-    cycle: grpCycle,
-    members: grpMembers,
-    accounts: [grpAccVcb, grpAccCash],
-    transactions: grpTxs,
-    contributionRequests: grpReqs,
-  });
+  if (!isLocalStorageMode()) {
+    await publishPublicCycleProjection({
+      workspace: grpWs,
+      cycle: grpCycle,
+      members: grpMembers,
+      accounts: [grpAccVcb, grpAccCash],
+      transactions: grpTxs,
+      contributionRequests: grpReqs,
+    });
+  }
 
   // ==============================================================
   // WORKSPACE 2: ORGANIZATION — Công ty TNHH Kestrel Studio

@@ -7,8 +7,10 @@ import {
   Building2,
   ChevronDown,
   Clock,
+  CloudUpload,
   Database,
   Filter,
+  HardDrive,
   LayoutGrid,
   List,
   Plus,
@@ -50,6 +52,11 @@ interface WorkspaceDirectoryViewProps {
   userUid: string;
   lang: Lang;
   loading?: boolean;
+  isLocalMode?: boolean;
+  signingInGoogle?: boolean;
+  onRequestGoogleSignIn?: () => void;
+  pendingLocalSyncCount?: number;
+  onOpenLocalSyncModal?: () => void;
   getMemoryCachedData?: (workspaceId: string) => WorkspaceHydratedData | undefined;
   onSelectWorkspace: (workspaceId: string) => void;
   onQuickAddTransaction?: (workspaceId: string) => void;
@@ -103,6 +110,11 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
   userUid,
   lang,
   loading = false,
+  isLocalMode = false,
+  signingInGoogle = false,
+  onRequestGoogleSignIn,
+  pendingLocalSyncCount = 0,
+  onOpenLocalSyncModal,
   getMemoryCachedData,
   onSelectWorkspace,
   onQuickAddTransaction,
@@ -163,9 +175,11 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
       }
 
       // 2. IndexedDB summary cache + individual workspace snapshot cache
-      const cachedMapEntry = await loadWorkspaceSnapshotCache<Record<string, WorkspaceDirectorySummary>>(
-        summaryCacheKey,
-      );
+      const cachedMapEntry = isLocalMode
+        ? null
+        : await loadWorkspaceSnapshotCache<Record<string, WorkspaceDirectorySummary>>(
+            summaryCacheKey,
+          );
       if (cancelled) return;
 
       const mergedFromCache: Record<string, WorkspaceDirectorySummary> = {
@@ -174,7 +188,9 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
       };
 
       // Also check individual ws_${id} IDB caches for any missing ones
-      const missingInCache = workspaces.filter((w) => !mergedFromCache[w.id]);
+      const missingInCache = isLocalMode
+        ? []
+        : workspaces.filter((w) => !mergedFromCache[w.id]);
       if (missingInCache.length > 0) {
         await Promise.all(
           missingInCache.slice(0, 12).map(async (w) => {
@@ -214,7 +230,9 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
         });
         if (changed) {
           setSummaries((prev) => ({ ...prev, ...latestMap }));
-          scheduleWorkspaceSnapshotCache(summaryCacheKey, latestMap, 500);
+          if (!isLocalMode) {
+            scheduleWorkspaceSnapshotCache(summaryCacheKey, latestMap, 500);
+          }
         }
       }
     };
@@ -223,7 +241,7 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [workspaces, userUid, getMemoryCachedData]);
+  }, [workspaces, userUid, isLocalMode, getMemoryCachedData]);
 
   const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
 
@@ -413,16 +431,54 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           <img src="/assets/aistudio/logo-fundhub_9886d8fa.svg" alt="FundHub" className="w-full h-full object-contain" />
         </div>
         <div className="space-y-1.5">
-          <div className="text-xs font-semibold uppercase tracking-wider text-brand">{t.tagline}</div>
+          <div className="flex items-center justify-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-brand">{t.tagline}</span>
+            {isLocalMode && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[11px] font-semibold text-sky-800">
+                <HardDrive className="w-3 h-3" />
+                <span>{lang === 'vi' ? 'Lưu trên máy' : 'Local Mode'}</span>
+              </span>
+            )}
+          </div>
           <h2 className="text-xl font-bold text-slate-900">
             {lang === 'vi' ? 'Chưa có Quỹ nào' : 'No Funds Yet'}
           </h2>
           <p className="text-sm text-slate-600">
-            {lang === 'vi'
-              ? 'Bắt đầu bằng việc tạo quỹ cá nhân, quỹ nhóm gia đình hoặc quỹ tổ chức đầu tiên của bạn.'
-              : 'Get started by creating your first personal, group, or organization fund.'}
+            {isLocalMode
+              ? lang === 'vi'
+                ? 'Tạo quỹ mới ngay để dùng trực tiếp trên máy (IndexedDB), không cần tài khoản Google. Khi cần đồng bộ đa máy, hãy đăng nhập Google bất cứ lúc nào.'
+                : 'Create your first fund right away on this device (IndexedDB) with no sign-in required. Connect Google anytime for Cloud sync.'
+              : lang === 'vi'
+                ? 'Bắt đầu bằng việc tạo quỹ cá nhân, quỹ nhóm gia đình hoặc quỹ tổ chức đầu tiên của bạn.'
+                : 'Get started by creating your first personal, group, or organization fund.'}
           </p>
         </div>
+
+        {!isLocalMode && pendingLocalSyncCount > 0 && onOpenLocalSyncModal && (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-emerald-950 space-y-0.5">
+              <div className="font-bold">
+                {lang === 'vi'
+                  ? `Có ${pendingLocalSyncCount} quỹ lưu trên máy sẵn sàng đưa lên Cloud`
+                  : `${pendingLocalSyncCount} local fund(s) ready to sync to Cloud`}
+              </div>
+              <div className="text-[11px] text-emerald-800">
+                {lang === 'vi'
+                  ? 'Tải ngay dữ liệu quỹ bạn đã tạo trên máy vào tài khoản Google này.'
+                  : 'Upload funds you created locally to this Google account.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenLocalSyncModal}
+              className="shrink-0 min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+              <span>{lang === 'vi' ? 'Đồng bộ ngay' : 'Sync Now'}</span>
+            </button>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           <button
             type="button"
@@ -440,6 +496,25 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
             <Database className="w-4 h-4 text-brand" />
             <span>{lang === 'vi' ? 'Khôi phục từ tệp sao lưu' : 'Restore Backup'}</span>
           </button>
+          {isLocalMode && onRequestGoogleSignIn && (
+            <button
+              type="button"
+              disabled={signingInGoogle}
+              onClick={onRequestGoogleSignIn}
+              className="min-h-[44px] px-4 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-semibold hover:bg-sky-100 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 transition-all"
+            >
+              <CloudUpload className="w-4 h-4 text-brand" />
+              <span>
+                {signingInGoogle
+                  ? lang === 'vi'
+                    ? 'Đang mở Google...'
+                    : 'Signing in...'
+                  : lang === 'vi'
+                    ? 'Hoặc đăng nhập Google ngay'
+                    : 'Or Sign in with Google'}
+              </span>
+            </button>
+          )}
         </div>
       </motion.div>
     );
@@ -873,6 +948,89 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {isLocalMode && (
+        <div className="rounded-2xl border border-sky-200 bg-sky-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-white border border-sky-200 flex items-center justify-center text-brand shrink-0 mt-0.5">
+              <HardDrive className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs sm:text-sm font-bold text-slate-900">
+                {lang === 'vi'
+                  ? 'Đang ở chế độ Lưu trên máy (chưa đăng nhập Google)'
+                  : 'Local-First Mode (Not signed in to Google)'}
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-600 leading-relaxed">
+                {lang === 'vi'
+                  ? 'Dữ liệu được lưu trực tiếp trong IndexedDB trên thiết bị này. Đăng nhập Google bất cứ lúc nào để đồng bộ đa máy, chia sẻ link Zalo và mời thành viên bằng QR.'
+                  : 'Your data is stored safely in IndexedDB on this device. Sign in with Google anytime for multi-device Cloud sync, public Zalo links, and QR invites.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenSystemBackup && (
+              <button
+                type="button"
+                onClick={onOpenSystemBackup}
+                className="min-h-[38px] px-3 rounded-xl border border-sky-200 bg-white hover:bg-sky-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+              >
+                <Database className="w-3.5 h-3.5 text-brand" />
+                <span>{lang === 'vi' ? 'Sao lưu JSON' : 'JSON Backup'}</span>
+              </button>
+            )}
+            {onRequestGoogleSignIn && (
+              <button
+                type="button"
+                disabled={signingInGoogle}
+                onClick={onRequestGoogleSignIn}
+                className="min-h-[38px] px-3.5 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                <span>
+                  {signingInGoogle
+                    ? lang === 'vi'
+                      ? 'Đang mở Google...'
+                      : 'Signing in...'
+                    : lang === 'vi'
+                      ? 'Đăng nhập Google & đồng bộ'
+                      : 'Sign in Google & Sync'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!isLocalMode && pendingLocalSyncCount > 0 && onOpenLocalSyncModal && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-white border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0 mt-0.5">
+              <CloudUpload className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs sm:text-sm font-bold text-slate-900">
+                {lang === 'vi'
+                  ? `Phát hiện ${pendingLocalSyncCount} quỹ lưu trên máy sẵn sàng đồng bộ`
+                  : `${pendingLocalSyncCount} local fund(s) ready to sync to Cloud`}
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-600 leading-relaxed">
+                {lang === 'vi'
+                  ? 'Tải toàn bộ thành viên, kỳ quỹ, giao dịch và tài khoản bạn đã tạo trên máy lên tài khoản Google.'
+                  : 'Upload members, cycles, transactions, and accounts created locally to your Google account.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenLocalSyncModal}
+            className="shrink-0 min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-2xs"
+          >
+            <CloudUpload className="w-3.5 h-3.5" />
+            <span>{lang === 'vi' ? 'Đồng bộ lên Cloud' : 'Sync to Cloud'}</span>
+          </button>
+        </div>
+      )}
+
       {/* 1. PORTFOLIO HERO SUMMARY BANNER */}
       <motion.section
         initial={{ opacity: 0, y: 10 }}

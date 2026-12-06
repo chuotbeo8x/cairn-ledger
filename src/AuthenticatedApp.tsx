@@ -399,6 +399,9 @@ export function AuthenticatedApp({
 
   const navigateTab = useCallback((nextTab: ActiveNavTab) => {
     preloadTabChunk(nextTab);
+    if (nextTab !== 'overview') {
+      setQuickSheetOpen(false);
+    }
     startTransition(() => setActiveTab(nextTab));
   }, []);
 
@@ -1635,6 +1638,14 @@ export function AuthenticatedApp({
     );
   }
 
+  const canShowQuickBar = Boolean(
+    activeWorkspace &&
+      !activeWorkspace.archived &&
+      getEffectiveWorkspaceRole(activeWorkspace, actorMember) !== 'VIEWER' &&
+      activeCycle?.status === 'OPEN',
+  );
+  const showMobileQuickBar = canShowQuickBar && activeTab === 'overview';
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen flex flex-col lg:flex-row">
@@ -2010,7 +2021,13 @@ export function AuthenticatedApp({
         </header>
 
         {/* Main Workspace Canvas with Lightweight CSS Fade (preserves position:sticky & 120fps) */}
-        <main className="flex-1 p-4 lg:p-6 pb-[calc(11rem+env(safe-area-inset-bottom))] lg:pb-10 max-w-6xl w-full mx-auto">
+        <main
+          className={`flex-1 p-4 lg:p-6 ${
+            showMobileQuickBar
+              ? 'pb-[calc(11rem+env(safe-area-inset-bottom))]'
+              : 'pb-[calc(5.5rem+env(safe-area-inset-bottom))]'
+          } lg:pb-10 max-w-6xl w-full mx-auto`}
+        >
           <div
             key={`${activeWorkspaceId || 'none'}-${activeTab}`}
             className="animate-view-in"
@@ -2468,18 +2485,16 @@ export function AuthenticatedApp({
       )}
 
       {/* MOBILE DOCKED QUICK-INPUT BAR & SLIDE-UP SHEET */}
-      {activeWorkspace &&
-        !activeWorkspace.archived &&
-        getEffectiveWorkspaceRole(activeWorkspace, actorMember) !== 'VIEWER' &&
-        activeCycle?.status === 'OPEN' && (
+      {canShowQuickBar && activeWorkspace && (
         <Suspense fallback={null}>
           <QuickTransactionSheet
             key={`quick-${activeWorkspace.id}`}
-            open={quickSheetOpen}
+            open={quickSheetOpen && activeTab === 'overview'}
             hideDockedBar={
-              ['settings', 'audit', 'offline'].includes(activeTab) ||
+              activeTab !== 'overview' ||
               composerOpen ||
               mobileMenuOpen ||
+              newWsModalOpen ||
               importDbModalOpen ||
               shareSheetState.open ||
               Boolean(reverseModalState)

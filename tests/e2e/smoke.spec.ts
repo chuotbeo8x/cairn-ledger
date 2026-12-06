@@ -1,0 +1,181 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('Cairn Ledger public routes & PWA E2E smoke tests', () => {
+  test('Landing page renders, toggles vi/en, has zero horizontal overflow, and defers Firestore bundle before sign-in', async ({
+    page,
+  }, testInfo) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const scriptUrls: string[] = [];
+    page.on('request', (req) => {
+      if (req.resourceType() === 'script') {
+        scriptUrls.push(req.url());
+      }
+    });
+
+    await page.route('**/*googleapis.com/**', (route) => route.abort());
+    await page.route('**/*firebaseio.com/**', (route) => route.abort());
+
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: 'Một nơi duy nhất cho mọi quỹ chung, quỹ nhóm và chi tiêu.',
+      }),
+    ).toBeVisible();
+
+    const overflowInitial = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflowInitial).toBeLessThanOrEqual(1);
+
+    if (testInfo.project.name === 'mobile') {
+      await page.setViewportSize({ width: 360, height: 800 });
+      const overflowSmallMobile = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(overflowSmallMobile).toBeLessThanOrEqual(1);
+    }
+
+    await page.locator('button[aria-label="Switch to English"]').first().click();
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: 'One clear ledger for every personal, group, and team fund.',
+      }),
+    ).toBeVisible();
+
+    await page.locator('button[aria-label="Chuyển sang Tiếng Việt"]').first().click();
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: 'Một nơi duy nhất cho mọi quỹ chung, quỹ nhóm và chi tiêu.',
+      }),
+    ).toBeVisible();
+
+    const loadedResources = await page.evaluate(() =>
+      performance.getEntriesByType('resource').map((entry) => entry.name),
+    );
+    expect(
+      [...scriptUrls, ...loadedResources].some((url) =>
+        url.includes('vendor-firebase-firestore'),
+      ),
+    ).toBe(false);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Legal pages (/privacy and /terms) render and support language toggle cleanly', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.route('**/*googleapis.com/**', (route) => route.abort());
+    await page.route('**/*firebaseio.com/**', (route) => route.abort());
+
+    await page.goto('/privacy', { waitUntil: 'domcontentloaded' });
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Chính sách bảo mật FundHub' }),
+    ).toBeVisible();
+
+    await page.locator('button[aria-label="Switch to English"]').first().click();
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'FundHub Privacy Policy' }),
+    ).toBeVisible();
+
+    await page.locator('button[aria-label="Chuyển sang Tiếng Việt"]').first().click();
+    await page.goto('/terms', { waitUntil: 'domcontentloaded' });
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Điều khoản dịch vụ FundHub' }),
+    ).toBeVisible();
+
+    await page.locator('button[aria-label="Switch to English"]').first().click();
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'FundHub Terms of Service' }),
+    ).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Unauthenticated /import route renders restore prompt and allows returning home', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.route('**/*googleapis.com/**', (route) => route.abort());
+    await page.route('**/*firebaseio.com/**', (route) => route.abort());
+
+    await page.goto('/import', { waitUntil: 'domcontentloaded' });
+    await expect(
+      page.getByRole('heading', { name: 'Khôi phục Quỹ Cũ' }),
+    ).toBeVisible();
+
+    await expect(page.getByRole('button', { name: /Google/i })).toBeVisible();
+    await page.getByRole('button', { name: /Về trang chủ/i }).click();
+
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: 'Một nơi duy nhất cho mọi quỹ chung, quỹ nhóm và chi tiêu.',
+      }),
+    ).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Public cycle (/p/:token#m=...) and Quick Join (/join/:token) enforce noindex, scrub secrets, and degrade safely', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.route('**/*googleapis.com/**', (route) => route.abort());
+    await page.route('**/*firebaseio.com/**', (route) => route.abort());
+
+    await page.goto('/p/test_nonexistent_token_123456#m=secret_claim_token_999', {
+      waitUntil: 'domcontentloaded',
+    });
+
+    await expect(
+      page.locator('meta[name="robots"][content="noindex, nofollow"]'),
+    ).toHaveCount(1);
+    await expect(page).toHaveURL(/\/p\/test_nonexistent_token_123456$/);
+    await expect(page.locator('#root')).toBeVisible();
+
+    await page.goto('/join/test_nonexistent_join_123456', {
+      waitUntil: 'domcontentloaded',
+    });
+
+    await expect(
+      page.locator('meta[name="robots"][content="noindex, nofollow"]'),
+    ).toHaveCount(1);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Lời mời vào sổ quỹ chung' }),
+    ).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('PWA manifest.webmanifest and Service Worker sw.js serve valid assets', async ({
+    request,
+  }) => {
+    const manifestRes = await request.get('/manifest.webmanifest');
+    expect(manifestRes.status()).toBe(200);
+    const manifest = (await manifestRes.json()) as {
+      name?: string;
+      short_name?: string;
+      icons?: Array<{ src: string }>;
+    };
+    expect(manifest.name).toBeTruthy();
+    expect(Array.isArray(manifest.icons) && manifest.icons.length > 0).toBe(true);
+
+    const swRes = await request.get('/sw.js');
+    expect(swRes.status()).toBe(200);
+    const swBody = await swRes.text();
+    expect(swBody.length).toBeGreaterThan(100);
+  });
+});

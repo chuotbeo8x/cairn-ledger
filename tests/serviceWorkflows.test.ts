@@ -1,0 +1,995 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type DocMap = Map<string, Record<string, unknown>>;
+
+const store: DocMap = new Map();
+
+function clone<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val)) as T;
+}
+
+function applyPatch(target: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const next = clone(target);
+  for (const [k, v] of Object.entries(patch)) {
+    if (v && typeof v === 'object' && '__arrayUnion' in (v as Record<string, unknown>)) {
+      const additions = (v as { __arrayUnion: unknown[] }).__arrayUnion;
+      const prev = Array.isArray(next[k]) ? [...(next[k] as unknown[])] : [];
+      for (const item of additions) {
+        if (!prev.includes(item)) prev.push(item);
+      }
+      next[k] = prev;
+      continue;
+    }
+    if (k.includes('.')) {
+      const parts = k.split('.');
+      let cursor: Record<string, unknown> = next;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i];
+        if (!cursor[part] || typeof cursor[part] !== 'object') {
+          cursor[part] = {};
+        }
+        cursor = cursor[part] as Record<string, unknown>;
+      }
+      cursor[parts[parts.length - 1]] = clone(v);
+    } else {
+      next[k] = clone(v);
+    }
+  }
+  return next;
+}
+
+function makeDocRef(segments: string[]) {
+  const path = segments.join('/');
+  return {
+    path,
+    id: segments[segments.length - 1] || '',
+  };
+}
+
+function makeSnap(path: string, id: string) {
+  const data = store.get(path);
+  return {
+    id,
+    ref: makeDocRef(path.split('/')),
+    exists: () => data !== undefined,
+    data: () => (data ? clone(data) : undefined),
+  };
+}
+
+vi.mock('firebase/firestore', () => ({
+  arrayUnion: (...items: unknown[]) => ({ __arrayUnion: items }),
+  collection: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
+  doc: (_db: unknown, ...segments: string[]) => makeDocRef(segments),
+  where: (field: string, op: string, value: unknown) => ({ type: 'where', field, op, value }),
+  orderBy: (field: string, dir: string) => ({ type: 'orderBy', field, dir }),
+  limit: (n: number) => ({ type: 'limit', n }),
+  query: (ref: { path: string }, ...constraints: unknown[]) => ({ ref, constraints }),
+  getDoc: async (ref: { path: string; id: string }) => makeSnap(ref.path, ref.id),
+  getDocs: async (q: { ref?: { path: string }; path?: string; constraints?: Array<{ type: string; field?: string; op?: string; value?: unknown; n?: number }> }) => {
+    const colPath = q.ref?.path ?? q.path ?? '';
+    const prefix = `${colPath}/`;
+    let docs = Array.from(store.entries())
+      .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+      .map(([k, v]) => {
+        const parts = k.split('/');
+        return {
+          id: parts[parts.length - 1],
+          ref: makeDocRef(parts),
+          data: () => clone(v),
+        };
+      });
+    for (const c of q.constraints ?? []) {
+      if (c.type === 'where' && c.field && c.op === '==') {
+        docs = docs.filter((d) => d.data()[c.field!] === c.value);
+      }
+      if (c.type === 'limit' && typeof c.n === 'number') {
+        docs = docs.slice(0, c.n);
+      }
+    }
+    return { empty: docs.length === 0, size: docs.length, docs };
+  },
+  setDoc: async (ref: { path: string }, data: Record<string, unknown>) => {
+    store.set(ref.path, clone(data));
+  },
+  updateDoc: async (ref: { path: string }, patch: Record<string, unknown>) => {
+    const cur = store.get(ref.path);
+    if (!cur) throw new Error(`Missing doc for update: ${ref.path}`);
+    store.set(ref.path, applyPatch(cur, patch));
+  },
+  deleteDoc: async (ref: { path: string }) => {
+    store.delete(ref.path);
+  },
+  writeBatch: () => {
+    const ops: Array<
+      | { type: 'set'; path: string; data: Record<string, unknown> }
+      | { type: 'update'; path: string; patch: Record<string, unknown> }
+      | { type: 'delete'; path: string }
+    > = [];
+    return {
+      set: (ref: { path: string }, data: Record<string, unknown>) => ops.push({ type: 'set', path: ref.path, data }),
+      update: (ref: { path: string }, patch: Record<string, unknown>) => ops.push({ type: 'update', path: ref.path, patch }),
+      delete: (ref: { path: string }) => ops.push({ type: 'delete', path: ref.path }),
+      commit: async () => {
+        const backup = new Map(Array.from(store.entries()).map(([k, v]) => [k, clone(v)]));
+        try {
+          for (const op of ops) {
+            if (op.type === 'set') store.set(op.path, clone(op.data));
+            else if (op.type === 'update') {
+              const cur = store.get(op.path);
+              if (!cur) throw new Error(`Missing doc in batch.update: ${op.path}`);
+              store.set(op.path, applyPatch(cur, op.patch));
+            } else {
+              store.delete(op.path);
+            }
+          }
+        } catch (err) {
+          store.clear();
+          for (const [k, v] of backup.entries()) store.set(k, v);
+          throw err;
+        }
+      },
+    };
+  },
+  runTransaction: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => {
+    const snapshot = new Map(Array.from(store.entries()).map(([k, v]) => [k, clone(v)]));
+    const pendingWrites: Array<() => void> = [];
+    const txApi = {
+      get: async (ref: { path: string; id: string }) => makeSnap(ref.path, ref.id),
+      set: (ref: { path: string }, data: Record<string, unknown>) => {
+        pendingWrites.push(() => {
+          store.set(ref.path, clone(data));
+        });
+      },
+      update: (ref: { path: string }, patch: Record<string, unknown>) => {
+        pendingWrites.push(() => {
+          const cur = store.get(ref.path);
+          if (!cur) throw new Error(`Missing doc in tx.update: ${ref.path}`);
+          store.set(ref.path, applyPatch(cur, patch));
+        });
+      },
+      delete: (ref: { path: string }) => {
+        pendingWrites.push(() => {
+          store.delete(ref.path);
+        });
+      },
+    };
+    try {
+      const result = await fn(txApi);
+      for (const apply of pendingWrites) apply();
+      return result;
+    } catch (err) {
+      store.clear();
+      for (const [k, v] of snapshot.entries()) store.set(k, v);
+      throw err;
+    }
+  },
+}));
+
+vi.mock('../src/lib/firebase.ts', () => ({
+  auth: { currentUser: { uid: 'uid_owner', email: 'owner@example.com' } },
+  db: {},
+  OperationType: {
+    CREATE: 'create',
+    UPDATE: 'update',
+    DELETE: 'delete',
+    LIST: 'list',
+    GET: 'get',
+    WRITE: 'write',
+  },
+  handleFirestoreError: (err: unknown) => {
+    throw err instanceof Error ? err : new Error(String(err));
+  },
+}));
+
+import { buildWorkspaceJsonExport } from '../src/core/exportEngine.ts';
+import { computeCycleMetrics } from '../src/core/ledgerMath.ts';
+import { clearAllOfflineData, enqueueOfflineTx, listOfflineQueue } from '../src/core/offlineDb.ts';
+import {
+  importNativeWorkspaceBundle,
+  parseFundHubBackup,
+} from '../src/services/import/nativeBackupService.ts';
+import { executeInterCycleRollover } from '../src/services/ledger/cycleAndSettlementService.ts';
+import {
+  flushOfflineQueueToServer,
+  resolveQuarantinedItem,
+} from '../src/services/ledger/offlineAndSharingService.ts';
+import {
+  allocateUnmatchedIncoming,
+  ingestBankWebhook,
+} from '../src/services/ledger/recurringAndCollectionService.ts';
+import {
+  postLedgerTransaction,
+  reviewPendingTransaction,
+  updatePendingTransaction,
+} from '../src/services/ledger/transactionService.ts';
+import {
+  ContributionRequest,
+  Cycle,
+  Fund,
+  LedgerTransaction,
+  PaymentAccount,
+  SettlementItem,
+  SyncQuarantine,
+  SYSTEM_POOL_ID,
+  UnmatchedIncoming,
+  Workspace,
+  WorkspaceMember,
+} from '../src/types/ledger.ts';
+
+const NOW = '2026-12-01T00:00:00.000Z';
+
+function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: 'ws_1',
+    name: 'Nhóm Du Lịch',
+    mode: 'GROUP',
+    base_currency: 'VND',
+    approval_required: false,
+    default_settlement_mode: 'POOL_ONLY',
+    default_rollover_mode: 'FULL_ROLLOVER',
+    owner_uid: 'uid_owner',
+    member_uids: ['uid_owner', 'uid_member'],
+    member_roles: { uid_owner: 'OWNER', uid_member: 'MEMBER' },
+    next_server_seq: 1,
+    last_claimed_member_id: '',
+    archived: false,
+    created_at: NOW,
+    updated_at: NOW,
+    ...overrides,
+  };
+}
+
+function makeCycle(id = 'cyc_1', status: Cycle['status'] = 'OPEN'): Cycle {
+  return {
+    id,
+    workspace_id: 'ws_1',
+    name: `Kỳ ${id}`,
+    code: 'CK202612',
+    status,
+    settlement_mode: 'POOL_ONLY',
+    rollover_mode: 'FULL_ROLLOVER',
+    public_token: `pub_${id}_12345678`,
+    privacy_masked: false,
+    opening_pool_balance: 0,
+    source_cycle_id: '',
+    start_date: '2026-12-01',
+    end_date: '',
+    closed_at: status === 'CLOSED' ? NOW : '',
+    created_at: NOW,
+  };
+}
+
+function makeMember(
+  id: string,
+  role: WorkspaceMember['base_role'],
+  kind: WorkspaceMember['member_kind'] = 'REAL',
+): WorkspaceMember {
+  return {
+    id,
+    workspace_id: 'ws_1',
+    user_id: kind === 'REAL' ? `uid_${id}` : '',
+    display_name: `Member ${id}`,
+    member_kind: kind,
+    base_role: role,
+    default_weight: 1,
+    sponsored_by_member_id: '',
+    sub_group_id: '',
+    claim_token: '',
+    status: 'ACTIVE',
+    merged_into_member_id: '',
+    payment_bank_bin: '',
+    payment_account_no: '',
+    payment_account_name: '',
+    created_at: NOW,
+  };
+}
+
+function listDocsIn(colPath: string): Record<string, unknown>[] {
+  const prefix = `${colPath}/`;
+  return Array.from(store.entries())
+    .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+    .map(([, v]) => clone(v));
+}
+
+describe('Service workflows integration tests', () => {
+  beforeEach(async () => {
+    store.clear();
+    await clearAllOfflineData();
+  });
+
+  it('enforces e-invoice locking/rollback, refund cap, pending draft edit lock swap, and release on REJECTED', async () => {
+    const ws = makeWorkspace({ mode: 'ORGANIZATION', approval_required: true });
+    const cyc = makeCycle('cyc_1', 'OPEN');
+    const owner = makeMember('owner', 'OWNER');
+    const member = makeMember('member', 'MEMBER');
+    store.set(`workspaces/${ws.id}`, ws as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/cycles/${cyc.id}`, cyc as unknown as Record<string, unknown>);
+
+    const tx1 = await postLedgerTransaction({
+      workspace: ws,
+      cycle: cyc,
+      actorMember: member,
+      txType: 'EXPENSE',
+      title: 'Mua thiết bị',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 200_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 200_000,
+      splitMode: 'EQUAL',
+      splits: [
+        { member_id: 'owner', weight: 1, amount: 100_000 },
+        { member_id: 'member', weight: 1, amount: 100_000 },
+      ],
+      eInvoiceTaxCode: '0101-234-567',
+      eInvoiceNumber: 'HD/001',
+    });
+
+    expect(tx1.status).toBe('PENDING');
+    expect(tx1.server_seq).toBe(1);
+    expect(store.get(`workspaces/${ws.id}`)?.next_server_seq).toBe(2);
+    expect(store.has(`workspaces/${ws.id}/einvoice_index/0101234567_HD001`)).toBe(true);
+
+    // Duplicate e-invoice triggers transaction rollback (seq stays 2, tx count stays 1)
+    await expect(
+      postLedgerTransaction({
+        workspace: ws,
+        cycle: cyc,
+        actorMember: member,
+        txType: 'EXPENSE',
+        title: 'Nộp trùng HĐ',
+        payerMemberId: SYSTEM_POOL_ID,
+        fundId: 'f1',
+        paymentAccountId: 'a1',
+        originalAmount: 50_000,
+        originalCurrency: 'VND',
+        exchangeRate: 1,
+        baseAmount: 50_000,
+        splitMode: 'NONE',
+        splits: [],
+        eInvoiceTaxCode: '0101234567',
+        eInvoiceNumber: 'HD001',
+      }),
+    ).rejects.toThrow(/Hóa đơn điện tử trùng lặp/);
+    expect(store.get(`workspaces/${ws.id}`)?.next_server_seq).toBe(2);
+    expect(listDocsIn(`workspaces/${ws.id}/transactions`)).toHaveLength(1);
+
+    // Edit PENDING transaction swaps e-invoice lock atomically
+    await updatePendingTransaction({
+      workspace: ws,
+      tx: tx1,
+      actorMember: member,
+      title: 'Mua thiết bị (sửa HĐ)',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 200_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 200_000,
+      splitMode: 'EQUAL',
+      splits: tx1.splits,
+      eInvoiceTaxCode: '0101234567',
+      eInvoiceNumber: 'HD002',
+    });
+    expect(store.has(`workspaces/${ws.id}/einvoice_index/0101234567_HD001`)).toBe(false);
+    expect(store.has(`workspaces/${ws.id}/einvoice_index/0101234567_HD002`)).toBe(true);
+
+    // Rejecting PENDING releases the new e-invoice lock so it can be reused
+    const updatedTx1 = store.get(`workspaces/${ws.id}/transactions/${tx1.id}`) as unknown as LedgerTransaction;
+    await reviewPendingTransaction({
+      workspaceId: ws.id,
+      workspace: ws,
+      tx: updatedTx1,
+      decision: 'REJECTED',
+      approver: owner,
+    });
+    expect(store.get(`workspaces/${ws.id}/transactions/${tx1.id}`)?.status).toBe('REJECTED');
+    expect(store.has(`workspaces/${ws.id}/einvoice_index/0101234567_HD002`)).toBe(false);
+
+    // Reusing HD002 now succeeds and gets approved; REFUND over remaining cap is blocked
+    const tx2 = await postLedgerTransaction({
+      workspace: ws,
+      cycle: cyc,
+      actorMember: owner,
+      txType: 'EXPENSE',
+      title: 'Nộp lại HĐ002',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 100_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 100_000,
+      splitMode: 'NONE',
+      splits: [],
+      eInvoiceTaxCode: '0101234567',
+      eInvoiceNumber: 'HD002',
+      forceApproved: true,
+    });
+    await expect(
+      postLedgerTransaction({
+        workspace: ws,
+        cycle: cyc,
+        actorMember: owner,
+        txType: 'REFUND',
+        title: 'Hoàn tiền vượt mức',
+        payerMemberId: SYSTEM_POOL_ID,
+        fundId: 'f1',
+        paymentAccountId: 'a1',
+        originalAmount: 150_000,
+        originalCurrency: 'VND',
+        exchangeRate: 1,
+        baseAmount: 150_000,
+        splitMode: 'NONE',
+        splits: [],
+        parentTransactionId: tx2.id,
+        existingTransactions: [tx2],
+        forceApproved: true,
+      }),
+    ).rejects.toThrow(/vượt quá/);
+  });
+
+  it('handles bank webhook longest-prefix matching, idempotency, unmatched fallback, and 1-to-many allocation', async () => {
+    const ws = makeWorkspace();
+    const cyc = makeCycle('cyc_1', 'OPEN');
+    const owner = makeMember('owner', 'OWNER');
+    const member = makeMember('member', 'MEMBER');
+    store.set(`workspaces/${ws.id}`, ws as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/cycles/${cyc.id}`, cyc as unknown as Record<string, unknown>);
+
+    const reqShort: ContributionRequest = {
+      id: 'req_1',
+      workspace_id: ws.id,
+      cycle_id: cyc.id,
+      member_id: 'owner',
+      fund_id: 'f1',
+      kind: 'FIXED_QUOTA',
+      title: 'Đóng quỹ Owner',
+      reference_code: 'CK202612 M1',
+      expected_amount: 300_000,
+      paid_amount: 0,
+      prepaid_credit_applied: 0,
+      opening_debt_added: 0,
+      status: 'UNPAID',
+      due_date: '2026-12-15',
+      created_at: NOW,
+    };
+    const reqLong: ContributionRequest = {
+      ...reqShort,
+      id: 'req_10',
+      member_id: 'member',
+      title: 'Đóng quỹ Member 10',
+      reference_code: 'CK202612 M10',
+    };
+    store.set(`workspaces/${ws.id}/contribution_requests/${reqShort.id}`, reqShort as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/contribution_requests/${reqLong.id}`, reqLong as unknown as Record<string, unknown>);
+
+    // Longest-prefix + gateway stripped hyphens/punctuation match
+    const matchRes = await ingestBankWebhook({
+      workspace: ws,
+      cycle: cyc,
+      provider: 'SEPAY',
+      externalTxId: 'FT-1001',
+      amount: 150_000,
+      transferContent: 'MBVCB.99123 CK202612-M10 dong quy T12',
+      senderName: 'NGUYEN VAN B',
+      paymentAccountId: 'a1',
+      contributionRequests: [reqShort, reqLong],
+      existingUnmatched: [],
+      actor: owner,
+    });
+    expect(matchRes.matched).toBe(true);
+    expect(matchRes.updatedRequest?.id).toBe('req_10');
+    expect(matchRes.updatedRequest?.status).toBe('PARTIAL');
+    expect(store.has(`workspaces/${ws.id}/processed_bank_txs/ext_FT-1001`)).toBe(true);
+
+    // Duplicate webhook externalTxId is idempotently rejected
+    const dupRes = await ingestBankWebhook({
+      workspace: ws,
+      cycle: cyc,
+      provider: 'SEPAY',
+      externalTxId: 'FT-1001',
+      amount: 150_000,
+      transferContent: 'MBVCB.99123 CK202612-M10',
+      senderName: 'NGUYEN VAN B',
+      paymentAccountId: 'a1',
+      contributionRequests: [reqShort, reqLong],
+      existingUnmatched: [],
+      actor: owner,
+    });
+    expect(dupRes.duplicate).toBe(true);
+
+    // Unrecognized content queues into unmatched_incoming
+    const unmRes = await ingestBankWebhook({
+      workspace: ws,
+      cycle: cyc,
+      provider: 'CASSO',
+      externalTxId: 'CASSO-2002',
+      amount: 450_000,
+      transferContent: 'Chuyen khoan gop 2 nguoi',
+      senderName: 'TRAN THI C',
+      paymentAccountId: 'a1',
+      contributionRequests: [reqShort, matchRes.updatedRequest!],
+      existingUnmatched: [],
+      actor: owner,
+    });
+    expect(unmRes.matched).toBe(false);
+    expect(unmRes.createdUnmatched?.status).toBe('UNMATCHED');
+
+    const unmatchedItem = unmRes.createdUnmatched as UnmatchedIncoming;
+
+    // Non-admin MEMBER is blocked from 1-to-many allocation
+    await expect(
+      allocateUnmatchedIncoming({
+        workspace: ws,
+        cycle: cyc,
+        item: unmatchedItem,
+        fundId: 'f1',
+        allocations: [{ member_id: 'owner', amount: 450_000, request_id: 'req_1' }],
+        contributionRequests: [reqShort, matchRes.updatedRequest!],
+        actor: member,
+      }),
+    ).rejects.toThrow(/Chủ quỹ/);
+
+    // Sum mismatch is rejected
+    await expect(
+      allocateUnmatchedIncoming({
+        workspace: ws,
+        cycle: cyc,
+        item: unmatchedItem,
+        fundId: 'f1',
+        allocations: [{ member_id: 'owner', amount: 400_000, request_id: 'req_1' }],
+        contributionRequests: [reqShort, matchRes.updatedRequest!],
+        actor: owner,
+      }),
+    ).rejects.toThrow(/bằng đúng/);
+
+    // Valid 1-to-many allocation settles both requests and marks unmatched item ALLOCATED
+    await allocateUnmatchedIncoming({
+      workspace: ws,
+      cycle: cyc,
+      item: unmatchedItem,
+      fundId: 'f1',
+      allocations: [
+        { member_id: 'owner', amount: 300_000, request_id: 'req_1' },
+        { member_id: 'member', amount: 150_000, request_id: 'req_10' },
+      ],
+      contributionRequests: [reqShort, matchRes.updatedRequest!],
+      actor: owner,
+    });
+    expect(store.get(`workspaces/${ws.id}/unmatched_incoming/${unmatchedItem.id}`)?.status).toBe('ALLOCATED');
+    expect(store.get(`workspaces/${ws.id}/contribution_requests/req_1`)?.status).toBe('PAID');
+    expect(store.get(`workspaces/${ws.id}/contribution_requests/req_10`)?.status).toBe('PAID');
+  });
+
+  it('executes inter-cycle rollover across FULL, POOL_ONLY, and PARTIAL modes with overdue debts and zero-sum invariant', async () => {
+    const ws = makeWorkspace();
+    const owner = makeMember('owner', 'OWNER', 'REAL');
+    const virtualGuest = makeMember('vguest', 'MEMBER', 'VIRTUAL_INDIVIDUAL');
+    const leaver = makeMember('leaver', 'MEMBER', 'REAL');
+    const members = [owner, virtualGuest, leaver];
+
+    const runScenario = async (mode: 'FULL_ROLLOVER' | 'POOL_ONLY_ROLLOVER' | 'PARTIAL_ROLLOVER') => {
+      store.clear();
+      const srcCycle = makeCycle(`cyc_src_${mode}`, 'SETTLING');
+      store.set(`workspaces/${ws.id}`, ws as unknown as Record<string, unknown>);
+      store.set(`workspaces/${ws.id}/cycles/${srcCycle.id}`, srcCycle as unknown as Record<string, unknown>);
+
+      const stlPending: SettlementItem = {
+        id: 'stl_1',
+        workspace_id: ws.id,
+        cycle_id: srcCycle.id,
+        from_member_id: 'leaver',
+        to_member_id: SYSTEM_POOL_ID,
+        amount: 100_000,
+        billing_mode: 'SEPARATE',
+        algorithm: 'POOL_SETTLEMENT',
+        status: 'PENDING',
+        reference_code: 'STL-1',
+        paid_at: '',
+        created_at: NOW,
+      };
+      store.set(`workspaces/${ws.id}/settlement_items/${stlPending.id}`, stlPending as unknown as Record<string, unknown>);
+
+      const txs: LedgerTransaction[] = [
+        {
+          id: 'tx_c1',
+          workspace_id: ws.id,
+          cycle_id: srcCycle.id,
+          server_seq: 1,
+          tx_type: 'CONTRIBUTION',
+          status: 'APPROVED',
+          title: 'Owner góp quỹ',
+          notes: '',
+          payer_member_id: 'owner',
+          fund_id: 'f1',
+          to_fund_id: '',
+          payment_account_id: 'a1',
+          to_payment_account_id: '',
+          original_amount: 600_000,
+          original_currency: 'VND',
+          exchange_rate: 1,
+          base_amount: 600_000,
+          split_mode: 'NONE',
+          splits: [],
+          parent_transaction_id: '',
+          transfer_tag: '',
+          e_invoice_tax_code: '',
+          e_invoice_number: '',
+          receipt_filename: '',
+          created_by_uid: 'uid_owner',
+          created_by_member_id: 'owner',
+          approved_by_member_id: 'owner',
+          occurred_at: '2026-12-01',
+          created_at: NOW,
+          updated_at: NOW,
+        },
+        {
+          id: 'tx_e1',
+          workspace_id: ws.id,
+          cycle_id: srcCycle.id,
+          server_seq: 2,
+          tx_type: 'EXPENSE',
+          status: 'APPROVED',
+          title: 'Ăn tối chung',
+          notes: '',
+          payer_member_id: SYSTEM_POOL_ID,
+          fund_id: 'f1',
+          to_fund_id: '',
+          payment_account_id: 'a1',
+          to_payment_account_id: '',
+          original_amount: 300_000,
+          original_currency: 'VND',
+          exchange_rate: 1,
+          base_amount: 300_000,
+          split_mode: 'EQUAL',
+          splits: [
+            { member_id: 'owner', weight: 1, amount: 100_000 },
+            { member_id: 'vguest', weight: 1, amount: 100_000 },
+            { member_id: 'leaver', weight: 1, amount: 100_000 },
+          ],
+          parent_transaction_id: '',
+          transfer_tag: '',
+          e_invoice_tax_code: '',
+          e_invoice_number: '',
+          receipt_filename: '',
+          created_by_uid: 'uid_owner',
+          created_by_member_id: 'owner',
+          approved_by_member_id: 'owner',
+          occurred_at: '2026-12-02',
+          created_at: NOW,
+          updated_at: NOW,
+        },
+      ];
+      txs.forEach((t) => store.set(`workspaces/${ws.id}/transactions/${t.id}`, t as unknown as Record<string, unknown>));
+
+      const nextCycle = await executeInterCycleRollover({
+        workspace: { ...ws, next_server_seq: 3 },
+        sourceCycle: srcCycle,
+        nextCycleName: 'Tháng 01/2027',
+        nextCycleCode: 'CK202701',
+        rolloverMode: mode,
+        exitingMemberIds: ['leaver'],
+        members,
+        transactions: txs,
+        settlementItems: [stlPending],
+        defaultFundId: 'f1',
+        defaultAccountId: 'a1',
+        actor: owner,
+      });
+
+      const allTxs = listDocsIn(`workspaces/${ws.id}/transactions`) as unknown as LedgerTransaction[];
+      const srcFinalTxs = allTxs.filter((t) => t.cycle_id === srcCycle.id);
+      const nextTxs = allTxs.filter((t) => t.cycle_id === nextCycle.id);
+
+      const srcMetrics = computeCycleMetrics(srcCycle, members, srcFinalTxs);
+      const nextMetrics = computeCycleMetrics(nextCycle, members, nextTxs);
+      expect(srcMetrics.invariant_diff).toBe(0);
+      expect(nextMetrics.invariant_diff).toBe(0);
+
+      expect(nextCycle.opening_pool_balance).toBe(300_000);
+      expect(store.get(`workspaces/${ws.id}/cycles/${srcCycle.id}`)?.status).toBe('CLOSED');
+      expect(store.get(`workspaces/${ws.id}/settlement_items/${stlPending.id}`)?.status).toBe('ROLLED_OVER');
+
+      const debts = listDocsIn(`workspaces/${ws.id}/overdue_debts`);
+      expect(debts).toHaveLength(1);
+      expect(debts[0].member_id).toBe('leaver');
+      expect(debts[0].amount).toBe(100_000);
+
+      const carryInTx = nextTxs.find((t) => t.transfer_tag === 'CARRY_OVER_IN');
+      expect(carryInTx).toBeDefined();
+      return { carryInTx: carryInTx!, closedCycle: store.get(`workspaces/${ws.id}/cycles/${srcCycle.id}`) as unknown as Cycle };
+    };
+
+    const full = await runScenario('FULL_ROLLOVER');
+    expect(full.carryInTx.splits.map((s) => s.member_id).sort()).toEqual(['owner', 'vguest']);
+
+    const poolOnly = await runScenario('POOL_ONLY_ROLLOVER');
+    expect(poolOnly.carryInTx.splits).toHaveLength(0);
+
+    const partial = await runScenario('PARTIAL_ROLLOVER');
+    expect(partial.carryInTx.splits.map((s) => s.member_id)).toEqual(['owner']);
+
+    // Re-running rollover on an already CLOSED cycle throws
+    await expect(
+      executeInterCycleRollover({
+        workspace: ws,
+        sourceCycle: partial.closedCycle,
+        nextCycleName: 'Dup',
+        nextCycleCode: 'CKDUP',
+        rolloverMode: 'FULL_ROLLOVER',
+        exitingMemberIds: [],
+        members,
+        transactions: [],
+        settlementItems: [],
+        defaultFundId: 'f1',
+        defaultAccountId: 'a1',
+        actor: owner,
+      }),
+    ).rejects.toThrow(/đã khóa sổ/);
+  });
+
+  it('flushes offline queue to OPEN cycles, quarantines locked-cycle items with full payload_json, and resolves quarantine', async () => {
+    const ws = makeWorkspace();
+    const openCyc = makeCycle('cyc_open', 'OPEN');
+    const closedCyc = makeCycle('cyc_closed', 'CLOSED');
+    const owner = makeMember('owner', 'OWNER');
+    store.set(`workspaces/${ws.id}`, ws as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/cycles/${openCyc.id}`, openCyc as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/cycles/${closedCyc.id}`, closedCyc as unknown as Record<string, unknown>);
+
+    await enqueueOfflineTx({
+      client_tx_id: 'cli_open',
+      owner_uid: 'uid_owner',
+      workspace_id: ws.id,
+      cycle_id: openCyc.id,
+      tx_type: 'EXPENSE',
+      title: 'Mua nước offline',
+      notes: '',
+      payer_member_id: SYSTEM_POOL_ID,
+      fund_id: 'f1',
+      payment_account_id: 'a1',
+      original_amount: 40_000,
+      original_currency: 'VND',
+      exchange_rate: 1,
+      base_amount: 40_000,
+      split_mode: 'NONE',
+      splits: [],
+      e_invoice_tax_code: '',
+      e_invoice_number: '',
+      receipt_filename: '',
+      occurred_at: '2026-12-01',
+      queued_at: '2026-12-01T08:00:00.000Z',
+    });
+
+    await enqueueOfflineTx({
+      client_tx_id: 'cli_closed',
+      owner_uid: 'uid_owner',
+      workspace_id: ws.id,
+      cycle_id: closedCyc.id,
+      tx_type: 'EXPENSE',
+      title: 'Khách sạn USD khi mất mạng',
+      notes: 'Preserve splits & FX',
+      payer_member_id: SYSTEM_POOL_ID,
+      fund_id: 'f1',
+      payment_account_id: 'a1',
+      original_amount: 100,
+      original_currency: 'USD',
+      exchange_rate: 25_000,
+      base_amount: 2_500_000,
+      split_mode: 'EXACT_AMOUNT',
+      splits: [{ member_id: 'owner', weight: 1, amount: 2_500_000 }],
+      e_invoice_tax_code: '0300111222',
+      e_invoice_number: 'HOTEL-99',
+      receipt_filename: 'hotel.pdf',
+      occurred_at: '2026-12-02',
+      queued_at: '2026-12-01T09:00:00.000Z',
+    });
+
+    const queue = await listOfflineQueue(ws.id, 'uid_owner');
+    const flushRes = await flushOfflineQueueToServer({
+      workspace: ws,
+      cycles: [openCyc, closedCyc],
+      queue,
+      actor: owner,
+    });
+    expect(flushRes).toEqual({ synced: 1, quarantined: 1 });
+    expect(await listOfflineQueue(ws.id, 'uid_owner')).toHaveLength(0);
+
+    const quarantineList = listDocsIn(`workspaces/${ws.id}/sync_quarantine`) as unknown as SyncQuarantine[];
+    expect(quarantineList).toHaveLength(1);
+    const qItem = quarantineList[0];
+    expect(qItem.status).toBe('QUARANTINED');
+    expect(qItem.payload_json).toContain('USD');
+
+    // Move quarantined item into open cycle and verify preserved metadata
+    await resolveQuarantinedItem({
+      workspace: ws,
+      quarantined: qItem,
+      action: 'MOVE_TO_CYCLE',
+      targetOpenCycle: openCyc,
+      members: [owner],
+      actor: owner,
+    });
+    expect(store.get(`workspaces/${ws.id}/sync_quarantine/${qItem.id}`)?.status).toBe('MOVED');
+
+    const txs = listDocsIn(`workspaces/${ws.id}/transactions`) as unknown as LedgerTransaction[];
+    const movedTx = txs.find((t) => t.title === 'Khách sạn USD khi mất mạng');
+    expect(movedTx?.cycle_id).toBe(openCyc.id);
+    expect(movedTx?.original_currency).toBe('USD');
+    expect(movedTx?.exchange_rate).toBe(25_000);
+    expect(movedTx?.splits).toEqual([{ member_id: 'owner', weight: 1, amount: 2_500_000 }]);
+    expect(movedTx?.e_invoice_number).toBe('HOTEL-99');
+
+    // Discard path
+    store.set(`workspaces/${ws.id}/sync_quarantine/q_discard`, {
+      ...qItem,
+      id: 'q_discard',
+      status: 'QUARANTINED',
+    });
+    await resolveQuarantinedItem({
+      workspace: ws,
+      quarantined: { ...qItem, id: 'q_discard', status: 'QUARANTINED' },
+      action: 'DISCARD',
+      members: [owner],
+      actor: owner,
+    });
+    expect(store.get(`workspaces/${ws.id}/sync_quarantine/q_discard`)?.status).toBe('DISCARDED');
+  });
+
+  it('round-trips native JSON backup through parseFundHubBackup and importNativeWorkspaceBundle with exact balances', async () => {
+    const ws = makeWorkspace({ next_server_seq: 3 });
+    const cyc = makeCycle('cyc_orig', 'OPEN');
+    const owner = makeMember('owner', 'OWNER');
+    const m2 = makeMember('m2', 'MEMBER');
+    const fund: Fund = {
+      id: 'f1',
+      workspace_id: ws.id,
+      name: 'Quỹ chính',
+      code: 'MAIN',
+      budget_cap: 0,
+      sub_group_id: '',
+      is_active: true,
+      created_at: NOW,
+    };
+    const acc: PaymentAccount = {
+      id: 'a1',
+      workspace_id: ws.id,
+      name: 'VCB',
+      account_type: 'BANK',
+      bank_bin: '970436',
+      bank_name: 'Vietcombank',
+      account_number: '123456',
+      account_holder: 'OWNER',
+      opening_balance: 0,
+      currency: 'VND',
+      created_at: NOW,
+    };
+    const txs: LedgerTransaction[] = [
+      {
+        id: 'tx_1',
+        workspace_id: ws.id,
+        cycle_id: cyc.id,
+        server_seq: 1,
+        tx_type: 'CONTRIBUTION',
+        status: 'APPROVED',
+        title: 'Đóng quỹ',
+        notes: '',
+        payer_member_id: 'owner',
+        fund_id: 'f1',
+        to_fund_id: '',
+        payment_account_id: 'a1',
+        to_payment_account_id: '',
+        original_amount: 500_000,
+        original_currency: 'VND',
+        exchange_rate: 1,
+        base_amount: 500_000,
+        split_mode: 'NONE',
+        splits: [],
+        parent_transaction_id: '',
+        transfer_tag: '',
+        e_invoice_tax_code: '',
+        e_invoice_number: '',
+        receipt_filename: '',
+        created_by_uid: 'uid_owner',
+        created_by_member_id: 'owner',
+        approved_by_member_id: 'owner',
+        occurred_at: '2026-12-01',
+        created_at: NOW,
+        updated_at: NOW,
+      },
+      {
+        id: 'tx_2',
+        workspace_id: ws.id,
+        cycle_id: cyc.id,
+        server_seq: 2,
+        tx_type: 'EXPENSE',
+        status: 'APPROVED',
+        title: 'Ăn trưa',
+        notes: '',
+        payer_member_id: SYSTEM_POOL_ID,
+        fund_id: 'f1',
+        to_fund_id: '',
+        payment_account_id: 'a1',
+        to_payment_account_id: '',
+        original_amount: 200_000,
+        original_currency: 'VND',
+        exchange_rate: 1,
+        base_amount: 200_000,
+        split_mode: 'EQUAL',
+        splits: [
+          { member_id: 'owner', weight: 1, amount: 100_000 },
+          { member_id: 'm2', weight: 1, amount: 100_000 },
+        ],
+        parent_transaction_id: '',
+        transfer_tag: '',
+        e_invoice_tax_code: '',
+        e_invoice_number: '',
+        receipt_filename: '',
+        created_by_uid: 'uid_owner',
+        created_by_member_id: 'owner',
+        approved_by_member_id: 'owner',
+        occurred_at: '2026-12-02',
+        created_at: NOW,
+        updated_at: NOW,
+      },
+    ];
+
+    const origMetrics = computeCycleMetrics(cyc, [owner, m2], txs);
+
+    const exported = buildWorkspaceJsonExport({
+      workspace: ws,
+      data: {
+        subGroups: [],
+        members: [owner, m2],
+        funds: [fund],
+        fundPermissions: [],
+        accounts: [acc],
+        cycles: [cyc],
+        transactions: txs,
+        recurringRules: [],
+        contributionRequests: [],
+        unmatchedIncoming: [],
+        settlementItems: [],
+        overdueDebts: [],
+        syncQuarantine: [],
+        auditLogs: [],
+        exportBundles: [],
+      },
+    });
+    const parsedJson = JSON.parse(await exported.blob.text()) as unknown;
+    const inspected = parseFundHubBackup(parsedJson);
+    expect(inspected.totalWorkspaces).toBe(1);
+
+    const imported = await importNativeWorkspaceBundle({
+      entry: inspected.workspaces[0],
+      ownerUid: 'uid_owner',
+      ownerEmail: 'owner@example.com',
+      ownerDisplayName: 'Owner',
+    });
+
+    expect(imported.workspaceId).not.toBe(ws.id);
+    expect(imported.transactionsImported).toBe(2);
+
+    const newMembers = listDocsIn(`workspaces/${imported.workspaceId}/members`) as unknown as WorkspaceMember[];
+    const newCycles = listDocsIn(`workspaces/${imported.workspaceId}/cycles`) as unknown as Cycle[];
+    const newTxs = listDocsIn(`workspaces/${imported.workspaceId}/transactions`) as unknown as LedgerTransaction[];
+    const newFunds = listDocsIn(`workspaces/${imported.workspaceId}/funds`) as unknown as Fund[];
+    const newAccs = listDocsIn(`workspaces/${imported.workspaceId}/payment_accounts`) as unknown as PaymentAccount[];
+
+    expect(newMembers.every((m) => m.id !== owner.id && m.id !== m2.id)).toBe(true);
+    expect(newCycles[0].id).not.toBe(cyc.id);
+    expect(newTxs.every((t) => t.cycle_id === newCycles[0].id)).toBe(true);
+    expect(newTxs.every((t) => t.fund_id === newFunds[0].id && t.payment_account_id === newAccs[0].id)).toBe(true);
+
+    const restoredMetrics = computeCycleMetrics(newCycles[0], newMembers, newTxs);
+    expect(restoredMetrics.pool_balance).toBe(origMetrics.pool_balance);
+    expect(restoredMetrics.total_contributions).toBe(origMetrics.total_contributions);
+    expect(restoredMetrics.total_expenses).toBe(origMetrics.total_expenses);
+    expect(restoredMetrics.invariant_diff).toBe(0);
+  });
+});

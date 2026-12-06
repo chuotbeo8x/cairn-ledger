@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -81,12 +81,14 @@ const emu = spawn(
 );
 
 let logs = '';
-emu.stdout?.on('data', (chunk) => {
+const appendLog = (chunk) => {
   logs += chunk.toString();
-});
-emu.stderr?.on('data', (chunk) => {
-  logs += chunk.toString();
-});
+  if (logs.length > 65536) {
+    logs = logs.slice(-65536);
+  }
+};
+emu.stdout?.on('data', appendLog);
+emu.stderr?.on('data', appendLog);
 
 const exitPromise = new Promise((_, reject) => {
   emu.once('exit', (code) => {
@@ -94,15 +96,28 @@ const exitPromise = new Promise((_, reject) => {
   });
 });
 
+function runVitestAsync(vitestEntry, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [vitestEntry, 'run', 'tests/rules/firestoreRules.spec.ts'],
+      { stdio: 'inherit', env },
+    );
+    child.once('error', reject);
+    child.once('exit', (code, signal) => {
+      if (signal) {
+        resolve(1);
+      } else {
+        resolve(code ?? 1);
+      }
+    });
+  });
+}
+
 try {
   await Promise.race([waitForPort(HOST, PORT), exitPromise]);
   const vitestEntry = path.resolve(process.cwd(), 'node_modules/vitest/vitest.mjs');
-  const res = spawnSync(
-    process.execPath,
-    [vitestEntry, 'run', 'tests/rules/firestoreRules.spec.ts'],
-    { stdio: 'inherit', env: cleanEnv },
-  );
-  process.exitCode = res.status ?? 1;
+  process.exitCode = await runVitestAsync(vitestEntry, cleanEnv);
 } catch (err) {
   console.error(err);
   if (logs) console.error(logs);

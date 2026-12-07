@@ -385,9 +385,8 @@ export function doesTransactionRequireApproval(params: {
   if (params.forceApproved) return false;
   if (params.workspace.mode === 'PERSONAL' || !params.workspace.approval_required) return false;
 
-  const isAdminActor =
-    params.actorMember?.base_role === 'OWNER' ||
-    params.actorMember?.base_role === 'ADMIN';
+  const effectiveRole = getEffectiveWorkspaceRole(params.workspace, params.actorMember);
+  const isAdminActor = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
 
   const isGovernedType =
     params.txType === 'EXPENSE' ||

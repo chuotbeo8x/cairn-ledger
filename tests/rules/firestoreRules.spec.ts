@@ -10,6 +10,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  runTransaction,
   setDoc,
   updateDoc,
   writeBatch,
@@ -1249,6 +1250,176 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       updateDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_mem_draft'), {
         server_seq: 99,
         updated_at: NOW,
+      }),
+    );
+  });
+
+  it('allows atomic postLedgerTransaction ("Ghi nhanh thu chi") with next_server_seq fast-path and multi-member splits', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_viewer'), baseMemberDoc('m_viewer', 'uid_viewer', 'VIEWER'));
+      await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+      await setDoc(doc(db, 'workspaces/ws_arch'), baseWorkspaceDoc({ id: 'ws_arch', archived: true }));
+      await setDoc(doc(db, 'workspaces/ws_arch/cycles/cyc_arch'), baseCycleDoc('OPEN', { id: 'cyc_arch', workspace_id: 'ws_arch' }));
+    });
+
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const memberDb = testEnv
+      .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+      .firestore();
+    const viewerDb = testEnv
+      .authenticatedContext('uid_viewer', { email: 'view@example.com', email_verified: true })
+      .firestore();
+
+    const sixSplits = [
+      { member_id: 'm1', weight: 1, amount: 20_000 },
+      { member_id: 'm2', weight: 1, amount: 20_000 },
+      { member_id: 'm3', weight: 1, amount: 20_000 },
+      { member_id: 'm4', weight: 1, amount: 20_000 },
+      { member_id: 'm5', weight: 1, amount: 20_000 },
+      { member_id: 'm6', weight: 1, amount: 20_000 },
+    ];
+
+    // OWNER succeeds with atomic APPROVED 6-split EXPENSE + next_server_seq +1
+    await assertSucceeds(
+      runTransaction(ownerDb, async (tx) => {
+        const wsRef = doc(ownerDb, 'workspaces/ws_1');
+        const wsSnap = await tx.get(wsRef);
+        const seq = wsSnap.data()?.next_server_seq as number;
+        tx.set(
+          doc(ownerDb, 'workspaces/ws_1/transactions/tx_quick_owner'),
+          baseTxDoc({
+            id: 'tx_quick_owner',
+            server_seq: seq,
+            status: 'APPROVED',
+            original_amount: 120_000,
+            base_amount: 120_000,
+            splits: sixSplits,
+          }),
+        );
+        tx.update(wsRef, { next_server_seq: seq + 1, updated_at: NOW });
+      }),
+    );
+
+    // MEMBER succeeds with atomic PENDING 6-split EXPENSE + next_server_seq +1
+    await assertSucceeds(
+      runTransaction(memberDb, async (tx) => {
+        const wsRef = doc(memberDb, 'workspaces/ws_1');
+        const wsSnap = await tx.get(wsRef);
+        const seq = wsSnap.data()?.next_server_seq as number;
+        tx.set(
+          doc(memberDb, 'workspaces/ws_1/transactions/tx_quick_member'),
+          baseTxDoc({
+            id: 'tx_quick_member',
+            server_seq: seq,
+            status: 'PENDING',
+            original_amount: 120_000,
+            base_amount: 120_000,
+            splits: sixSplits,
+            created_by_uid: 'uid_member',
+            created_by_member_id: 'm_member',
+            approved_by_member_id: '',
+          }),
+        );
+        tx.update(wsRef, { next_server_seq: seq + 1, updated_at: NOW });
+      }),
+    );
+
+    // VIEWER cannot increment next_server_seq or post quick transaction
+    await assertFails(
+      updateDoc(doc(viewerDb, 'workspaces/ws_1'), {
+        next_server_seq: 4,
+        updated_at: NOW,
+      }),
+    );
+
+    // Jumping next_server_seq by +2 fails
+    await assertFails(
+      updateDoc(doc(memberDb, 'workspaces/ws_1'), {
+        next_server_seq: 5,
+        updated_at: NOW,
+      }),
+    );
+
+    // Mutating workspace name alongside next_server_seq by non-admin fails
+    await assertFails(
+      updateDoc(doc(memberDb, 'workspaces/ws_1'), {
+        next_server_seq: 4,
+        name: 'Hijacked Group',
+        updated_at: NOW,
+      }),
+    );
+
+    // Posting into archived workspace fails
+    await assertFails(
+      updateDoc(doc(ownerDb, 'workspaces/ws_arch'), {
+        next_server_seq: 2,
+        updated_at: NOW,
+      }),
+    );
+  });
+
+  it('enforces multi-subgroup member updates (sub_group_ids) via canAdminUpdateMember and canSelfUpdateMember without member_secrets', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+    });
+
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const memberDb = testEnv
+      .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+      .firestore();
+
+    // OWNER can create a member with multi-group tags and update existing member without member_secrets doc
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'workspaces/ws_1/members/m_tagged'),
+        baseMemberDoc('m_tagged', '', 'MEMBER', {
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          sub_group_id: 'sg_1',
+          sub_group_ids: ['sg_1', 'sg_2'],
+        }),
+      ),
+    );
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'workspaces/ws_1/members/m_member'), {
+        sub_group_id: 'sg_1',
+        sub_group_ids: ['sg_1', 'sg_2'],
+      }),
+    );
+
+    // OWNER fails when sub_group_ids exceeds 25 items
+    await assertFails(
+      updateDoc(doc(ownerDb, 'workspaces/ws_1/members/m_member'), {
+        sub_group_id: 'sg_0',
+        sub_group_ids: Array.from({ length: 26 }, (_, i) => `sg_${i}`),
+      }),
+    );
+
+    // MEMBER can update own display_name, but cannot mutate sub_group_ids or base_role
+    await assertSucceeds(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/members/m_member'), {
+        display_name: 'Member Renamed',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/members/m_member'), {
+        sub_group_id: 'sg_2',
+        sub_group_ids: ['sg_2'],
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(memberDb, 'workspaces/ws_1/members/m_member'), {
+        base_role: 'ADMIN',
       }),
     );
   });

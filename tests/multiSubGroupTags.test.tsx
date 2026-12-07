@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -143,6 +145,7 @@ vi.mock('firebase/firestore', () => ({
   deleteDoc: async (ref: { path: string }) => {
     store.delete(ref.path);
   },
+  runTransaction: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => fn({}),
   writeBatch: () => {
     const ops: Array<
       | { type: 'set'; path: string; data: Record<string, unknown> }
@@ -206,6 +209,7 @@ import {
   deleteSubGroup,
   updateWorkspaceMember,
 } from '../src/services/ledger/memberAndSubGroupService.ts';
+import { doesTransactionRequireApproval } from '../src/services/ledger/transactionService.ts';
 import { MemberSplitGrid } from '../src/components/composer/MemberSplitGrid.tsx';
 import {
   SubGroup,
@@ -509,5 +513,85 @@ describe('MembersSubGroupsView & MemberSplitGrid multi-group UI', () => {
 
     const badge = screen.getByText('Team Sáng +1');
     expect(badge.getAttribute('title')).toBe('Team Sáng, Team Tối');
+  });
+
+  it('keeps every firestore.rules function within Firebase 10-let limit and includes sub_group_ids', () => {
+    const rulesText = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+    const lines = rulesText.split('\n');
+    const fnBodies = new Map<string, { lets: number; body: string }>();
+
+    let curName: string | null = null;
+    let curLets = 0;
+    let curDepth = 0;
+    let curLines: string[] = [];
+
+    for (const line of lines) {
+      if (!curName) {
+        const fnMatch = line.match(/^\s*function\s+([a-zA-Z0-9_]+)/);
+        if (fnMatch) {
+          const fnName = fnMatch[1];
+          curName = fnName;
+          curLets = 0;
+          curDepth = (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+          curLines = [line];
+          if (/\blet\s+/.test(line)) curLets += 1;
+          if (curDepth <= 0 && line.includes('}')) {
+            fnBodies.set(fnName, { lets: curLets, body: curLines.join('\n') });
+            curName = null;
+          }
+        }
+        continue;
+      }
+      curLines.push(line);
+      if (/^\s*let\s+/.test(line)) curLets += 1;
+      curDepth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+      if (curDepth <= 0) {
+        fnBodies.set(curName, { lets: curLets, body: curLines.join('\n') });
+        curName = null;
+      }
+    }
+
+    expect(fnBodies.size).toBeGreaterThan(20);
+    for (const [name, info] of fnBodies.entries()) {
+      expect(info.lets, `${name} has ${info.lets} let bindings (> 10 limit)`).toBeLessThanOrEqual(10);
+    }
+    expect(fnBodies.get('isValidMember')?.body).toContain('sub_group_ids');
+    expect(fnBodies.get('canAdminUpdateMember')?.body).toContain('sub_group_ids');
+  });
+
+  it('aligns doesTransactionRequireApproval with workspace.member_roles via getEffectiveWorkspaceRole', () => {
+    const ws = makeWorkspace({
+      approval_required: true,
+      owner_uid: 'uid_owner',
+      member_uids: ['uid_owner', 'uid_stale_admin'],
+      member_roles: {
+        uid_owner: 'OWNER',
+        uid_stale_admin: 'MEMBER',
+      },
+    });
+    const staleAdminMember = makeMember('m_stale', 'Huy', {
+      user_id: 'uid_stale_admin',
+      base_role: 'ADMIN',
+    });
+
+    expect(
+      doesTransactionRequireApproval({
+        workspace: ws,
+        actorMember: staleAdminMember,
+        txType: 'EXPENSE',
+      }),
+    ).toBe(true);
+
+    const ownerByUidOnly = makeMember('m_owner_demoted_cache', 'An', {
+      user_id: 'uid_owner',
+      base_role: 'MEMBER',
+    });
+    expect(
+      doesTransactionRequireApproval({
+        workspace: ws,
+        actorMember: ownerByUidOnly,
+        txType: 'EXPENSE',
+      }),
+    ).toBe(false);
   });
 });

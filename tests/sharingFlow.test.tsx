@@ -253,19 +253,19 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     expect(screen.getByRole('button', { name: 'Tải lại số liệu mới nhất' })).toBeTruthy();
   });
 
-  it('switches to compact searchable member picker when > 8 members, avoids hardcoded VND/0 ₫, and exposes Copy Amount', async () => {
+  it('omits redundant top picker, provides diacritic-insensitive member search (> 6), Reset/toggle selection, avoids 0 ₫, and exposes Copy Amount', async () => {
     const copySpy = vi.spyOn(PlatformBridge, 'copyText').mockResolvedValue(true);
     const largeMembers = Array.from({ length: 10 }, (_, idx) => ({
       member_id: `m_${idx + 1}`,
-      display_name: `Member ${idx + 1}`,
+      display_name: idx === 9 ? 'Mr Quý' : `Member ${idx + 1}`,
       member_kind: 'VIRTUAL_INDIVIDUAL' as const,
       default_weight: 1,
       sponsored_by_member_id: '',
-      contributions_paid: idx === 0 ? 50 : 100,
+      contributions_paid: idx === 0 ? 50 : idx === 9 ? 125 : 100,
       p2p_paid: 0,
       expense_shares: 100,
       unsettled_advances: 0,
-      net_position: idx === 0 ? -50 : 0,
+      net_position: idx === 0 ? -50 : idx === 9 ? 25 : 0,
       reference_code: `T12 M${idx + 1}`,
       claim_token_hash: '',
       claim_role: 'MEMBER' as const,
@@ -282,8 +282,8 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
       cycle_status: 'OPEN',
       base_currency: 'USD',
       privacy_masked: false,
-      pool_balance: 950,
-      total_contributions: 950,
+      pool_balance: 975,
+      total_contributions: 975,
       total_expenses: 0,
       bank_bin: '970436',
       bank_name: 'Vietcombank',
@@ -310,8 +310,12 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
       expect(screen.getByText('Team Trip USD')).toBeTruthy();
     });
 
-    // Searchable dropdown trigger replaces 10-chip grid (> 8 members)
-    expect(screen.getByText(/Member 1 \(Đóng 50 USD\)/i)).toBeTruthy();
+    // Redundant top member-picker card is removed
+    expect(screen.queryByText(/Chạm tên bạn để xem phần mình/i)).toBeNull();
+
+    // Personal Summary Card renders selected member and "Xem chung" reset button
+    expect(screen.getByText('Chi tiết phần của bạn')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Xem chung/i })).toBeTruthy();
 
     // Never renders hardcoded '0 ₫' when currency is USD
     expect(screen.queryByText('0 ₫')).toBeNull();
@@ -321,6 +325,33 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     expect(copyAmtButtons.length).toBeGreaterThanOrEqual(1);
     fireEvent.click(copyAmtButtons[0]);
     expect(copySpy).toHaveBeenCalledWith('50');
+
+    // Inline member search box appears when > 6 members and bypasses 6-row pagination
+    expect(screen.queryByText('Mr Quý')).toBeNull();
+    expect(screen.getByRole('button', { name: /Xem thêm \(4 người\)/i })).toBeTruthy();
+    const searchInput = screen.getByRole('searchbox', { name: /Tìm nhanh tên thành viên/i });
+    fireEvent.change(searchInput, { target: { value: 'quy' } });
+    expect(screen.getByText('Mr Quý')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Xem thêm/i })).toBeNull();
+
+    // Clear search restores normal pagination
+    fireEvent.click(screen.getByRole('button', { name: /Xóa tìm kiếm/i }));
+    expect(screen.queryByText('Mr Quý')).toBeNull();
+    expect(screen.getByRole('button', { name: /Xem thêm \(4 người\)/i })).toBeTruthy();
+
+    // Clicking "Xem chung" resets to general view
+    fireEvent.click(screen.getByRole('button', { name: /Xem chung/i }));
+    expect(screen.queryByText('Chi tiết phần của bạn')).toBeNull();
+
+    // Clicking a member row selects it, and clicking the already-selected row toggles off
+    const member1Row = screen.getByRole('button', { name: /Member 1/i });
+    fireEvent.click(member1Row);
+    expect(screen.getByText('Chi tiết phần của bạn')).toBeTruthy();
+    expect(member1Row.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(member1Row);
+    expect(screen.queryByText('Chi tiết phần của bạn')).toBeNull();
+    expect(member1Row.getAttribute('aria-pressed')).toBe('false');
   });
 });
 

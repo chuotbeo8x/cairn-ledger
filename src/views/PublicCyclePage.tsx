@@ -10,15 +10,16 @@ import {
   ChevronUp,
   Copy,
   RefreshCw,
+  Search,
   Share2,
   ShieldCheck,
   UserCheck,
-  UserRound,
   X,
 } from 'lucide-react';
 import { Lang, PublicCycleProjection, PublicMemberSummary, SYSTEM_POOL_ID } from '../types/ledger.ts';
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { findBankByBin } from '../core/vietqr.ts';
+import { normalizeSearchText } from '../core/searchText.ts';
 import { renderSettlementCardPng } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { hashClaimToken } from '../services/ledger/shared.ts';
@@ -28,7 +29,6 @@ import {
 } from '../services/ledger/offlineAndSharingService.ts';
 import { auth, signInWithGoogle } from '../lib/firebaseAuth.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
-import { AppSelect } from '../components/AppSelect.tsx';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
 import { useDict } from '../i18n/translations.ts';
 
@@ -73,6 +73,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   const [claimTokenHash, setClaimTokenHash] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string>(initialMemberId || '');
   const [memberFilter, setMemberFilter] = useState<MemberFilter>('all');
+  const [memberSearch, setMemberSearch] = useState('');
   const [txFilter, setTxFilter] = useState<TxFilter>('all');
   const [rightTab, setRightTab] = useState<'members' | 'txs'>('members');
   const [memberLimit, setMemberLimit] = useState(6);
@@ -81,6 +82,8 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string>('');
   const qrSectionRef = useRef<HTMLDivElement | null>(null);
+  const membersSectionRef = useRef<HTMLDivElement | null>(null);
+  const autoSelectedKeyRef = useRef<string>('');
 
   // Inject strict <meta name="robots" content="noindex" />
   useEffect(() => {
@@ -155,22 +158,24 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
     [data, claimTokenHash],
   );
 
-  // Auto-select member from #m=claimToken or #u=memberId
+  // Auto-select member from #m=claimToken or #u=memberId once per target so "Xem chung" stays reset
   useEffect(() => {
-    if (claimedMember) {
-      setSelectedMemberId(claimedMember.member_id);
-    } else if (initialMemberId && data?.members_summary.some((m) => m.member_id === initialMemberId)) {
-      setSelectedMemberId(initialMemberId);
-    }
-  }, [claimedMember, initialMemberId, data]);
+    const targetId =
+      claimedMember?.member_id ||
+      (initialMemberId && data?.members_summary.some((m) => m.member_id === initialMemberId)
+        ? initialMemberId
+        : '');
+    if (!targetId) return;
+    const key = `${publicToken}:${targetId}`;
+    if (autoSelectedKeyRef.current === key) return;
+    autoSelectedKeyRef.current = key;
+    setSelectedMemberId(targetId);
+  }, [claimedMember, initialMemberId, data, publicToken]);
 
   const activeMember: PublicMemberSummary | undefined = useMemo(() => {
-    if (!data) return undefined;
-    if (selectedMemberId) {
-      return data.members_summary.find((m) => m.member_id === selectedMemberId);
-    }
-    return claimedMember;
-  }, [data, selectedMemberId, claimedMember]);
+    if (!data || !selectedMemberId) return undefined;
+    return data.members_summary.find((m) => m.member_id === selectedMemberId);
+  }, [data, selectedMemberId]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -185,9 +190,14 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
     setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 1800);
   };
 
-  const handleSelectMember = (memberId: string, scrollToQr = false) => {
-    setSelectedMemberId((prev) => (prev === memberId && !scrollToQr ? '' : memberId));
-    if (scrollToQr) {
+  const handleSelectMember = (
+    memberId: string,
+    options: { scrollToQr?: boolean; toggle?: boolean } = {},
+  ) => {
+    const { scrollToQr = false, toggle = true } = options;
+    const isDeselecting = toggle && selectedMemberId === memberId;
+    setSelectedMemberId(isDeselecting ? '' : memberId);
+    if (!isDeselecting && scrollToQr) {
       setTimeout(() => {
         if (typeof qrSectionRef.current?.scrollIntoView === 'function') {
           qrSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -288,13 +298,25 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
     showToast(lang === 'vi' ? 'Đã chuẩn bị ảnh & đường dẫn chia sẻ.' : 'Ready to share.');
   };
 
+  const normalizedMemberSearch = useMemo(
+    () => normalizeSearchText(memberSearch),
+    [memberSearch],
+  );
+
   const filteredMembers = useMemo(() => {
     if (!data) return [];
     const sorted = [...data.members_summary].sort((a, b) => a.net_position - b.net_position);
-    if (memberFilter === 'due') return sorted.filter((m) => m.net_position < 0);
-    if (memberFilter === 'settled') return sorted.filter((m) => m.net_position >= 0);
-    return sorted;
-  }, [data, memberFilter]);
+    const byStatus =
+      memberFilter === 'due'
+        ? sorted.filter((m) => m.net_position < 0)
+        : memberFilter === 'settled'
+          ? sorted.filter((m) => m.net_position >= 0)
+          : sorted;
+    if (!normalizedMemberSearch) return byStatus;
+    return byStatus.filter((m) =>
+      normalizeSearchText(m.display_name).includes(normalizedMemberSearch),
+    );
+  }, [data, memberFilter, normalizedMemberSearch]);
 
   const filteredTxs = useMemo(() => {
     if (!data) return [];
@@ -384,6 +406,9 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   const activePurpose = activeMember?.reference_code || `${data.cycle_code} NOP QUY`;
   const dueCount = data.members_summary.filter((m) => m.net_position < 0).length;
   const settledCount = data.members_summary.length - dueCount;
+  const visibleMembers = normalizedMemberSearch
+    ? filteredMembers
+    : filteredMembers.slice(0, memberLimit);
   const canClaim = Boolean(
     claimedMember &&
       activeMember?.member_id === claimedMember.member_id &&
@@ -598,101 +623,6 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
           </div>
         </section>
 
-        {/* Interactive "Bạn là ai?" Picker */}
-        {data.members_summary.length > 0 && (
-          <section className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-2xs">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-1.5">
-                <UserRound className="w-4 h-4 text-brand shrink-0" />
-                <h2 className="text-sm font-bold text-slate-900">
-                  {lang === 'vi'
-                    ? 'Chạm tên bạn để xem phần mình & mã QR'
-                    : 'Tap your name for your exact VietQR'}
-                </h2>
-              </div>
-              {activeMember && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedMemberId('')}
-                  className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Xem chung' : 'Reset'}</span>
-                </button>
-              )}
-            </div>
-
-            {data.members_summary.length > 8 ? (
-              <AppSelect
-                searchable
-                value={activeMember?.member_id || ''}
-                onChange={(val) => {
-                  if (!val) setSelectedMemberId('');
-                  else handleSelectMember(val, true);
-                }}
-                placeholder={lang === 'vi' ? 'Tìm và chọn tên bạn...' : 'Search and select your name...'}
-                className="w-full h-11 rounded-xl text-sm"
-                options={[
-                  { value: '', label: lang === 'vi' ? '-- Chọn thành viên để xem QR --' : '-- Select member for VietQR --' },
-                  ...data.members_summary.map((m) => {
-                    const statusSuffix =
-                      m.net_position < 0
-                        ? `${lang === 'vi' ? 'Đóng' : 'Due'} ${formatCurrency(Math.abs(m.net_position), data.base_currency)}`
-                        : m.net_position > 0
-                          ? `+${formatCurrency(m.net_position, data.base_currency)}`
-                          : lang === 'vi'
-                            ? 'Đã đủ'
-                            : 'Settled';
-                    return {
-                      value: m.member_id,
-                      label: `${m.display_name} (${statusSuffix})`,
-                    };
-                  }),
-                ]}
-              />
-            ) : (
-              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch gap-1.5">
-                {data.members_summary.map((m) => {
-                  const isSelected = activeMember?.member_id === m.member_id;
-                  return (
-                    <button
-                      key={m.member_id}
-                      type="button"
-                      onClick={() => handleSelectMember(m.member_id, false)}
-                      className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-left transition-all min-w-0 ${
-                        isSelected
-                          ? 'border-brand bg-brand text-white shadow-xs'
-                          : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="text-xs font-bold leading-snug break-words">{m.display_name}</div>
-                      <div
-                        className={`text-[11px] font-mono tabular-nums mt-0.5 ${
-                          isSelected
-                            ? 'text-sky-100'
-                            : m.net_position < 0
-                              ? 'text-red-600 font-semibold'
-                              : m.net_position > 0
-                                ? 'text-emerald-700 font-semibold'
-                                : 'text-slate-500'
-                        }`}
-                      >
-                        {m.net_position < 0
-                          ? `${lang === 'vi' ? 'Đóng' : 'Due'} ${formatCurrency(Math.abs(m.net_position), data.base_currency)}`
-                          : m.net_position > 0
-                            ? `+${formatCurrency(m.net_position, data.base_currency)}`
-                            : lang === 'vi'
-                              ? 'Đã đủ'
-                              : 'Settled'}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
-
         {/* Responsive 2-Column Workspace on Desktop, Single-Column Flow on Mobile */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* LEFT COLUMN (Mobile top): Personal Breakdown + VietQR + Settlement Transfers */}
@@ -700,74 +630,85 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
             {/* Personal Status Card (when a member is selected) */}
             {activeMember && (
               <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-brand">
                       {lang === 'vi' ? 'Chi tiết phần của bạn' : 'Your Personal Summary'}
                     </div>
-                    <h2 className="text-lg font-bold text-slate-900 truncate mt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMemberId('')}
+                      className="min-h-[34px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>{lang === 'vi' ? 'Xem chung' : 'Reset'}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3">
+                    <h2 className="text-lg font-bold text-slate-900 truncate min-w-0 pt-0.5">
                       {activeMember.display_name}
                     </h2>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-xs text-slate-600">
-                      {amountDue > 0
-                        ? lang === 'vi'
-                          ? 'Cần đóng thêm'
-                          : 'Amount Due'
-                        : activeMember.net_position > 0
+                    <div className="text-right shrink-0">
+                      <div className="text-xs text-slate-600">
+                        {amountDue > 0
                           ? lang === 'vi'
-                            ? 'Được nhận lại'
-                            : 'Refundable'
-                          : lang === 'vi'
-                            ? 'Trạng thái'
-                            : 'Status'}
-                    </div>
-                    <div
-                      className={`font-mono text-xl font-bold tabular-nums ${
-                        amountDue > 0
-                          ? 'text-red-600'
+                            ? 'Cần đóng thêm'
+                            : 'Amount Due'
                           : activeMember.net_position > 0
-                            ? 'text-emerald-700'
-                            : 'text-emerald-700'
-                      }`}
-                    >
-                      {amountDue > 0
-                        ? formatCurrency(amountDue, data.base_currency)
-                        : activeMember.net_position > 0
-                          ? formatCurrency(activeMember.net_position, data.base_currency, true)
-                          : lang === 'vi'
-                            ? 'Đã đủ ✓'
-                            : 'Settled ✓'}
-                    </div>
-                    {amountDue > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopyField(
-                            'amt',
-                            String(Math.round(amountDue)),
-                            lang === 'vi' ? 'Đã chép số tiền cần đóng.' : 'Copied amount due.',
-                          )
-                        }
-                        className="mt-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
-                      >
-                        {copiedKey === 'amt' ? (
-                          <Check className="w-3 h-3 text-emerald-600 shrink-0" />
-                        ) : (
-                          <Copy className="w-3 h-3 text-brand shrink-0" />
-                        )}
-                        <span>
-                          {copiedKey === 'amt'
                             ? lang === 'vi'
-                              ? 'Đã chép'
-                              : 'Copied'
+                              ? 'Được nhận lại'
+                              : 'Refundable'
                             : lang === 'vi'
-                              ? 'Chép số tiền'
-                              : 'Copy amount'}
-                        </span>
-                      </button>
-                    )}
+                              ? 'Trạng thái'
+                              : 'Status'}
+                      </div>
+                      <div
+                        className={`font-mono text-xl font-bold tabular-nums ${
+                          amountDue > 0
+                            ? 'text-red-600'
+                            : activeMember.net_position > 0
+                              ? 'text-emerald-700'
+                              : 'text-emerald-700'
+                        }`}
+                      >
+                        {amountDue > 0
+                          ? formatCurrency(amountDue, data.base_currency)
+                          : activeMember.net_position > 0
+                            ? formatCurrency(activeMember.net_position, data.base_currency, true)
+                            : lang === 'vi'
+                              ? 'Đã đủ ✓'
+                              : 'Settled ✓'}
+                      </div>
+                      {amountDue > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyField(
+                              'amt',
+                              String(Math.round(amountDue)),
+                              lang === 'vi' ? 'Đã chép số tiền cần đóng.' : 'Copied amount due.',
+                            )
+                          }
+                          className="mt-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                        >
+                          {copiedKey === 'amt' ? (
+                            <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+                          ) : (
+                            <Copy className="w-3 h-3 text-brand shrink-0" />
+                          )}
+                          <span>
+                            {copiedKey === 'amt'
+                              ? lang === 'vi'
+                                ? 'Đã chép'
+                                : 'Copied'
+                              : lang === 'vi'
+                                ? 'Chép số tiền'
+                                : 'Copy amount'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -818,6 +759,28 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                   </div>
                 )}
               </section>
+            )}
+
+            {!activeMember && data.members_summary.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRightTab('members');
+                  setTimeout(() => {
+                    if (typeof membersSectionRef.current?.scrollIntoView === 'function') {
+                      membersSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                  }, 40);
+                }}
+                className="lg:hidden w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center justify-between gap-2 shadow-2xs"
+              >
+                <span className="truncate">
+                  {lang === 'vi'
+                    ? 'Chọn tên bạn ở danh sách bên dưới để lấy mã QR riêng'
+                    : 'Tap your name in the list below for your personal QR'}
+                </span>
+                <ChevronDown className="w-4 h-4 text-brand shrink-0" />
+              </button>
             )}
 
             {/* Native EMVCo VietQR Card */}
@@ -892,7 +855,10 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                       <button
                         key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
                         type="button"
-                        onClick={() => targetMemberId && handleSelectMember(targetMemberId, true)}
+                        onClick={() =>
+                          targetMemberId &&
+                          handleSelectMember(targetMemberId, { scrollToQr: true, toggle: false })
+                        }
                         className="w-full text-left px-4 py-2.5 flex items-center justify-between gap-2.5 text-xs hover:bg-slate-50 transition-colors"
                       >
                         <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
@@ -917,7 +883,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
           </div>
 
           {/* RIGHT COLUMN: Tabbed Members Overview & Transparent Transaction Feed (Lazy-paginated) */}
-          <div className="lg:col-span-7">
+          <div ref={membersSectionRef} className="lg:col-span-7 scroll-mt-16">
             <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
               <div className="px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
@@ -1026,20 +992,66 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                 )}
               </div>
 
+              {rightTab === 'members' && data.members_summary.length > 0 && (
+                <div className="px-4 py-2 border-b border-slate-100 bg-slate-50/50 space-y-2">
+                  {data.members_summary.length > 6 && (
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="search"
+                        value={memberSearch}
+                        onChange={(e) => setMemberSearch(e.target.value)}
+                        placeholder={lang === 'vi' ? 'Tìm nhanh tên thành viên...' : 'Search member name...'}
+                        aria-label={lang === 'vi' ? 'Tìm nhanh tên thành viên' : 'Search member name'}
+                        className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand [&::-webkit-search-cancel-button]:appearance-none"
+                      />
+                      {memberSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setMemberSearch('')}
+                          aria-label={lang === 'vi' ? 'Xóa tìm kiếm' : 'Clear search'}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="text-[11px] text-slate-500">
+                    {activeMember
+                      ? lang === 'vi'
+                        ? `Đang xem phần của ${activeMember.display_name} · Chạm lại để xem chung`
+                        : `Viewing ${activeMember.display_name} · Tap again to reset`
+                      : lang === 'vi'
+                        ? 'Chạm vào tên bạn để xem phần riêng & mã QR'
+                        : 'Tap your name to view your breakdown & VietQR'}
+                  </div>
+                </div>
+              )}
+
               {rightTab === 'members' ? (
                 <div className="divide-y divide-slate-100">
                   {filteredMembers.length === 0 ? (
                     <div className="px-4 py-8 text-center text-xs text-slate-500">
-                      {lang === 'vi' ? 'Không có thành viên nào trong mục này.' : 'No members in this group.'}
+                      {normalizedMemberSearch
+                        ? lang === 'vi'
+                          ? 'Không tìm thấy thành viên phù hợp.'
+                          : 'No matching members found.'
+                        : lang === 'vi'
+                          ? 'Không có thành viên nào trong mục này.'
+                          : 'No members in this group.'}
                     </div>
                   ) : (
-                    filteredMembers.slice(0, memberLimit).map((m) => {
+                    visibleMembers.map((m) => {
                       const isSelected = activeMember?.member_id === m.member_id;
                       return (
                         <button
                           key={m.member_id}
                           type="button"
-                          onClick={() => handleSelectMember(m.member_id, true)}
+                          aria-pressed={isSelected}
+                          onClick={() =>
+                            handleSelectMember(m.member_id, { scrollToQr: true, toggle: true })
+                          }
                           className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
                             isSelected ? 'bg-sky-50/80' : 'hover:bg-slate-50'
                           }`}
@@ -1097,7 +1109,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                       );
                     })
                   )}
-                  {filteredMembers.length > memberLimit && (
+                  {!normalizedMemberSearch && filteredMembers.length > memberLimit && (
                     <div className="p-2.5 text-center bg-slate-50/60">
                       <button
                         type="button"

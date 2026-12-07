@@ -357,7 +357,7 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     expect(screen.queryByText('Trần Thị Quỳnh')).toBeNull();
     expect(screen.getByRole('button', { name: /Xem thêm \(4 người\)/i })).toBeTruthy();
 
-    // Clicking "Xem chung" resets to general view and expands Hero Card back to full width
+    // "Xem chung" closes the personal card, resets to general view and scrolls to member list
     fireEvent.click(screen.getByRole('button', { name: /Xem chung/i }));
     expect(screen.queryByText('Chi tiết phần của bạn')).toBeNull();
     expect(heroSection.className).toContain('lg:col-span-12');

@@ -365,9 +365,8 @@ service cloud.firestore {
         sp is list && n <= 50 &&
         (n == 0 || (
           isValidSplitItem(sp[0], allowNeg) &&
-          (n <= 1 || (isValidSplitItem(sp[1], allowNeg) && isValidSplitItem(sp[n - 1], allowNeg))) &&
-          (n <= 2 || isValidSplitItem(sp[2], allowNeg)) &&
-          (n <= 3 || isValidSplitItem(sp[3], allowNeg))
+          (n <= 1 || isValidSplitItem(sp[1], allowNeg)) &&
+          (n <= 2 || isValidSplitItem(sp[n - 1], allowNeg))
         )) &&
         data.e_invoice_tax_code is string && data.e_invoice_tax_code.size() <= 32 &&
         data.e_invoice_number is string && data.e_invoice_number.size() <= 64 &&
@@ -741,7 +740,21 @@ service cloud.firestore {
           incomingData.created_at == existingData.created_at;
       }
 
-      function canUpdateWorkspaceAdminOrSeq(existingData, incomingData) {
+      function canIncrementWorkspaceSeq(existingData, incomingData) {
+        let role = getWorkspaceRoleDoc(existingData);
+        return isValidId(workspaceId) &&
+          (!('archived' in existingData) || existingData.archived != true) &&
+          isWorkspaceMemberDoc(existingData) &&
+          role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
+          incomingData.next_server_seq is int &&
+          (('next_server_seq' in existingData && existingData.next_server_seq is int)
+            ? incomingData.next_server_seq == existingData.next_server_seq + 1
+            : incomingData.next_server_seq >= 1) &&
+          incomingData.updated_at is string &&
+          incomingData.updated_at.size() <= 64;
+      }
+
+      function canUpdateWorkspaceAdminOrOwner(existingData, incomingData) {
         let diffKeys = incomingData.diff(existingData).affectedKeys();
         let uid = request.auth.uid;
         let role = getWorkspaceRoleDoc(existingData);
@@ -749,7 +762,7 @@ service cloud.firestore {
         return isSignedIn() &&
           isValidId(workspaceId) &&
           (existingData.owner_uid == uid ||
-            (isWorkspaceMemberDoc(existingData) && role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'])) && (
+            (isWorkspaceMemberDoc(existingData) && role in ['OWNER', 'ADMIN'])) && (
             // Action 1a: OWNER / ADMIN updating workspace settings or membership rosters
             (role in ['OWNER', 'ADMIN'] &&
               incomingData.owner_uid == existingData.owner_uid &&
@@ -765,11 +778,6 @@ service cloud.firestore {
                 'name', 'approval_required', 'default_settlement_mode', 'default_rollover_mode',
                 'member_uids', 'member_emails', 'member_roles', 'join_token', 'archived', 'updated_at'
               ])) ||
-            // Action 1b: Monotonic +1 increment of next_server_seq by non-VIEWER workspace member
-            (role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
-              incomingData.owner_uid == existingData.owner_uid &&
-              incomingData.next_server_seq == existingData.next_server_seq + 1 &&
-              diffKeys.hasOnly(['next_server_seq', 'updated_at'])) ||
             // Action 2: Owner transferring ownership
             (existingData.owner_uid == uid &&
               incomingData.owner_uid in incomingData.member_uids &&
@@ -819,14 +827,11 @@ service cloud.firestore {
           isValidWorkspaceBaseUpdate(existingData, incomingData);
       }
 
-      function canUpdateWorkspaceSelfClaimOrQuickJoin(existingData, incomingData) {
+      function canUpdateWorkspaceSelfClaim(existingData, incomingData) {
         let diffKeys = incomingData.diff(existingData).affectedKeys();
         let uid = request.auth.uid;
         let claimedMemPath = /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incomingData.last_claimed_member_id);
         let claimedMem = get(claimedMemPath).data;
-        let claimedMemAfter = getAfter(claimedMemPath).data;
-        let invitePath = /databases/$(database)/documents/workspace_invites/$(existingData.join_token);
-        let inviteDoc = get(invitePath).data;
         let selfOnlyRoleDiff = !('member_roles' in existingData)
           ? incomingData.member_roles.keys().hasOnly([uid])
           : incomingData.member_roles.diff(existingData.member_roles).affectedKeys().hasOnly([uid]);
@@ -841,33 +846,72 @@ service cloud.firestore {
           incomingData.owner_uid == existingData.owner_uid &&
           appendSelfUid &&
           'member_roles' in incomingData &&
-          selfOnlyRoleDiff && (
-            // Action 3: Atomic Self-Claim join verified via pre/post state on claimed virtual member (strict non-member + self-only role sync)
-            (isValidId(incomingData.last_claimed_member_id) &&
-              exists(claimedMemPath) &&
-              claimedMem.status == 'ACTIVE' &&
-              claimedMem.member_kind != 'REAL' &&
-              incomingData.member_roles[uid] == (claimedMem.base_role == 'VIEWER' ? 'VIEWER' : 'MEMBER') &&
-              claimedMemAfter.user_id == uid) ||
-            // Action 4: Atomic Quick Join via active workspace join_token (QR deep-link)
-            (existingData.mode != 'PERSONAL' &&
-              'join_token' in existingData &&
-              existingData.join_token is string &&
-              existingData.join_token.size() >= 12 &&
-              incomingData.last_claimed_member_id == 'mem_join_' + uid &&
-              exists(invitePath) &&
-              inviteDoc.workspace_id == workspaceId &&
-              inviteDoc.is_active == true &&
-              incomingData.member_roles[uid] == inviteDoc.default_role &&
-              claimedMemAfter.user_id == uid &&
-              claimedMemAfter.claimed_with_token == existingData.join_token)
-          ) &&
+          selfOnlyRoleDiff &&
+          isValidId(incomingData.last_claimed_member_id) &&
+          exists(claimedMemPath) &&
+          claimedMem.status == 'ACTIVE' &&
+          claimedMem.member_kind != 'REAL' &&
+          incomingData.member_roles[uid] == (claimedMem.base_role == 'VIEWER' ? 'VIEWER' : 'MEMBER') &&
+          getAfter(claimedMemPath).data.user_id == uid &&
           isValidWorkspaceBaseUpdate(existingData, incomingData);
       }
 
-      allow update: if canUpdateWorkspaceAdminOrSeq(existing(), incoming());
-      allow update: if isSignedIn() && hasWorkspaceEmail(existing()) && canUpdateWorkspaceEmailAutoLink(existing(), incoming());
-      allow update: if isSignedIn() && existing().archived == false && !(request.auth.uid in existing().member_uids) && canUpdateWorkspaceSelfClaimOrQuickJoin(existing(), incoming());
+      function canUpdateWorkspaceQuickJoin(existingData, incomingData) {
+        let diffKeys = incomingData.diff(existingData).affectedKeys();
+        let uid = request.auth.uid;
+        let claimedMemAfter = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(incomingData.last_claimed_member_id)).data;
+        let invitePath = /databases/$(database)/documents/workspace_invites/$(existingData.join_token);
+        let inviteDoc = get(invitePath).data;
+        let selfOnlyRoleDiff = !('member_roles' in existingData)
+          ? incomingData.member_roles.keys().hasOnly([uid])
+          : incomingData.member_roles.diff(existingData.member_roles).affectedKeys().hasOnly([uid]);
+        return isSignedIn() &&
+          isValidId(workspaceId) &&
+          existingData.archived == false &&
+          existingData.mode != 'PERSONAL' &&
+          !(uid in existingData.member_uids) &&
+          'join_token' in existingData &&
+          existingData.join_token is string &&
+          existingData.join_token.size() >= 12 &&
+          incomingData.last_claimed_member_id == 'mem_join_' + uid &&
+          diffKeys.hasOnly(['member_uids', 'member_roles', 'last_claimed_member_id', 'updated_at']) &&
+          incomingData.owner_uid == existingData.owner_uid &&
+          uid in incomingData.member_uids &&
+          incomingData.member_uids.hasAll(existingData.member_uids) &&
+          incomingData.member_uids.size() == existingData.member_uids.size() + 1 &&
+          'member_roles' in incomingData &&
+          selfOnlyRoleDiff &&
+          exists(invitePath) &&
+          inviteDoc.workspace_id == workspaceId &&
+          inviteDoc.is_active == true &&
+          incomingData.member_roles[uid] == inviteDoc.default_role &&
+          claimedMemAfter.user_id == uid &&
+          claimedMemAfter.claimed_with_token == existingData.join_token &&
+          isValidWorkspaceBaseUpdate(existingData, incomingData);
+      }
+
+      allow update: if isSignedIn() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['next_server_seq', 'updated_at']) &&
+        canIncrementWorkspaceSeq(existing(), incoming());
+      allow update: if isSignedIn() &&
+        (existing().owner_uid == request.auth.uid || request.auth.uid in existing().member_uids) &&
+        canUpdateWorkspaceAdminOrOwner(existing(), incoming());
+      allow update: if isSignedIn() &&
+        hasWorkspaceEmail(existing()) &&
+        canUpdateWorkspaceEmailAutoLink(existing(), incoming());
+      allow update: if isSignedIn() &&
+        existing().archived == false &&
+        !(request.auth.uid in existing().member_uids) &&
+        'last_claimed_member_id' in incoming() &&
+        incoming().last_claimed_member_id != 'mem_join_' + request.auth.uid &&
+        canUpdateWorkspaceSelfClaim(existing(), incoming());
+      allow update: if isSignedIn() &&
+        existing().archived == false &&
+        existing().mode != 'PERSONAL' &&
+        !(request.auth.uid in existing().member_uids) &&
+        'last_claimed_member_id' in incoming() &&
+        incoming().last_claimed_member_id == 'mem_join_' + request.auth.uid &&
+        canUpdateWorkspaceQuickJoin(existing(), incoming());
       allow delete: if false;
 
       match /sub_groups/{subGroupId} {
@@ -910,100 +954,133 @@ service cloud.firestore {
               incoming().base_role == get(/databases/$(database)/documents/workspace_invites/$(incoming().claimed_with_token)).data.default_role &&
               request.auth.uid in getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.member_uids)
           );
-        function canUpdateMember(existingData, incomingData) {
-          let diffKeys = incomingData.diff(existingData).affectedKeys();
-          let uid = request.auth.uid;
-          let wsSnap = getWorkspace(workspaceId);
-          let wsData = wsSnap.data;
-          let isWsMem = wsSnap != null && isWorkspaceMemberDoc(wsData);
-          let role = getWorkspaceRoleDoc(wsData);
-          let isWsAdmin = isWsMem && role in ['OWNER', 'ADMIN'];
-          let secretPath = /databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId);
-          let hasSecret = exists(secretPath);
-          let secretToken = get(secretPath).data.claim_token;
-          let wsAfter = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+        function isValidMemberBaseUpdate(existingData, incomingData) {
           return isValidId(workspaceId) &&
             isValidId(memberId) &&
             isValidMember(incomingData, workspaceId) &&
             incomingData.id == existingData.id &&
-            incomingData.created_at == existingData.created_at && (
-              // Action 1: OWNER / ADMIN managing member details, roles, merge, or anonymization
-              (isWsAdmin &&
-                (existingData.base_role != 'OWNER' || incomingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
-                (incomingData.base_role != 'OWNER' || existingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
-                diffKeys.hasOnly([
-                  'user_id', 'display_name', 'member_kind', 'base_role', 'default_weight',
-                  'sponsored_by_member_id', 'sub_group_id', 'sub_group_ids', 'claim_token', 'status',
-                  'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
-                  'payment_account_name', 'email', 'avatar_url'
-                ])) ||
-              // Action 2: Authenticated member editing their own safe profile & payout info only
-              (isWsMem &&
-                existingData.user_id == uid &&
-                diffKeys.hasOnly([
-                  'display_name', 'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'avatar_url'
-                ])) ||
-              // Action 3: Verified email auto-link for active migrated member matched by email
-              (isWsMem &&
-                existingData.status == 'ACTIVE' &&
-                'email' in existingData &&
-                request.auth.token.email != null &&
-                existingData.email == request.auth.token.email.lower() &&
-                (existingData.user_id == '' || existingData.user_id == uid) &&
-                incomingData.user_id == uid &&
-                incomingData.member_kind == 'REAL' &&
-                incomingData.claim_token == '' &&
-                diffKeys.hasOnly(['user_id', 'member_kind', 'claim_token'])) ||
-              // Action 4: Single-use Secret Claim Token verification converting active VIRTUAL_* -> REAL
-              // Supports admin-only member_secrets/{memberId} (primary) and legacy members/{memberId}.claim_token
-              (isSignedIn() &&
-                existingData.status == 'ACTIVE' &&
-                existingData.member_kind != 'REAL' &&
-                existingData.user_id == '' &&
-                (!('claimed_with_token' in existingData) || existingData.claimed_with_token == '') &&
-                wsSnap != null &&
-                !(uid in wsData.member_uids) &&
-                uid in wsAfter.member_uids &&
-                'claimed_with_token' in incomingData &&
-                incomingData.claimed_with_token is string &&
-                incomingData.claimed_with_token.size() >= 12 &&
-                (
-                  (hasSecret &&
-                    secretToken.size() >= 12 &&
-                    incomingData.claimed_with_token == secretToken &&
-                    !existsAfter(secretPath)) ||
-                  (!hasSecret &&
-                    existingData.claim_token.size() >= 12 &&
-                    incomingData.claimed_with_token == existingData.claim_token)
-                ) &&
-                incomingData.claim_token == '' &&
-                incomingData.user_id == uid &&
-                incomingData.member_kind == 'REAL' &&
-                diffKeys.hasOnly(['user_id', 'member_kind', 'claim_token', 'claimed_with_token'])) ||
-              // Action 5: Self-reactivation of EXITED / ANONYMIZED QR join member via active workspace join_token
-              (isSignedIn() &&
-                memberId == 'mem_join_' + uid &&
-                existingData.status in ['EXITED', 'ANONYMIZED'] &&
-                wsSnap != null &&
-                (!('archived' in wsData) || wsData.archived != true) &&
-                'join_token' in wsData &&
-                wsData.join_token is string &&
-                wsData.join_token.size() >= 12 &&
-                !(uid in wsData.member_uids) &&
-                uid in wsAfter.member_uids &&
-                incomingData.user_id == uid &&
-                incomingData.member_kind == 'REAL' &&
-                incomingData.status == 'ACTIVE' &&
-                incomingData.claim_token == '' &&
-                incomingData.claimed_with_token == wsData.join_token &&
-                incomingData.base_role == wsAfter.member_roles[uid] &&
-                diffKeys.hasOnly([
-                  'status', 'base_role', 'display_name', 'avatar_url', 'user_id', 'member_kind', 'claim_token', 'claimed_with_token'
-                ]))
-            );
+            incomingData.created_at == existingData.created_at;
         }
 
-        allow update: if canUpdateMember(existing(), incoming());
+        // Action 1: OWNER / ADMIN managing member details, roles, tags, merge, or anonymization
+        function canAdminUpdateMember(existingData, incomingData) {
+          let diffKeys = incomingData.diff(existingData).affectedKeys();
+          let uid = request.auth.uid;
+          let wsSnap = getWorkspace(workspaceId);
+          let wsData = wsSnap.data;
+          let role = getWorkspaceRoleDoc(wsData);
+          return wsSnap != null &&
+            isWorkspaceMemberDoc(wsData) &&
+            role in ['OWNER', 'ADMIN'] &&
+            (existingData.base_role != 'OWNER' || incomingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
+            (incomingData.base_role != 'OWNER' || existingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
+            diffKeys.hasOnly([
+              'user_id', 'display_name', 'member_kind', 'base_role', 'default_weight',
+              'sponsored_by_member_id', 'sub_group_id', 'sub_group_ids', 'claim_token', 'status',
+              'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
+              'payment_account_name', 'email', 'avatar_url'
+            ]) &&
+            isValidMemberBaseUpdate(existingData, incomingData);
+        }
+
+        // Action 2: Authenticated member editing their own safe profile & payout info only
+        function canSelfUpdateMember(existingData, incomingData) {
+          let diffKeys = incomingData.diff(existingData).affectedKeys();
+          let wsSnap = getWorkspace(workspaceId);
+          return wsSnap != null &&
+            isWorkspaceMemberDoc(wsSnap.data) &&
+            existingData.user_id == request.auth.uid &&
+            diffKeys.hasOnly([
+              'display_name', 'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'avatar_url'
+            ]) &&
+            isValidMemberBaseUpdate(existingData, incomingData);
+        }
+
+        // Action 3: Verified email auto-link for active migrated member matched by email
+        function canEmailAutoLinkMember(existingData, incomingData) {
+          let uid = request.auth.uid;
+          let wsSnap = getWorkspace(workspaceId);
+          return wsSnap != null &&
+            isWorkspaceMemberDoc(wsSnap.data) &&
+            existingData.status == 'ACTIVE' &&
+            'email' in existingData &&
+            request.auth.token.email != null &&
+            existingData.email == request.auth.token.email.lower() &&
+            (existingData.user_id == '' || existingData.user_id == uid) &&
+            incomingData.user_id == uid &&
+            incomingData.member_kind == 'REAL' &&
+            incomingData.claim_token == '' &&
+            incomingData.diff(existingData).affectedKeys().hasOnly(['user_id', 'member_kind', 'claim_token']) &&
+            isValidMemberBaseUpdate(existingData, incomingData);
+        }
+
+        // Action 4: Single-use Secret Claim Token verification converting active VIRTUAL_* -> REAL
+        // Supports admin-only member_secrets/{memberId} (primary) and legacy members/{memberId}.claim_token
+        function canSecretClaimMember(existingData, incomingData) {
+          let uid = request.auth.uid;
+          let wsSnap = getWorkspace(workspaceId);
+          let secretPath = /databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId);
+          let hasSecret = exists(secretPath);
+          let wsAfter = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+          let diffKeys = incomingData.diff(existingData).affectedKeys();
+          return existingData.status == 'ACTIVE' &&
+            existingData.member_kind != 'REAL' &&
+            existingData.user_id == '' &&
+            (!('claimed_with_token' in existingData) || existingData.claimed_with_token == '') &&
+            wsSnap != null &&
+            !(uid in wsSnap.data.member_uids) &&
+            uid in wsAfter.member_uids &&
+            'claimed_with_token' in incomingData &&
+            incomingData.claimed_with_token is string &&
+            incomingData.claimed_with_token.size() >= 12 &&
+            (
+              (hasSecret &&
+                get(secretPath).data.claim_token.size() >= 12 &&
+                incomingData.claimed_with_token == get(secretPath).data.claim_token &&
+                !existsAfter(secretPath)) ||
+              (!hasSecret &&
+                existingData.claim_token.size() >= 12 &&
+                incomingData.claimed_with_token == existingData.claim_token)
+            ) &&
+            incomingData.claim_token == '' &&
+            incomingData.user_id == uid &&
+            incomingData.member_kind == 'REAL' &&
+            diffKeys.hasOnly(['user_id', 'member_kind', 'claim_token', 'claimed_with_token']) &&
+            isValidMemberBaseUpdate(existingData, incomingData);
+        }
+
+        // Action 5: Self-reactivation of EXITED / ANONYMIZED QR join member via active workspace join_token
+        function canReactivateQuickJoinMember(existingData, incomingData) {
+          let uid = request.auth.uid;
+          let wsSnap = getWorkspace(workspaceId);
+          let wsData = wsSnap.data;
+          let wsAfter = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+          return memberId == 'mem_join_' + uid &&
+            existingData.status in ['EXITED', 'ANONYMIZED'] &&
+            wsSnap != null &&
+            (!('archived' in wsData) || wsData.archived != true) &&
+            'join_token' in wsData &&
+            wsData.join_token is string &&
+            wsData.join_token.size() >= 12 &&
+            !(uid in wsData.member_uids) &&
+            uid in wsAfter.member_uids &&
+            incomingData.user_id == uid &&
+            incomingData.member_kind == 'REAL' &&
+            incomingData.status == 'ACTIVE' &&
+            incomingData.claim_token == '' &&
+            incomingData.claimed_with_token == wsData.join_token &&
+            incomingData.base_role == wsAfter.member_roles[uid] &&
+            incomingData.diff(existingData).affectedKeys().hasOnly([
+              'status', 'base_role', 'display_name', 'avatar_url', 'user_id', 'member_kind', 'claim_token', 'claimed_with_token'
+            ]) &&
+            isValidMemberBaseUpdate(existingData, incomingData);
+        }
+
+        allow update: if isSignedIn() && canAdminUpdateMember(existing(), incoming());
+        allow update: if isSignedIn() && existing().user_id == request.auth.uid && canSelfUpdateMember(existing(), incoming());
+        allow update: if isSignedIn() && existing().status == 'ACTIVE' && 'email' in existing() && canEmailAutoLinkMember(existing(), incoming());
+        allow update: if isSignedIn() && existing().status == 'ACTIVE' && existing().member_kind != 'REAL' && existing().user_id == '' && canSecretClaimMember(existing(), incoming());
+        allow update: if isSignedIn() && memberId == 'mem_join_' + request.auth.uid && existing().status in ['EXITED', 'ANONYMIZED'] && canReactivateQuickJoinMember(existing(), incoming());
         allow delete: if isValidId(workspaceId) && isValidId(memberId) &&
           existing().base_role != 'OWNER' &&
           isWorkspaceAdmin(workspaceId);

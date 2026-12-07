@@ -253,11 +253,11 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     expect(screen.getByRole('button', { name: 'Tải lại số liệu mới nhất' })).toBeTruthy();
   });
 
-  it('omits redundant top picker, provides diacritic-insensitive member search (> 6), Reset/toggle selection, avoids 0 ₫, and exposes Copy Amount', async () => {
+  it('omits redundant top picker, prioritizes refund recipients ahead of settled members, provides diacritic-insensitive member search (> 6), Reset/toggle selection, avoids 0 ₫, and exposes Copy Amount', async () => {
     const copySpy = vi.spyOn(PlatformBridge, 'copyText').mockResolvedValue(true);
     const largeMembers = Array.from({ length: 10 }, (_, idx) => ({
       member_id: `m_${idx + 1}`,
-      display_name: idx === 9 ? 'Mr Quý' : `Member ${idx + 1}`,
+      display_name: idx === 9 ? 'Mr Quý' : idx === 8 ? 'Trần Thị Quỳnh' : `Member ${idx + 1}`,
       member_kind: 'VIRTUAL_INDIVIDUAL' as const,
       default_weight: 1,
       sponsored_by_member_id: '',
@@ -326,17 +326,21 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     fireEvent.click(copyAmtButtons[0]);
     expect(copySpy).toHaveBeenCalledWith('50');
 
-    // Inline member search box appears when > 6 members and bypasses 6-row pagination
-    expect(screen.queryByText('Mr Quý')).toBeNull();
-    expect(screen.getByRole('button', { name: /Xem thêm \(4 người\)/i })).toBeTruthy();
-    const searchInput = screen.getByRole('searchbox', { name: /Tìm nhanh tên thành viên/i });
-    fireEvent.change(searchInput, { target: { value: 'quy' } });
+    // Refund recipient (Mr Quý, +25 USD) prioritizes into initial visible list ahead of 0 USD members,
+    // while settled member Trần Thị Quỳnh remains paginated until searched
     expect(screen.getByText('Mr Quý')).toBeTruthy();
+    expect(screen.queryByText('Trần Thị Quỳnh')).toBeNull();
+    expect(screen.getByRole('button', { name: /Xem thêm \(4 người\)/i })).toBeTruthy();
+
+    // Inline diacritic-insensitive member search bypasses 6-row pagination
+    const searchInput = screen.getByRole('searchbox', { name: /Tìm nhanh tên thành viên/i });
+    fireEvent.change(searchInput, { target: { value: 'quynh' } });
+    expect(screen.getByText('Trần Thị Quỳnh')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Xem thêm/i })).toBeNull();
 
     // Clear search restores normal pagination
     fireEvent.click(screen.getByRole('button', { name: /Xóa tìm kiếm/i }));
-    expect(screen.queryByText('Mr Quý')).toBeNull();
+    expect(screen.queryByText('Trần Thị Quỳnh')).toBeNull();
     expect(screen.getByRole('button', { name: /Xem thêm \(4 người\)/i })).toBeTruthy();
 
     // Clicking "Xem chung" resets to general view
@@ -352,6 +356,219 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     fireEvent.click(member1Row);
     expect(screen.queryByText('Chi tiết phần của bạn')).toBeNull();
     expect(member1Row.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('merges settlement transfers inline into member rows and allows switching multi-P2P QR targets in Personal Summary', async () => {
+    const mergedProjection: PublicCycleProjection = {
+      public_token: 'pub_merged_123',
+      workspace_id: 'ws_merged',
+      workspace_name: 'Chuyến Đi Đà Lạt',
+      workspace_mode: 'GROUP',
+      cycle_id: 'cyc_merged',
+      cycle_name: 'Đợt 1',
+      cycle_code: 'DL1',
+      cycle_status: 'SETTLING',
+      base_currency: 'VND',
+      privacy_masked: false,
+      pool_balance: 150000,
+      total_contributions: 1000000,
+      total_expenses: 850000,
+      bank_bin: '970436',
+      bank_name: 'Vietcombank',
+      account_number: '9988776655',
+      account_holder: 'NGUYEN VAN AN',
+      members_summary: [
+        {
+          member_id: 'm_paid',
+          display_name: 'Ngọc Đã Xong',
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          contributions_paid: 100000,
+          p2p_paid: 0,
+          expense_shares: 100000,
+          unsettled_advances: 0,
+          net_position: 0,
+          reference_code: 'DL1 NGOC',
+          claim_token_hash: '',
+          claim_role: 'MEMBER',
+        },
+        {
+          member_id: 'm_p2p_payer',
+          display_name: 'Bình P2P',
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          contributions_paid: 0,
+          p2p_paid: 0,
+          expense_shares: 300000,
+          unsettled_advances: 0,
+          net_position: -300000,
+          reference_code: 'DL1 BINH',
+          claim_token_hash: '',
+          claim_role: 'MEMBER',
+        },
+        {
+          member_id: 'm_pool_payer',
+          display_name: 'Chi Quỹ',
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          contributions_paid: 0,
+          p2p_paid: 0,
+          expense_shares: 150000,
+          unsettled_advances: 0,
+          net_position: -150000,
+          reference_code: 'DL1 CHI',
+          claim_token_hash: '',
+          claim_role: 'MEMBER',
+        },
+        {
+          member_id: 'm_refund_pool',
+          display_name: 'Dương Hoàn',
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          contributions_paid: 300000,
+          p2p_paid: 0,
+          expense_shares: 150000,
+          unsettled_advances: 0,
+          net_position: 150000,
+          reference_code: 'DL1 DUONG',
+          claim_token_hash: '',
+          claim_role: 'MEMBER',
+        },
+        {
+          member_id: 'm_recv_a',
+          display_name: 'Receiver A',
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          contributions_paid: 350000,
+          p2p_paid: 0,
+          expense_shares: 150000,
+          unsettled_advances: 0,
+          net_position: 200000,
+          payment_bank_bin: '970436',
+          payment_bank_name: 'Vietcombank',
+          payment_account_no: '11112222',
+          payment_account_name: 'RECEIVER A',
+          reference_code: 'DL1 RECVA',
+          claim_token_hash: '',
+          claim_role: 'MEMBER',
+        },
+        {
+          member_id: 'm_recv_b',
+          display_name: 'Receiver B',
+          member_kind: 'VIRTUAL_INDIVIDUAL',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          contributions_paid: 250000,
+          p2p_paid: 0,
+          expense_shares: 150000,
+          unsettled_advances: 0,
+          net_position: 100000,
+          payment_bank_bin: '970407',
+          payment_bank_name: 'Techcombank',
+          payment_account_no: '33334444',
+          payment_account_name: 'RECEIVER B',
+          reference_code: 'DL1 RECVB',
+          claim_token_hash: '',
+          claim_role: 'MEMBER',
+        },
+      ],
+      recent_transactions: [],
+      settlement_transfers: [
+        {
+          from_member_id: 'm_pool_payer',
+          to_member_id: 'SYSTEM_POOL',
+          from_name: 'Chi Quỹ',
+          to_name: 'Quỹ chung',
+          amount: 150000,
+          status: 'PENDING',
+        },
+        {
+          from_member_id: 'SYSTEM_POOL',
+          to_member_id: 'm_refund_pool',
+          from_name: 'Quỹ chung',
+          to_name: 'Dương Hoàn',
+          amount: 150000,
+          status: 'PENDING',
+        },
+        {
+          from_member_id: 'm_p2p_payer',
+          to_member_id: 'm_recv_b',
+          from_name: 'Bình P2P',
+          to_name: 'Receiver B',
+          amount: 100000,
+          status: 'PENDING',
+        },
+        {
+          from_member_id: 'm_p2p_payer',
+          to_member_id: 'm_recv_a',
+          from_name: 'Bình P2P',
+          to_name: 'Receiver A',
+          amount: 200000,
+          status: 'PENDING',
+        },
+        {
+          from_member_id: 'm_paid',
+          to_member_id: 'SYSTEM_POOL',
+          from_name: 'Ngọc Đã Xong',
+          to_name: 'Quỹ chung',
+          amount: 100000,
+          status: 'PAID',
+        },
+      ],
+      updated_at: '2026-12-06T12:00:00.000Z',
+    };
+
+    fetchPublicCycleMock.mockResolvedValueOnce(mergedProjection);
+
+    render(
+      <PublicCyclePage
+        publicToken="pub_merged_123"
+        lang="vi"
+        onExitToApp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Chuyến Đi Đà Lạt')).toBeTruthy();
+    });
+
+    // Standalone Settlement Plan section is removed
+    expect(screen.queryByText(/^Lệnh quyết toán/)).toBeNull();
+
+    // Each involved member row displays its single inline transfer line
+    expect(screen.getByText('Chuyển Receiver A · 200.000 ₫ (+1 lệnh)')).toBeTruthy();
+    expect(screen.getByText('Chuyển Quỹ chung')).toBeTruthy();
+    expect(screen.getByText('Quỹ chung hoàn')).toBeTruthy();
+    expect(screen.getByText('Đã chuyển Quỹ chung · 100.000 ₫')).toBeTruthy();
+
+    // Action-priority sort places debtors & refund recipients ahead of settled 0 ₫ members
+    const memberRows = screen
+      .getAllByRole('button')
+      .filter((btn) => btn.getAttribute('aria-pressed') !== null);
+    expect(memberRows.map((btn) => btn.textContent)).toEqual([
+      expect.stringContaining('Bình P2P'),
+      expect.stringContaining('Chi Quỹ'),
+      expect.stringContaining('Receiver A'),
+      expect.stringContaining('Dương Hoàn'),
+      expect.stringContaining('Receiver B'),
+      expect.stringContaining('Ngọc Đã Xong'),
+    ]);
+
+    // Selecting multi-P2P member opens Personal Summary with both transfers & switches VietQR target
+    fireEvent.click(memberRows[0]);
+    expect(screen.getByText('Lệnh quyết toán liên quan')).toBeTruthy();
+    expect(screen.getByText('Tài khoản nhận trực tiếp của Receiver A')).toBeTruthy();
+    expect(screen.getByText('11112222')).toBeTruthy();
+
+    const p2pSecondBtn = screen.getByRole('button', { name: /Bình P2P.*Receiver B/i });
+    fireEvent.click(p2pSecondBtn);
+    expect(screen.getByText('Tài khoản nhận trực tiếp của Receiver B')).toBeTruthy();
+    expect(screen.getByText('33334444')).toBeTruthy();
   });
 });
 

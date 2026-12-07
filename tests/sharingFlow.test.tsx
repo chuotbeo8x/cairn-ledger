@@ -315,7 +315,7 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
 
     // Personal Summary Card renders selected member on the same top row beside Hero Card
     expect(screen.getByText('Chi tiết phần của bạn')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Xem chung/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Xem mã QR/i })).toBeTruthy();
     const heroSection = screen
       .getByRole('heading', { level: 1, name: 'Team Trip USD' })
       .closest('section') as HTMLElement;
@@ -357,8 +357,12 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     expect(screen.queryByText('Trần Thị Quỳnh')).toBeNull();
     expect(screen.getByRole('button', { name: /Xem thêm \(4 người\)/i })).toBeTruthy();
 
-    // Clicking "Xem chung" resets to general view and expands Hero Card back to full width
-    fireEvent.click(screen.getByRole('button', { name: /Xem chung/i }));
+    // "Xem mã QR" scrolls to the QR section without clearing selection
+    fireEvent.click(screen.getByRole('button', { name: /Xem mã QR/i }));
+    expect(screen.getByText('Chi tiết phần của bạn')).toBeTruthy();
+
+    // Toggling the selected member row resets to general view and expands Hero Card back to full width
+    fireEvent.click(screen.getByRole('button', { name: /Member 1/i }));
     expect(screen.queryByText('Chi tiết phần của bạn')).toBeNull();
     expect(heroSection.className).toContain('lg:col-span-12');
     expect(metricsGrid.className).not.toContain('lg:grid-cols-2');

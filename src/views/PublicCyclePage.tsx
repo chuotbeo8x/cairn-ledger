@@ -805,13 +805,14 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedMemberId('');
-                    setSelectedP2pTargetId('');
+                    if (typeof qrSectionRef.current?.scrollIntoView === 'function') {
+                      qrSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
                   }}
-                  className="min-h-[32px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
+                  className="min-h-[32px] px-3 rounded-lg text-xs font-semibold text-brand bg-brand/10 hover:bg-brand/15 inline-flex items-center gap-1 shrink-0"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'Xem chung' : 'Reset'}</span>
+                  <span>{lang === 'vi' ? 'Xem mã QR' : 'View QR'}</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
                 </button>
               </div>
 

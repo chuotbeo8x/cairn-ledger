@@ -173,6 +173,7 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string>('');
   const qrSectionRef = useRef<HTMLDivElement | null>(null);
+  const personalSectionRef = useRef<HTMLElement | null>(null);
   const membersSectionRef = useRef<HTMLDivElement | null>(null);
   const autoSelectedKeyRef = useRef<string>('');
 
@@ -291,8 +292,9 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
     setSelectedP2pTargetId('');
     if (!isDeselecting && scrollToQr) {
       setTimeout(() => {
-        if (typeof qrSectionRef.current?.scrollIntoView === 'function') {
-          qrSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const target = personalSectionRef.current || qrSectionRef.current;
+        if (typeof target?.scrollIntoView === 'function') {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }, 60);
     }
@@ -705,289 +707,316 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       </header>
 
       <main className="max-w-5xl mx-auto px-4 py-4 space-y-4">
-        {/* Compact Hero Summary Banner (Brand Blue Gradient) */}
-        <section className="hero-obsidian rounded-2xl p-4 sm:p-5 text-white space-y-3">
-          <div className="space-y-0.5 min-w-0">
-            <div className="text-[11px] text-sky-100/95 font-medium flex items-center gap-1.5 flex-wrap">
-              <span>{t.modes[data.workspace_mode]}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {data.privacy_masked
-                  ? lang === 'vi'
-                    ? 'Đang ẩn tên'
-                    : 'Masked'
-                  : lang === 'vi'
-                    ? 'Công khai'
-                    : 'Public'}
-              </span>
-              {data.updated_at && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>{formatUpdatedTimestamp(data.updated_at)}</span>
-                </>
-              )}
+        {/* Top Overview Row: Full-width Hero when general view; side-by-side Hero + Personal Summary on desktop when a member is selected */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch">
+          {/* Compact Hero Summary Banner (Brand Blue Gradient) */}
+          <section
+            className={`hero-obsidian rounded-2xl p-4 sm:p-5 text-white flex flex-col justify-between gap-3 ${
+              activeMember ? 'lg:col-span-6' : 'lg:col-span-12'
+            }`}
+          >
+            <div className="space-y-0.5 min-w-0">
+              <div className="text-[11px] text-sky-100/95 font-medium flex items-center gap-1.5 flex-wrap">
+                <span>{t.modes[data.workspace_mode]}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {data.privacy_masked
+                    ? lang === 'vi'
+                      ? 'Đang ẩn tên'
+                      : 'Masked'
+                    : lang === 'vi'
+                      ? 'Công khai'
+                      : 'Public'}
+                </span>
+                {data.updated_at && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatUpdatedTimestamp(data.updated_at)}</span>
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white text-balance">
+                  {data.workspace_name}
+                </h1>
+                <span className="text-xs sm:text-sm text-sky-100 font-medium">{data.cycle_name}</span>
+              </div>
             </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white text-balance">
-                {data.workspace_name}
-              </h1>
-              <span className="text-xs sm:text-sm text-sky-100 font-medium">{data.cycle_name}</span>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-            <div className="col-span-2 sm:col-span-1 rounded-xl bg-white/14 border border-white/20 px-3 sm:px-3.5 py-2">
-              <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
-                {lang === 'vi' ? 'Tiền quỹ hiện có' : 'Fund Balance'}
+            <div
+              className={`grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 ${
+                activeMember ? 'lg:grid-cols-2' : ''
+              }`}
+            >
+              <div
+                className={`col-span-2 sm:col-span-1 rounded-xl bg-white/14 border border-white/20 px-3 sm:px-3.5 py-2 min-w-0 ${
+                  activeMember ? 'lg:col-span-2' : ''
+                }`}
+              >
+                <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
+                  {lang === 'vi' ? 'Tiền quỹ hiện có' : 'Fund Balance'}
+                </div>
+                <div className="font-mono text-lg font-bold text-white tabular-nums mt-0.5">
+                  {formatCurrency(data.pool_balance, data.base_currency)}
+                </div>
               </div>
-              <div className="font-mono text-lg sm:text-lg font-bold text-white tabular-nums mt-0.5">
-                {formatCurrency(data.pool_balance, data.base_currency)}
+              <div className="rounded-xl bg-white/12 border border-white/15 px-3 sm:px-3.5 py-2 min-w-0">
+                <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
+                  {lang === 'vi' ? 'Tổng thu' : 'Collected'}
+                </div>
+                <div
+                  className={`font-mono font-bold text-emerald-200 tabular-nums mt-0.5 ${
+                    activeMember ? 'text-sm sm:text-lg lg:text-base' : 'text-sm sm:text-lg'
+                  }`}
+                >
+                  {formatCurrency(computedTotals.totalIn, data.base_currency)}
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/12 border border-white/15 px-3 sm:px-3.5 py-2 min-w-0">
+                <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
+                  {lang === 'vi' ? 'Tổng chi' : 'Spent'}
+                </div>
+                <div
+                  className={`font-mono font-bold text-white tabular-nums mt-0.5 ${
+                    activeMember ? 'text-sm sm:text-lg lg:text-base' : 'text-sm sm:text-lg'
+                  }`}
+                >
+                  {formatCurrency(computedTotals.totalOut, data.base_currency)}
+                </div>
               </div>
             </div>
-            <div className="rounded-xl bg-white/12 border border-white/15 px-3 sm:px-3.5 py-2">
-              <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
-                {lang === 'vi' ? 'Tổng thu' : 'Collected'}
+          </section>
+
+          {/* Personal Status Card (same top row on desktop, directly below hero on mobile) */}
+          {activeMember && (
+            <section
+              ref={personalSectionRef}
+              className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-2xs scroll-mt-16"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-brand">
+                    {lang === 'vi' ? 'Chi tiết phần của bạn' : 'Your Personal Summary'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMemberId('');
+                      setSelectedP2pTargetId('');
+                    }}
+                    className="min-h-[34px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Xem chung' : 'Reset'}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="text-lg font-bold text-slate-900 truncate min-w-0 pt-0.5">
+                    {activeMember.display_name}
+                  </h2>
+                  <div className="text-right shrink-0">
+                    <div className="text-xs text-slate-600">
+                      {amountDue > 0
+                        ? lang === 'vi'
+                          ? 'Cần đóng thêm'
+                          : 'Amount Due'
+                        : activeMember.net_position > 0
+                          ? lang === 'vi'
+                            ? 'Được nhận lại'
+                            : 'Refundable'
+                          : lang === 'vi'
+                            ? 'Trạng thái'
+                            : 'Status'}
+                    </div>
+                    <div
+                      className={`font-mono text-xl font-bold tabular-nums ${
+                        amountDue > 0
+                          ? 'text-red-600'
+                          : activeMember.net_position > 0
+                            ? 'text-emerald-700'
+                            : 'text-emerald-700'
+                      }`}
+                    >
+                      {amountDue > 0
+                        ? formatCurrency(amountDue, data.base_currency)
+                        : activeMember.net_position > 0
+                          ? formatCurrency(activeMember.net_position, data.base_currency, true)
+                          : lang === 'vi'
+                            ? 'Đã đủ ✓'
+                            : 'Settled ✓'}
+                    </div>
+                    {amountDue > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyField(
+                            'amt',
+                            String(Math.round(amountDue)),
+                            lang === 'vi' ? 'Đã chép số tiền cần đóng.' : 'Copied amount due.',
+                          )
+                        }
+                        className="mt-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                      >
+                        {copiedKey === 'amt' ? (
+                          <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-brand shrink-0" />
+                        )}
+                        <span>
+                          {copiedKey === 'amt'
+                            ? lang === 'vi'
+                              ? 'Đã chép'
+                              : 'Copied'
+                            : lang === 'vi'
+                              ? 'Chép số tiền'
+                              : 'Copy amount'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="font-mono text-sm sm:text-lg font-bold text-emerald-200 tabular-nums mt-0.5">
-                {formatCurrency(computedTotals.totalIn, data.base_currency)}
+
+              <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-xs">
+                <div>
+                  <div className="text-slate-500">{lang === 'vi' ? 'Đã đóng' : 'Paid'}</div>
+                  <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
+                    {formatCurrency(activeMember.contributions_paid + activeMember.p2p_paid, data.base_currency)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500">{lang === 'vi' ? 'Phần chi' : 'Share'}</div>
+                  <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
+                    {formatCurrency(activeMember.expense_shares, data.base_currency)}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-slate-500">{lang === 'vi' ? 'Nội dung CK' : 'Ref Code'}</div>
+                  <div className="font-mono font-bold text-slate-900 truncate mt-0.5">
+                    {activeMember.reference_code}
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="rounded-xl bg-white/12 border border-white/15 px-3 sm:px-3.5 py-2">
-              <div className="text-[11px] sm:text-xs text-sky-100 font-medium">
-                {lang === 'vi' ? 'Tổng chi' : 'Spent'}
-              </div>
-              <div className="font-mono text-sm sm:text-lg font-bold text-white tabular-nums mt-0.5">
-                {formatCurrency(computedTotals.totalOut, data.base_currency)}
-              </div>
-            </div>
-          </div>
-        </section>
+
+              {activeMemberTransfers.length > 0 && (() => {
+                const selectableP2pCount = activeMemberTransfers.filter(
+                  (tr) =>
+                    tr.from_member_id === activeMember.member_id &&
+                    tr.to_member_id !== SYSTEM_POOL_ID &&
+                    tr.status !== 'PAID' &&
+                    tr.status !== 'ROLLED_OVER',
+                ).length;
+                const poolLabel = lang === 'vi' ? 'Quỹ chung' : 'Fund pool';
+                return (
+                  <div className="pt-3 border-t border-slate-100 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-600">
+                      {lang === 'vi' ? 'Lệnh quyết toán liên quan' : 'Settlement Transfers'}
+                    </div>
+                    <div className="space-y-1">
+                      {activeMemberTransfers.map((tr, idx) => {
+                        const isOutgoing = tr.from_member_id === activeMember.member_id;
+                        const canSelectQr =
+                          isOutgoing &&
+                          tr.to_member_id !== SYSTEM_POOL_ID &&
+                          tr.status !== 'PAID' &&
+                          tr.status !== 'ROLLED_OVER' &&
+                          selectableP2pCount > 1;
+                        const isQrTarget =
+                          canSelectQr &&
+                          qrConfig.mode === 'P2P' &&
+                          qrConfig.recipientMemberId === tr.to_member_id;
+                        const fromLabel =
+                          tr.from_member_id === SYSTEM_POOL_ID ? poolLabel : tr.from_name;
+                        const toLabel =
+                          tr.to_member_id === SYSTEM_POOL_ID ? poolLabel : tr.to_name;
+                        const rowBody = (
+                          <>
+                            <div className="min-w-0 flex items-center gap-1.5 flex-wrap text-xs">
+                              <span className="font-semibold text-slate-900 truncate">
+                                {fromLabel}
+                              </span>
+                              <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="font-semibold text-slate-800 truncate">
+                                {toLabel}
+                              </span>
+                              {tr.status === 'PAID' && (
+                                <span className="text-[11px] font-semibold text-emerald-700">
+                                  · {lang === 'vi' ? 'Đã xong' : 'Paid'}
+                                </span>
+                              )}
+                              {tr.status === 'ROLLED_OVER' && (
+                                <span className="text-[11px] font-semibold text-slate-500">
+                                  · {lang === 'vi' ? 'Chuyển kỳ sau' : 'Rolled over'}
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono text-xs font-bold text-brand tabular-nums shrink-0">
+                              {formatCurrency(tr.amount, data.base_currency)}
+                            </span>
+                          </>
+                        );
+                        return canSelectQr ? (
+                          <button
+                            key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
+                            type="button"
+                            aria-pressed={isQrTarget}
+                            onClick={() => setSelectedP2pTargetId(tr.to_member_id)}
+                            className={`w-full text-left px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+                              isQrTarget
+                                ? 'border-brand bg-sky-50/80'
+                                : 'border-slate-200 bg-slate-50/60 hover:bg-white'
+                            }`}
+                          >
+                            {rowBody}
+                          </button>
+                        ) : (
+                          <div
+                            key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
+                            className="px-2.5 py-2 rounded-xl border border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2"
+                          >
+                            {rowBody}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {canClaim && (
+                <div className="space-y-2 pt-1">
+                  <p className="text-[11px] text-slate-600">
+                    {lang === 'vi'
+                      ? 'Liên kết tài khoản để tự theo dõi phần của bạn trong quỹ:'
+                      : 'Link your account to track your profile in this fund:'}
+                  </p>
+                  <GoogleSignInButton
+                    lang={lang}
+                    variant="continue"
+                    size="md"
+                    fullWidth
+                    loading={claiming}
+                    loadingText={lang === 'vi' ? 'Đang liên kết...' : 'Linking...'}
+                    onClick={handleClaimAccount}
+                  />
+                </div>
+              )}
+
+              {claimedMsg && (
+                <div className="text-xs bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-emerald-800 font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{claimedMsg}</span>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
 
         {/* Responsive 2-Column Workspace on Desktop, Single-Column Flow on Mobile */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* LEFT COLUMN (Mobile top): Personal Breakdown + VietQR + Settlement Transfers */}
-          <div ref={qrSectionRef} className="lg:col-span-5 space-y-5 scroll-mt-16">
-            {/* Personal Status Card (when a member is selected) */}
-            {activeMember && (
-              <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-2xs">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-semibold text-brand">
-                      {lang === 'vi' ? 'Chi tiết phần của bạn' : 'Your Personal Summary'}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMemberId('');
-                        setSelectedP2pTargetId('');
-                      }}
-                      className="min-h-[34px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>{lang === 'vi' ? 'Xem chung' : 'Reset'}</span>
-                    </button>
-                  </div>
-
-                  <div className="flex items-start justify-between gap-3">
-                    <h2 className="text-lg font-bold text-slate-900 truncate min-w-0 pt-0.5">
-                      {activeMember.display_name}
-                    </h2>
-                    <div className="text-right shrink-0">
-                      <div className="text-xs text-slate-600">
-                        {amountDue > 0
-                          ? lang === 'vi'
-                            ? 'Cần đóng thêm'
-                            : 'Amount Due'
-                          : activeMember.net_position > 0
-                            ? lang === 'vi'
-                              ? 'Được nhận lại'
-                              : 'Refundable'
-                            : lang === 'vi'
-                              ? 'Trạng thái'
-                              : 'Status'}
-                      </div>
-                      <div
-                        className={`font-mono text-xl font-bold tabular-nums ${
-                          amountDue > 0
-                            ? 'text-red-600'
-                            : activeMember.net_position > 0
-                              ? 'text-emerald-700'
-                              : 'text-emerald-700'
-                        }`}
-                      >
-                        {amountDue > 0
-                          ? formatCurrency(amountDue, data.base_currency)
-                          : activeMember.net_position > 0
-                            ? formatCurrency(activeMember.net_position, data.base_currency, true)
-                            : lang === 'vi'
-                              ? 'Đã đủ ✓'
-                              : 'Settled ✓'}
-                      </div>
-                      {amountDue > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCopyField(
-                              'amt',
-                              String(Math.round(amountDue)),
-                              lang === 'vi' ? 'Đã chép số tiền cần đóng.' : 'Copied amount due.',
-                            )
-                          }
-                          className="mt-1 min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
-                        >
-                          {copiedKey === 'amt' ? (
-                            <Check className="w-3 h-3 text-emerald-600 shrink-0" />
-                          ) : (
-                            <Copy className="w-3 h-3 text-brand shrink-0" />
-                          )}
-                          <span>
-                            {copiedKey === 'amt'
-                              ? lang === 'vi'
-                                ? 'Đã chép'
-                                : 'Copied'
-                              : lang === 'vi'
-                                ? 'Chép số tiền'
-                                : 'Copy amount'}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-xs">
-                  <div>
-                    <div className="text-slate-500">{lang === 'vi' ? 'Đã đóng' : 'Paid'}</div>
-                    <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
-                      {formatCurrency(activeMember.contributions_paid + activeMember.p2p_paid, data.base_currency)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">{lang === 'vi' ? 'Phần chi' : 'Share'}</div>
-                    <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
-                      {formatCurrency(activeMember.expense_shares, data.base_currency)}
-                    </div>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-slate-500">{lang === 'vi' ? 'Nội dung CK' : 'Ref Code'}</div>
-                    <div className="font-mono font-bold text-slate-900 truncate mt-0.5">
-                      {activeMember.reference_code}
-                    </div>
-                  </div>
-                </div>
-
-                {activeMemberTransfers.length > 0 && (() => {
-                  const selectableP2pCount = activeMemberTransfers.filter(
-                    (tr) =>
-                      tr.from_member_id === activeMember.member_id &&
-                      tr.to_member_id !== SYSTEM_POOL_ID &&
-                      tr.status !== 'PAID' &&
-                      tr.status !== 'ROLLED_OVER',
-                  ).length;
-                  const poolLabel = lang === 'vi' ? 'Quỹ chung' : 'Fund pool';
-                  return (
-                    <div className="pt-3 border-t border-slate-100 space-y-1.5">
-                      <div className="text-[11px] font-semibold text-slate-600">
-                        {lang === 'vi' ? 'Lệnh quyết toán liên quan' : 'Settlement Transfers'}
-                      </div>
-                      <div className="space-y-1">
-                        {activeMemberTransfers.map((tr, idx) => {
-                          const isOutgoing = tr.from_member_id === activeMember.member_id;
-                          const canSelectQr =
-                            isOutgoing &&
-                            tr.to_member_id !== SYSTEM_POOL_ID &&
-                            tr.status !== 'PAID' &&
-                            tr.status !== 'ROLLED_OVER' &&
-                            selectableP2pCount > 1;
-                          const isQrTarget =
-                            canSelectQr &&
-                            qrConfig.mode === 'P2P' &&
-                            qrConfig.recipientMemberId === tr.to_member_id;
-                          const fromLabel =
-                            tr.from_member_id === SYSTEM_POOL_ID ? poolLabel : tr.from_name;
-                          const toLabel =
-                            tr.to_member_id === SYSTEM_POOL_ID ? poolLabel : tr.to_name;
-                          const rowBody = (
-                            <>
-                              <div className="min-w-0 flex items-center gap-1.5 flex-wrap text-xs">
-                                <span className="font-semibold text-slate-900 truncate">
-                                  {fromLabel}
-                                </span>
-                                <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="font-semibold text-slate-800 truncate">
-                                  {toLabel}
-                                </span>
-                                {tr.status === 'PAID' && (
-                                  <span className="text-[11px] font-semibold text-emerald-700">
-                                    · {lang === 'vi' ? 'Đã xong' : 'Paid'}
-                                  </span>
-                                )}
-                                {tr.status === 'ROLLED_OVER' && (
-                                  <span className="text-[11px] font-semibold text-slate-500">
-                                    · {lang === 'vi' ? 'Chuyển kỳ sau' : 'Rolled over'}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="font-mono text-xs font-bold text-brand tabular-nums shrink-0">
-                                {formatCurrency(tr.amount, data.base_currency)}
-                              </span>
-                            </>
-                          );
-                          return canSelectQr ? (
-                            <button
-                              key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
-                              type="button"
-                              aria-pressed={isQrTarget}
-                              onClick={() => setSelectedP2pTargetId(tr.to_member_id)}
-                              className={`w-full text-left px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
-                                isQrTarget
-                                  ? 'border-brand bg-sky-50/80'
-                                  : 'border-slate-200 bg-slate-50/60 hover:bg-white'
-                              }`}
-                            >
-                              {rowBody}
-                            </button>
-                          ) : (
-                            <div
-                              key={`${tr.from_member_id}-${tr.to_member_id}-${idx}`}
-                              className="px-2.5 py-2 rounded-xl border border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2"
-                            >
-                              {rowBody}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {canClaim && (
-                  <div className="space-y-2 pt-1">
-                    <p className="text-[11px] text-slate-600">
-                      {lang === 'vi'
-                        ? 'Liên kết tài khoản để tự theo dõi phần của bạn trong quỹ:'
-                        : 'Link your account to track your profile in this fund:'}
-                    </p>
-                    <GoogleSignInButton
-                      lang={lang}
-                      variant="continue"
-                      size="md"
-                      fullWidth
-                      loading={claiming}
-                      loadingText={lang === 'vi' ? 'Đang liên kết...' : 'Linking...'}
-                      onClick={handleClaimAccount}
-                    />
-                  </div>
-                )}
-
-                {claimedMsg && (
-                  <div className="text-xs bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-emerald-800 font-semibold flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>{claimedMsg}</span>
-                  </div>
-                )}
-              </section>
-            )}
+          {/* LEFT COLUMN (Mobile top): VietQR */}
+          <div ref={qrSectionRef} className="lg:col-span-5 space-y-4 scroll-mt-16">
 
             {!activeMember && data.members_summary.length > 0 && (
               <button

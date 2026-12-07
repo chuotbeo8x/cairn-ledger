@@ -313,9 +313,20 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     // Redundant top member-picker card is removed
     expect(screen.queryByText(/Chạm tên bạn để xem phần mình/i)).toBeNull();
 
-    // Personal Summary Card renders selected member and "Xem chung" reset button
+    // Personal Summary Card renders selected member on the same top row beside Hero Card
     expect(screen.getByText('Chi tiết phần của bạn')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Xem chung/i })).toBeTruthy();
+    const heroSection = screen
+      .getByRole('heading', { level: 1, name: 'Team Trip USD' })
+      .closest('section') as HTMLElement;
+    const personalSection = screen.getByText('Chi tiết phần của bạn').closest('section') as HTMLElement;
+    const fundBalanceTile = screen.getByText('Tiền quỹ hiện có').parentElement as HTMLElement;
+    const metricsGrid = fundBalanceTile.parentElement as HTMLElement;
+    expect(heroSection.className).toContain('lg:col-span-6');
+    expect(personalSection.className).toContain('lg:col-span-6');
+    expect(heroSection.parentElement).toBe(personalSection.parentElement);
+    expect(metricsGrid.className).toContain('lg:grid-cols-2');
+    expect(fundBalanceTile.className).toContain('lg:col-span-2');
 
     // Never renders hardcoded '0 ₫' when currency is USD
     expect(screen.queryByText('0 ₫')).toBeNull();
@@ -343,9 +354,12 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     expect(screen.queryByText('Trần Thị Quỳnh')).toBeNull();
     expect(screen.getByRole('button', { name: /Xem thêm \(4 người\)/i })).toBeTruthy();
 
-    // Clicking "Xem chung" resets to general view
+    // Clicking "Xem chung" resets to general view and expands Hero Card back to full width
     fireEvent.click(screen.getByRole('button', { name: /Xem chung/i }));
     expect(screen.queryByText('Chi tiết phần của bạn')).toBeNull();
+    expect(heroSection.className).toContain('lg:col-span-12');
+    expect(metricsGrid.className).not.toContain('lg:grid-cols-2');
+    expect(fundBalanceTile.className).not.toContain('lg:col-span-2');
 
     // Clicking a member row selects it, and clicking the already-selected row toggles off
     const member1Row = screen.getByRole('button', { name: /Member 1/i });

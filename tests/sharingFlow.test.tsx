@@ -331,11 +331,14 @@ describe('PublicCyclePage error recovery & manual refresh', () => {
     // Never renders hardcoded '0 ₫' when currency is USD
     expect(screen.queryByText('0 ₫')).toBeNull();
 
-    // 1-tap Copy Amount works in Personal Summary Card & VietQrCard
+    // 1-tap Copy Amount & Copy Ref Code work in Personal Summary Card
     const copyAmtButtons = screen.getAllByRole('button', { name: /Chép số tiền/i });
     expect(copyAmtButtons.length).toBeGreaterThanOrEqual(1);
     fireEvent.click(copyAmtButtons[0]);
     expect(copySpy).toHaveBeenCalledWith('50');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chép nội dung CK' }));
+    expect(copySpy).toHaveBeenCalledWith('T12 M1');
 
     // Refund recipient (Mr Quý, +25 USD) prioritizes into initial visible list ahead of 0 USD members,
     // while settled member Trần Thị Quỳnh remains paginated until searched

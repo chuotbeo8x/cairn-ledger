@@ -274,11 +274,67 @@
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
   .no-print {
     display: none !important;
   }
 
-  body {
-    background: #FFFFFF !important;
+  body.printing-voucher > *:not(.print-voucher-portal),
+  body:has(.print-voucher-portal) > *:not(.print-voucher-portal) {
+    display: none !important;
+  }
+
+  .print-voucher-portal,
+  .print-voucher-dialog,
+  .print-voucher {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    animation: none !important;
+  }
+
+  .print-voucher [data-table="true"] {
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-voucher table {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+
+  .print-voucher thead {
+    display: table-header-group;
+  }
+
+  .print-voucher tr,
+  .print-voucher-signatures {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

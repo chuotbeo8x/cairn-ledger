@@ -903,7 +903,7 @@ export async function renderSettlementCardPng(params: {
       }
       ctx.fillStyle = '#64748B';
       ctx.font = '500 13px "Plus Jakarta Sans", "Google Sans", sans-serif';
-      ctx.fillText('Quét bằng mọi app ngân hàng Việt Nam hoặc Momo / ZaloPay.', 274, y + 210);
+      ctx.fillText('Quét bằng mọi app ngân hàng Việt Nam hoặc VNPAY / MoMo / ZaloPay.', 274, y + 210);
       y += 248;
     }
   }

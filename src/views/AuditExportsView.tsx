@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import {
@@ -44,7 +45,6 @@ import {
   buildLedgerWorkbook,
   buildWorkspaceCsvExport,
   buildWorkspaceJsonExport,
-  computeSha256Hex,
   renderSettlementCardPng,
 } from '../core/exportEngine.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
@@ -100,6 +100,8 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   // SHA-256 verification lookup
   const [hashInput, setHashInput] = useState('');
   const [verifiedBundle, setVerifiedBundle] = useState<PublicBundleHash | null | 'NOT_FOUND'>(null);
+  const [bundleScope, setBundleScope] = useState<'CYCLE' | 'ALL'>('CYCLE');
+  const [visibleBundleCount, setVisibleBundleCount] = useState(5);
 
   // Vietnamese Accounting Voucher Modal
   const [voucherType, setVoucherType] = useState<'RECEIPT' | 'PAYMENT' | 'CASHBOOK' | null>(null);
@@ -107,6 +109,15 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   useEscapeKey(Boolean(voucherType), () => setVoucherType(null));
   const [voucherTxId, setVoucherTxId] = useState('');
   const [visibleAuditCount, setVisibleAuditCount] = useState(20);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isOpen = Boolean(voucherType);
+    document.body.classList.toggle('printing-voucher', isOpen);
+    return () => {
+      document.body.classList.remove('printing-voucher');
+    };
+  }, [voucherType]);
 
   useEffect(() => {
     if (!exportMenuOpen) return;
@@ -226,7 +237,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
   };
 
   const handleExportXlsx = async () => {
-    if (!cycle || !actorMember) return;
+    if (!cycle) return;
     setBusyExport('xlsx');
     try {
       const wb = await buildLedgerWorkbook({
@@ -240,20 +251,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
         transfers,
         lang,
       });
-      const hash = await computeSha256Hex(wb.uint8);
       PlatformBridge.triggerBlobDownload(wb.blob, wb.filename);
-      const approvedCycleTxs = cycleTxs.filter((tx) => tx.status === 'APPROVED');
-      await registerExportBundle({
-        workspace,
-        cycle,
-        bundleType: 'XLSX',
-        filename: wb.filename,
-        sha256Hash: hash,
-        txCount: approvedCycleTxs.length,
-        totalVolume: approvedCycleTxs.reduce((sum, tx) => sum + tx.base_amount, 0),
-        actor: actorMember,
-      });
-      setHashInput(hash);
       onToast(lang === 'vi' ? `Đã tải xuống tệp Excel (${wb.filename}).` : `Downloaded ${wb.filename}`);
     } catch (err) {
       onToast((err as Error).message);
@@ -290,10 +288,12 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
         actor: actorMember,
       });
       setHashInput(res.sha256);
+      const archiveKindVi = cycle.status === 'CLOSED' ? 'bản chốt sổ' : 'bản lưu tạm';
+      const archiveKindEn = cycle.status === 'CLOSED' ? 'finalized archive' : 'interim archive';
       onToast(
         lang === 'vi'
-          ? `Đã tải xuống bộ hồ sơ lưu trữ (.zip) và lưu mã xác thực (${res.sha256.slice(0, 12)}...).`
-          : `Downloaded archive bundle & saved verification code.`,
+          ? `Đã tải ${archiveKindVi} (.zip) và lưu mã xác thực (${res.sha256.slice(0, 12)}...).`
+          : `Downloaded ${archiveKindEn} (.zip) & saved verification code (${res.sha256.slice(0, 12)}...).`,
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -568,7 +568,9 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
               {busyExport === 'xlsx' ? '...' : lang === 'vi' ? 'Bảng tính Excel (.xlsx)' : 'Excel Workbook (.xlsx)'}
             </div>
             <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Gồm 4 trang tính có sẵn công thức tổng hợp' : '4 sheets with live summary formulas'}
+              {lang === 'vi'
+                ? '4 trang tính có công thức để xem & đối chiếu nhanh'
+                : '4 formula sheets for quick review & sharing'}
             </div>
           </button>
 
@@ -583,7 +585,13 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
               {busyExport === 'zip' ? '...' : lang === 'vi' ? 'Bộ hồ sơ lưu trữ (.zip)' : 'Archive Bundle (.zip)'}
             </div>
             <div className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Gồm Excel, lịch sử chi tiết và mã xác thực tệp' : 'Excel, full history & verification code'}
+              {cycle?.status === 'CLOSED'
+                ? lang === 'vi'
+                  ? 'Chốt sổ · kèm Excel, lịch sử & mã xác thực SHA-256'
+                  : 'Finalized · Excel, audit trail & SHA-256 seal'
+                : lang === 'vi'
+                  ? 'Bản tạm · kèm Excel, lịch sử & mã xác thực SHA-256'
+                  : 'Interim · Excel, audit trail & SHA-256 seal'}
             </div>
           </button>
 
@@ -644,28 +652,121 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
           )}
         </form>
 
-        {exportBundles.length > 0 && (
-          <div className="pt-2 border-t border-slate-100 divide-y divide-slate-100 text-xs">
-            {exportBundles.slice(0, 5).map((b) => (
-              <div key={b.id} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                <div>
-                  <span className="font-semibold text-slate-800">{b.filename}</span>{' '}
-                  <span className="text-slate-500">
-                    ({b.bundle_type === 'XLSX' ? 'Excel' : lang === 'vi' ? 'Hồ sơ .zip' : 'Archive .zip'} ·{' '}
-                    {formatDate(b.created_at)})
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setHashInput(b.sha256_hash)}
-                  className="font-mono text-[11px] text-emerald-700 hover:underline text-left"
-                >
-                  {lang === 'vi' ? 'Mã xác thực:' : 'Code:'} {b.sha256_hash.slice(0, 20)}...
-                </button>
+        {exportBundles.length > 0 && (() => {
+          const cycleExportBundles = cycle
+            ? exportBundles.filter((b) => b.cycle_id === cycle.id)
+            : exportBundles;
+          const hasOtherCycleBundles = Boolean(cycle) && exportBundles.length > cycleExportBundles.length;
+          const displayedBundles =
+            bundleScope === 'ALL' || !cycle ? exportBundles : cycleExportBundles;
+
+          return (
+            <div className="pt-3 border-t border-slate-100 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-700">
+                  {lang === 'vi' ? 'Hồ sơ đã niêm phong mã xác thực' : 'Sealed Archive History'}
+                </span>
+                {hasOtherCycleBundles && (
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBundleScope('CYCLE');
+                        setVisibleBundleCount(5);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors ${
+                        bundleScope === 'CYCLE'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      {lang === 'vi' ? `Kỳ này (${cycleExportBundles.length})` : `This cycle (${cycleExportBundles.length})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBundleScope('ALL');
+                        setVisibleBundleCount(5);
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors ${
+                        bundleScope === 'ALL'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      {lang === 'vi' ? `Tất cả kỳ (${exportBundles.length})` : `All cycles (${exportBundles.length})`}
+                    </button>
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
-        )}
+
+              {displayedBundles.length === 0 ? (
+                <div className="py-2 text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {lang === 'vi'
+                      ? 'Kỳ này chưa xuất Bộ hồ sơ lưu trữ (.zip) nào.'
+                      : 'No archive bundles exported in this cycle yet.'}
+                  </span>
+                  {hasOtherCycleBundles && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBundleScope('ALL');
+                        setVisibleBundleCount(5);
+                      }}
+                      className="text-brand font-semibold hover:underline"
+                    >
+                      {lang === 'vi' ? `Xem ${exportBundles.length} hồ sơ kỳ trước` : `View ${exportBundles.length} prior archive(s)`}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="divide-y divide-slate-100">
+                    {displayedBundles.slice(0, visibleBundleCount).map((b) => (
+                      <div key={b.id} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-slate-800">{b.filename}</span>{' '}
+                          <span className="text-slate-500">
+                            ({b.bundle_type === 'XLSX'
+                              ? lang === 'vi'
+                                ? 'Excel (cũ)'
+                                : 'Excel (legacy)'
+                              : lang === 'vi'
+                                ? 'Hồ sơ .zip'
+                                : 'Archive .zip'}{' '}
+                            · {formatDateTime(b.created_at)}
+                            {b.created_by_name ? ` · ${b.created_by_name}` : ''})
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setHashInput(b.sha256_hash)}
+                          className="font-mono text-[11px] text-emerald-700 hover:underline text-left shrink-0"
+                        >
+                          {lang === 'vi' ? 'Mã xác thực:' : 'Code:'} {b.sha256_hash.slice(0, 20)}...
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  {displayedBundles.length > visibleBundleCount && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleBundleCount((c) => c + 10)}
+                        className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
+                      >
+                        {lang === 'vi'
+                          ? `Xem thêm (${displayedBundles.length - visibleBundleCount} hồ sơ)`
+                          : `Load more (${displayedBundles.length - visibleBundleCount} more)`}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
       </section>
 
       {/* Live Protection Verification (Advanced Mode Only) */}
@@ -762,200 +863,291 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       </section>
 
       {/* Vietnamese Accounting Voucher Printable Modal (Phiếu Thu / Phiếu Chi / Sổ Quỹ TT 200) */}
-      {voucherType && (
-        <div className="fixed inset-0 z-50 bg-slate-950/45 flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 no-print">
-              <div className="flex items-center gap-1.5">
-                {(['RECEIPT', 'PAYMENT', 'CASHBOOK'] as const).map((vt) => (
+      {voucherType &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="print-voucher-portal fixed inset-0 z-50 bg-slate-950/45 flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                voucherType === 'RECEIPT'
+                  ? t.vouchers.receiptTitle
+                  : voucherType === 'PAYMENT'
+                    ? t.vouchers.paymentTitle
+                    : t.vouchers.cashBookTitle
+              }
+              className="print-voucher-dialog bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+            >
+              <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 no-print">
+                <div className="flex items-center gap-1.5">
+                  {(['RECEIPT', 'PAYMENT', 'CASHBOOK'] as const).map((vt) => (
+                    <button
+                      key={vt}
+                      type="button"
+                      onClick={() => setVoucherType(vt)}
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold ${
+                        voucherType === vt ? 'bg-brand text-white hover:bg-brand-hover' : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {vt === 'RECEIPT' ? 'Phiếu Thu' : vt === 'PAYMENT' ? 'Phiếu Chi' : 'Sổ Quỹ Tiền Mặt'}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  {voucherType !== 'CASHBOOK' && voucherOptions.length > 0 && (
+                    <AppSelect
+                      value={selectedVoucherTx?.id || ''}
+                      onChange={setVoucherTxId}
+                      className="h-9 rounded-lg max-w-[220px]"
+                      options={voucherOptions.map((tx) => ({
+                        value: tx.id,
+                        label: `#${tx.server_seq} · ${tx.title}`,
+                      }))}
+                    />
+                  )}
                   <button
-                    key={vt}
                     type="button"
-                    onClick={() => setVoucherType(vt)}
-                    className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold ${
-                      voucherType === vt ? 'bg-brand text-white hover:bg-brand-hover' : 'bg-slate-100 text-slate-700'
-                    }`}
+                    disabled={voucherType !== 'CASHBOOK' && !selectedVoucherTx}
+                    onClick={() => window.print()}
+                    className="min-h-[36px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {vt === 'RECEIPT' ? 'Phiếu Thu' : vt === 'PAYMENT' ? 'Phiếu Chi' : 'Sổ Quỹ Tiền Mặt'}
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'In / Lưu PDF' : 'Print / PDF'}</span>
                   </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                {voucherType !== 'CASHBOOK' && voucherOptions.length > 0 && (
-                  <AppSelect
-                    value={selectedVoucherTx?.id || ''}
-                    onChange={setVoucherTxId}
-                    className="h-9 rounded-lg max-w-[220px]"
-                    options={voucherOptions.map((tx) => ({
-                      value: tx.id,
-                      label: `#${tx.server_seq} · ${tx.title}`,
-                    }))}
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="min-h-[36px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{lang === 'vi' ? 'In / Lưu PDF' : 'Print / PDF'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVoucherType(null)}
-                  className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-slate-100 flex items-center justify-center"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Printable Vietnamese Circular 200 Body */}
-            <div className="flex-1 overflow-y-auto p-6 sm:p-8 print-voucher space-y-6 text-slate-900">
-              <div className="flex justify-between items-start gap-4 text-xs">
-                <div>
-                  <div className="font-bold uppercase">{workspace.name}</div>
-                  <div className="text-slate-600">Kỳ kế toán: {cycle?.name} ({cycle?.code})</div>
+                  <button
+                    type="button"
+                    aria-label={lang === 'vi' ? 'Đóng' : 'Close'}
+                    onClick={() => setVoucherType(null)}
+                    className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-slate-100 flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <div className="text-right">
-                  <div className="font-bold">
-                    {voucherType === 'RECEIPT' ? 'Mẫu số 01-TT' : voucherType === 'PAYMENT' ? 'Mẫu số 02-TT' : 'Mẫu số S07-DN'}
+              </div>
+
+              {/* Printable Vietnamese Circular 200 Body */}
+              <div className="flex-1 overflow-y-auto p-6 sm:p-8 print-voucher space-y-6 text-slate-900">
+                <div className="flex justify-between items-start gap-4 text-xs">
+                  <div>
+                    <div className="font-bold uppercase">{workspace.name}</div>
+                    <div className="text-slate-600">
+                      {lang === 'vi' ? 'Kỳ kế toán:' : 'Cycle:'} {cycle?.name} ({cycle?.code})
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500">{t.vouchers.circularNote}</div>
+                  <div className="text-right">
+                    <div className="font-bold">
+                      {voucherType === 'RECEIPT' ? 'Mẫu số 01-TT' : voucherType === 'PAYMENT' ? 'Mẫu số 02-TT' : 'Mẫu số S07-DN'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {lang === 'vi'
+                        ? '(Ban hành theo Thông tư 200/2014/TT-BTC)'
+                        : '(Issued under Circular 200/2014/TT-BTC)'}
+                    </div>
+                  </div>
                 </div>
-              </div>
 
-              <div className="text-center space-y-1">
-                <h2 className="text-xl font-bold tracking-wide">
-                  {voucherType === 'RECEIPT'
-                    ? t.vouchers.receiptTitle
-                    : voucherType === 'PAYMENT'
-                      ? t.vouchers.paymentTitle
-                      : t.vouchers.cashBookTitle}
-                </h2>
-                <div className="text-xs text-slate-600">
-                  Ngày xuất chứng từ: {formatDate(todayIso)}
+                <div className="text-center space-y-1">
+                  <h2 className="text-xl font-bold tracking-wide">
+                    {voucherType === 'RECEIPT'
+                      ? t.vouchers.receiptTitle
+                      : voucherType === 'PAYMENT'
+                        ? t.vouchers.paymentTitle
+                        : t.vouchers.cashBookTitle}
+                  </h2>
+                  <div className="text-xs text-slate-600">
+                    {lang === 'vi' ? 'Ngày xuất chứng từ:' : 'Issue date:'} {formatDate(todayIso)}
+                  </div>
                 </div>
-              </div>
 
-              {voucherType !== 'CASHBOOK' ? (
-                selectedVoucherTx ? (
-                  <div className="space-y-3 text-sm border border-slate-200 rounded-xl p-5">
-                    <div className="grid grid-cols-3 gap-2">
-                      <span className="text-slate-500">Số phiếu:</span>
-                      <span className="col-span-2 font-mono font-bold">#{selectedVoucherTx.server_seq}</span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <span className="text-slate-500">{t.vouchers.payerReceiver}:</span>
-                      <span className="col-span-2 font-semibold">{memberName(selectedVoucherTx.payer_member_id)}</span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <span className="text-slate-500">Lý do thu / chi:</span>
-                      <span className="col-span-2">{selectedVoucherTx.title}</span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <span className="text-slate-500">Số tiền gốc:</span>
-                      <span className="col-span-2 font-mono font-bold text-base">
-                        {formatCurrency(selectedVoucherTx.base_amount, workspace.base_currency)}
-                      </span>
-                    </div>
-                    {selectedVoucherTx.e_invoice_number && (
+                {voucherType !== 'CASHBOOK' ? (
+                  selectedVoucherTx ? (
+                    <div className="space-y-3 text-sm border border-slate-200 rounded-xl p-5">
                       <div className="grid grid-cols-3 gap-2">
-                        <span className="text-slate-500">Kèm theo hóa đơn:</span>
-                        <span className="col-span-2 font-mono">
-                          MST {selectedVoucherTx.e_invoice_tax_code} · Số {selectedVoucherTx.e_invoice_number}
+                        <span className="text-slate-500">{lang === 'vi' ? 'Số phiếu:' : 'Voucher No.:'}</span>
+                        <span className="col-span-2 font-mono font-bold">#{selectedVoucherTx.server_seq}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <span className="text-slate-500">{lang === 'vi' ? 'Ngày phát sinh:' : 'Transaction date:'}</span>
+                        <span className="col-span-2 font-mono tabular-nums">
+                          {formatDate(selectedVoucherTx.occurred_at)}
                         </span>
                       </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="border border-slate-200 rounded-xl p-6 text-center text-xs text-slate-500">
-                    {voucherType === 'RECEIPT'
-                      ? lang === 'vi'
-                        ? 'Chưa có giao dịch Thu quỹ đã duyệt hợp lệ để lập Phiếu Thu.'
-                        : 'No approved cash receipt entries available.'
-                      : lang === 'vi'
-                        ? 'Chưa có giao dịch Chi quỹ đã duyệt hợp lệ để lập Phiếu Chi.'
-                        : 'No approved cash payment entries available.'}
-                  </div>
-                )
-              ) : (
-                <div
-                  data-table="true"
-                  className="overflow-x-auto snap-x snap-mandatory -mx-1 px-1"
-                >
-                  <table className="w-full min-w-[460px] text-xs border-collapse border border-slate-300">
-                    <thead className="bg-slate-50">
-                      <tr>
-                        <th className="border border-slate-300 p-2 text-left snap-start">Số</th>
-                        <th className="border border-slate-300 p-2 text-left snap-start">Ngày</th>
-                        <th className="border border-slate-300 p-2 text-left snap-start">Diễn giải</th>
-                        <th className="border border-slate-300 p-2 text-right snap-start">Thu</th>
-                        <th className="border border-slate-300 p-2 text-right snap-start">Chi</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {cashBookEntries.map(({ tx, dir }) => (
-                        <tr key={tx.id}>
-                          <td className="border border-slate-300 p-2 font-mono snap-start whitespace-nowrap">#{tx.server_seq}</td>
-                          <td className="border border-slate-300 p-2 font-mono tabular-nums snap-start whitespace-nowrap">{formatDate(tx.occurred_at)}</td>
-                          <td className="border border-slate-300 p-2 snap-start">{tx.title}</td>
-                          <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
-                            {dir === 'IN' ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
-                          </td>
-                          <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
-                            {dir === 'OUT' ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
-                          </td>
-                        </tr>
-                      ))}
-                      {cashBookEntries.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="border border-slate-300 p-4 text-center text-slate-500">
-                            {lang === 'vi'
-                              ? 'Chưa có phát sinh tiền mặt / ngân hàng đã duyệt trong kỳ.'
-                              : 'No approved cash movements in this cycle.'}
-                          </td>
-                        </tr>
-                      ) : (
-                        <tr className="bg-slate-50 font-bold">
-                          <td colSpan={3} className="border border-slate-300 p-2 text-right">
-                            {lang === 'vi' ? 'Tổng cộng phát sinh Thu / Chi:' : 'Total Inflow / Outflow:'}
-                          </td>
-                          <td className="border border-slate-300 p-2 text-right font-mono whitespace-nowrap">
-                            {formatCurrency(totalCashIn, workspace.base_currency)}
-                          </td>
-                          <td className="border border-slate-300 p-2 text-right font-mono whitespace-nowrap">
-                            {formatCurrency(totalCashOut, workspace.base_currency)}
-                          </td>
-                        </tr>
+                      <div className="grid grid-cols-3 gap-2">
+                        <span className="text-slate-500">{t.vouchers.payerReceiver}:</span>
+                        <span className="col-span-2 font-semibold">{memberName(selectedVoucherTx.payer_member_id)}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <span className="text-slate-500">{lang === 'vi' ? 'Lý do thu / chi:' : 'Description:'}</span>
+                        <span className="col-span-2">{selectedVoucherTx.title}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <span className="text-slate-500">{lang === 'vi' ? 'Số tiền:' : 'Amount:'}</span>
+                        <span className="col-span-2 font-mono font-bold text-base">
+                          {formatCurrency(selectedVoucherTx.base_amount, workspace.base_currency)}
+                        </span>
+                      </div>
+                      {selectedVoucherTx.notes && (
+                        <div className="grid grid-cols-3 gap-2">
+                          <span className="text-slate-500">{lang === 'vi' ? 'Ghi chú:' : 'Notes:'}</span>
+                          <span className="col-span-2 text-slate-700 whitespace-pre-wrap">
+                            {selectedVoucherTx.notes}
+                          </span>
+                        </div>
                       )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      {selectedVoucherTx.e_invoice_number && (
+                        <div className="grid grid-cols-3 gap-2">
+                          <span className="text-slate-500">{lang === 'vi' ? 'Kèm theo hóa đơn:' : 'Invoice:'}</span>
+                          <span className="col-span-2 font-mono">
+                            MST {selectedVoucherTx.e_invoice_tax_code} · Số {selectedVoucherTx.e_invoice_number}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="border border-slate-200 rounded-xl p-6 text-center text-xs text-slate-500">
+                      {voucherType === 'RECEIPT'
+                        ? lang === 'vi'
+                          ? 'Chưa có giao dịch Thu quỹ đã duyệt hợp lệ để lập Phiếu Thu.'
+                          : 'No approved cash receipt entries available.'
+                        : lang === 'vi'
+                          ? 'Chưa có giao dịch Chi quỹ đã duyệt hợp lệ để lập Phiếu Chi.'
+                          : 'No approved cash payment entries available.'}
+                    </div>
+                  )
+                ) : (
+                  <div
+                    data-table="true"
+                    className="overflow-x-auto snap-x snap-mandatory -mx-1 px-1"
+                  >
+                    <table className="w-full min-w-[460px] text-xs border-collapse border border-slate-300">
+                      <thead className="bg-slate-50">
+                        <tr>
+                          <th className="border border-slate-300 p-2 text-left snap-start">Số</th>
+                          <th className="border border-slate-300 p-2 text-left snap-start">Ngày</th>
+                          <th className="border border-slate-300 p-2 text-left snap-start">Diễn giải</th>
+                          <th className="border border-slate-300 p-2 text-right snap-start">Thu</th>
+                          <th className="border border-slate-300 p-2 text-right snap-start">Chi</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {cashBookEntries.map(({ tx, dir }) => (
+                          <tr key={tx.id}>
+                            <td className="border border-slate-300 p-2 font-mono snap-start whitespace-nowrap">#{tx.server_seq}</td>
+                            <td className="border border-slate-300 p-2 font-mono tabular-nums snap-start whitespace-nowrap">{formatDate(tx.occurred_at)}</td>
+                            <td className="border border-slate-300 p-2 snap-start">{tx.title}</td>
+                            <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
+                              {dir === 'IN' ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
+                            </td>
+                            <td className="border border-slate-300 p-2 text-right font-mono snap-start whitespace-nowrap">
+                              {dir === 'OUT' ? formatCurrency(tx.base_amount, workspace.base_currency) : ''}
+                            </td>
+                          </tr>
+                        ))}
+                        {cashBookEntries.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="border border-slate-300 p-4 text-center text-slate-500">
+                              {lang === 'vi'
+                                ? 'Chưa có phát sinh tiền mặt / ngân hàng đã duyệt trong kỳ.'
+                                : 'No approved cash movements in this cycle.'}
+                            </td>
+                          </tr>
+                        ) : (
+                          <tr className="bg-slate-50 font-bold">
+                            <td colSpan={3} className="border border-slate-300 p-2 text-right">
+                              {lang === 'vi' ? 'Tổng cộng phát sinh Thu / Chi:' : 'Total Inflow / Outflow:'}
+                            </td>
+                            <td className="border border-slate-300 p-2 text-right font-mono whitespace-nowrap">
+                              {formatCurrency(totalCashIn, workspace.base_currency)}
+                            </td>
+                            <td className="border border-slate-300 p-2 text-right font-mono whitespace-nowrap">
+                              {formatCurrency(totalCashOut, workspace.base_currency)}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
-              <div className="grid grid-cols-4 gap-4 pt-6 text-center text-xs">
-                <div>
-                  <div className="font-bold">{t.vouchers.director}</div>
-                  <div className="text-[11px] text-slate-400 mt-1">(Ký, họ tên)</div>
-                </div>
-                <div>
-                  <div className="font-bold">{t.vouchers.chiefAccountant}</div>
-                  <div className="text-[11px] text-slate-400 mt-1">(Ký, họ tên)</div>
-                </div>
-                <div>
-                  <div className="font-bold">{t.vouchers.treasurer}</div>
-                  <div className="text-[11px] text-slate-400 mt-1">(Ký, họ tên)</div>
-                </div>
-                <div>
-                  <div className="font-bold">{t.vouchers.preparedBy}</div>
-                  <div className="text-[11px] text-slate-400 mt-1">(Ký, họ tên)</div>
-                </div>
+                {(() => {
+                  const [yearStr = '', monthStr = '', dayStr = ''] = todayIso.split('-');
+                  const footerDateText =
+                    lang === 'vi'
+                      ? dayStr && monthStr && yearStr
+                        ? `Ngày ${dayStr} tháng ${monthStr} năm ${yearStr}`
+                        : 'Ngày ..... tháng ..... năm .........'
+                      : `Date: ${formatDate(todayIso)}`;
+                  const signHint = lang === 'vi' ? '(Ký, họ tên)' : '(Sign, full name)';
+                  const signStampHint = lang === 'vi' ? '(Ký, họ tên, đóng dấu)' : '(Sign, full name, stamp)';
+                  const counterPartyName = selectedVoucherTx ? memberName(selectedVoucherTx.payer_member_id) : '';
+                  const preparedByName = actorMember?.display_name || '';
+
+                  const signatureSlots =
+                    voucherType === 'RECEIPT'
+                      ? [
+                          { title: t.vouchers.director, hint: signStampHint, name: '' },
+                          { title: t.vouchers.chiefAccountant, hint: signHint, name: '' },
+                          {
+                            title: lang === 'vi' ? 'Người nộp tiền' : 'Payer',
+                            hint: signHint,
+                            name: counterPartyName,
+                          },
+                          { title: t.vouchers.preparedBy, hint: signHint, name: preparedByName },
+                          { title: t.vouchers.treasurer, hint: signHint, name: '' },
+                        ]
+                      : voucherType === 'PAYMENT'
+                        ? [
+                            { title: t.vouchers.director, hint: signStampHint, name: '' },
+                            { title: t.vouchers.chiefAccountant, hint: signHint, name: '' },
+                            { title: t.vouchers.treasurer, hint: signHint, name: '' },
+                            { title: t.vouchers.preparedBy, hint: signHint, name: preparedByName },
+                            {
+                              title: lang === 'vi' ? 'Người nhận tiền' : 'Payee',
+                              hint: signHint,
+                              name: counterPartyName,
+                            },
+                          ]
+                        : [
+                            {
+                              title: lang === 'vi' ? 'Người ghi sổ' : 'Bookkeeper',
+                              hint: signHint,
+                              name: preparedByName,
+                            },
+                            { title: t.vouchers.chiefAccountant, hint: signHint, name: '' },
+                            { title: t.vouchers.director, hint: signStampHint, name: '' },
+                          ];
+
+                  const gridColsClass =
+                    voucherType === 'CASHBOOK'
+                      ? 'grid-cols-3 print:grid-cols-3 gap-x-4 gap-y-6'
+                      : 'grid-cols-2 sm:grid-cols-5 print:grid-cols-5 gap-x-3 gap-y-6';
+
+                  return (
+                    <footer className="print-voucher-signatures pt-6 pb-4 print:pt-8 print:pb-2 space-y-5">
+                      <div className="text-right text-xs italic text-slate-600">{footerDateText}</div>
+                      <div className={`grid ${gridColsClass} text-center text-xs`}>
+                        {signatureSlots.map((slot) => (
+                          <div key={slot.title} className="flex flex-col items-center">
+                            <div className="font-bold text-slate-900">{slot.title}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">{slot.hint}</div>
+                            <div data-signature-space="true" className="h-20 sm:h-24 print:h-24 w-full" />
+                            {slot.name ? (
+                              <div className="text-xs font-semibold text-slate-800">{slot.name}</div>
+                            ) : (
+                              <div className="border-b border-dotted border-slate-300 w-4/5 mx-auto" />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </footer>
+                  );
+                })()}
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

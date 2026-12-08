@@ -346,6 +346,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
     setConfirmCloseCycle(false);
     setConfirmRollover(false);
     setConfirmDeleteSettlementId(null);
+    setQrSettlement(null);
   }, [cycle?.id, cycle?.status]);
 
   const hasSponsoredMembers = useMemo(
@@ -393,6 +394,10 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
     () => settlementItems.filter((s) => !cycle || s.cycle_id === cycle.id),
     [settlementItems, cycle],
   );
+  const finalizedCycleSettlements = useMemo(
+    () => cycleSettlements.filter((s) => s.status !== 'PENDING'),
+    [cycleSettlements],
+  );
 
   const settlingCarriedCredits = useMemo(() => {
     if (!cycle || cycle.status !== 'SETTLING') return [];
@@ -436,7 +441,10 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       }
     }
 
-    const pendingItemsCount = cycleSettlements.filter((s) => s.status === 'PENDING').length;
+    const pendingItemsCount =
+      cycle?.status === 'SETTLING'
+        ? cycleSettlements.filter((s) => s.status === 'PENDING').length
+        : 0;
 
     return {
       nextPoolOpening,
@@ -447,7 +455,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       pendingItemsCount,
       exitingOverdueCount,
     };
-  }, [metrics.pool_balance, metrics.member_positions, rolloverMode, exitingIds, cycleSettlements]);
+  }, [metrics.pool_balance, metrics.member_positions, rolloverMode, exitingIds, cycleSettlements, cycle?.status]);
 
   type StepState = 'done' | 'active' | 'skipped' | 'upcoming';
   const totalCycleItems = cycleSettlements.length;
@@ -1196,21 +1204,27 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   : `${paidItemsCount}/${totalCycleItems} paid`}
               </span>
             )}
-            {cycle.status !== 'OPEN' && (
-              <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-xl">
-                {isOrg
-                  ? lang === 'vi'
-                    ? 'Qua Quỹ chung'
-                    : 'Via Organization Pool'
-                  : cycle.settlement_mode === 'P2P_ONLY'
+            {cycle.status !== 'OPEN' && (() => {
+              const lockedIsP2P =
+                cycleSettlements.length > 0
+                  ? cycleSettlements.some((s) => s.algorithm === 'P2P_MIN_TRANSFERS')
+                  : cycle.settlement_mode === 'P2P_ONLY';
+              return (
+                <span className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-xl">
+                  {isOrg
                     ? lang === 'vi'
-                      ? 'Chuyển trực tiếp (đã chốt)'
-                      : 'Direct Transfers (locked)'
-                    : lang === 'vi'
-                      ? 'Qua Quỹ chung (đã chốt)'
-                      : 'Via Shared Pool (locked)'}
-              </span>
-            )}
+                      ? 'Qua Quỹ chung'
+                      : 'Via Organization Pool'
+                    : lockedIsP2P
+                      ? lang === 'vi'
+                        ? 'Chuyển trực tiếp (đã chốt)'
+                        : 'Direct Transfers (locked)'
+                      : lang === 'vi'
+                        ? 'Qua Quỹ chung (đã chốt)'
+                        : 'Via Shared Pool (locked)'}
+                </span>
+              );
+            })()}
           </div>
         </div>
 
@@ -1276,161 +1290,163 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         )}
 
         {/* Live Preview when OPEN or Persisted Items when SETTLING/CLOSED */}
-        {cycleSettlements.length > 0 ? (
-          <div data-table="true" className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
-            {cycleSettlements.map((st) => {
-              const isQrOpen = qrSettlement?.id === st.id;
-              const isPaid = st.status === 'PAID';
-              return (
-                <div key={st.id}>
-                  <SettlementRow
-                    from={memberName(st.from_member_id)}
-                    to={memberName(st.to_member_id)}
-                    direction={
-                      st.to_member_id === SYSTEM_POOL_ID
-                        ? 'TO_POOL'
-                        : st.from_member_id === SYSTEM_POOL_ID
-                          ? 'FROM_POOL'
-                          : 'P2P'
-                    }
-                    amount={st.amount}
-                    currency={workspace.base_currency}
-                    paid={isPaid}
-                    rolledOver={st.status === 'ROLLED_OVER'}
-                    lang={lang}
-                    meta={st.reference_code}
-                    actions={
-                      st.status === 'PENDING' ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setQrSettlement(isQrOpen ? null : st)}
-                            title={lang === 'vi' ? 'Mã QR thanh toán' : 'Payment QR'}
-                            aria-label={lang === 'vi' ? 'Mã QR thanh toán' : 'Payment QR'}
-                            className={`min-w-[38px] min-h-[38px] rounded-lg border inline-flex items-center justify-center transition-colors ${
-                              isQrOpen
-                                ? 'border-brand bg-sky-50 text-brand'
-                                : 'border-slate-200 bg-white text-emerald-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            <QrCode className="w-4 h-4" />
-                          </button>
-                          {onOpenShareSheet && st.from_member_id !== SYSTEM_POOL_ID && (
+        {cycle.status !== 'OPEN' ? (
+          cycleSettlements.length > 0 ? (
+            <div data-table="true" className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
+              {cycleSettlements.map((st) => {
+                const isQrOpen = qrSettlement?.id === st.id;
+                const isPaid = st.status === 'PAID';
+                return (
+                  <div key={st.id}>
+                    <SettlementRow
+                      from={memberName(st.from_member_id)}
+                      to={memberName(st.to_member_id)}
+                      direction={
+                        st.to_member_id === SYSTEM_POOL_ID
+                          ? 'TO_POOL'
+                          : st.from_member_id === SYSTEM_POOL_ID
+                            ? 'FROM_POOL'
+                            : 'P2P'
+                      }
+                      amount={st.amount}
+                      currency={workspace.base_currency}
+                      paid={isPaid}
+                      rolledOver={st.status === 'ROLLED_OVER'}
+                      lang={lang}
+                      meta={st.reference_code}
+                      actions={
+                        st.status === 'PENDING' ? (
+                          <>
                             <button
                               type="button"
-                              onClick={() => onOpenShareSheet({ scenario: 'member', memberId: st.from_member_id })}
-                              title={lang === 'vi' ? 'Nhắc thanh toán qua Zalo / VietQR' : 'Remind payer'}
-                              className="min-h-[38px] px-2.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-brand text-xs font-semibold inline-flex items-center gap-1"
+                              onClick={() => setQrSettlement(isQrOpen ? null : st)}
+                              title={lang === 'vi' ? 'Mã QR thanh toán' : 'Payment QR'}
+                              aria-label={lang === 'vi' ? 'Mã QR thanh toán' : 'Payment QR'}
+                              className={`min-w-[38px] min-h-[38px] rounded-lg border inline-flex items-center justify-center transition-colors ${
+                                isQrOpen
+                                  ? 'border-brand bg-sky-50 text-brand'
+                                  : 'border-slate-200 bg-white text-emerald-700 hover:bg-slate-50'
+                              }`}
                             >
-                              <Share2 className="w-3.5 h-3.5" />
-                              <span>{lang === 'vi' ? 'Nhắc' : 'Remind'}</span>
+                              <QrCode className="w-4 h-4" />
                             </button>
-                          )}
-                          {isAdminRole && !workspace.archived && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={async () => {
-                                if (!actorMember) return;
-                                setBusy(true);
-                                try {
-                                  await confirmSettlementItemPaid(workspace.id, st, actorMember, {
-                                    workspace,
-                                    cycle,
-                                    members,
-                                    transactions,
-                                    defaultFundId,
-                                    defaultAccountId,
-                                  });
-                                  if (isQrOpen) setQrSettlement(null);
-                                  onToast(
-                                    lang === 'vi'
-                                      ? 'Đã xác nhận thanh toán và cập nhật số dư quỹ.'
-                                      : 'Marked settlement PAID and posted ledger entry.',
-                                  );
-                                } catch (err) {
-                                  onToast((err as Error).message);
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                              className="min-h-[38px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
-                            >
-                              {lang === 'vi' ? 'Đã trả' : 'Paid'}
-                            </button>
-                          )}
-                        </>
-                      ) : (
-                        renderPaidItemMaintenance(st)
-                      )
-                    }
-                  />
-                  {isQrOpen && (() => {
-                    const qrTarget = resolveQrTarget(st);
-                    const isPoolTarget = st.to_member_id === SYSTEM_POOL_ID;
-                    const canOpenMemberProfile = st.to_member_id === actorMember?.id || isAdminRole;
-                    return (
-                      <div className="px-3 pb-3 bg-slate-50/60">
-                        {qrTarget ? (
-                          <VietQrCard
-                            bankBin={qrTarget.bankBin}
-                            bankName={qrTarget.bankName}
-                            accountNumber={qrTarget.accountNumber}
-                            accountHolder={qrTarget.accountHolder}
-                            amount={st.amount}
-                            purpose={st.reference_code}
-                            cycleStatus={cycle.status}
-                            lang={lang}
-                            compact
-                            onClose={() => setQrSettlement(null)}
-                          />
-                        ) : (
-                          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
-                            <span>
-                              {isPoolTarget
-                                ? lang === 'vi'
-                                  ? 'Chưa cấu hình tài khoản ngân hàng nhận quỹ để tạo mã VietQR.'
-                                  : 'No fund bank account configured for VietQR generation.'
-                                : lang === 'vi'
-                                  ? `${memberName(st.to_member_id)} chưa có thông tin tài khoản ngân hàng để tạo mã VietQR nhận tiền.`
-                                  : `${memberName(st.to_member_id)} does not have bank account details yet to generate a refund VietQR.`}
-                            </span>
-                            {isPoolTarget ? (
+                            {onOpenShareSheet && st.from_member_id !== SYSTEM_POOL_ID && (
                               <button
                                 type="button"
-                                onClick={() => onNavigate('funds')}
-                                className="font-semibold underline text-amber-950 shrink-0"
+                                onClick={() => onOpenShareSheet({ scenario: 'member', memberId: st.from_member_id })}
+                                title={lang === 'vi' ? 'Nhắc thanh toán qua Zalo / VietQR' : 'Remind payer'}
+                                className="min-h-[38px] px-2.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-brand text-xs font-semibold inline-flex items-center gap-1"
                               >
-                                {lang === 'vi' ? 'Thêm tài khoản' : 'Add account'}
+                                <Share2 className="w-3.5 h-3.5" />
+                                <span>{lang === 'vi' ? 'Nhắc' : 'Remind'}</span>
                               </button>
-                            ) : (
-                              canOpenMemberProfile && (
+                            )}
+                            {isAdminRole && !workspace.archived && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  if (!actorMember) return;
+                                  setBusy(true);
+                                  try {
+                                    await confirmSettlementItemPaid(workspace.id, st, actorMember, {
+                                      workspace,
+                                      cycle,
+                                      members,
+                                      transactions,
+                                      defaultFundId,
+                                      defaultAccountId,
+                                    });
+                                    if (isQrOpen) setQrSettlement(null);
+                                    onToast(
+                                      lang === 'vi'
+                                        ? 'Đã xác nhận thanh toán và cập nhật số dư quỹ.'
+                                        : 'Marked settlement PAID and posted ledger entry.',
+                                    );
+                                  } catch (err) {
+                                    onToast((err as Error).message);
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                                className="min-h-[38px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                {lang === 'vi' ? 'Đã trả' : 'Paid'}
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          renderPaidItemMaintenance(st)
+                        )
+                      }
+                    />
+                    {isQrOpen && (() => {
+                      const qrTarget = resolveQrTarget(st);
+                      const isPoolTarget = st.to_member_id === SYSTEM_POOL_ID;
+                      const canOpenMemberProfile = st.to_member_id === actorMember?.id || isAdminRole;
+                      return (
+                        <div className="px-3 pb-3 bg-slate-50/60">
+                          {qrTarget ? (
+                            <VietQrCard
+                              bankBin={qrTarget.bankBin}
+                              bankName={qrTarget.bankName}
+                              accountNumber={qrTarget.accountNumber}
+                              accountHolder={qrTarget.accountHolder}
+                              amount={st.amount}
+                              purpose={st.reference_code}
+                              cycleStatus={cycle.status}
+                              lang={lang}
+                              compact
+                              onClose={() => setQrSettlement(null)}
+                            />
+                          ) : (
+                            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                {isPoolTarget
+                                  ? lang === 'vi'
+                                    ? 'Chưa cấu hình tài khoản ngân hàng nhận quỹ để tạo mã VietQR.'
+                                    : 'No fund bank account configured for VietQR generation.'
+                                  : lang === 'vi'
+                                    ? `${memberName(st.to_member_id)} chưa có thông tin tài khoản ngân hàng để tạo mã VietQR nhận tiền.`
+                                    : `${memberName(st.to_member_id)} does not have bank account details yet to generate a refund VietQR.`}
+                              </span>
+                              {isPoolTarget ? (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    onNavigate(st.to_member_id === actorMember?.id ? 'settings' : 'members')
-                                  }
+                                  onClick={() => onNavigate('funds')}
                                   className="font-semibold underline text-amber-950 shrink-0"
                                 >
-                                  {lang === 'vi' ? 'Cập nhật tài khoản' : 'Add bank info'}
+                                  {lang === 'vi' ? 'Thêm tài khoản' : 'Add account'}
                                 </button>
-                              )
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-              );
-            })}
-          </div>
-        ) : cycle.status !== 'OPEN' ? (
-          <div className="p-4 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
-            {lang === 'vi'
-              ? 'Không có lệnh thanh toán nào trong kỳ này.'
-              : 'No settlement transfers in this cycle.'}
-          </div>
+                              ) : (
+                                canOpenMemberProfile && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onNavigate(st.to_member_id === actorMember?.id ? 'settings' : 'members')
+                                    }
+                                    className="font-semibold underline text-amber-950 shrink-0"
+                                  >
+                                    {lang === 'vi' ? 'Cập nhật tài khoản' : 'Add bank info'}
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-4 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
+              {lang === 'vi'
+                ? 'Không có lệnh thanh toán nào trong kỳ này.'
+                : 'No settlement transfers in this cycle.'}
+            </div>
+          )
         ) : (
           <div data-table="true" className="space-y-3">
             {previewPlan.length > 0 ? (
@@ -1459,8 +1475,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               <div className="p-4 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
                 {collectDebtsOnly && carriedCreditsPreview.length > 0
                   ? lang === 'vi'
-                    ? 'Không có ai còn thiếu tiền — bạn có thể đi thẳng xuống Bước 2 để chuyển tiền dư sang kỳ mới.'
-                    : 'No members owe money — proceed to Step 2 below to carry positive balances to the next cycle.'
+                    ? 'Không có ai còn thiếu tiền — bạn có thể đi thẳng xuống Bước 3 để chốt & chuyển tiền dư sang kỳ mới.'
+                    : 'No members owe money — continue to Step 3 below to close and carry positive balances to the next cycle.'
                   : lang === 'vi'
                     ? 'Mọi thành viên đều đã cân bằng 0 ₫.'
                     : 'All member balances are already settled at 0.'}
@@ -1537,6 +1553,39 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                   </button>
                 )}
+              </div>
+            )}
+
+            {finalizedCycleSettlements.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 space-y-2">
+                <div className="text-xs font-semibold text-slate-700">
+                  {lang === 'vi'
+                    ? `Lệnh đã xác nhận trước đó trong kỳ này (${finalizedCycleSettlements.length})`
+                    : `Previously confirmed in this cycle (${finalizedCycleSettlements.length})`}
+                </div>
+                <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden bg-slate-50/40">
+                  {finalizedCycleSettlements.map((st) => (
+                    <SettlementRow
+                      key={st.id}
+                      from={memberName(st.from_member_id)}
+                      to={memberName(st.to_member_id)}
+                      direction={
+                        st.to_member_id === SYSTEM_POOL_ID
+                          ? 'TO_POOL'
+                          : st.from_member_id === SYSTEM_POOL_ID
+                            ? 'FROM_POOL'
+                            : 'P2P'
+                      }
+                      amount={st.amount}
+                      currency={workspace.base_currency}
+                      paid={st.status === 'PAID'}
+                      rolledOver={st.status === 'ROLLED_OVER'}
+                      lang={lang}
+                      meta={st.reference_code}
+                      actions={renderPaidItemMaintenance(st)}
+                    />
+                  ))}
+                </div>
               </div>
             )}
           </div>

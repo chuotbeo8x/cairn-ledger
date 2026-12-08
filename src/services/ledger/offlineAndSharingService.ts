@@ -380,7 +380,10 @@ export async function publishPublicCycleProjection(
       };
     });
 
-  const cycleSettlements = resolvedSettlementItems.filter((s) => s.cycle_id === params.cycle.id);
+  const cycleSettlements =
+    params.cycle.status !== 'OPEN'
+      ? resolvedSettlementItems.filter((s) => s.cycle_id === params.cycle.id)
+      : [];
   const settlementTransfers =
     cycleSettlements.length > 0
       ? cycleSettlements.slice(0, 40).map((s) => ({

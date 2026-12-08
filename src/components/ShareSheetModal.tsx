@@ -195,7 +195,10 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
       const raw = rawMemberNameMap.get(id) || 'Thành viên';
       return privacyMasked ? maskMemberName(raw) : raw;
     };
-    const cycleSetts = settlementItems.filter((s) => s.cycle_id === cycle.id);
+    const cycleSetts =
+      cycle.status !== 'OPEN'
+        ? settlementItems.filter((s) => s.cycle_id === cycle.id)
+        : [];
     if (cycleSetts.length > 0) {
       return cycleSetts.map((s) => ({
         from_member_id: s.from_member_id,

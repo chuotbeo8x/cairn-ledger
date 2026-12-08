@@ -641,6 +641,88 @@ describe('cycleAndSettlementService: single-active-cycle rule & single refund', 
       }),
     ).rejects.toThrow();
   });
+
+  it('transitionCycleState to OPEN deletes PENDING settlement items of target cycle while preserving PAID items and other cycles', async () => {
+    const ws = makeWorkspace();
+    const owner = makeMember('m_owner', 'Chủ nhóm');
+    const debtor = makeMember('m_debtor', 'An');
+    const creditor = makeMember('m_creditor', 'Bình');
+    const cycle = makeCycle('c1', 'OPEN');
+    const otherCycle = makeCycle('c_other', 'SETTLING');
+    const tx = makeTx('t1', 'c1');
+
+    putDoc(`workspaces/${ws.id}`, ws);
+    putDoc(`workspaces/${ws.id}/cycles/c1`, cycle);
+    putDoc(`workspaces/${ws.id}/cycles/c_other`, otherCycle);
+
+    // Move c1 to SETTLING -> creates PENDING item(s) for c1
+    await transitionCycleState({
+      workspace: ws,
+      cycle,
+      targetStatus: 'SETTLING',
+      algorithm: 'POOL_SETTLEMENT',
+      collectDebtsOnly: true,
+      members: [owner, debtor, creditor],
+      transactions: [tx],
+      actor: owner,
+    });
+
+    // Seed an already-PAID item in c1 and a PENDING item in another cycle
+    const paidItem: SettlementItem = {
+      id: 'st_paid_c1',
+      workspace_id: ws.id,
+      cycle_id: 'c1',
+      from_member_id: 'm_debtor',
+      to_member_id: SYSTEM_POOL_ID,
+      amount: 10_000,
+      billing_mode: 'SEPARATE',
+      algorithm: 'POOL_SETTLEMENT',
+      status: 'PAID',
+      reference_code: 'C1 PAID',
+      paid_at: NOW,
+      created_at: NOW,
+    };
+    const otherPendingItem: SettlementItem = {
+      id: 'st_pending_other',
+      workspace_id: ws.id,
+      cycle_id: 'c_other',
+      from_member_id: 'm_debtor',
+      to_member_id: SYSTEM_POOL_ID,
+      amount: 20_000,
+      billing_mode: 'SEPARATE',
+      algorithm: 'POOL_SETTLEMENT',
+      status: 'PENDING',
+      reference_code: 'OTHER PENDING',
+      paid_at: '',
+      created_at: NOW,
+    };
+    putDoc(`workspaces/${ws.id}/settlement_items/${paidItem.id}`, paidItem);
+    putDoc(`workspaces/${ws.id}/settlement_items/${otherPendingItem.id}`, otherPendingItem);
+
+    // Verify PENDING item exists in c1 before reopen
+    const beforeItems = Array.from(store.entries())
+      .filter(([k]) => k.startsWith(`workspaces/${ws.id}/settlement_items/`))
+      .map(([, v]) => v as unknown as SettlementItem);
+    expect(beforeItems.some((s) => s.cycle_id === 'c1' && s.status === 'PENDING')).toBe(true);
+
+    // Reopen c1 -> OPEN
+    await transitionCycleState({
+      workspace: ws,
+      cycle: { ...cycle, status: 'SETTLING' },
+      targetStatus: 'OPEN',
+      actor: owner,
+    });
+
+    const updatedCycle = store.get(`workspaces/${ws.id}/cycles/c1`) as Cycle | undefined;
+    expect(updatedCycle?.status).toBe('OPEN');
+
+    const afterItems = Array.from(store.entries())
+      .filter(([k]) => k.startsWith(`workspaces/${ws.id}/settlement_items/`))
+      .map(([, v]) => v as unknown as SettlementItem);
+    expect(afterItems.some((s) => s.cycle_id === 'c1' && s.status === 'PENDING')).toBe(false);
+    expect(afterItems.some((s) => s.id === 'st_paid_c1' && s.status === 'PAID')).toBe(true);
+    expect(afterItems.some((s) => s.id === 'st_pending_other' && s.status === 'PENDING')).toBe(true);
+  });
 });
 
 describe('SettlementRolloverView 3-step progressive stepper', () => {
@@ -882,6 +964,135 @@ describe('SettlementRolloverView 3-step progressive stepper', () => {
     expect(screen.getByText(/Đã hoàn tất Bước 2 — sẵn sàng chốt kỳ và mở kỳ mới/i)).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Chốt kỳ sớm' })).toBeNull();
+  });
+
+  it('keeps Step 1 presets, live preview, and CTAs interactive in OPEN even when stale PENDING or prior PAID items exist', () => {
+    const ws = makeWorkspace();
+    const owner = makeMember('m_owner', 'Chủ nhóm');
+    const debtor = makeMember('m_debtor', 'An');
+    const creditor = makeMember('m_creditor', 'Bình');
+    const cycle = makeCycle('c1', 'OPEN');
+    const tx = makeTx('t1', 'c1');
+    const stalePendingItem: SettlementItem = {
+      id: 'st_stale_pending',
+      workspace_id: ws.id,
+      cycle_id: 'c1',
+      from_member_id: SYSTEM_POOL_ID,
+      to_member_id: 'm_creditor',
+      amount: 50_000,
+      billing_mode: 'SEPARATE',
+      algorithm: 'P2P_MIN_TRANSFERS',
+      status: 'PENDING',
+      reference_code: 'STALE-PENDING',
+      paid_at: '',
+      created_at: NOW,
+    };
+    const priorPaidItem: SettlementItem = {
+      id: 'st_prior_paid',
+      workspace_id: ws.id,
+      cycle_id: 'c1',
+      from_member_id: 'm_owner',
+      to_member_id: SYSTEM_POOL_ID,
+      amount: 30_000,
+      billing_mode: 'SEPARATE',
+      algorithm: 'POOL_SETTLEMENT',
+      status: 'PAID',
+      reference_code: 'PRIOR-PAID',
+      paid_at: NOW,
+      created_at: NOW,
+    };
+
+    render(
+      <SettlementRolloverView
+        workspace={ws}
+        cycle={cycle}
+        cycles={[cycle]}
+        members={[owner, debtor, creditor]}
+        funds={defaultFunds}
+        accounts={defaultAccounts}
+        transactions={[tx]}
+        unmatchedIncoming={[]}
+        settlementItems={[stalePendingItem, priorPaidItem]}
+        overdueDebts={[]}
+        actorMember={owner}
+        lang="vi"
+        onNavigate={vi.fn()}
+        onSelectCycle={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    // Step 1 controls and live preview are visible despite existing settlement items
+    expect(screen.getByText('Bước 1')).toBeTruthy();
+    expect(screen.getByText('Chỉ thu người còn thiếu')).toBeTruthy();
+    expect(screen.getByText('Thu & hoàn hết qua Quỹ')).toBeTruthy();
+    expect(screen.getByText('Chuyển trực tiếp')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Bắt đầu thu tiền \(1 lệnh\)/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Bỏ qua thu tiền, chốt kỳ luôn/i })).toBeTruthy();
+
+    // Switching preset updates live preview & CTA count
+    fireEvent.click(screen.getByRole('button', { name: /Thu & hoàn hết qua Quỹ/i }));
+    expect(screen.getByRole('button', { name: /Bắt đầu thu tiền \(2 lệnh\)/i })).toBeTruthy();
+
+    // Stale PENDING item does not appear as active Step 2 collection; prior PAID item sits in secondary block
+    expect(screen.queryByText('STALE-PENDING')).toBeNull();
+    expect(screen.getByText(/Lệnh đã xác nhận trước đó trong kỳ này \(1\)/i)).toBeTruthy();
+    expect(screen.getByText('PRIOR-PAID')).toBeTruthy();
+  });
+
+  it('reopening from SETTLING via Mở lại kỳ sets cycle back to OPEN and deletes PENDING settlement items', async () => {
+    const ws = makeWorkspace();
+    const owner = makeMember('m_owner', 'Chủ nhóm');
+    const debtor = makeMember('m_debtor', 'An');
+    const creditor = makeMember('m_creditor', 'Bình');
+    const cycle = makeCycle('c1', 'SETTLING');
+    const tx = makeTx('t1', 'c1');
+    const pendingItem: SettlementItem = {
+      id: 'st_pending_1',
+      workspace_id: ws.id,
+      cycle_id: 'c1',
+      from_member_id: 'm_debtor',
+      to_member_id: SYSTEM_POOL_ID,
+      amount: 50_000,
+      billing_mode: 'SEPARATE',
+      algorithm: 'POOL_SETTLEMENT',
+      status: 'PENDING',
+      reference_code: 'C1 QT01',
+      paid_at: '',
+      created_at: NOW,
+    };
+
+    putDoc(`workspaces/${ws.id}`, ws);
+    putDoc(`workspaces/${ws.id}/cycles/c1`, cycle);
+    putDoc(`workspaces/${ws.id}/settlement_items/${pendingItem.id}`, pendingItem);
+
+    render(
+      <SettlementRolloverView
+        workspace={ws}
+        cycle={cycle}
+        cycles={[cycle]}
+        members={[owner, debtor, creditor]}
+        funds={defaultFunds}
+        accounts={defaultAccounts}
+        transactions={[tx]}
+        unmatchedIncoming={[]}
+        settlementItems={[pendingItem]}
+        overdueDebts={[]}
+        actorMember={owner}
+        lang="vi"
+        onNavigate={vi.fn()}
+        onSelectCycle={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mở lại kỳ' }));
+
+    await waitFor(() => {
+      const updatedCycle = store.get(`workspaces/${ws.id}/cycles/c1`) as Cycle | undefined;
+      expect(updatedCycle?.status).toBe('OPEN');
+      expect(store.get(`workspaces/${ws.id}/settlement_items/${pendingItem.id}`)).toBeUndefined();
+    });
   });
 });
 

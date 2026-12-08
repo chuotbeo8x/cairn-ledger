@@ -139,6 +139,27 @@ export async function updateCycleDetails(params: {
   }
 }
 
+async function collectPendingSettlementDeleteOps(
+  workspaceId: string,
+  cycleId: string,
+): Promise<BatchOp[]> {
+  // Query by workspace_id to satisfy firestore.rules `allow list: resource.data.workspace_id == workspaceId`.
+  const existingSnap = await getDocs(
+    query(
+      collection(db, 'workspaces', workspaceId, 'settlement_items'),
+      where('workspace_id', '==', workspaceId),
+    ),
+  );
+  const ops: BatchOp[] = [];
+  existingSnap.docs.forEach((d) => {
+    const existing = d.data() as SettlementItem;
+    if (existing.cycle_id === cycleId && existing.status === 'PENDING') {
+      ops.push({ type: 'delete', ref: d.ref });
+    }
+  });
+  return ops;
+}
+
 export async function transitionCycleState(params: {
   workspace: Workspace;
   cycle: Cycle;
@@ -165,20 +186,10 @@ export async function transitionCycleState(params: {
     });
 
     // Remove any stale PENDING settlement items for this cycle so re-opening & re-settling never duplicates them.
-    // Query by workspace_id to satisfy firestore.rules `allow list: resource.data.workspace_id == workspaceId`.
-    const existingSnap = await getDocs(
-      query(
-        collection(db, 'workspaces', params.workspace.id, 'settlement_items'),
-        where('workspace_id', '==', params.workspace.id),
-      ),
+    const ops: BatchOp[] = await collectPendingSettlementDeleteOps(
+      params.workspace.id,
+      params.cycle.id,
     );
-    const ops: BatchOp[] = [];
-    existingSnap.docs.forEach((d) => {
-      const existing = d.data() as SettlementItem;
-      if (existing.cycle_id === params.cycle.id && existing.status === 'PENDING') {
-        ops.push({ type: 'delete', ref: d.ref });
-      }
-    });
     ops.push({ type: 'update', ref: cycleRef, data: { status: 'SETTLING' } });
     plan.forEach((tr, idx) => {
       const sid = generateId('stl');
@@ -204,7 +215,12 @@ export async function transitionCycleState(params: {
     });
     await commitBatchOperations(ops, 400);
   } else if (params.targetStatus === 'OPEN') {
-    await updateDoc(cycleRef, { status: 'OPEN' });
+    const ops: BatchOp[] = await collectPendingSettlementDeleteOps(
+      params.workspace.id,
+      params.cycle.id,
+    );
+    ops.push({ type: 'update', ref: cycleRef, data: { status: 'OPEN' } });
+    await commitBatchOperations(ops, 400);
   } else if (params.targetStatus === 'CLOSED') {
     const txsForSummary =
       params.transactions ?? (await fetchCycleTransactionsOnce(params.workspace.id, params.cycle.id, false));
@@ -213,12 +229,22 @@ export async function transitionCycleState(params: {
       params.members ?? [],
       txsForSummary,
     );
-    await updateDoc(cycleRef, {
+    const closeData: Record<string, unknown> = {
       status: 'CLOSED',
       closed_at: now,
       end_date: getLocalTodayIso(),
       closed_summary: closedSummary,
-    });
+    };
+    if (params.cycle.status === 'OPEN') {
+      const ops: BatchOp[] = await collectPendingSettlementDeleteOps(
+        params.workspace.id,
+        params.cycle.id,
+      );
+      ops.push({ type: 'update', ref: cycleRef, data: closeData });
+      await commitBatchOperations(ops, 400);
+    } else {
+      await updateDoc(cycleRef, closeData);
+    }
   }
 
   await appendAuditLog({
@@ -869,15 +895,20 @@ export async function executeInterCycleRollover(params: {
     });
   }
 
-  // 5. Mark remaining PENDING settlement items as ROLLED_OVER and hard-close Cycle N (chunked <= 400)
+  // 5. Handle remaining PENDING settlement items (clean up stale items if OPEN; mark ROLLED_OVER if SETTLING) and hard-close Cycle N (chunked <= 400)
   const finalizeOps: BatchOp[] = [];
   for (const st of params.settlementItems) {
     if (st.cycle_id === params.sourceCycle.id && st.status === 'PENDING') {
-      finalizeOps.push({
-        type: 'update',
-        ref: doc(db, 'workspaces', params.workspace.id, 'settlement_items', st.id),
-        data: { status: 'ROLLED_OVER' },
-      });
+      const stRef = doc(db, 'workspaces', params.workspace.id, 'settlement_items', st.id);
+      if (params.sourceCycle.status === 'OPEN') {
+        finalizeOps.push({ type: 'delete', ref: stRef });
+      } else {
+        finalizeOps.push({
+          type: 'update',
+          ref: stRef,
+          data: { status: 'ROLLED_OVER' },
+        });
+      }
     }
   }
   const finalSourceTxs = carryOutTx ? [...params.transactions, carryOutTx] : params.transactions;

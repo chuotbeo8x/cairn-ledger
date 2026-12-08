@@ -2,10 +2,11 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv, type ViteDevServer } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const loadedEnv = loadEnv(mode, process.cwd(), '');
   return {
     plugins: [
       react(),
@@ -54,6 +55,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          navigateFallbackDenylist: [/^\/api\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           // Skip precaching heavy or secondary on-demand chunks so initial PWA install stays lean
           globIgnores: [
@@ -134,6 +136,54 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
+        },
+      },
+      {
+        name: 'groq-ai-chat-dev-proxy',
+        apply: 'serve',
+        configureServer(server: ViteDevServer): void {
+          server.middlewares.use('/api/chat', (req, res, next) => {
+            if (req.url && req.url !== '/' && req.url !== '') {
+              next();
+              return;
+            }
+            const chunks: Buffer[] = [];
+            req.on('data', (chunk: Buffer) => chunks.push(chunk));
+            req.on('end', async () => {
+              try {
+                const rawBody = Buffer.concat(chunks).toString('utf8').trim();
+                const parsedBody = rawBody ? (JSON.parse(rawBody) as unknown) : undefined;
+                const mod = (await server.ssrLoadModule('/api/chat.ts')) as {
+                  handleAiChatCore: (params: {
+                    method?: string;
+                    authHeader?: string;
+                    body?: unknown;
+                    env?: Record<string, string | undefined>;
+                  }) => Promise<{ status: number; body: Record<string, unknown> }>;
+                };
+                const result = await mod.handleAiChatCore({
+                  method: req.method,
+                  authHeader:
+                    typeof req.headers.authorization === 'string'
+                      ? req.headers.authorization
+                      : undefined,
+                  body: parsedBody,
+                  env: { ...process.env, ...loadedEnv },
+                });
+                res.statusCode = result.status;
+                if (result.status === 204) {
+                  res.end();
+                  return;
+                }
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify(result.body));
+              } catch (err) {
+                res.statusCode = 500;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: (err as Error).message }));
+              }
+            });
+          });
         },
       },
     ],

@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Settings,
   ShieldCheck,
+  Sparkles,
   Users,
   Wallet,
   WifiOff,
@@ -126,6 +127,7 @@ const loadReverseTransactionModal = () => import('./components/ReverseTransactio
 const loadDatabaseImportModal = () => import('./components/DatabaseImportModal.tsx');
 const loadShareSheetModal = () => import('./components/ShareSheetModal.tsx');
 const loadLocalSyncMigrationModal = () => import('./components/LocalSyncMigrationModal.tsx');
+const loadAiAssistantSheet = () => import('./components/AiAssistantSheet.tsx');
 
 const WorkspaceDirectoryView = lazy(() => loadWorkspaceDirectoryView().then((m) => ({ default: m.WorkspaceDirectoryView })));
 const OverviewView = lazy(() => loadOverviewView().then((m) => ({ default: m.OverviewView })));
@@ -151,6 +153,9 @@ const DatabaseImportModal = lazy(() => loadDatabaseImportModal().then((m) => ({ 
 const ShareSheetModal = lazy(() => loadShareSheetModal().then((m) => ({ default: m.ShareSheetModal })));
 const LocalSyncMigrationModal = lazy(() =>
   loadLocalSyncMigrationModal().then((m) => ({ default: m.LocalSyncMigrationModal })),
+);
+const AiAssistantSheet = lazy(() =>
+  loadAiAssistantSheet().then((m) => ({ default: m.AiAssistantSheet })),
 );
 
 const PRELOADERS: Partial<Record<ActiveNavTab, () => Promise<unknown>>> = {
@@ -265,6 +270,7 @@ export function AuthenticatedApp({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
+  const [aiSheetOpen, setAiSheetOpen] = useState(false);
   const [shareSheetState, setShareSheetState] = useState<{
     open: boolean;
     scenario: ShareScenario;
@@ -289,6 +295,7 @@ export function AuthenticatedApp({
   useEffect(() => {
     setCollectionsNeedsAllHistory(false);
     setLedgerPresetFilter(null);
+    setAiSheetOpen(false);
   }, [activeWorkspaceId]);
   const [pendingDirAction, setPendingDirAction] = useState<{
     workspaceId: string;
@@ -2132,6 +2139,29 @@ export function AuthenticatedApp({
                 <span className="sm:hidden font-mono">{pendingLocalSyncCount}</span>
               </button>
             )}
+            {activeWorkspace && (
+              <button
+                type="button"
+                onMouseEnter={() => void loadAiAssistantSheet()}
+                onFocus={() => void loadAiAssistantSheet()}
+                onClick={() => {
+                  void loadAiAssistantSheet();
+                  setAiSheetOpen(true);
+                }}
+                aria-label={lang === 'vi' ? 'Mở Trợ lý Quỹ AI' : 'Open AI Fund Assistant'}
+                title={lang === 'vi' ? 'Trợ lý Quỹ AI (Groq)' : 'AI Fund Assistant (Groq)'}
+                className={`h-9 w-9 lg:w-auto lg:px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  aiSheetOpen
+                    ? 'border-brand/50 bg-sky-50 text-brand'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-brand shrink-0" />
+                <span className="hidden lg:inline">
+                  {lang === 'vi' ? 'Trợ lý AI' : 'AI Chat'}
+                </span>
+              </button>
+            )}
             {(activeWorkspace || workspaces.length > 0) && (
             <motion.button
               type="button"
@@ -2764,6 +2794,7 @@ export function AuthenticatedApp({
               importDbModalOpen ||
               localSyncModalOpen ||
               shareSheetState.open ||
+              aiSheetOpen ||
               Boolean(reverseModalState)
             }
             onOpenChange={setQuickSheetOpen}
@@ -2923,6 +2954,33 @@ export function AuthenticatedApp({
               setWorkspacesConfirmedTick((n) => n + 1);
               setLocalSyncModalOpen(false);
               selectWorkspaceSmooth(cloudWorkspaceId, true);
+            }}
+            onToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* AI ASSISTANT SHEET (Groq Free Proxy / Personal BYOK Key) */}
+      {activeWorkspace && aiSheetOpen && (
+        <Suspense fallback={null}>
+          <AiAssistantSheet
+            open={aiSheetOpen}
+            onClose={() => setAiSheetOpen(false)}
+            workspace={activeWorkspace}
+            cycle={activeCycle}
+            members={wsData.members}
+            funds={wsData.funds}
+            transactions={wsData.transactions}
+            lang={lang}
+            isLocalMode={isLocalMode}
+            canWrite={canShowQuickBar}
+            onApplyDraft={(draft) => {
+              setAiSheetOpen(false);
+              void loadTransactionComposer();
+              setComposerParentTx(null);
+              setComposerEditingTx(null);
+              setComposerDraft(draft);
+              setComposerOpen(true);
             }}
             onToast={showToast}
           />

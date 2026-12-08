@@ -730,7 +730,34 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       {workspace.name}
                     </span>
                   </span>
-                  {cycle && <span className="font-mono text-[11px] opacity-80 shrink-0">{cycle.code}</span>}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isLocalMode && !isOffline && smartInput.trim().length > 0 && (
+                      <button
+                        type="button"
+                        disabled={aiParsing}
+                        onClick={() => {
+                          const trimmed = smartInput.trim();
+                          const parsed = parseQuickEntry(
+                            trimmed.startsWith('+') ? trimmed.slice(1).trim() : trimmed,
+                          );
+                          if (
+                            onAskAi &&
+                            classifyQuickVoiceUtterance(trimmed, parsed.amount ?? 0) === 'QUESTION'
+                          ) {
+                            resetAndClose();
+                            onAskAi(trimmed);
+                          } else {
+                            void runAiParseOnUtterance(trimmed);
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-white/65 hover:bg-white border border-current/15 text-[11px] font-medium opacity-85 hover:opacity-100 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-opacity disabled:opacity-45"
+                      >
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        <span>{aiParsing ? '...' : lang === 'vi' ? 'AI điền' : 'AI Fill'}</span>
+                      </button>
+                    )}
+                    {cycle && <span className="font-mono text-[11px] opacity-80 shrink-0">{cycle.code}</span>}
+                  </div>
                 </div>
 
                 {/* Top Controls: Chi tiêu / Thu quỹ + Chi tiết + Close */}
@@ -788,31 +815,6 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {!isLocalMode && !isOffline && smartInput.trim().length > 0 && (
-                      <button
-                        type="button"
-                        disabled={aiParsing}
-                        onClick={() => {
-                          const trimmed = smartInput.trim();
-                          const parsed = parseQuickEntry(
-                            trimmed.startsWith('+') ? trimmed.slice(1).trim() : trimmed,
-                          );
-                          if (
-                            onAskAi &&
-                            classifyQuickVoiceUtterance(trimmed, parsed.amount ?? 0) === 'QUESTION'
-                          ) {
-                            resetAndClose();
-                            onAskAi(trimmed);
-                          } else {
-                            void runAiParseOnUtterance(trimmed);
-                          }
-                        }}
-                        className="min-h-[36px] px-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                        <span>{aiParsing ? '...' : lang === 'vi' ? 'AI điền' : 'AI Fill'}</span>
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={handleExpand}

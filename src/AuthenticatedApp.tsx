@@ -271,6 +271,7 @@ export function AuthenticatedApp({
   const [composerOpen, setComposerOpen] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [aiSheetOpen, setAiSheetOpen] = useState(false);
+  const [aiInitialPrompt, setAiInitialPrompt] = useState('');
   const [shareSheetState, setShareSheetState] = useState<{
     open: boolean;
     scenario: ShareScenario;
@@ -296,6 +297,7 @@ export function AuthenticatedApp({
     setCollectionsNeedsAllHistory(false);
     setLedgerPresetFilter(null);
     setAiSheetOpen(false);
+    setAiInitialPrompt('');
   }, [activeWorkspaceId]);
   const [pendingDirAction, setPendingDirAction] = useState<{
     workspaceId: string;
@@ -2815,6 +2817,13 @@ export function AuthenticatedApp({
             recentTransactions={wsData.transactions}
             lang={lang}
             simulatedOffline={simulatedOffline}
+            isLocalMode={isLocalMode}
+            onAskAi={(prompt) => {
+              setQuickSheetOpen(false);
+              void loadAiAssistantSheet();
+              setAiInitialPrompt(prompt);
+              setAiSheetOpen(true);
+            }}
             onSuccess={showToast}
             onOfflineQueued={refreshOfflineQueue}
           />
@@ -2960,12 +2969,15 @@ export function AuthenticatedApp({
         </Suspense>
       )}
 
-      {/* AI ASSISTANT SHEET (Groq Free Proxy / Personal BYOK Key) */}
+      {/* AI ASSISTANT SHEET (Groq Free Proxy) */}
       {activeWorkspace && aiSheetOpen && (
         <Suspense fallback={null}>
           <AiAssistantSheet
             open={aiSheetOpen}
-            onClose={() => setAiSheetOpen(false)}
+            onClose={() => {
+              setAiSheetOpen(false);
+              setAiInitialPrompt('');
+            }}
             workspace={activeWorkspace}
             cycle={activeCycle}
             members={wsData.members}
@@ -2974,6 +2986,8 @@ export function AuthenticatedApp({
             lang={lang}
             isLocalMode={isLocalMode}
             canWrite={canShowQuickBar}
+            initialPrompt={aiInitialPrompt}
+            onInitialPromptConsumed={() => setAiInitialPrompt('')}
             onApplyDraft={(draft) => {
               setAiSheetOpen(false);
               void loadTransactionComposer();

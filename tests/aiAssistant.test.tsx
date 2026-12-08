@@ -23,6 +23,7 @@ import {
 } from '../api/chat.ts';
 import {
   buildSanitizedWorkspaceContext,
+  classifyQuickVoiceUtterance,
   clearStoredGroqByokKey,
   extractDraftFromAiReply,
   sendAiChatMessage,
@@ -588,5 +589,117 @@ describe('AI Assistant service & Groq serverless proxy', () => {
       'qwen/qwen3.8-27b',
       'qwen/qwen3.8-27b',
     ]);
+  });
+
+  it('classifyQuickVoiceUtterance distinguishes simple local entries, complex entries, and AI questions', () => {
+    expect(classifyQuickVoiceUtterance('50 nghìn trà đá', 50_000)).toBe('SIMPLE_TX');
+    expect(classifyQuickVoiceUtterance('chi 120k mua nước', 120_000)).toBe('SIMPLE_TX');
+    expect(
+      classifyQuickVoiceUtterance('hôm qua Minh trả tiền sân 350k chia cho An với Bình', 350_000),
+    ).toBe('COMPLEX_TX');
+    expect(classifyQuickVoiceUtterance('ba lít rưỡi tiền ăn trưa hôm nay', 0)).toBe('COMPLEX_TX');
+    expect(classifyQuickVoiceUtterance('kỳ này ai còn thiếu tiền?', 0)).toBe('QUESTION');
+    expect(classifyQuickVoiceUtterance('tóm tắt quỹ gửi zalo', 0)).toBe('QUESTION');
+  });
+
+  it('AiAssistantSheet auto-sends initialPrompt on open and supports voice microphone input', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            reply: 'Hoàng An còn thiếu 100.000 ₫.',
+            model: 'llama-3.3-70b-versatile',
+            remainingToday: 24,
+            dailyLimit: 25,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            reply: 'Tổng chi kỳ này là 200.000 ₫.',
+            model: 'llama-3.3-70b-versatile',
+            remainingToday: 23,
+            dailyLimit: 25,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+
+    let latestRec: {
+      onstart: (() => void) | null;
+      onresult: ((ev: { results: ArrayLike<{ isFinal?: boolean; 0?: { transcript?: string } }> }) => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+      abort: () => void;
+    } | null = null;
+
+    function MockSpeechRecognition() {
+      const rec = {
+        lang: 'vi-VN',
+        continuous: false,
+        interimResults: true,
+        maxAlternatives: 1,
+        onstart: null as (() => void) | null,
+        onresult: null as ((ev: { results: ArrayLike<{ isFinal?: boolean; 0?: { transcript?: string } }> }) => void) | null,
+        onerror: null as (() => void) | null,
+        onend: null as (() => void) | null,
+        start() {
+          latestRec = rec;
+          rec.onstart?.();
+        },
+        stop() {
+          rec.onend?.();
+        },
+        abort() {},
+      };
+      return rec;
+    }
+
+    vi.stubGlobal('SpeechRecognition', MockSpeechRecognition);
+
+    const onInitialPromptConsumed = vi.fn();
+
+    render(
+      <AiAssistantSheet
+        open={true}
+        onClose={vi.fn()}
+        workspace={workspace}
+        cycle={cycle}
+        members={members}
+        funds={funds}
+        transactions={transactions}
+        lang="vi"
+        isLocalMode={false}
+        canWrite={true}
+        initialPrompt="Kỳ này ai thiếu tiền?"
+        onInitialPromptConsumed={onInitialPromptConsumed}
+        onApplyDraft={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    expect(onInitialPromptConsumed).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.getByText('Hoàng An còn thiếu 100.000 ₫.')).toBeTruthy();
+    });
+
+    // Click Mic button inside AiAssistantSheet and simulate spoken query
+    fireEvent.click(screen.getByRole('button', { name: 'Nói bằng micro' }));
+    expect(latestRec).not.toBeNull();
+    latestRec!.onresult?.({
+      results: [{ isFinal: true, 0: { transcript: 'Tổng chi kỳ này bao nhiêu?' } }],
+    });
+    latestRec!.onend?.();
+
+    await waitFor(() => {
+      expect(screen.getByText('Tổng chi kỳ này là 200.000 ₫.')).toBeTruthy();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

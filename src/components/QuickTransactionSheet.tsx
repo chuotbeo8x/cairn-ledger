@@ -14,6 +14,7 @@ import {
   MicOff,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Tag,
   Users,
   Wallet,
@@ -43,6 +44,11 @@ import {
   parseLocalizedAmount,
 } from '../core/ledgerMath.ts';
 import { parseQuickEntry } from '../core/quickEntryParser.ts';
+import {
+  classifyQuickVoiceUtterance,
+  parseSpokenEntryWithAi,
+} from '../services/aiAssistantService.ts';
+import { useSpeechInput } from '../hooks/useSpeechInput.ts';
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import { postLedgerTransaction } from '../services/ledger/transactionService.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
@@ -75,6 +81,8 @@ interface QuickTransactionSheetProps {
   recentTransactions?: LedgerTransaction[];
   lang: Lang;
   simulatedOffline: boolean;
+  isLocalMode?: boolean;
+  onAskAi?: (prompt: string) => void;
   onSuccess: (msg: string) => void;
   onOfflineQueued: () => void;
 }
@@ -94,6 +102,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   recentTransactions = [],
   lang,
   simulatedOffline,
+  isLocalMode = false,
+  onAskAi,
   onSuccess,
   onOfflineQueued,
 }) => {
@@ -165,14 +175,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     : accounts[0]?.id || '';
   const showBucketChip = writableFunds.length > 1 || accounts.length > 1;
   const [reusedTxId, setReusedTxId] = useState<string>('');
-  const [voiceState, setVoiceState] = useState<'idle' | 'starting' | 'listening'>('idle');
-  const [voiceInterim, setVoiceInterim] = useState<string>('');
-  const [voiceError, setVoiceError] = useState<string>('');
-  const recognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
-  const manualStopRef = useRef(false);
-  const gotVoiceResultRef = useRef(false);
-  const hadVoiceErrorRef = useRef(false);
-  const listening = voiceState !== 'idle';
+  const [aiParsing, setAiParsing] = useState(false);
+  const [aiStatusNote, setAiStatusNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [inputFocused, setInputFocused] = useState(false);
@@ -188,221 +192,110 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     }
   }, [open, hideDockedBar, scheduleViewportSync]);
 
-  useEffect(() => {
-    if (hideDockedBar && recognitionRef.current) {
-      manualStopRef.current = true;
-      try {
-        recognitionRef.current.abort();
-      } catch {
-        // ignore cleanup abort errors
-      }
-      recognitionRef.current = null;
-      setVoiceState('idle');
-      setVoiceInterim('');
-    }
-  }, [hideDockedBar]);
-
-  useEffect(() => {
-    return () => {
-      if (recognitionRef.current) {
-        manualStopRef.current = true;
-        try {
-          recognitionRef.current.abort();
-        } catch {
-          // ignore unmount abort errors
-        }
-        recognitionRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleToggleVoice = () => {
-    if (voiceState !== 'idle' && recognitionRef.current) {
-      manualStopRef.current = true;
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        recognitionRef.current = null;
-        setVoiceState('idle');
-      }
+  const applyAiExtractedDraft = (draft: TransactionDraft) => {
+    if (draft.txType === 'ADVANCE' || draft.txType === 'TRANSFER') {
+      resetAndClose();
+      onExpandToFull(draft);
       return;
     }
-
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      setVoiceError(
-        lang === 'vi'
-          ? 'Nhập giọng nói yêu cầu kết nối bảo mật (HTTPS).'
-          : 'Voice input requires a secure HTTPS connection.',
-      );
-      return;
+    if (draft.txType === 'CONTRIBUTION' || draft.txType === 'EXPENSE') {
+      setTxType(draft.txType);
     }
-
-    interface SpeechRecognitionEventLike {
-      results: ArrayLike<{
-        isFinal?: boolean;
-        0?: { transcript?: string };
-      }>;
+    if (draft.originalAmount && draft.originalAmount > 0) {
+      setAmountInput(String(draft.originalAmount));
     }
-
-    interface SpeechRecognitionErrorEventLike {
-      error?: string;
-      message?: string;
+    if (draft.title) {
+      setTitle(draft.title);
     }
-
-    type SpeechRecognitionCtor = new () => {
-      lang: string;
-      continuous: boolean;
-      interimResults: boolean;
-      maxAlternatives: number;
-      onstart: (() => void) | null;
-      onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-      onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null;
-      onend: (() => void) | null;
-      start: () => void;
-      stop: () => void;
-      abort: () => void;
-    };
-
-    const win = window as unknown as {
-      SpeechRecognition?: SpeechRecognitionCtor;
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-
-    if (!SpeechRec) {
-      setVoiceError(
-        lang === 'vi'
-          ? 'Trình duyệt này chưa hỗ trợ ghi âm giọng nói. Hãy dùng Chrome, Edge hoặc Safari.'
-          : 'Voice input is not supported on this browser. Try Chrome, Edge, or Safari.',
-      );
-      return;
+    if (draft.occurredAt) {
+      setSelectedDate(draft.occurredAt);
     }
-
-    try {
-      const rec = new SpeechRec();
-      rec.lang = lang === 'vi' ? 'vi-VN' : 'en-US';
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-
-      manualStopRef.current = false;
-      gotVoiceResultRef.current = false;
-      hadVoiceErrorRef.current = false;
-
-      rec.onstart = () => {
-        setVoiceState('listening');
-        setVoiceError('');
-      };
-
-      rec.onresult = (event) => {
-        let combined = '';
-        let hasFinal = false;
-        for (let i = 0; i < event.results.length; i += 1) {
-          const res = event.results[i];
-          const text = res?.[0]?.transcript || '';
-          combined += text;
-          if (res?.isFinal) hasFinal = true;
-        }
-        const transcript = combined.trim();
-        if (transcript) {
-          gotVoiceResultRef.current = true;
-          setVoiceInterim(transcript);
-          handleSmartInputChange(transcript, true);
-          if (hasFinal && !open) {
-            onOpenChange(true);
-          }
-        }
-      };
-
-      rec.onerror = (ev) => {
-        const code = ev?.error || '';
-        hadVoiceErrorRef.current = true;
-        setVoiceState('idle');
-        setVoiceInterim('');
-        recognitionRef.current = null;
-
-        if (code === 'aborted' && manualStopRef.current) {
-          return;
-        }
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          const inIframe = (() => {
-            try {
-              return window.self !== window.top;
-            } catch {
-              return true;
-            }
-          })();
-          setVoiceError(
-            inIframe
-              ? lang === 'vi'
-                ? 'Khung xem trước đang chặn quyền micro. Hãy mở ứng dụng ở tab mới để dùng giọng nói.'
-                : 'Microphone is restricted inside this embedded preview. Open the app in a new tab to use voice input.'
-              : lang === 'vi'
-                ? 'Chưa được cấp quyền micro. Hãy cho phép Micro trong cài đặt trình duyệt rồi bấm lại.'
-                : 'Microphone permission was blocked. Allow microphone access in browser settings and try again.',
-          );
-        } else if (code === 'audio-capture') {
-          setVoiceError(
-            lang === 'vi'
-              ? 'Không tìm thấy micro trên thiết bị này.'
-              : 'No microphone found on this device.',
-          );
-        } else if (code === 'no-speech') {
-          setVoiceError(
-            lang === 'vi'
-              ? 'Chưa nghe thấy giọng nói. Bấm mic và nói gần hơn VD: "50 nghìn trà đá".'
-              : 'No speech heard. Tap the mic and speak clearly, e.g. "50k coffee".',
-          );
-        } else if (code === 'network') {
-          setVoiceError(
-            lang === 'vi'
-              ? 'Không kết nối được dịch vụ nhận diện giọng nói. Hãy kiểm tra mạng hoặc thử Chrome/Safari.'
-              : 'Speech service network error. Check your internet or try Chrome/Safari.',
-          );
-        } else {
-          setVoiceError(
-            lang === 'vi'
-              ? `Không thể kích hoạt micro (${code || 'lỗi không xác định'}). Hãy thử lại.`
-              : `Could not start voice input (${code || 'unknown error'}). Please try again.`,
-          );
-        }
-      };
-
-      rec.onend = () => {
-        const hadResult = gotVoiceResultRef.current;
-        const wasManual = manualStopRef.current;
-        const hadErr = hadVoiceErrorRef.current;
-        setVoiceState('idle');
-        setVoiceInterim('');
-        recognitionRef.current = null;
-        if (hadResult) {
-          if (!open) onOpenChange(true);
-        } else if (!wasManual && !hadErr) {
-          setVoiceError(
-            lang === 'vi'
-              ? 'Chưa nghe rõ giọng nói. Bấm lại micro và nói VD: "50 nghìn trà đá".'
-              : 'Could not catch speech. Tap mic again and say e.g. "50k coffee".',
-          );
-        }
-      };
-
-      recognitionRef.current = rec;
-      setVoiceState('starting');
-      setVoiceInterim('');
-      setVoiceError('');
-      setError('');
-      rec.start();
-    } catch (err) {
-      setVoiceState('idle');
-      setVoiceInterim('');
-      recognitionRef.current = null;
-      setVoiceError(
-        lang === 'vi'
-          ? `Không thể bật micro: ${(err as Error)?.message || 'Hãy thử lại.'}`
-          : `Could not start microphone: ${(err as Error)?.message || 'Please try again.'}`,
-      );
+    if (draft.fundId && writableFunds.some((f) => f.id === draft.fundId)) {
+      setSelectedFundId(draft.fundId);
+    }
+    if (draft.payerMemberId) {
+      if (draft.txType === 'CONTRIBUTION') {
+        setContribMemberId(draft.payerMemberId);
+      } else {
+        setPayerId(draft.payerMemberId);
+      }
+    }
+    if (draft.selectedSplitMemberIds && draft.selectedSplitMemberIds.length > 0) {
+      setSelectedSplitIds(draft.selectedSplitMemberIds);
     }
   };
+
+  const runAiParseOnUtterance = async (text: string) => {
+    const clean = text.trim();
+    if (!clean || aiParsing || isLocalMode || isOffline) return;
+    setAiParsing(true);
+    setAiStatusNote('');
+    onOpenChange(true);
+    try {
+      const { draft, note } = await parseSpokenEntryWithAi({
+        transcript: clean,
+        workspace,
+        cycle,
+        members,
+        funds,
+        transactions: recentTransactions,
+        lang,
+        isLocalMode,
+      });
+      if (draft) {
+        applyAiExtractedDraft(draft);
+        setAiStatusNote(
+          lang === 'vi'
+            ? 'AI đã tự điền phiếu từ câu nói — kiểm tra lại rồi bấm Lưu.'
+            : 'AI pre-filled this entry — review and tap Save.',
+        );
+      } else if (note) {
+        setAiStatusNote(note);
+      }
+    } catch (err) {
+      setAiStatusNote((err as Error).message);
+    } finally {
+      setAiParsing(false);
+    }
+  };
+
+  const {
+    voiceState,
+    listening,
+    voiceInterim,
+    voiceError,
+    clearVoiceError,
+    toggleVoice: handleToggleVoice,
+  } = useSpeechInput({
+    lang,
+    disabled: hideDockedBar,
+    onInterim: (transcript, isFinalChunk) => {
+      handleSmartInputChange(transcript, true);
+      if (isFinalChunk && !open) {
+        onOpenChange(true);
+      }
+    },
+    onFinal: (transcript) => {
+      const trimmed = transcript.trim();
+      const hasPlus = trimmed.startsWith('+');
+      const parsed = parseQuickEntry(hasPlus ? trimmed.slice(1).trim() : trimmed);
+      const intent = classifyQuickVoiceUtterance(trimmed, parsed.amount ?? 0);
+
+      if (intent === 'QUESTION' && onAskAi && !isLocalMode && !isOffline) {
+        resetAndClose();
+        onAskAi(trimmed);
+        return;
+      }
+
+      if (!open) {
+        onOpenChange(true);
+      }
+
+      if (intent === 'COMPLEX_TX' && !isLocalMode && !isOffline) {
+        void runAiParseOnUtterance(trimmed);
+      }
+    },
+  });
 
   const QUICK_CATEGORIES = ['Ăn uống', 'Di chuyển', 'Mua sắm', 'Giải trí', 'Sinh hoạt', 'Khác'];
 
@@ -488,7 +381,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     }
     setTitle(parsed.title);
     setError('');
-    if (!fromVoice) setVoiceError('');
+    setAiStatusNote('');
+    if (!fromVoice) clearVoiceError();
   };
 
   const formatCompactAmt = (amt: number) =>
@@ -739,6 +633,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     setAmountInput('');
     setTitle('');
     setReusedTxId('');
+    setAiStatusNote('');
+    setAiParsing(false);
     setShowPayerPicker(false);
     setShowSplitPicker(false);
     setShowDatePicker(false);
@@ -892,6 +788,31 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {!isLocalMode && !isOffline && smartInput.trim().length > 0 && (
+                      <button
+                        type="button"
+                        disabled={aiParsing}
+                        onClick={() => {
+                          const trimmed = smartInput.trim();
+                          const parsed = parseQuickEntry(
+                            trimmed.startsWith('+') ? trimmed.slice(1).trim() : trimmed,
+                          );
+                          if (
+                            onAskAi &&
+                            classifyQuickVoiceUtterance(trimmed, parsed.amount ?? 0) === 'QUESTION'
+                          ) {
+                            resetAndClose();
+                            onAskAi(trimmed);
+                          } else {
+                            void runAiParseOnUtterance(trimmed);
+                          }
+                        }}
+                        className="min-h-[36px] px-2 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span>{aiParsing ? '...' : lang === 'vi' ? 'AI điền' : 'AI Fill'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleExpand}
@@ -1588,9 +1509,9 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
             )}
           </AnimatePresence>
 
-          {/* LIVE VOICE STATUS / ERROR STRIP (Always visible even when sheet is collapsed) */}
+          {/* LIVE VOICE / AI STATUS STRIP (Always visible even when sheet is collapsed) */}
           <AnimatePresence>
-            {(listening || voiceError) && (
+            {(listening || voiceError || aiParsing || aiStatusNote) && (
               <motion.div
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: 'auto', opacity: 1 }}
@@ -1614,8 +1535,8 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                               ? 'Đang bật micro...'
                               : 'Starting microphone...'
                             : lang === 'vi'
-                              ? 'Đang nghe... hãy nói VD: "50 nghìn trà đá"'
-                              : 'Listening... say e.g. "50k coffee"'}
+                              ? 'Đang nghe... nói VD: "50 nghìn trà đá" hoặc hỏi AI'
+                              : 'Listening... say e.g. "50k coffee" or ask AI'}
                       </span>
                     </div>
                     <button
@@ -1626,12 +1547,36 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                       {lang === 'vi' ? 'Dừng' : 'Stop'}
                     </button>
                   </div>
+                ) : aiParsing ? (
+                  <div className="px-3.5 py-2 bg-sky-50/95 text-brand flex items-center gap-2 text-xs font-semibold">
+                    <Sparkles className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+                    <span>
+                      {lang === 'vi'
+                        ? 'Đang nhờ AI phân tích câu nói để điền phiếu...'
+                        : 'Parsing your spoken entry with AI...'}
+                    </span>
+                  </div>
+                ) : aiStatusNote ? (
+                  <div className="px-3.5 py-2 bg-emerald-50/95 text-emerald-900 flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium leading-snug inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>{aiStatusNote}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAiStatusNote('')}
+                      aria-label={lang === 'vi' ? 'Đóng thông báo' : 'Dismiss'}
+                      className="w-6 h-6 rounded-lg hover:bg-emerald-200/60 flex items-center justify-center shrink-0 text-emerald-800"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 ) : (
                   <div className="px-3.5 py-2 bg-amber-50/95 text-amber-900 flex items-center justify-between gap-2">
                     <span className="text-xs font-medium leading-snug">{voiceError}</span>
                     <button
                       type="button"
-                      onClick={() => setVoiceError('')}
+                      onClick={clearVoiceError}
                       aria-label={lang === 'vi' ? 'Đóng thông báo' : 'Dismiss'}
                       className="w-6 h-6 rounded-lg hover:bg-amber-200/60 flex items-center justify-center shrink-0 text-amber-800"
                     >

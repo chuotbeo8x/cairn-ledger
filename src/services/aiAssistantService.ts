@@ -8,6 +8,7 @@ import {
   computeSettlementPlan,
   formatCurrency,
   formatDate,
+  getLocalTodayIso,
 } from '../core/ledgerMath.ts';
 import { normalizeSearchText } from '../core/searchText.ts';
 import { auth } from '../lib/firebase.ts';
@@ -423,5 +424,88 @@ export async function sendAiChatMessage(params: {
     remainingToday: data.remainingToday,
     dailyLimit: data.dailyLimit,
     usingByok: false,
+  };
+}
+
+export type QuickVoiceIntent = 'SIMPLE_TX' | 'COMPLEX_TX' | 'QUESTION';
+
+const QUESTION_INTENT_RE =
+  /(\?|bao nhiêu|ai (?:còn )?(?:thiếu|nợ|dư|được hoàn)|tổng kết|tóm tắt|còn (?:lại|bao nhiêu)|soạn tin|thống kê|chi nhiều nhất|tình hình quỹ|how much|who owes|summary|summarize|report|balance)/i;
+
+const COMPLEX_TX_CUE_RE =
+  /\b(hôm qua|hôm kia|tuần trước|ngày \d+|chia (?:cho|riêng|đều|với)|trả hộ|chi hộ|trả thay|ứng cho|tạm ứng|trừ (?:bạn|anh|chị|em)?|không tính|cho mọi người|yesterday|split (?:with|for|between)|paid by|reimburse)\b/i;
+
+export function classifyQuickVoiceUtterance(
+  transcript: string,
+  localParsedAmount: number,
+): QuickVoiceIntent {
+  const clean = (transcript || '').trim();
+  if (!clean) return 'SIMPLE_TX';
+
+  if (localParsedAmount <= 0 && QUESTION_INTENT_RE.test(clean)) {
+    return 'QUESTION';
+  }
+
+  if (COMPLEX_TX_CUE_RE.test(clean)) {
+    return 'COMPLEX_TX';
+  }
+
+  const wordCount = clean.split(/\s+/).filter(Boolean).length;
+  if (localParsedAmount <= 0 && wordCount >= 5) {
+    return 'COMPLEX_TX';
+  }
+
+  return 'SIMPLE_TX';
+}
+
+export async function parseSpokenEntryWithAi(params: {
+  transcript: string;
+  workspace: Workspace;
+  cycle: Cycle | undefined;
+  members: WorkspaceMember[];
+  funds: Fund[];
+  transactions: LedgerTransaction[];
+  lang: Lang;
+  isLocalMode: boolean;
+  fetchImpl?: typeof fetch;
+}): Promise<{ draft: TransactionDraft | null; note: string }> {
+  const contextSummary = buildSanitizedWorkspaceContext({
+    workspace: params.workspace,
+    cycle: params.cycle,
+    members: params.members,
+    funds: params.funds,
+    transactions: params.transactions,
+    lang: params.lang,
+  });
+
+  const todayIso = getLocalTodayIso();
+  const prompt =
+    params.lang === 'en'
+      ? `Today is ${todayIso}. Extract a single fund transaction draft from this spoken note and include the \`\`\`json:draft block: "${params.transcript.trim()}"`
+      : `Hôm nay là ngày ${todayIso}. Hãy bóc tách câu nói sau thành 1 phiếu thu/chi và nhớ chèn khối \`\`\`json:draft ở cuối: "${params.transcript.trim()}"`;
+
+  const res = await sendAiChatMessage({
+    messages: [{ role: 'user', content: prompt }],
+    contextSummary,
+    lang: params.lang,
+    isLocalMode: params.isLocalMode,
+    fetchImpl: params.fetchImpl,
+  });
+
+  if (res.isRateLimited) {
+    return { draft: null, note: res.reply };
+  }
+
+  const { cleanReply, draftPreview } = extractDraftFromAiReply({
+    rawReply: res.reply,
+    members: params.members,
+    funds: params.funds,
+    workspace: params.workspace,
+    lang: params.lang,
+  });
+
+  return {
+    draft: draftPreview?.draft ?? null,
+    note: cleanReply,
   };
 }

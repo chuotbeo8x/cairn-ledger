@@ -3,6 +3,8 @@ import {
   Check,
   Copy,
   FilePlus2,
+  Mic,
+  MicOff,
   RotateCcw,
   Send,
   Sparkles,
@@ -12,6 +14,7 @@ import {
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
+import { useSpeechInput } from '../hooks/useSpeechInput.ts';
 import {
   getBottomSheetPanelMaxHeight,
   useVisualViewport,
@@ -53,6 +56,8 @@ interface AiAssistantSheetProps {
   lang: Lang;
   isLocalMode: boolean;
   canWrite: boolean;
+  initialPrompt?: string;
+  onInitialPromptConsumed?: () => void;
   onApplyDraft: (draft: TransactionDraft) => void;
   onToast: (msg: string) => void;
 }
@@ -68,6 +73,8 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
   lang,
   isLocalMode,
   canWrite,
+  initialPrompt,
+  onInitialPromptConsumed,
   onApplyDraft,
   onToast,
 }) => {
@@ -161,8 +168,6 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
     ];
   }, [lang, workspace.mode]);
 
-  if (!open) return null;
-
   const submitPrompt = async (rawText: string) => {
     const trimmed = rawText.trim();
     if (!trimmed || sending) return;
@@ -251,6 +256,46 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
       setSending(false);
     }
   };
+
+  const submitPromptRef = useRef(submitPrompt);
+  useEffect(() => {
+    submitPromptRef.current = submitPrompt;
+  });
+
+  const lastHandledInitialPromptRef = useRef('');
+  useEffect(() => {
+    const clean = (initialPrompt || '').trim();
+    if (!open || !clean) {
+      if (!clean) lastHandledInitialPromptRef.current = '';
+      return;
+    }
+    if (lastHandledInitialPromptRef.current === clean) return;
+    lastHandledInitialPromptRef.current = clean;
+    onInitialPromptConsumed?.();
+    void submitPromptRef.current(clean);
+  }, [open, initialPrompt, onInitialPromptConsumed]);
+
+  const {
+    voiceState,
+    listening,
+    voiceInterim,
+    voiceError,
+    clearVoiceError,
+    toggleVoice,
+  } = useSpeechInput({
+    lang,
+    disabled: !open,
+    noSpeechHintVi: 'Chưa nghe thấy giọng nói. Bấm mic và nói câu hỏi của bạn.',
+    noSpeechHintEn: 'No speech heard. Tap mic and ask your question.',
+    onInterim: (transcript) => {
+      setInput(transcript);
+    },
+    onFinal: (transcript) => {
+      void submitPromptRef.current(transcript);
+    },
+  });
+
+  if (!open) return null;
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -452,6 +497,52 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
           <div ref={listEndRef} />
         </div>
 
+        {/* Live voice status / error strip */}
+        {(listening || voiceError) && (
+          <div
+            className={`px-3.5 py-2 border-t text-xs flex items-center justify-between gap-2 shrink-0 ${
+              listening
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            {listening ? (
+              <>
+                <span className="font-semibold truncate">
+                  {voiceInterim
+                    ? `"${voiceInterim}"`
+                    : voiceState === 'starting'
+                      ? lang === 'vi'
+                        ? 'Đang bật micro...'
+                        : 'Starting microphone...'
+                      : lang === 'vi'
+                        ? 'Đang nghe... hãy nói câu hỏi của bạn'
+                        : 'Listening... speak your question'}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleVoice}
+                  className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold shrink-0 hover:bg-rose-700"
+                >
+                  {lang === 'vi' ? 'Dừng' : 'Stop'}
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="font-medium leading-snug">{voiceError}</span>
+                <button
+                  type="button"
+                  onClick={clearVoiceError}
+                  aria-label={lang === 'vi' ? 'Đóng thông báo' : 'Dismiss'}
+                  className="w-6 h-6 rounded-lg hover:bg-amber-200/60 flex items-center justify-center shrink-0 text-amber-800"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Input footer */}
         <form
           onSubmit={(e) => {
@@ -461,6 +552,28 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
           className="p-3 border-t border-slate-200 bg-white pb-safe shrink-0"
         >
           <div className="flex items-end gap-2">
+            <button
+              type="button"
+              disabled={sending || !isOnline}
+              onClick={toggleVoice}
+              aria-label={lang === 'vi' ? 'Nói bằng micro' : 'Voice input'}
+              title={
+                listening
+                  ? lang === 'vi'
+                    ? 'Đang nghe... bấm để dừng & gửi'
+                    : 'Listening... tap to stop'
+                  : lang === 'vi'
+                    ? 'Hỏi hoặc ra lệnh bằng giọng nói'
+                    : 'Ask with voice'
+              }
+              className={`h-[42px] w-[42px] rounded-xl inline-flex items-center justify-center shrink-0 transition-all disabled:opacity-45 ${
+                listening
+                  ? 'bg-rose-500 text-white animate-pulse shadow-sm shadow-rose-500/30'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-brand'
+              }`}
+            >
+              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
             <textarea
               ref={inputRef}
               rows={2}
@@ -473,9 +586,13 @@ export const AiAssistantSheet: React.FC<AiAssistantSheetProps> = ({
                 }
               }}
               placeholder={
-                lang === 'vi'
-                  ? 'Hỏi số dư, soạn tin Zalo, hoặc gõ giao dịch cần ghi...'
-                  : 'Ask balances, draft Zalo summary, or describe an entry...'
+                listening
+                  ? lang === 'vi'
+                    ? 'Đang nghe giọng nói...'
+                    : 'Listening...'
+                  : lang === 'vi'
+                    ? 'Hỏi số dư, soạn tin Zalo, hoặc gõ giao dịch cần ghi...'
+                    : 'Ask balances, draft Zalo summary, or describe an entry...'
               }
               className="flex-1 min-h-[42px] max-h-28 resize-none rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/25 focus:border-brand"
             />

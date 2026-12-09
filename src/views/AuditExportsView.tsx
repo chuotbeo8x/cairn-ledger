@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
+  FileArchive,
   FileJson,
   FileSpreadsheet,
   FileText,
@@ -57,6 +58,8 @@ import {
   verifyPublicBundleHash,
 } from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { getReceiptBackupState, ensureDriveAccessFromTap } from '../services/receiptBackup/receiptBackupService.ts';
+import { buildReceiptZip } from '../services/receiptBackup/receiptZipExport.ts';
 
 interface AuditExportsViewProps {
   workspace: Workspace;
@@ -345,6 +348,44 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
     }
   };
 
+  const handleExportReceiptsZip = () => {
+    setExportMenuOpen(false);
+    setBusyExport('receipts');
+    const backup = getReceiptBackupState();
+    // Started inside the tap so Google can ask for Drive permission when it has expired.
+    const access = ensureDriveAccessFromTap();
+    void (async () => {
+      try {
+        await access;
+        const result = await buildReceiptZip({
+          uid: backup.uid,
+          workspaceId: workspace.id,
+          workspaceName: workspace.name,
+          records: Object.values(getReceiptBackupState().records),
+        });
+        if (!result.blob) {
+          onToast(lang === 'vi' ? 'Chưa có hóa đơn nào để tải.' : 'No receipts to download yet.');
+          return;
+        }
+        const stamp = new Date().toISOString().slice(0, 10);
+        PlatformBridge.triggerBlobDownload(result.blob, `FundHub_HoaDon_${stamp}.zip`);
+        onToast(
+          result.skippedCount > 0
+            ? lang === 'vi'
+              ? `Đã tải ${result.fileCount} hóa đơn. Còn ${result.skippedCount} hóa đơn trên Drive chưa tải được.`
+              : `Downloaded ${result.fileCount} receipts. ${result.skippedCount} in Drive could not be fetched.`
+            : lang === 'vi'
+              ? `Đã tải ${result.fileCount} hóa đơn`
+              : `Downloaded ${result.fileCount} receipts`,
+        );
+      } catch (err) {
+        onToast((err as Error).message || (lang === 'vi' ? 'Chưa tải được hóa đơn.' : 'Could not download receipts.'));
+      } finally {
+        setBusyExport('');
+      }
+    })();
+  };
+
   const handleExportLocalCopy = async (format: 'json' | 'csv') => {
     setExportMenuOpen(false);
     setBusyExport(format);
@@ -484,7 +525,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
               <span>
-                {busyExport === 'json' || busyExport === 'csv'
+                {busyExport === 'json' || busyExport === 'csv' || busyExport === 'receipts'
                   ? lang === 'vi'
                     ? 'Đang xuất dữ liệu...'
                     : 'Exporting...'
@@ -533,6 +574,24 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
                       {lang === 'vi'
                         ? 'Mọi giao dịch qua tất cả các kỳ, tương thích Excel & Google Sheets.'
                         : 'Every transaction across all cycles, ready for Excel & Sheets.'}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleExportReceiptsZip}
+                  className="w-full flex items-start gap-2.5 p-2.5 rounded-xl hover:bg-slate-50 text-left transition-colors"
+                >
+                  <FileArchive className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900">
+                      {lang === 'vi' ? 'Tải tất cả hóa đơn (ZIP)' : 'Download all receipts (ZIP)'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                      {lang === 'vi'
+                        ? 'Hóa đơn còn trên máy và hóa đơn bạn đã cất vào Drive.'
+                        : 'Receipts on this device and the ones you saved to Drive.'}
                     </div>
                   </div>
                 </button>

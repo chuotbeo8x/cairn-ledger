@@ -1423,4 +1423,57 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       }),
     );
   });
+
+  it('limits receipt_backups to members writing their own Drive pointer for an existing transaction', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+      await setDoc(doc(db, 'workspaces/ws_1/transactions/tx_1'), baseTxDoc({ receipt_filename: 'hoa-don.pdf' }));
+    });
+
+    const record = (uid: string, overrides: Record<string, unknown> = {}) => ({
+      id: 'tx_1',
+      workspace_id: 'ws_1',
+      transaction_id: 'tx_1',
+      drive_file_id: 'drive_file_abc',
+      drive_web_url: 'https://drive.google.com/file/d/drive_file_abc/view',
+      file_name: '2026-12-01_100000_Cafe-team_tx_1.pdf',
+      uploaded_by_uid: uid,
+      uploaded_by_name: 'Lan',
+      uploaded_at: NOW,
+      ...overrides,
+    });
+    const ctxFor = (uid: string) =>
+      testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true }).firestore();
+
+    const memberDb = ctxFor('uid_member');
+    await assertSucceeds(setDoc(doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_1'), record('uid_member')));
+    await assertSucceeds(getDoc(doc(ctxFor('uid_viewer'), 'workspaces/ws_1/receipt_backups/tx_1')));
+
+    // Cannot claim someone else's upload, write as a viewer, point outside Google Drive, add fields, or delete.
+    await assertFails(setDoc(doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_1'), record('uid_owner')));
+    await assertFails(
+      setDoc(doc(ctxFor('uid_viewer'), 'workspaces/ws_1/receipt_backups/tx_1'), record('uid_viewer')),
+    );
+    await assertFails(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_1'),
+        record('uid_member', { drive_web_url: 'https://evil.example.com/x' }),
+      ),
+    );
+    await assertFails(
+      setDoc(doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_1'), record('uid_member', { extra: 'x' })),
+    );
+    await assertFails(deleteDoc(doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_1')));
+
+    // No pointer for a transaction that does not exist, and outsiders cannot read.
+    await assertFails(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_missing'),
+        record('uid_member', { id: 'tx_missing', transaction_id: 'tx_missing' }),
+      ),
+    );
+    await assertFails(getDoc(doc(ctxFor('uid_stranger'), 'workspaces/ws_1/receipt_backups/tx_1')));
+  });
 });

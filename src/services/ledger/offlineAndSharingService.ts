@@ -58,6 +58,7 @@ import {
   WorkspaceHydratedData,
 } from "./shared.ts";
 import { postLedgerTransaction } from "./transactionService.ts";
+import { relinkQueuedReceipt } from "../receiptBackup/receiptBackupService.ts";
 
 // ==========================================
 // OFFLINE INDEXEDDB SYNC & QUARANTINE
@@ -130,7 +131,7 @@ export async function flushOfflineQueueToServer(params: {
       await removeOfflineTx(item.client_tx_id);
       quarantined++;
     } else {
-      await postLedgerTransaction({
+      const created = await postLedgerTransaction({
         workspace: params.workspace,
         cycle: targetCycle,
         actorMember: params.actor,
@@ -154,6 +155,7 @@ export async function flushOfflineQueueToServer(params: {
         occurredAt: item.occurred_at,
       });
       await removeOfflineTx(item.client_tx_id);
+      await relinkQueuedReceipt(item.client_tx_id, created.id);
       synced++;
     }
   }

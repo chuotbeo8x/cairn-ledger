@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Lang, OfflineQueuedTx, Workspace } from '../../types/ledger.ts';
 import { PWAInstallButton } from '../../components/PWAInstallButton.tsx';
+import { ReceiptBackupSettingsCard } from '../../components/receiptBackup/ReceiptBackupSettingsCard.tsx';
 
 export interface SystemSettingsTabProps {
   lang: Lang;
@@ -111,6 +112,8 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
         </div>
         <PWAInstallButton lang={lang} />
       </div>
+
+      <ReceiptBackupSettingsCard lang={lang} />
 
       {/* Account / Local Device Backup & Restore */}
       <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">

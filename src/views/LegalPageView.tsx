@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowLeft, ShieldCheck, FileText } from 'lucide-react';
 import { Lang } from '../types/ledger.ts';
 import { LangFlag } from '../components/LangFlag.tsx';
+import { PrivacyPolicyContent, LEGAL_PAGES_UPDATED_AT } from './legal/PrivacyPolicyContent.tsx';
 
 export type LegalPageType = 'privacy' | 'terms';
 
@@ -88,95 +89,14 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
                   : 'FundHub Terms of Service'}
             </h1>
             <p className="text-xs text-slate-500">
-              {lang === 'vi' ? 'Cập nhật lần cuối: 30/11/2026' : 'Last updated: November 30, 2026'}
+              {lang === 'vi'
+                ? `Cập nhật lần cuối: ${LEGAL_PAGES_UPDATED_AT.vi}`
+                : `Last updated: ${LEGAL_PAGES_UPDATED_AT.en}`}
             </p>
           </div>
 
           {isPrivacy ? (
-            lang === 'vi' ? (
-              <div className="space-y-5">
-                <section className="space-y-2">
-                  <h2 className="text-base font-bold text-slate-900">1. Dữ liệu chúng tôi thu thập</h2>
-                  <p>
-                    Khi bạn đăng nhập FundHub bằng tài khoản Google, chúng tôi chỉ tiếp nhận thông tin cơ bản phục vụ định danh gồm:
-                    <strong> mã tài khoản, tên hiển thị, địa chỉ email và ảnh đại diện</strong>.
-                  </p>
-                  <p>
-                    Ngoài ra, ứng dụng lưu trữ các dữ liệu do bạn và thành viên trong quỹ chủ động nhập như: tên quỹ,
-                    danh sách thành viên, các giao dịch thu/chi/tạm ứng, thông tin tài khoản nhận chuyển khoản VietQR và lịch sử hoạt động.
-                  </p>
-                </section>
-
-                <section className="space-y-2">
-                  <h2 className="text-base font-bold text-slate-900">2. Mục đích sử dụng dữ liệu</h2>
-                  <ul className="list-disc pl-5 space-y-1">
-                    <li>Xác thực quyền truy cập và phân quyền thành viên trong từng quỹ.</li>
-                    <li>Đồng bộ sổ thu chi theo thời gian thực giữa các thiết bị và hỗ trợ lưu tạm khi mất mạng.</li>
-                    <li>Tạo mã VietQR thanh toán, liên kết xem công khai theo kỳ và xuất báo cáo thu chi minh bạch.</li>
-                  </ul>
-                </section>
-
-                <section className="space-y-2">
-                  <h2 className="text-base font-bold text-slate-900">3. Lưu trữ, bảo mật & chia sẻ</h2>
-                  <p>
-                    Dữ liệu được lưu trữ an toàn trên hạ tầng đám mây Google Firebase với cơ chế phân quyền chặt chẽ
-                    theo từng quỹ. Chúng tôi <strong>không bán, không cho thuê và không chia sẻ</strong> dữ liệu tài chính
-                    của bạn cho bên thứ ba phục vụ mục đích quảng cáo.
-                  </p>
-                  <p>
-                    Khi bạn chủ động tạo liên kết chia sẻ công khai theo kỳ quỹ, chỉ các thông tin tổng hợp của kỳ đó được hiển thị
-                    (và bạn có thể bật chế độ ẩn tên/số tài khoản để bảo vệ quyền riêng tư).
-                  </p>
-                </section>
-
-                <section className="space-y-2">
-                  <h2 className="text-base font-bold text-slate-900">4. Quyền của người dùng</h2>
-                  <p>
-                    Bạn có toàn quyền xuất toàn bộ dữ liệu sổ quỹ (Excel/JSON), chỉnh sửa hồ sơ cá nhân, ẩn danh thành viên hoặc lưu trữ
-                    quỹ do mình làm chủ bất cứ lúc nào ngay trong phần <strong>Cài đặt</strong> của ứng dụng.
-                  </p>
-                </section>
-              </div>
-            ) : (
-              <div className="space-y-5">
-                <section className="space-y-2">
-                  <h2 className="text-base font-bold text-slate-900">1. Information We Collect</h2>
-                  <p>
-                    When you sign in to FundHub with Google, we only collect basic identity details: your{' '}
-                    <strong>account ID, display name, email address, and profile avatar</strong>.
-                  </p>
-                  <p>
-                    We also store fund records you and your members actively enter, including fund names, member rosters,
-                    income/expense/advance entries, VietQR payout details, and activity history.
-                  </p>
-                </section>
-
-                <section className="space-y-2">
-                  <h2 className="text-base font-bold text-slate-900">2. How We Use Your Data</h2>
-                  <ul className="list-disc pl-5 space-y-1">
-                    <li>Authenticate users and manage member permissions within each fund.</li>
-                    <li>Sync transactions in real time across devices and support offline draft saving.</li>
-                    <li>Generate VietQR payment codes, public cycle summaries, and verifiable financial reports.</li>
-                  </ul>
-                </section>
-
-                <section className="space-y-2">
-                  <h2 className="text-base font-bold text-slate-900">3. Storage, Security & Sharing</h2>
-                  <p>
-                    Data is securely hosted on Google Firebase cloud infrastructure with per-fund access controls.
-                    We <strong>never sell, rent, or share</strong> your financial data with third parties for advertising.
-                  </p>
-                </section>
-
-                <section className="space-y-2">
-                  <h2 className="text-base font-bold text-slate-900">4. Your Rights</h2>
-                  <p>
-                    You can export your fund records (Excel/JSON), update your profile, anonymize member records, or archive funds
-                    you own at any time from the <strong>Settings</strong> view.
-                  </p>
-                </section>
-              </div>
-            )
+            <PrivacyPolicyContent lang={lang} />
           ) : lang === 'vi' ? (
             <div className="space-y-5">
               <section className="space-y-2">
@@ -205,7 +125,16 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               </section>
 
               <section className="space-y-2">
-                <h2 className="text-base font-bold text-slate-900">4. Thay đổi & giới hạn trách nhiệm</h2>
+                <h2 className="text-base font-bold text-slate-900">4. Sao lưu lên Google Drive</h2>
+                <p>
+                  Sao lưu lên Google Drive là tùy chọn. Tệp được lưu trong Drive của chính bạn và chịu thêm điều khoản của Google.
+                  Bạn tự quản lý dung lượng Drive và việc chia sẻ tệp. Nếu bạn xóa tệp trên Drive hoặc ngắt kết nối, FundHub không
+                  lấy lại được các tệp đó. Cách FundHub dùng dữ liệu Google được nêu trong Chính sách bảo mật.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="text-base font-bold text-slate-900">5. Thay đổi & giới hạn trách nhiệm</h2>
                 <p>
                   Chúng tôi luôn nỗ lực duy trì dịch vụ ổn định và sao lưu an toàn, đồng thời khuyến khích các quỹ định kỳ xuất lưu trữ
                   báo cáo thu chi (Excel/JSON) trong mục Lịch sử & Xuất báo cáo. Điều khoản này có thể được cập nhật khi tính năng mới được bổ sung.
@@ -240,7 +169,16 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               </section>
 
               <section className="space-y-2">
-                <h2 className="text-base font-bold text-slate-900">4. Service Availability & Backups</h2>
+                <h2 className="text-base font-bold text-slate-900">4. Google Drive Backup</h2>
+                <p>
+                  Backing up to Google Drive is optional. Files are stored in your own Drive and are also subject to Google's terms.
+                  You manage your Drive storage and file sharing. If you delete files in Drive or disconnect, FundHub cannot recover
+                  them. How FundHub uses Google data is described in the Privacy Policy.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="text-base font-bold text-slate-900">5. Service Availability & Backups</h2>
                 <p>
                   While we strive for high availability, we recommend periodically exporting your reports (Excel/JSON) from the History & Reports tab.
                   These terms may be updated as new features are introduced.

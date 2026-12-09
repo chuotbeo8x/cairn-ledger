@@ -1364,6 +1364,107 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
     );
   });
 
+  it('keeps transaction create under the 1000-expression rule budget on the heaviest paths without loosening field checks', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+      await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+      await setDoc(doc(db, 'workspaces/ws_1/fund_permissions/f_contrib_m_member'), {
+        id: 'f_contrib_m_member',
+        workspace_id: 'ws_1',
+        fund_id: 'f_contrib',
+        member_id: 'm_member',
+        role: 'CONTRIBUTOR',
+        created_at: NOW,
+      });
+      await setDoc(
+        doc(db, 'workspaces/ws_org'),
+        baseWorkspaceDoc({
+          id: 'ws_org',
+          mode: 'ORGANIZATION',
+          member_uids: ['uid_owner'],
+          member_roles: { uid_owner: 'OWNER' },
+        }),
+      );
+      await setDoc(doc(db, 'workspaces/ws_org/cycles/cyc_1'), baseCycleDoc('OPEN', { workspace_id: 'ws_org' }));
+      await setDoc(doc(db, 'workspaces/ws_set'), baseWorkspaceDoc({ id: 'ws_set' }));
+      await setDoc(doc(db, 'workspaces/ws_set/cycles/cyc_1'), baseCycleDoc('SETTLING', { workspace_id: 'ws_set' }));
+    });
+
+    const ownerDb = testEnv
+      .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+      .firestore();
+    const memberDb = testEnv
+      .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+      .firestore();
+
+    const splits = Array.from({ length: 6 }, (_, i) => ({ member_id: `m${i + 1}`, weight: 1, amount: 20_000 }));
+    const memberTx = (id: string, overrides: Record<string, unknown> = {}) =>
+      baseTxDoc({
+        id,
+        status: 'PENDING',
+        fund_id: 'f_contrib',
+        original_amount: 120_000,
+        base_amount: 120_000,
+        splits,
+        created_by_uid: 'uid_member',
+        created_by_member_id: 'm_member',
+        approved_by_member_id: '',
+        ...overrides,
+      });
+
+    // MEMBER + fund_permissions CONTRIBUTOR lookup + 6 splits (heaviest member path)
+    await assertSucceeds(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_heavy_member'), memberTx('tx_heavy_member')));
+
+    // OWNER in single-member ORGANIZATION posting an APPROVED governed EXPENSE with 6 splits
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'workspaces/ws_org/transactions/tx_heavy_org'),
+        baseTxDoc({ id: 'tx_heavy_org', workspace_id: 'ws_org', splits, original_amount: 120_000, base_amount: 120_000 }),
+      ),
+    );
+
+    // OWNER posting a CARRY_OVER_IN transfer with negative splits into a SETTLING cycle
+    await assertSucceeds(
+      setDoc(
+        doc(ownerDb, 'workspaces/ws_set/transactions/tx_heavy_carry'),
+        baseTxDoc({
+          id: 'tx_heavy_carry',
+          workspace_id: 'ws_set',
+          tx_type: 'TRANSFER',
+          transfer_tag: 'CARRY_OVER_IN',
+          splits: splits.map((sp) => ({ ...sp, amount: -20_000 })),
+        }),
+      ),
+    );
+
+    // The trimmed checks still reject what they used to reject:
+    // unknown extra key (with a known key dropped so the count stays 30)
+    const { receipt_filename: _dropped, ...withoutReceipt } = memberTx('tx_bad_keys');
+    await assertFails(
+      setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_bad_keys'), { ...withoutReceipt, hacked_field: 'x' }),
+    );
+    // split item with an extra key, or missing a key
+    await assertFails(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/transactions/tx_bad_split_extra'),
+        memberTx('tx_bad_split_extra', { splits: [{ member_id: 'm1', weight: 1, amount: 1, note: 'x' }] }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/transactions/tx_bad_split_missing'),
+        memberTx('tx_bad_split_missing', { splits: [{ member_id: 'm1', weight: 1 }] }),
+      ),
+    );
+    // id longer than 128 characters, and id that does not match the document id
+    const longId = 'a'.repeat(129);
+    await assertFails(setDoc(doc(memberDb, `workspaces/ws_1/transactions/${longId}`), memberTx(longId)));
+    await assertFails(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_mismatch'), memberTx('tx_other')));
+  });
+
   it('enforces multi-subgroup member updates (sub_group_ids) via canAdminUpdateMember and canSelfUpdateMember without member_secrets', async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();

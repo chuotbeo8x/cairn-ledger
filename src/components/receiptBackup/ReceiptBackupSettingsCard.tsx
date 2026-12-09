@@ -4,13 +4,17 @@ import type { Lang } from '../../types/ledger.ts';
 import { useReceiptBackupState } from '../../hooks/useReceiptBackup.ts';
 import { connectDrive, disconnectDrive } from '../../services/receiptBackup/receiptBackupService.ts';
 import { DriveAuthError } from '../../services/receiptBackup/driveAuth.ts';
+import { DataBackupSection } from '../dataBackup/DataBackupSection.tsx';
 
 interface ReceiptBackupSettingsCardProps {
   lang: Lang;
   onToast?: (msg: string) => void;
 }
 
-/** Settings > "Sao lưu hóa đơn": connect or disconnect the member's own Google Drive. */
+/**
+ * Settings > "Sao lưu lên Google Drive": connect the member's own Drive, which then keeps
+ * receipts and (when turned on) an automatic JSON backup of all data.
+ */
 export const ReceiptBackupSettingsCard: React.FC<ReceiptBackupSettingsCardProps> = ({ lang, onToast }) => {
   const backup = useReceiptBackupState();
   const [busy, setBusy] = useState(false);
@@ -54,12 +58,12 @@ export const ReceiptBackupSettingsCard: React.FC<ReceiptBackupSettingsCardProps>
           ) : (
             <CloudOff className="w-4 h-4 text-slate-500" aria-hidden="true" />
           )}
-          <span>{vi ? 'Sao lưu hóa đơn' : 'Receipt backup'}</span>
+          <span>{vi ? 'Sao lưu lên Google Drive' : 'Back up to Google Drive'}</span>
         </div>
         <p className="text-xs text-slate-500 mt-1">
           {vi
-            ? 'Hóa đơn bạn đính kèm sẽ tự cất vào Google Drive của bạn.'
-            : 'Receipts you attach are saved to your own Google Drive.'}
+            ? 'Hóa đơn bạn đính kèm sẽ tự cất vào Google Drive của bạn. Bạn cũng có thể bật tự động sao lưu dữ liệu ở dưới.'
+            : 'Receipts you attach are saved to your own Google Drive. You can also turn on automatic data backup below.'}
         </p>
       </div>
 
@@ -147,6 +151,8 @@ export const ReceiptBackupSettingsCard: React.FC<ReceiptBackupSettingsCardProps>
           {error}
         </p>
       )}
+
+      {backup.configured && <DataBackupSection lang={lang} onToast={onToast} />}
     </div>
   );
 };

@@ -114,8 +114,8 @@ const PrivacyPolicyVi: React.FC = () => (
           "Hóa đơn nằm trong Drive của Lan". Mở được tệp hay không là do quyền chia sẻ trên Drive của người sao lưu.
         </li>
         <li>
-          <strong>Trên thiết bị của bạn:</strong> email Drive đã kết nối, mã thư mục FundHub, và các tệp hóa đơn đang chờ
-          tải lên (tự xóa sau khi tải xong).
+          <strong>Trên thiết bị của bạn:</strong> email Drive đã kết nối, mã thư mục FundHub, cài đặt và thời điểm sao lưu
+          dữ liệu gần nhất, và các tệp hóa đơn đang chờ tải lên (tự xóa sau khi tải xong).
         </li>
         <li>
           <strong>Khóa truy cập Google Drive:</strong> chỉ nằm trong bộ nhớ khi app đang mở, hết hạn sau khoảng 1 giờ.
@@ -147,7 +147,7 @@ const PrivacyPolicyVi: React.FC = () => (
       <h2 className={h2Class}>6. Thu hồi quyền và xóa dữ liệu</h2>
       <ul className="list-disc pl-5 space-y-1">
         <li>
-          <strong>Ngắt kết nối trong app:</strong> Cài đặt → Sao lưu hóa đơn → <strong>Ngắt kết nối</strong>. FundHub báo
+          <strong>Ngắt kết nối trong app:</strong> Cài đặt → Sao lưu lên Google Drive → <strong>Ngắt kết nối</strong>. FundHub báo
           Google hủy khóa truy cập và xóa thông tin kết nối trên máy.
         </li>
         <li>
@@ -284,8 +284,8 @@ const PrivacyPolicyEn: React.FC = () => (
           on that person's Drive sharing settings.
         </li>
         <li>
-          <strong>On your device:</strong> the connected Drive email, the FundHub folder ID, and receipt files waiting to
-          upload (removed once uploaded).
+          <strong>On your device:</strong> the connected Drive email, the FundHub folder ID, your data backup settings and
+          last backup time, and receipt files waiting to upload (removed once uploaded).
         </li>
         <li>
           <strong>Google Drive access token:</strong> kept in memory only while the app is open, and expires after about
@@ -317,7 +317,7 @@ const PrivacyPolicyEn: React.FC = () => (
       <h2 className={h2Class}>6. Revoking Access and Deleting Data</h2>
       <ul className="list-disc pl-5 space-y-1">
         <li>
-          <strong>Disconnect in the app:</strong> Settings → Receipt backup → <strong>Disconnect</strong>. FundHub asks
+          <strong>Disconnect in the app:</strong> Settings → Back up to Google Drive → <strong>Disconnect</strong>. FundHub asks
           Google to revoke the access token and clears the connection details on your device.
         </li>
         <li>

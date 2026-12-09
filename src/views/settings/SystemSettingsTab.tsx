@@ -20,6 +20,7 @@ import { ReceiptBackupSettingsCard } from '../../components/receiptBackup/Receip
 
 export interface SystemSettingsTabProps {
   lang: Lang;
+  onToast?: (msg: string) => void;
   isOnline: boolean;
   isLocalMode?: boolean;
   signingInGoogle?: boolean;
@@ -62,6 +63,7 @@ export interface SystemSettingsTabProps {
 
 export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
   lang,
+  onToast,
   isOnline,
   isLocalMode = false,
   signingInGoogle = false,
@@ -113,7 +115,7 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
         <PWAInstallButton lang={lang} />
       </div>
 
-      <ReceiptBackupSettingsCard lang={lang} />
+      <ReceiptBackupSettingsCard lang={lang} onToast={onToast} />
 
       {/* Account / Local Device Backup & Restore */}
       <div className="bg-white border border-slate-200/95 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">

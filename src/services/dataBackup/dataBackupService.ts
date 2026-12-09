@@ -224,9 +224,18 @@ function syncConnection(): void {
   const email = driveEmail();
   const connected = Boolean(email);
   if (connected !== state.connected) setState({ connected });
-  // A different Google account has its own folder.
+  // A different Google account has its own folder and none of the earlier backups:
+  // forget what was uploaded so the next run backs up to the new Drive.
   if (email && stored.drive_email && stored.drive_email !== email) {
-    saveStored({ folder_id: '', drive_email: email });
+    pendingPayload = null;
+    saveStored({
+      folder_id: '',
+      drive_email: email,
+      last_success_at: 0,
+      last_checked_at: 0,
+      last_fingerprint: '',
+      last_summary: null,
+    });
   }
 }
 
@@ -427,24 +436,22 @@ async function upload(client: DriveClient, payload: SystemFullJsonPayload, finge
   const existing = await client.listFilesByAppProperties({ [PROP_KIND]: DATA_BACKUP_KIND, [PROP_UID]: state.uid });
   const today = existing.find((f) => f.appProperties[PROP_DATE] === dateKey);
 
+  // Resumable uploads: a ledger backup can grow past the 5 MB multipart limit.
   let uploadedId: string;
   if (today) {
     // One backup per day: replace today's content instead of adding a file.
-    uploadedId = (await client.updateFile({ fileId: today.id, mimeType: JSON_MIME, data, appProperties })).id;
+    uploadedId = (await client.uploadResumable({ fileId: today.id, mimeType: JSON_MIME, data, appProperties })).id;
   } else {
+    const name = buildDataBackupFileName(dateKey);
     let parentId = await ensureFolder(client);
     try {
-      uploadedId = (
-        await client.uploadFile({ parentId, name: buildDataBackupFileName(dateKey), mimeType: JSON_MIME, data, appProperties })
-      ).id;
+      uploadedId = (await client.uploadResumable({ parentId, name, mimeType: JSON_MIME, data, appProperties })).id;
     } catch (err) {
       if (!(err instanceof DriveApiError) || err.kind !== 'notFound') throw err;
       // The folder was deleted in Drive: make it again once.
       saveStored({ folder_id: '' });
       parentId = await ensureFolder(client);
-      uploadedId = (
-        await client.uploadFile({ parentId, name: buildDataBackupFileName(dateKey), mimeType: JSON_MIME, data, appProperties })
-      ).id;
+      uploadedId = (await client.uploadResumable({ parentId, name, mimeType: JSON_MIME, data, appProperties })).id;
     }
   }
 

@@ -129,25 +129,27 @@ function fakeDrive() {
         .filter((f) => Object.entries(match).every(([k, v]) => f.appProperties[k] === v))
         .map(({ content: _content, ...rest }) => rest),
     ),
-    uploadFile: vi.fn(async (p: { name: string; data: ArrayBuffer; appProperties: Record<string, string> }) => {
-      seq += 1;
-      const file: FakeFile = {
-        id: `file_${seq}`,
-        name: p.name,
-        size: p.data.byteLength,
-        modifiedTime: new Date(now).toISOString(),
-        appProperties: p.appProperties,
-        content: new TextDecoder().decode(p.data),
-      };
-      files.push(file);
-      return { id: file.id, name: file.name, webViewLink: '' };
-    }),
-    updateFile: vi.fn(async (p: { fileId: string; data: ArrayBuffer; appProperties: Record<string, string> }) => {
-      const file = files.find((f) => f.id === p.fileId)!;
-      file.content = new TextDecoder().decode(p.data);
-      file.appProperties = p.appProperties;
-      return { id: file.id, name: file.name, webViewLink: '' };
-    }),
+    uploadResumable: vi.fn(
+      async (p: { fileId?: string; name?: string; data: ArrayBuffer; appProperties: Record<string, string> }) => {
+        if (p.fileId) {
+          const existing = files.find((f) => f.id === p.fileId)!;
+          existing.content = new TextDecoder().decode(p.data);
+          existing.appProperties = p.appProperties;
+          return { id: existing.id, name: existing.name, webViewLink: '' };
+        }
+        seq += 1;
+        const file: FakeFile = {
+          id: `file_${seq}`,
+          name: p.name || '',
+          size: p.data.byteLength,
+          modifiedTime: new Date(now).toISOString(),
+          appProperties: p.appProperties,
+          content: new TextDecoder().decode(p.data),
+        };
+        files.push(file);
+        return { id: file.id, name: file.name, webViewLink: '' };
+      },
+    ),
     deleteFile: vi.fn(async (id: string) => {
       const i = files.findIndex((f) => f.id === id);
       if (i >= 0) files.splice(i, 1);
@@ -234,8 +236,8 @@ describe('data backup service', () => {
 
   it('backs up right away when turned on, into the FundHub backup folder', async () => {
     expect(await turnOn()).toBe('uploaded');
-    expect(drive.uploadFile).toHaveBeenCalledTimes(1);
-    const call = drive.uploadFile.mock.calls[0][0] as unknown as { parentId: string; name: string };
+    expect(drive.uploadResumable).toHaveBeenCalledTimes(1);
+    const call = drive.uploadResumable.mock.calls[0][0] as unknown as { parentId: string; name: string };
     expect(call.parentId).toBe('folder_backup');
     expect(call.name).toBe('FundHub-sao-luu-2026-12-09.json');
     expect((drive.ensureFolderPath.mock.calls as unknown[][])[0][0]).toEqual(['FundHub', 'Sao lưu dữ liệu']);
@@ -253,7 +255,7 @@ describe('data backup service', () => {
     now = T0 + 5 * 60 * 60 * 1000;
     txCount = 9;
     expect(await maybeAutoBackup()).toBe('skipped');
-    expect(drive.uploadFile).toHaveBeenCalledTimes(1);
+    expect(drive.uploadResumable).toHaveBeenCalledTimes(1);
   });
 
   it('backs up on its own the next day while Drive permission is live', async () => {
@@ -271,7 +273,7 @@ describe('data backup service', () => {
     setAccessTokenForTests(null);
     expect(await maybeAutoBackup()).toBe('needsTap');
     expect(getDataBackupState().needsTap).toBe(true);
-    expect(drive.uploadFile).toHaveBeenCalledTimes(1);
+    expect(drive.uploadResumable).toHaveBeenCalledTimes(1);
 
     setAccessTokenForTests('tok2', 365 * DAY);
     expect(await backupNowFromTap()).toBe('uploaded');
@@ -285,7 +287,7 @@ describe('data backup service', () => {
     expect(await maybeAutoBackup()).toBe('unchanged');
     expect(getDataBackupState().needsTap).toBe(false);
     expect(getDataBackupState().lastCheckedAt).toBe(T0 + DAY);
-    expect(drive.uploadFile).toHaveBeenCalledTimes(1);
+    expect(drive.uploadResumable).toHaveBeenCalledTimes(1);
   });
 
   it('replaces the same day backup instead of adding a file', async () => {
@@ -294,7 +296,8 @@ describe('data backup service', () => {
     now = T0 + 60_000;
     expect(await backupNowFromTap()).toBe('uploaded');
     expect(drive.files).toHaveLength(1);
-    expect(drive.updateFile).toHaveBeenCalledTimes(1);
+    expect(drive.uploadResumable).toHaveBeenCalledTimes(2);
+    expect((drive.uploadResumable.mock.calls[1][0] as { fileId?: string }).fileId).toBe('file_1');
     expect(JSON.parse(drive.files[0].content).summary.total_transactions).toBe(10);
   });
 
@@ -315,7 +318,7 @@ describe('data backup service', () => {
     await turnOn();
     now = T0 + DAY;
     txCount = 4;
-    drive.uploadFile.mockRejectedValueOnce(new DriveApiError('server', 503, 'backendError'));
+    drive.uploadResumable.mockRejectedValueOnce(new DriveApiError('server', 503, 'backendError'));
     expect(await maybeAutoBackup()).toBe('failed');
     now += 10 * 60 * 1000;
     expect(await maybeAutoBackup()).toBe('skipped');
@@ -323,15 +326,28 @@ describe('data backup service', () => {
     expect(await maybeAutoBackup()).toBe('uploaded');
   });
 
+  it('backs up again when a different Google account is connected, even with unchanged data', async () => {
+    await turnOn();
+    localStorage.setItem(
+      `cairn_drive_backup_v1:${UID}`,
+      JSON.stringify({ email: 'other@gmail.com', connected_at: 'y', folders: {} }),
+    );
+    await initReceiptBackup(UID);
+    expect(getDataBackupState().lastSuccessAt).toBe(0);
+    now = T0 + 60_000;
+    expect(await backupNowFromTap()).toBe('uploaded');
+    expect(getDataBackupState().lastSuccessAt).toBe(T0 + 60_000);
+  });
+
   it('reports an empty account instead of uploading', async () => {
     workspaceCount = 0;
     expect(await turnOn()).toBe('empty');
     expect(getDataBackupState().error).toBe('empty');
-    expect(drive.uploadFile).not.toHaveBeenCalled();
+    expect(drive.uploadResumable).not.toHaveBeenCalled();
   });
 
   it('shows a full-Drive error and keeps the reminder', async () => {
-    drive.uploadFile.mockRejectedValueOnce(new DriveApiError('quota', 403, 'storageQuotaExceeded'));
+    drive.uploadResumable.mockRejectedValueOnce(new DriveApiError('quota', 403, 'storageQuotaExceeded'));
     expect(await turnOn()).toBe('failed');
     expect(getDataBackupState().error).toBe('quota');
     expect(getDataBackupState().lastSuccessAt).toBe(0);
@@ -389,7 +405,7 @@ describe('data backup service', () => {
 });
 
 describe('Drive client additions', () => {
-  it('lists by appProperties, replaces content with PATCH, and treats a missing file as deleted', async () => {
+  it('lists by appProperties, replaces content through a resumable session, and treats a missing file as deleted', async () => {
     const calls: Array<{ url: string; method: string }> = [];
     const fetchImpl = async (url: string, init?: RequestInit) => {
       calls.push({ url, method: init?.method || 'GET' });
@@ -400,6 +416,9 @@ describe('Drive client additions', () => {
           { status: 200 },
         );
       }
+      if (url.includes('uploadType=resumable')) {
+        return new Response(null, { status: 200, headers: { Location: 'https://upload.example/session' } });
+      }
       return new Response(JSON.stringify({ id: 'f1', name: 'a.json', webViewLink: '' }), { status: 200 });
     };
     const client = new DriveClient('tok', fetchImpl);
@@ -408,9 +427,10 @@ describe('Drive client additions', () => {
     expect(list[0]).toMatchObject({ id: 'f1', size: 10 });
     expect(decodeURIComponent(calls[0].url)).toContain("appProperties has { key='fundhub_kind' and value='data_backup' }");
 
-    await client.updateFile({ fileId: 'f1', mimeType: 'application/json', data: new ArrayBuffer(2), appProperties: {} });
+    await client.uploadResumable({ fileId: 'f1', mimeType: 'application/json', data: new ArrayBuffer(2), appProperties: {} });
     expect(calls[1]).toMatchObject({ method: 'PATCH' });
-    expect(calls[1].url).toContain('/upload/drive/v3/files/f1?uploadType=multipart');
+    expect(calls[1].url).toContain('/upload/drive/v3/files/f1?uploadType=resumable');
+    expect(calls[2]).toMatchObject({ method: 'PUT', url: 'https://upload.example/session' });
 
     await expect(client.deleteFile('ok')).resolves.toBeUndefined();
     await expect(client.deleteFile('gone')).resolves.toBeUndefined();

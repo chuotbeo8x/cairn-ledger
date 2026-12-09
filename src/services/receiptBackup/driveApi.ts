@@ -219,28 +219,53 @@ export class DriveClient {
     }));
   }
 
-  /** Replace a file's content and appProperties in one request (old content stays until it succeeds). */
-  async updateFile(params: {
-    fileId: string;
+  /**
+   * Upload with Google's resumable protocol (required above 5 MB): one request opens the
+   * session with the metadata, a second sends the content. Pass fileId to replace a file's
+   * content, or parentId + name to create one.
+   */
+  async uploadResumable(params: {
+    fileId?: string;
+    parentId?: string;
+    name?: string;
     mimeType: string;
     data: ArrayBuffer;
     appProperties: Record<string, string>;
   }): Promise<DriveFileRef> {
-    const boundary = `fundhub_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-    const body = new Blob([
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ appProperties: params.appProperties })}\r\n`,
-      `--${boundary}\r\nContent-Type: ${params.mimeType}\r\n\r\n`,
-      params.data,
-      `\r\n--${boundary}--`,
-    ]);
-    return this.request<DriveFileRef>(
-      `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(params.fileId)}?uploadType=multipart&fields=id,name,webViewLink`,
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-        body,
-      },
-    );
+    const metadata = params.fileId
+      ? { appProperties: params.appProperties }
+      : { name: params.name, parents: [params.parentId], mimeType: params.mimeType, appProperties: params.appProperties };
+    const startUrl = params.fileId
+      ? `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(params.fileId)}?uploadType=resumable&fields=id,name,webViewLink`
+      : `${DRIVE_UPLOAD_API}/files?uploadType=resumable&fields=id,name,webViewLink`;
+
+    let start: Response;
+    try {
+      start = await this.fetchImpl(startUrl, {
+        method: params.fileId ? 'PATCH' : 'POST',
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': params.mimeType,
+          'X-Upload-Content-Length': String(params.data.byteLength),
+        },
+        body: JSON.stringify(metadata),
+      });
+    } catch (err) {
+      throw new DriveApiError('network', 0, (err as Error)?.message || 'Network error');
+    }
+    if (!start.ok) {
+      const reason = await readErrorReason(start);
+      throw new DriveApiError(classifyDriveError(start.status, reason), start.status, reason || `HTTP ${start.status}`);
+    }
+    const sessionUrl = start.headers.get('Location');
+    if (!sessionUrl) throw new DriveApiError('other', start.status, 'Missing upload session');
+
+    return this.request<DriveFileRef>(sessionUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': params.mimeType },
+      body: params.data,
+    });
   }
 
   /** Permanently delete a file FundHub created. A file that is already gone counts as deleted. */

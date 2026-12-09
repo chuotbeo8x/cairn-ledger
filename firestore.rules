@@ -626,6 +626,27 @@ service cloud.firestore {
         data.created_at is string && data.created_at.size() <= 64;
     }
 
+    function isValidReceiptBackup(data, workspaceId, txId) {
+      return data.keys().hasAll([
+          'id', 'workspace_id', 'transaction_id', 'drive_file_id', 'drive_web_url',
+          'file_name', 'uploaded_by_uid', 'uploaded_by_name', 'uploaded_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'transaction_id', 'drive_file_id', 'drive_web_url',
+          'file_name', 'uploaded_by_uid', 'uploaded_by_name', 'uploaded_at'
+        ]) &&
+        data.id == txId &&
+        data.transaction_id == txId &&
+        data.workspace_id == workspaceId &&
+        data.drive_file_id is string && data.drive_file_id.size() >= 1 && data.drive_file_id.size() <= 200 &&
+        data.drive_web_url is string && data.drive_web_url.size() <= 500 &&
+        data.drive_web_url.matches('^https://(drive|docs)[.]google[.]com/.*') &&
+        data.file_name is string && data.file_name.size() <= 200 &&
+        data.uploaded_by_uid == request.auth.uid &&
+        data.uploaded_by_name is string && data.uploaded_by_name.size() <= 120 &&
+        data.uploaded_at is string && data.uploaded_at.size() <= 64;
+    }
+
     function isValidProcessedBankTx(data, workspaceId) {
       return data.keys().hasAll(['id', 'workspace_id', 'external_tx_id', 'provider', 'matched_request_id', 'created_at']) &&
         data.keys().hasOnly(['id', 'workspace_id', 'external_tx_id', 'provider', 'matched_request_id', 'created_at']) &&
@@ -1439,6 +1460,17 @@ service cloud.firestore {
       }
 
       // E-Invoice Uniqueness Index (Create + safe release on PENDING edit or REJECTED tx)
+      // Pointer to a receipt file kept in the uploader's own Google Drive (no file content here).
+      match /receipt_backups/{txId} {
+        allow get: if isValidId(workspaceId) && isValidId(txId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create, update: if isValidId(workspaceId) && isValidId(txId) &&
+          isValidReceiptBackup(incoming(), workspaceId, txId) &&
+          canWorkspaceWrite(workspaceId) &&
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(txId));
+        allow delete: if false;
+      }
+
       match /einvoice_index/{einvoiceKey} {
         allow get: if isValidId(workspaceId) && isValidId(einvoiceKey) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;

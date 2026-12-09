@@ -1,4 +1,6 @@
 import React, { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useReceiptBackupSync } from './hooks/useReceiptBackup.ts';
+import { ReceiptBackupBanner } from './components/receiptBackup/ReceiptBackupBanner.tsx';
 import type { User } from 'firebase/auth';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
@@ -806,6 +808,7 @@ export function AuthenticatedApp({
     [workspaces, activeWorkspaceId],
   );
   const activeWorkspaceMode = activeWorkspace?.mode;
+  useReceiptBackupSync(user.uid, activeWorkspaceId || '');
   const isActiveWorkspaceAdmin = useMemo(() => {
     if (!user || !activeWorkspace) return false;
     return (
@@ -2300,6 +2303,7 @@ export function AuthenticatedApp({
             key={`${activeWorkspaceId || 'none'}-${activeTab}`}
             className="animate-view-in"
           >
+          <ReceiptBackupBanner lang={lang} />
           <Suspense fallback={<ViewChunkSkeleton />}>
           {activeTab === 'settings' ? (
             <SettingsProfileView

@@ -1,4 +1,5 @@
 import React from 'react';
+import { ReceiptBackupStatus } from './receiptBackup/ReceiptBackupStatus.tsx';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -448,6 +449,18 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                       </dt>
                       <dd className="font-mono font-medium text-slate-800 mt-0.5">
                         {tx.e_invoice_tax_code}/{tx.e_invoice_number}
+                      </dd>
+                    </div>
+                  )}
+
+                  {tx.receipt_filename && (
+                    <div className="sm:col-span-2">
+                      <dt className="text-[11px] text-slate-500">
+                        {lang === 'vi' ? 'Hóa đơn đính kèm' : 'Attached receipt'}
+                      </dt>
+                      <dd className="mt-0.5 space-y-1">
+                        <span className="font-mono text-slate-700 break-all">{tx.receipt_filename}</span>
+                        <ReceiptBackupStatus transactionId={tx.id} lang={lang} />
                       </dd>
                     </div>
                   )}

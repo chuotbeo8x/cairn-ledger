@@ -26,7 +26,14 @@ import {
   getMemberSubGroupIds,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
-import { parseVietnameseEInvoiceXml } from '../core/exportEngine.ts';
+import { computeSha256Hex, parseVietnameseEInvoiceXml } from '../core/exportEngine.ts';
+import { reportClientError } from '../core/errorTelemetry.ts';
+import { getActiveUid } from '../services/ledger/shared.ts';
+import {
+  enqueueReceipt,
+  ensureDriveAccessFromTap,
+} from '../services/receiptBackup/receiptBackupService.ts';
+import { useReceiptBackupState } from '../hooks/useReceiptBackup.ts';
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import {
   doesTransactionRequireApproval,
@@ -280,6 +287,9 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   const [taxCode, setTaxCode] = useState(editingTx?.e_invoice_tax_code || '');
   const [invoiceNo, setInvoiceNo] = useState(editingTx?.e_invoice_number || '');
   const [receiptFile, setReceiptFile] = useState(editingTx?.receipt_filename || '');
+  // The picked file itself, kept so it can be backed up to Google Drive after saving.
+  const [receiptBlob, setReceiptBlob] = useState<File | null>(null);
+  const receiptBackup = useReceiptBackupState();
   const [occurredAt, setOccurredAt] = useState(() =>
     editingTx?.occurred_at
       ? toLocalDateKey(editingTx.occurred_at)
@@ -417,6 +427,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       return;
     }
     setReceiptFile(file.name.slice(0, 200));
+    setReceiptBlob(file);
     if (file.name.toLowerCase().endsWith('.xml')) {
       try {
         const text = await file.text();
@@ -484,6 +495,40 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     });
   };
 
+  const queueReceiptBackup = async (params: {
+    transactionId: string;
+    awaitingTransaction: boolean;
+    title: string;
+    baseAmount: number;
+    occurredAt: string;
+  }) => {
+    if (!receiptBlob || !actorMember) return;
+    try {
+      const data = await receiptBlob.arrayBuffer();
+      const sha256 = await computeSha256Hex(data);
+      await enqueueReceipt({
+        data,
+        fileName: receiptBlob.name.slice(0, 200),
+        mimeType: receiptBlob.type,
+        sha256,
+        transactionId: params.transactionId,
+        awaitingTransaction: params.awaitingTransaction,
+        workspaceId: workspace.id,
+        workspaceName: workspace.name,
+        ownerUid: getActiveUid() || actorMember.user_id || '',
+        uploaderName: actorMember.display_name,
+        occurredAt: params.occurredAt,
+        baseAmount: params.baseAmount,
+        title: params.title,
+        taxCode: taxCode.trim(),
+        invoiceNumber: invoiceNo.trim(),
+      });
+    } catch (err) {
+      // The transaction is already saved; only the backup copy is missing.
+      reportClientError('Runtime', err, { operationType: 'receipt-backup-enqueue' });
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
@@ -507,6 +552,11 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     if (needsSplits && splitPreview.error) {
       setErrorMsg(splitPreview.error);
       return;
+    }
+
+    if (receiptBlob && !isOffline) {
+      // Must start inside the tap: Google only opens its permission popup from a user action.
+      void ensureDriveAccessFromTap();
     }
 
     setSubmitting(true);
@@ -576,6 +626,13 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           occurredAt,
           fundPermissions,
         });
+        await queueReceiptBackup({
+          transactionId: editingTx.id,
+          awaitingTransaction: false,
+          title: title.trim(),
+          baseAmount,
+          occurredAt,
+        });
         onSuccess(
           lang === 'vi'
             ? `Đã cập nhật phiếu chờ duyệt #${editingTx.server_seq} · ${formatCurrency(baseAmount, workspace.base_currency)}`
@@ -621,6 +678,13 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
           queued_at: new Date().toISOString(),
         };
         await enqueueOfflineTx(queued);
+        await queueReceiptBackup({
+          transactionId: queued.client_tx_id,
+          awaitingTransaction: true,
+          title: queued.title,
+          baseAmount,
+          occurredAt,
+        });
         onOfflineQueued();
         onSuccess(
           lang === 'vi'
@@ -656,6 +720,13 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
         receiptFilename: receiptFile,
         occurredAt,
         fundPermissions,
+      });
+      await queueReceiptBackup({
+        transactionId: created.id,
+        awaitingTransaction: false,
+        title: created.title,
+        baseAmount: created.base_amount,
+        occurredAt: created.occurred_at,
       });
 
       onSuccess(
@@ -1240,6 +1311,13 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                       />
                     </div>
                     {receiptFile && <p className="text-[11px] text-slate-500 font-mono">Đính kèm: {receiptFile}</p>}
+                    {receiptBlob && receiptBackup.configured && !receiptBackup.connection && (
+                      <p className="text-[11px] text-amber-800">
+                        {lang === 'vi'
+                          ? 'Kết nối Google Drive trong Cài đặt để cất hóa đơn an toàn.'
+                          : 'Connect Google Drive in Settings to keep receipts safe.'}
+                      </p>
+                    )}
                   </div>
                 )}
 

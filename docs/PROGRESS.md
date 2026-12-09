@@ -1,0 +1,11 @@
+# Tiến độ
+
+## Đang dở
+- Sao lưu hóa đơn lên Google Drive: code xong, chờ tạo Google Cloud OAuth client và đặt `VITE_GOOGLE_DRIVE_CLIENT_ID` trên Vercel để thử với Drive thật.
+
+## Việc tiếp theo
+- Bản APK Android cho sao lưu hóa đơn (đăng nhập Google gốc trên Android).
+- Gửi Google xác minh thương hiệu trước khi mở sao lưu Drive cho mọi người.
+
+## Đã xong
+- 2026-12-09 · Sao lưu hóa đơn lên Google Drive của người tải lên (bản web): giữ tệp, hàng chờ trên máy, tự thử lại, nhãn trạng thái trên giao dịch, mục Cài đặt, nút tải tất cả hóa đơn (ZIP). Đặc tả: `docs/features/sao-luu-hoa-don-drive.md`.

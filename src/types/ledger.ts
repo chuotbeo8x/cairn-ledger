@@ -433,6 +433,23 @@ export interface PublicBundleHash {
   created_at: string;
 }
 
+/**
+ * Pointer to a receipt file stored in the uploader's own Google Drive.
+ * Kept in its own collection (workspaces/{ws}/receipt_backups/{txId}) because
+ * approved transactions are immutable.
+ */
+export interface ReceiptBackupRecord {
+  id: string;
+  workspace_id: string;
+  transaction_id: string;
+  drive_file_id: string;
+  drive_web_url: string;
+  file_name: string;
+  uploaded_by_uid: string;
+  uploaded_by_name: string;
+  uploaded_at: string;
+}
+
 export interface OfflineQueuedTx {
   client_tx_id: string;
   owner_uid?: string;

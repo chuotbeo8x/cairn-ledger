@@ -48,6 +48,7 @@ import { reviewPendingTransaction } from '../services/ledger/transactionService.
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { LedgerCardView } from '../components/LedgerCardView.tsx';
+import { ReceiptBackupStatus } from '../components/receiptBackup/ReceiptBackupStatus.tsx';
 import { ActionIconButton } from '../components/ActionIconButton.tsx';
 import { normalizeSearchText } from '../core/searchText.ts';
 
@@ -1339,6 +1340,15 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                     <tr className="bg-slate-50/70">
                       <td colSpan={6} className="px-6 py-3.5 text-xs space-y-2">
                         {tx.notes && <p className="text-slate-600">{lang === 'vi' ? 'Ghi chú' : 'Notes'}: {tx.notes}</p>}
+                        {tx.receipt_filename && (
+                          <div className="space-y-1">
+                            <p className="text-slate-600">
+                              {lang === 'vi' ? 'Hóa đơn đính kèm' : 'Attached receipt'}:{' '}
+                              <span className="font-mono">{tx.receipt_filename}</span>
+                            </p>
+                            <ReceiptBackupStatus transactionId={tx.id} lang={lang} />
+                          </div>
+                        )}
                         {tx.parent_transaction_id && (
                           <p className="text-slate-500">
                             {lang === 'vi' ? 'Liên kết giao dịch gốc' : 'Linked original entry'}:{' '}

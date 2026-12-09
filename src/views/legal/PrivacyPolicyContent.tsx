@@ -131,8 +131,9 @@ const PrivacyPolicyVi: React.FC = () => (
         <li>Google Firebase: đăng nhập và lưu sổ quỹ.</li>
         <li>Vercel: chạy trang web FundHub.</li>
         <li>
-          Groq: chỉ khi bạn dùng Trợ lý AI. App gửi bản tóm tắt quỹ đang mở (tên quỹ, tên hiển thị thành viên, tiêu đề và
-          số tiền giao dịch) để trả lời câu hỏi. Bản tóm tắt không có email, số tài khoản ngân hàng, mã số thuế, và không
+          Groq: chỉ khi bạn dùng Trợ lý AI hoặc nói để nhập nhanh giao dịch. App gửi câu bạn hỏi hoặc câu bạn nói (đã đổi
+          thành chữ) cùng bản tóm tắt quỹ đang mở (tên quỹ, tên hiển thị thành viên, tiêu đề và số tiền giao dịch) để trả
+          lời hoặc tự điền phiếu. Bản tóm tắt không có email, số tài khoản ngân hàng, mã số thuế, và không
           có dữ liệu nào từ Google Drive.
         </li>
       </ul>
@@ -300,8 +301,9 @@ const PrivacyPolicyEn: React.FC = () => (
         <li>Google Firebase: sign-in and ledger storage.</li>
         <li>Vercel: hosting the FundHub website.</li>
         <li>
-          Groq: only when you use the AI Assistant. The app sends a summary of the open fund (fund name, member display
-          names, transaction titles and amounts) to answer your question. The summary contains no emails, bank account
+          Groq: only when you use the AI Assistant or speak to add a transaction quickly. The app sends your question or
+          your spoken words (as text) with a summary of the open fund (fund name, member display names, transaction titles
+          and amounts) to answer you or pre-fill the entry. The summary contains no emails, bank account
           numbers or tax codes, and no data from Google Drive.
         </li>
       </ul>

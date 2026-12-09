@@ -224,9 +224,18 @@ function syncConnection(): void {
   const email = driveEmail();
   const connected = Boolean(email);
   if (connected !== state.connected) setState({ connected });
-  // A different Google account has its own folder.
+  // A different Google account has its own folder and none of the earlier backups:
+  // forget what was uploaded so the next run backs up to the new Drive.
   if (email && stored.drive_email && stored.drive_email !== email) {
-    saveStored({ folder_id: '', drive_email: email });
+    pendingPayload = null;
+    saveStored({
+      folder_id: '',
+      drive_email: email,
+      last_success_at: 0,
+      last_checked_at: 0,
+      last_fingerprint: '',
+      last_summary: null,
+    });
   }
 }
 
@@ -339,6 +348,8 @@ export function backupNowFromTap(): Promise<DataBackupRunResult> {
       () => runBackup({ allowPopup: true }),
       (err) => {
         reportClientError('Runtime', err, { operationType: 'data-backup-auth' });
+        // Permission was declined or the Google window closed: keep the reminder visible.
+        if (state.enabled) setState({ needsTap: true });
         return 'needsTap' as const;
       },
     ),
@@ -412,6 +423,7 @@ async function ensureFolder(client: DriveClient): Promise<string> {
 
 async function upload(client: DriveClient, payload: SystemFullJsonPayload, fingerprint: string): Promise<void> {
   const now = deps.now();
+  const accountAtStart = driveEmail();
   const dateKey = localDateKey(now);
   const summary = summaryOf(payload);
   const data = new TextEncoder().encode(JSON.stringify(payload)).buffer as ArrayBuffer;
@@ -427,33 +439,35 @@ async function upload(client: DriveClient, payload: SystemFullJsonPayload, finge
   const existing = await client.listFilesByAppProperties({ [PROP_KIND]: DATA_BACKUP_KIND, [PROP_UID]: state.uid });
   const today = existing.find((f) => f.appProperties[PROP_DATE] === dateKey);
 
+  // Resumable uploads: a ledger backup can grow past the 5 MB multipart limit.
   let uploadedId: string;
   if (today) {
     // One backup per day: replace today's content instead of adding a file.
-    uploadedId = (await client.updateFile({ fileId: today.id, mimeType: JSON_MIME, data, appProperties })).id;
+    uploadedId = (await client.uploadResumable({ fileId: today.id, mimeType: JSON_MIME, data, appProperties })).id;
   } else {
+    const name = buildDataBackupFileName(dateKey);
     let parentId = await ensureFolder(client);
     try {
-      uploadedId = (
-        await client.uploadFile({ parentId, name: buildDataBackupFileName(dateKey), mimeType: JSON_MIME, data, appProperties })
-      ).id;
+      uploadedId = (await client.uploadResumable({ parentId, name, mimeType: JSON_MIME, data, appProperties })).id;
     } catch (err) {
       if (!(err instanceof DriveApiError) || err.kind !== 'notFound') throw err;
       // The folder was deleted in Drive: make it again once.
       saveStored({ folder_id: '' });
       parentId = await ensureFolder(client);
-      uploadedId = (
-        await client.uploadFile({ parentId, name: buildDataBackupFileName(dateKey), mimeType: JSON_MIME, data, appProperties })
-      ).id;
+      uploadedId = (await client.uploadResumable({ parentId, name, mimeType: JSON_MIME, data, appProperties })).id;
     }
   }
+
+  // The Google account changed while uploading: this file went to the old Drive,
+  // so leave the new account's "never backed up" state alone.
+  if (driveEmail() !== accountAtStart) return;
 
   saveStored({
     last_success_at: now,
     last_checked_at: now,
     last_fingerprint: fingerprint,
     last_summary: summary,
-    drive_email: driveEmail(),
+    drive_email: accountAtStart,
   });
 
   // Old backups are removed only after the new one is safely in Drive.
@@ -507,13 +521,16 @@ export interface DriveBackupListItem {
   transactions: number;
 }
 
-/** Lists every FundHub data backup in the connected Drive, newest first. Call from a tap. */
+/** Lists this account's data backups in the connected Drive, newest first. Call from a tap. */
 export function listDriveBackupsFromTap(): Promise<DriveBackupListItem[]> {
   const access = getValidAccessToken(deps.now())
     ? Promise.resolve(getValidAccessToken(deps.now()) as string)
     : requestDriveAccess({ prompt: '', loginHint: driveEmail() });
   return access.then(async (token) => {
-    const files = await deps.createClient(token).listFilesByAppProperties({ [PROP_KIND]: DATA_BACKUP_KIND });
+    // Only this FundHub account's backups: one Drive can hold backups of several accounts.
+    const files = await deps
+      .createClient(token)
+      .listFilesByAppProperties({ [PROP_KIND]: DATA_BACKUP_KIND, [PROP_UID]: state.uid });
     return files
       .map((f) => ({
         id: f.id,
@@ -539,7 +556,10 @@ export class UnreadableBackupError extends Error {
 export async function downloadDriveBackup(fileId: string): Promise<Record<string, unknown>> {
   const token = getValidAccessToken(deps.now());
   if (!token) throw new DriveApiError('auth', 401, 'Drive permission expired');
-  const bytes = await deps.createClient(token).downloadFile(fileId);
+  const client = deps.createClient(token);
+  const owned = await client.listFilesByAppProperties({ [PROP_KIND]: DATA_BACKUP_KIND, [PROP_UID]: state.uid });
+  if (!owned.some((f) => f.id === fileId)) throw new UnreadableBackupError();
+  const bytes = await client.downloadFile(fileId);
   if (bytes.byteLength > MAX_BACKUP_BYTES) throw new UnreadableBackupError();
   let data: unknown;
   try {

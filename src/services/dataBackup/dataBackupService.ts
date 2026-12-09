@@ -423,6 +423,7 @@ async function ensureFolder(client: DriveClient): Promise<string> {
 
 async function upload(client: DriveClient, payload: SystemFullJsonPayload, fingerprint: string): Promise<void> {
   const now = deps.now();
+  const accountAtStart = driveEmail();
   const dateKey = localDateKey(now);
   const summary = summaryOf(payload);
   const data = new TextEncoder().encode(JSON.stringify(payload)).buffer as ArrayBuffer;
@@ -457,12 +458,16 @@ async function upload(client: DriveClient, payload: SystemFullJsonPayload, finge
     }
   }
 
+  // The Google account changed while uploading: this file went to the old Drive,
+  // so leave the new account's "never backed up" state alone.
+  if (driveEmail() !== accountAtStart) return;
+
   saveStored({
     last_success_at: now,
     last_checked_at: now,
     last_fingerprint: fingerprint,
     last_summary: summary,
-    drive_email: driveEmail(),
+    drive_email: accountAtStart,
   });
 
   // Old backups are removed only after the new one is safely in Drive.

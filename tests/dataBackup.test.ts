@@ -376,6 +376,22 @@ describe('data backup service', () => {
     await expect(downloadDriveBackup('other_file')).rejects.toBeInstanceOf(UnreadableBackupError);
   });
 
+  it('does not mark the new Google account as backed up by an upload to the old one', async () => {
+    await turnOn();
+    now = T0 + DAY;
+    txCount = 4;
+    drive.uploadResumable.mockImplementationOnce(async () => {
+      localStorage.setItem(
+        `cairn_drive_backup_v1:${UID}`,
+        JSON.stringify({ email: 'other@gmail.com', connected_at: 'y', folders: {} }),
+      );
+      await initReceiptBackup(UID);
+      return { id: 'file_x', name: 'x', webViewLink: '' };
+    });
+    await maybeAutoBackup();
+    expect(getDataBackupState().lastSuccessAt).toBe(0);
+  });
+
   it('reports an empty account instead of uploading', async () => {
     workspaceCount = 0;
     expect(await turnOn()).toBe('empty');
@@ -443,9 +459,10 @@ describe('data backup service', () => {
 
 describe('Drive client additions', () => {
   it('lists by appProperties, replaces content through a resumable session, and treats a missing file as deleted', async () => {
-    const calls: Array<{ url: string; method: string }> = [];
+    const calls: Array<{ url: string; method: string; range?: string }> = [];
     const fetchImpl = async (url: string, init?: RequestInit) => {
-      calls.push({ url, method: init?.method || 'GET' });
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ url, method: init?.method || 'GET', range: headers['Content-Range'] });
       if (init?.method === 'DELETE') return new Response(null, { status: url.endsWith('gone') ? 404 : 204 });
       if (url.includes('/files?q=')) {
         return new Response(
@@ -467,7 +484,7 @@ describe('Drive client additions', () => {
     await client.uploadResumable({ fileId: 'f1', mimeType: 'application/json', data: new ArrayBuffer(2), appProperties: {} });
     expect(calls[1]).toMatchObject({ method: 'PATCH' });
     expect(calls[1].url).toContain('/upload/drive/v3/files/f1?uploadType=resumable');
-    expect(calls[2]).toMatchObject({ method: 'PUT', url: 'https://upload.example/session' });
+    expect(calls[2]).toMatchObject({ method: 'PUT', url: 'https://upload.example/session', range: 'bytes 0-1/2' });
 
     await expect(client.deleteFile('ok')).resolves.toBeUndefined();
     await expect(client.deleteFile('gone')).resolves.toBeUndefined();

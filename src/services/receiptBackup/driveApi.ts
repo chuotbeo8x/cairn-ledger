@@ -261,9 +261,14 @@ export class DriveClient {
     const sessionUrl = start.headers.get('Location');
     if (!sessionUrl) throw new DriveApiError('other', start.status, 'Missing upload session');
 
+    // The whole file in one request: the range covers every byte.
+    const size = params.data.byteLength;
     return this.request<DriveFileRef>(sessionUrl, {
       method: 'PUT',
-      headers: { 'Content-Type': params.mimeType },
+      headers: {
+        'Content-Type': params.mimeType,
+        ...(size > 0 ? { 'Content-Range': `bytes 0-${size - 1}/${size}` } : {}),
+      },
       body: params.data,
     });
   }

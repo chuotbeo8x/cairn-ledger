@@ -348,6 +348,8 @@ export function backupNowFromTap(): Promise<DataBackupRunResult> {
       () => runBackup({ allowPopup: true }),
       (err) => {
         reportClientError('Runtime', err, { operationType: 'data-backup-auth' });
+        // Permission was declined or the Google window closed: keep the reminder visible.
+        if (state.enabled) setState({ needsTap: true });
         return 'needsTap' as const;
       },
     ),
@@ -514,13 +516,16 @@ export interface DriveBackupListItem {
   transactions: number;
 }
 
-/** Lists every FundHub data backup in the connected Drive, newest first. Call from a tap. */
+/** Lists this account's data backups in the connected Drive, newest first. Call from a tap. */
 export function listDriveBackupsFromTap(): Promise<DriveBackupListItem[]> {
   const access = getValidAccessToken(deps.now())
     ? Promise.resolve(getValidAccessToken(deps.now()) as string)
     : requestDriveAccess({ prompt: '', loginHint: driveEmail() });
   return access.then(async (token) => {
-    const files = await deps.createClient(token).listFilesByAppProperties({ [PROP_KIND]: DATA_BACKUP_KIND });
+    // Only this FundHub account's backups: one Drive can hold backups of several accounts.
+    const files = await deps
+      .createClient(token)
+      .listFilesByAppProperties({ [PROP_KIND]: DATA_BACKUP_KIND, [PROP_UID]: state.uid });
     return files
       .map((f) => ({
         id: f.id,
@@ -546,7 +551,10 @@ export class UnreadableBackupError extends Error {
 export async function downloadDriveBackup(fileId: string): Promise<Record<string, unknown>> {
   const token = getValidAccessToken(deps.now());
   if (!token) throw new DriveApiError('auth', 401, 'Drive permission expired');
-  const bytes = await deps.createClient(token).downloadFile(fileId);
+  const client = deps.createClient(token);
+  const owned = await client.listFilesByAppProperties({ [PROP_KIND]: DATA_BACKUP_KIND, [PROP_UID]: state.uid });
+  if (!owned.some((f) => f.id === fileId)) throw new UnreadableBackupError();
+  const bytes = await client.downloadFile(fileId);
   if (bytes.byteLength > MAX_BACKUP_BYTES) throw new UnreadableBackupError();
   let data: unknown;
   try {

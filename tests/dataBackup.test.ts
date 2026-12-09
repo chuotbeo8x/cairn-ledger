@@ -339,6 +339,43 @@ describe('data backup service', () => {
     expect(getDataBackupState().lastSuccessAt).toBe(T0 + 60_000);
   });
 
+  it('keeps the reminder when Google permission is declined', async () => {
+    await turnOn();
+    setAccessTokenForTests(null);
+    const win = window as unknown as { google?: unknown };
+    win.google = {
+      accounts: {
+        oauth2: {
+          initTokenClient: (config: { error_callback?: (e: { type: string }) => void }) => ({
+            requestAccessToken: () => config.error_callback?.({ type: 'popup_closed' }),
+          }),
+          revoke: () => undefined,
+        },
+      },
+    };
+    try {
+      expect(await backupNowFromTap()).toBe('needsTap');
+      expect(getDataBackupState().needsTap).toBe(true);
+    } finally {
+      delete win.google;
+    }
+  });
+
+  it('only offers backups made by this FundHub account', async () => {
+    await turnOn();
+    drive.files.push({
+      id: 'other_file',
+      name: 'FundHub-sao-luu-2026-12-08.json',
+      size: 10,
+      modifiedTime: new Date(T0 - DAY).toISOString(),
+      appProperties: { fundhub_kind: 'data_backup', fundhub_uid: 'uid_other', fundhub_date: '2026-12-08' },
+      content: drive.files[0].content,
+    });
+    const list = await listDriveBackupsFromTap();
+    expect(list.map((i) => i.id)).toEqual(['file_1']);
+    await expect(downloadDriveBackup('other_file')).rejects.toBeInstanceOf(UnreadableBackupError);
+  });
+
   it('reports an empty account instead of uploading', async () => {
     workspaceCount = 0;
     expect(await turnOn()).toBe('empty');

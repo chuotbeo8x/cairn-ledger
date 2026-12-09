@@ -440,7 +440,7 @@ export function buildWorkspaceJsonExport(params: {
  * Build a complete system-wide JSON backup containing every workspace (active & archived)
  * and all of their subcollections.
  */
-export function buildSystemFullJsonExport(params: {
+export interface SystemFullJsonParams {
   account: {
     uid: string;
     email: string;
@@ -448,8 +448,28 @@ export function buildSystemFullJsonExport(params: {
     preferred_lang: Lang;
   };
   items: Array<{ workspace: Workspace; data: FullWorkspaceExportData }>;
-}): { blob: Blob; filename: string; workspaceCount: number; totalRecords: number } {
-  const exportedAt = new Date().toISOString();
+  exportedAt?: string;
+}
+
+export interface SystemFullJsonPayload {
+  schema: 'fundhub.system.backup.v1';
+  exported_at: string;
+  account: SystemFullJsonParams['account'];
+  summary: {
+    workspaces_count: number;
+    active_workspaces: number;
+    archived_workspaces: number;
+    total_cycles: number;
+    total_members: number;
+    total_transactions: number;
+    total_records: number;
+  };
+  workspaces: unknown[];
+}
+
+/** Account-wide backup payload (every workspace), shared by the manual export and the Drive auto backup. */
+export function buildSystemFullJsonPayload(params: SystemFullJsonParams): SystemFullJsonPayload {
+  const exportedAt = params.exportedAt ?? new Date().toISOString();
   let totalCycles = 0;
   let totalMembers = 0;
   let totalTransactions = 0;
@@ -519,7 +539,7 @@ export function buildSystemFullJsonExport(params: {
     };
   });
 
-  const payload = {
+  return {
     schema: 'fundhub.system.backup.v1',
     exported_at: exportedAt,
     account: params.account,
@@ -534,14 +554,19 @@ export function buildSystemFullJsonExport(params: {
     },
     workspaces: workspacesPayload,
   };
+}
 
+export function buildSystemFullJsonExport(
+  params: SystemFullJsonParams,
+): { blob: Blob; filename: string; workspaceCount: number; totalRecords: number } {
+  const payload = buildSystemFullJsonPayload(params);
   const json = JSON.stringify(payload, null, 2);
-  const dateStamp = exportedAt.slice(0, 10);
+  const dateStamp = payload.exported_at.slice(0, 10);
   return {
     blob: new Blob([json], { type: 'application/json;charset=utf-8' }),
     filename: `FundHub_FullSystem_Backup_${dateStamp}.json`,
     workspaceCount: params.items.length,
-    totalRecords,
+    totalRecords: payload.summary.total_records,
   };
 }
 

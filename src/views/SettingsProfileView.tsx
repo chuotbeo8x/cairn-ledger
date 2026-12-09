@@ -1948,6 +1948,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
       {activeTab === 'system' && (
         <SystemSettingsTab
           lang={lang}
+          onToast={onToast}
           isOnline={isOnline}
           isLocalMode={isLocalMode}
           signingInGoogle={signingInGoogle}

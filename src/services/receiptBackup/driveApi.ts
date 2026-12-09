@@ -32,6 +32,14 @@ export interface DriveFileRef {
   webViewLink: string;
 }
 
+export interface DriveFileListing {
+  id: string;
+  name: string;
+  size: number;
+  modifiedTime: string;
+  appProperties: Record<string, string>;
+}
+
 export interface DriveAccount {
   email: string;
   displayName: string;
@@ -185,6 +193,70 @@ export class DriveClient {
         body,
       },
     );
+  }
+
+  /** Files FundHub created whose appProperties contain every given key/value pair. */
+  async listFilesByAppProperties(match: Record<string, string>, pageSize = 100): Promise<DriveFileListing[]> {
+    const q = [
+      ...Object.entries(match).map(
+        ([key, value]) =>
+          `appProperties has { key='${escapeDriveQueryValue(key)}' and value='${escapeDriveQueryValue(value)}' }`,
+      ),
+      'trashed=false',
+    ].join(' and ');
+    const data = await this.request<{
+      files?: Array<{ id: string; name: string; size?: string; modifiedTime?: string; appProperties?: Record<string, string> }>;
+    }>(
+      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name,size,modifiedTime,appProperties)` +
+        `&orderBy=modifiedTime desc&pageSize=${pageSize}&spaces=drive`,
+    );
+    return (data.files ?? []).map((f) => ({
+      id: f.id,
+      name: f.name,
+      size: Number(f.size) || 0,
+      modifiedTime: f.modifiedTime || '',
+      appProperties: f.appProperties ?? {},
+    }));
+  }
+
+  /** Replace a file's content and appProperties in one request (old content stays until it succeeds). */
+  async updateFile(params: {
+    fileId: string;
+    mimeType: string;
+    data: ArrayBuffer;
+    appProperties: Record<string, string>;
+  }): Promise<DriveFileRef> {
+    const boundary = `fundhub_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    const body = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ appProperties: params.appProperties })}\r\n`,
+      `--${boundary}\r\nContent-Type: ${params.mimeType}\r\n\r\n`,
+      params.data,
+      `\r\n--${boundary}--`,
+    ]);
+    return this.request<DriveFileRef>(
+      `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(params.fileId)}?uploadType=multipart&fields=id,name,webViewLink`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body,
+      },
+    );
+  }
+
+  /** Permanently delete a file FundHub created. A file that is already gone counts as deleted. */
+  async deleteFile(fileId: string): Promise<void> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+    } catch (err) {
+      throw new DriveApiError('network', 0, (err as Error)?.message || 'Network error');
+    }
+    if (res.ok || res.status === 404) return;
+    const reason = await readErrorReason(res);
+    throw new DriveApiError(classifyDriveError(res.status, reason), res.status, reason || `HTTP ${res.status}`);
   }
 
   async downloadFile(fileId: string): Promise<ArrayBuffer> {

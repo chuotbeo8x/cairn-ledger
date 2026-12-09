@@ -5,6 +5,7 @@ export const LEGAL_PAGES_UPDATED_AT = { vi: '09/12/2026', en: 'December 9, 2026'
 
 const GOOGLE_USER_DATA_POLICY_URL = 'https://developers.google.com/terms/api-services-user-data-policy';
 const GOOGLE_ACCOUNT_CONNECTIONS_URL = 'https://myaccount.google.com/connections';
+const CONTACT_EMAIL = 'fundhubapp@gmail.com';
 
 const linkClass = 'text-brand underline underline-offset-2 hover:text-brand-hover';
 const h2Class = 'text-base font-bold text-slate-900';
@@ -12,6 +13,12 @@ const h2Class = 'text-base font-bold text-slate-900';
 const ExternalLink: React.FC<{ href: string; children: React.ReactNode }> = ({ href, children }) => (
   <a href={href} target="_blank" rel="noopener noreferrer" className={linkClass}>
     {children}
+  </a>
+);
+
+const ContactEmailLink: React.FC = () => (
+  <a href={`mailto:${CONTACT_EMAIL}`} className={linkClass}>
+    {CONTACT_EMAIL}
   </a>
 );
 
@@ -160,7 +167,7 @@ const PrivacyPolicyVi: React.FC = () => (
           cứ lúc nào.
         </li>
         <li>
-          Muốn xóa dữ liệu sổ quỹ và thông tin sao lưu trên máy chủ FundHub, hãy liên hệ chúng tôi. Muốn xóa tệp chờ trên
+          Muốn xóa dữ liệu sổ quỹ và thông tin sao lưu trên máy chủ FundHub, hãy gửi email tới <ContactEmailLink />. Muốn xóa tệp chờ trên
           máy, hãy xóa dữ liệu trang web FundHub trong trình duyệt.
         </li>
       </ul>
@@ -179,6 +186,13 @@ const PrivacyPolicyVi: React.FC = () => (
       <p>
         Khi FundHub thêm tính năng dùng dữ liệu theo cách mới, chúng tôi cập nhật trang này và ngày "Cập nhật lần cuối" ở
         đầu trang trước khi tính năng đó chạy.
+      </p>
+    </section>
+
+    <section className="space-y-2">
+      <h2 className={h2Class}>9. Liên hệ</h2>
+      <p>
+        Có câu hỏi về dữ liệu của bạn, hay muốn xóa dữ liệu, hãy gửi email tới <ContactEmailLink />.
       </p>
     </section>
   </div>
@@ -329,7 +343,7 @@ const PrivacyPolicyEn: React.FC = () => (
           After disconnecting, saved files stay in your Drive. You can delete the FundHub folder in Drive at any time.
         </li>
         <li>
-          To delete your ledger data and backup details from FundHub servers, contact us. To delete files waiting on your
+          To delete your ledger data and backup details from FundHub servers, email <ContactEmailLink />. To delete files waiting on your
           device, clear the FundHub site data in your browser.
         </li>
       </ul>
@@ -348,6 +362,13 @@ const PrivacyPolicyEn: React.FC = () => (
       <p>
         When FundHub adds a feature that uses data in a new way, we update this page and the "Last updated" date at the
         top before that feature goes live.
+      </p>
+    </section>
+
+    <section className="space-y-2">
+      <h2 className={h2Class}>9. Contact</h2>
+      <p>
+        For questions about your data or to ask us to delete it, email <ContactEmailLink />.
       </p>
     </section>
   </div>

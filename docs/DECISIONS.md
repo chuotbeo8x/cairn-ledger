@@ -2,6 +2,12 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-09 · Tự động sao lưu dữ liệu sổ quỹ (JSON) lên Google Drive
+
+- **Quyết định:** Chạy trên bản web khi mở app: còn quyền Drive thì tự sao lưu, hết quyền thì hiện lời nhắc bấm một lần. Dùng lại kết nối Drive của sao lưu hóa đơn (`drive.file`) và gói xuất toàn bộ JSON sẵn có.
+- **Không chọn:** Máy chủ sao lưu mỗi đêm (phải giữ khóa Drive lâu dài trên máy chủ, không dùng được cho chế độ Lưu trên máy, công sức Lớn). Để ở mục Về sau.
+- **Đặc tả:** [features/tu-dong-sao-luu-du-lieu-drive.md](features/tu-dong-sao-luu-du-lieu-drive.md)
+
 ## 2026-12-09 · Tự động sao lưu hóa đơn lên Google Drive
 
 - **Quyết định:** Làm bản nhỏ để thử, theo phương án A: app tải hóa đơn thẳng từ trình duyệt lên Google Drive của chính người tải lên, chỉ xin quyền `drive.file`, không qua máy chủ, không lưu khóa Drive ở đâu.

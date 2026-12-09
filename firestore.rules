@@ -7,8 +7,11 @@ service cloud.firestore {
     }
 
     // Core Helpers
+    // Length 1..128 is enforced by the regex quantifier (ASCII-only charset, so 1 char == 1 size unit).
+    // Kept as a single matches() call because this helper runs many times per write and
+    // Firestore caps each document's rule evaluation at 1000 expressions.
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.matches('^[a-zA-Z0-9_\\-]{1,128}$');
     }
 
     function incoming() {
@@ -337,9 +340,10 @@ service cloud.firestore {
         data.created_at is string && data.created_at.size() <= 64;
     }
 
+    // hasOnly() plus reading member_id, weight and amount below means exactly these 3 keys
+    // (a missing key makes the read fail, which denies), so no separate keys().size() check.
     function isValidSplitItem(sp, allowNeg) {
       return sp is map &&
-        sp.keys().size() == 3 &&
         sp.keys().hasOnly(['member_id', 'weight', 'amount']) &&
         sp.member_id is string && sp.member_id.size() >= 1 && sp.member_id.size() <= 128 &&
         sp.weight is number && sp.weight >= 0 &&
@@ -375,17 +379,16 @@ service cloud.firestore {
         data.updated_at is string && data.updated_at.size() <= 64;
     }
 
+    // Exact key set: every one of the 30 allowed fields below is read (and type-checked) here
+    // or in isValidEditableTxFields, and reading a missing field denies the write. So
+    // "size() == 30" + "all 30 fields present" already means no extra or unknown keys.
+    // The explicit 30-item hasOnly() list was dropped to stay under Firestore's
+    // 1000-expression limit per document (Ghi nhanh thu chi with many splits hit it).
+    // When adding a field: bump the 30 here and in canEditPendingTransaction, and
+    // validate the new field in this function or in isValidEditableTxFields.
     function isValidTransaction(data, workspaceId) {
       let keys = data.keys();
       return keys.size() == 30 &&
-        keys.hasOnly([
-          'id', 'workspace_id', 'cycle_id', 'server_seq', 'tx_type', 'status', 'title',
-          'notes', 'payer_member_id', 'fund_id', 'to_fund_id', 'payment_account_id',
-          'to_payment_account_id', 'original_amount', 'original_currency', 'exchange_rate',
-          'base_amount', 'split_mode', 'splits', 'parent_transaction_id', 'transfer_tag',
-          'e_invoice_tax_code', 'e_invoice_number', 'receipt_filename', 'created_by_uid',
-          'created_by_member_id', 'approved_by_member_id', 'occurred_at', 'created_at', 'updated_at'
-        ]) &&
         isValidId(data.id) &&
         data.workspace_id == workspaceId &&
         isValidId(data.cycle_id) &&
@@ -1237,8 +1240,8 @@ service cloud.firestore {
       let wsData = wsSnap.data;
       let role = getWorkspaceRoleDoc(wsData);
       let cycStatus = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incomingData.cycle_id)).data.status;
+      // txId is validated via incomingData.id == txId plus isValidId(data.id) in isValidTransaction.
       return isValidId(workspaceId) &&
-        isValidId(txId) &&
         wsSnap != null &&
         (!('archived' in wsData) || wsData.archived != true) &&
         incomingData.id == txId &&

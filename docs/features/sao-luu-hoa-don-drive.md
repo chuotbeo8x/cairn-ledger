@@ -1,6 +1,6 @@
 # Đặc tả: Tự động sao lưu hóa đơn lên Google Drive
 
-Trạng thái: **Chờ duyệt** · Ngày viết: 2026-12-09 · Nghiên cứu: https://claude.ai/artifact/Kjgr9FkRdJ5xsURjTRRFdB
+Trạng thái: **Đã duyệt (2026-12-09)** · Ngày viết: 2026-12-09 · Nghiên cứu: https://claude.ai/artifact/Kjgr9FkRdJ5xsURjTRRFdB
 
 ## 1. Mục tiêu
 
@@ -76,7 +76,7 @@ Thành viên của quỹ (thủ quỹ, người chi tiền) muốn **mỗi khi g
 
 ## 6. Thông tin cần lưu
 
-**Trên giao dịch (Firestore hoặc bộ nhớ máy):**
+**Gắn với giao dịch** (lưu ở một bản ghi riêng `receipt_backups/{mã giao dịch}` trong quỹ, vì giao dịch đã duyệt không được sửa nữa):
 - Tên tệp hóa đơn (đã có).
 - Mã tệp trên Drive.
 - Đường dẫn mở tệp trên Drive.
@@ -142,4 +142,8 @@ Ví dụ: `2026-12-09_1250000_HD-0001234_MST-0101234567_d4e5f6.xml`
 - Kết nối Google (Google Identity Services, quyền `drive.file`) và gọi Drive API.
 - Thêm 4 trường vào giao dịch, sửa `firestore.rules` và kiểm thử luật.
 - Mục Cài đặt, nhãn trên giao dịch, nút xuất ZIP.
-- Việc ngoài code: tạo Google Cloud project, bật Drive API, làm màn hình xin quyền (tên app, logo, chính sách riêng tư), gửi Google xác minh cơ bản. Khi chưa xác minh chỉ dùng được với tối đa 100 người thử và quyền hết hạn sau 7 ngày.
+- Việc ngoài code: tạo Google Cloud project, bật Drive API, làm màn hình xin quyền (tên app, logo, chính sách riêng tư), tạo client ID cho web và đặt vào biến `VITE_GOOGLE_DRIVE_CLIENT_ID`.
+- Ba chuyện khác nhau, đừng lẫn:
+  - **Khi app còn ở trạng thái Thử nghiệm:** chỉ người có tên trong danh sách thử (tối đa 100) dùng được, và quyền họ cấp hết hạn sau 7 ngày.
+  - **Khi mở cho mọi người:** chuyển sang Chính thức. `drive.file` là quyền không nhạy cảm nên chỉ cần xác minh thương hiệu (tên miền, tên app, logo, chính sách riêng tư), không cần đánh giá bảo mật.
+  - **Trong lúc dùng hằng ngày:** app không có khóa dài hạn. Mỗi lần cấp quyền dùng được khoảng 1 giờ, hết thì Google hỏi lại (thường chỉ một bấm).

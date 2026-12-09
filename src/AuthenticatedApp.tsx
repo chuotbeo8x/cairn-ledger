@@ -1,6 +1,9 @@
 import React, { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReceiptBackupSync } from './hooks/useReceiptBackup.ts';
 import { ReceiptBackupBanner } from './components/receiptBackup/ReceiptBackupBanner.tsx';
+import { DataBackupBanner } from './components/dataBackup/DataBackupBanner.tsx';
+import { useDataBackupSync } from './hooks/useDataBackup.ts';
+import { subscribeRestoreRequest, takeRestoreRequest } from './services/dataBackup/dataBackupService.ts';
 import type { User } from 'firebase/auth';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
@@ -809,6 +812,25 @@ export function AuthenticatedApp({
   );
   const activeWorkspaceMode = activeWorkspace?.mode;
   useReceiptBackupSync(user.uid, activeWorkspaceId || '');
+  useDataBackupSync({
+    uid: user.uid,
+    email: user.email || '',
+    displayName: userProfile?.display_name || user.displayName || '',
+    lang,
+    workspaces,
+    ready: !workspacesLoading,
+  });
+  const [importInitialData, setImportInitialData] = useState<Record<string, unknown> | null>(null);
+  useEffect(
+    () =>
+      subscribeRestoreRequest(() => {
+        const data = takeRestoreRequest();
+        if (!data) return;
+        setImportInitialData(data);
+        setImportDbModalOpen(true);
+      }),
+    [],
+  );
   const isActiveWorkspaceAdmin = useMemo(() => {
     if (!user || !activeWorkspace) return false;
     return (
@@ -2304,6 +2326,7 @@ export function AuthenticatedApp({
             className="animate-view-in"
           >
           <ReceiptBackupBanner lang={lang} />
+          <DataBackupBanner lang={lang} />
           <Suspense fallback={<ViewChunkSkeleton />}>
           {activeTab === 'settings' ? (
             <SettingsProfileView
@@ -2927,8 +2950,10 @@ export function AuthenticatedApp({
             activeMembers={wsData.members}
             isLocalMode={isLocalMode}
             lang={lang}
+            initialBackupData={importInitialData}
             onClose={() => {
               setImportDbModalOpen(false);
+              setImportInitialData(null);
               onClearImportRoute();
             }}
             onSelectWorkspace={(newWsId) => {

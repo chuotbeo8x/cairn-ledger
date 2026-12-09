@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppSelect } from './AppSelect.tsx';
 import {
   AlertCircle,
@@ -42,6 +42,8 @@ interface DatabaseImportModalProps {
   activeMembers?: WorkspaceMember[];
   isLocalMode?: boolean;
   lang: Lang;
+  /** A backup already read elsewhere (e.g. downloaded from Google Drive): skips the file picker. */
+  initialBackupData?: Record<string, unknown> | null;
   onClose: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onToast: (msg: string) => void;
@@ -56,6 +58,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   activeMembers = [],
   isLocalMode = false,
   lang,
+  initialBackupData = null,
   onClose,
   onSelectWorkspace,
   onToast,
@@ -71,6 +74,8 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   const [nativeInspection, setNativeInspection] = useState<NativeBackupInspection | null>(null);
   const [rawDbData, setRawDbData] = useState<Record<string, unknown> | null>(null);
   const [preserveArchived, setPreserveArchived] = useState(true);
+  // Restores from a Drive backup get a dated suffix so they are easy to tell apart from the live workspace.
+  const [restoredNameSuffix, setRestoredNameSuffix] = useState('');
 
   // Selection state
   const [selectedFundId, setSelectedFundId] = useState<string>('');
@@ -93,7 +98,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   useEffect(() => {
     if (nativeInspection && selectedFundId) {
       const wsEntry = nativeInspection.workspaces.find((w) => w.id === selectedFundId);
-      if (wsEntry) setCustomWsName(wsEntry.name);
+      if (wsEntry) setCustomWsName(`${wsEntry.name}${restoredNameSuffix}`);
       return;
     }
     if (!inspection || !selectedFundId) return;
@@ -113,7 +118,52 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
       // Not a member of this fund -> restore for original members without hijacking anyone
       setSelectedMemberForOwner('__MIGRATOR__');
     }
-  }, [selectedFundId, inspection, nativeInspection, userEmail]);
+  }, [selectedFundId, inspection, nativeInspection, userEmail, restoredNameSuffix]);
+
+  const applyBackupData = useCallback((data: Record<string, unknown>) => {
+    setRawDbData(data);
+
+    if (isFundHubNativeBackup(data)) {
+      const parsedNative = parseFundHubBackup(data);
+      setNativeInspection(parsedNative);
+      setInspection(null);
+      if (parsedNative.workspaces.length > 0) {
+        setSelectedFundId(parsedNative.workspaces[0].id);
+        setCustomWsName(parsedNative.workspaces[0].name);
+      }
+      setStep('SELECT');
+      onToast(
+        lang === 'vi'
+          ? `Đã đọc bản sao lưu FundHub (${parsedNative.totalWorkspaces} quỹ)!`
+          : `Loaded FundHub backup (${parsedNative.totalWorkspaces} workspaces)!`,
+      );
+    } else {
+      const parsed = parseOldDatabase(data);
+      setInspection(parsed);
+      setNativeInspection(null);
+      if (parsed.funds.length > 0) {
+        setSelectedFundId(parsed.funds[0].id);
+      }
+      setStep('SELECT');
+      onToast(`Đã đọc xong ${parsed.totalFunds} quỹ từ tệp sao lưu!`);
+    }
+  }, [lang, onToast]);
+
+  // A backup picked from Google Drive opens straight on the "choose what to restore" step.
+  const appliedInitialRef = useRef<Record<string, unknown> | null>(null);
+  useEffect(() => {
+    if (!isOpen || !initialBackupData || appliedInitialRef.current === initialBackupData) return;
+    appliedInitialRef.current = initialBackupData;
+    const today = new Date();
+    const dayMonth = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}`;
+    setRestoredNameSuffix(lang === 'vi' ? ` (khôi phục ${dayMonth})` : ` (restored ${dayMonth})`);
+    try {
+      applyBackupData(initialBackupData);
+    } catch (err) {
+      onToast(`Tệp sao lưu không đúng định dạng: ${(err as Error).message}`);
+    }
+    // The ref guard keeps a re-run (e.g. a new onToast) from loading the same backup twice.
+  }, [isOpen, initialBackupData, applyBackupData, onToast, lang]);
 
   if (!isOpen) return null;
 
@@ -136,32 +186,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
         const data = JSON.parse(text, (key, value) =>
           key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : value,
         );
-        setRawDbData(data);
-
-        if (isFundHubNativeBackup(data)) {
-          const parsedNative = parseFundHubBackup(data);
-          setNativeInspection(parsedNative);
-          setInspection(null);
-          if (parsedNative.workspaces.length > 0) {
-            setSelectedFundId(parsedNative.workspaces[0].id);
-            setCustomWsName(parsedNative.workspaces[0].name);
-          }
-          setStep('SELECT');
-          onToast(
-            lang === 'vi'
-              ? `Đã đọc bản sao lưu FundHub (${parsedNative.totalWorkspaces} quỹ)!`
-              : `Loaded FundHub backup (${parsedNative.totalWorkspaces} workspaces)!`,
-          );
-        } else {
-          const parsed = parseOldDatabase(data);
-          setInspection(parsed);
-          setNativeInspection(null);
-          if (parsed.funds.length > 0) {
-            setSelectedFundId(parsed.funds[0].id);
-          }
-          setStep('SELECT');
-          onToast(`Đã đọc xong ${parsed.totalFunds} quỹ từ tệp sao lưu!`);
-        }
+        applyBackupData(data);
       } catch (err) {
         onToast(`Tệp sao lưu không đúng định dạng: ${(err as Error).message}`);
       } finally {

@@ -1,6 +1,6 @@
 # Đặc tả: Tự động sao lưu dữ liệu sổ quỹ (JSON) lên Google Drive
 
-Trạng thái: **Chờ duyệt** · Ngày viết: 2026-12-09 · Liên quan: [sao-luu-hoa-don-drive.md](sao-luu-hoa-don-drive.md)
+Trạng thái: **Đã duyệt (2026-12-09)** · Ngày viết: 2026-12-09 · Liên quan: [sao-luu-hoa-don-drive.md](sao-luu-hoa-don-drive.md)
 
 ## 0. Nghiên cứu ngắn
 

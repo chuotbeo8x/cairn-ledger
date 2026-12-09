@@ -130,6 +130,19 @@ export const ReceiptBackupSettingsCard: React.FC<ReceiptBackupSettingsCardProps>
           >
             {vi ? 'Kết nối Google Drive' : 'Connect Google Drive'}
           </button>
+          <p className="text-xs text-slate-500">
+            {vi
+              ? 'FundHub chỉ thấy các tệp do chính app tạo trong Drive của bạn. '
+              : 'FundHub can only see files it creates in your Drive. '}
+            <a
+              href="/privacy/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-brand underline underline-offset-2 hover:text-brand-hover"
+            >
+              {vi ? 'Xem Chính sách bảo mật' : 'See Privacy Policy'}
+            </a>
+          </p>
         </div>
       )}
 

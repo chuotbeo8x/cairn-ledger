@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { HardDrive, RefreshCw, X } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth, signInWithGoogle } from './lib/firebaseAuth.ts';
 import {
@@ -11,21 +11,23 @@ import {
 } from './lib/localMode.ts';
 import { countLocalWorkspaces } from './lib/localDocumentDb.ts';
 import { Lang } from './types/ledger.ts';
-import { useDict } from './i18n/translations.ts';
 import { AppShellSkeleton, ViewChunkSkeleton } from './components/LoadingSkeletons.tsx';
 import {
   getSavedSessionWorkspaceHint,
   loadLastWorkspaceId,
   loadUserPreferences,
+  saveLastWorkspaceId,
 } from './core/userPreferences.ts';
 import { useServiceWorkerUpdate } from './hooks/usePWAInstall.ts';
-import { LangFlag } from './components/LangFlag.tsx';
-import { GoogleSignInButton } from './components/GoogleSignInButton.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
 import type { LegalPageType } from './views/LegalPageView.tsx';
+import type { SystemAdminRecord } from './services/systemAdminService.ts';
+
+const loadLandingPageView = () => import('./views/LandingPageView.tsx');
+const loadAuthenticatedApp = () => import('./AuthenticatedApp.tsx');
 
 const LandingPageView = lazy(() =>
-  import('./views/LandingPageView.tsx').then((m) => ({ default: m.LandingPageView })),
+  loadLandingPageView().then((m) => ({ default: m.LandingPageView })),
 );
 const PublicCyclePage = lazy(() =>
   import('./views/PublicCyclePage.tsx').then((m) => ({ default: m.PublicCyclePage })),
@@ -36,8 +38,11 @@ const QuickJoinPage = lazy(() =>
 const LegalPageView = lazy(() =>
   import('./views/LegalPageView.tsx').then((m) => ({ default: m.LegalPageView })),
 );
+const GhostAdminView = lazy(() =>
+  import('./views/GhostAdminView.tsx').then((m) => ({ default: m.GhostAdminView })),
+);
 const AuthenticatedApp = lazy(() =>
-  import('./AuthenticatedApp.tsx').then((m) => ({ default: m.AuthenticatedApp })),
+  loadAuthenticatedApp().then((m) => ({ default: m.AuthenticatedApp })),
 );
 
 function parsePublicRoute(): { publicToken: string; claimToken?: string; memberId?: string } | null {
@@ -70,9 +75,12 @@ function parseLegalRoute(): LegalPageType | null {
   return null;
 }
 
+function parseGhostRoute(): boolean {
+  return /^\/ghost\/?$/i.test(window.location.pathname);
+}
+
 export default function App() {
   const [lang, setLang] = useState<Lang>('vi');
-  const t = useDict(lang);
 
   const [publicRoute, setPublicRoute] = useState<{
     publicToken: string;
@@ -81,9 +89,9 @@ export default function App() {
   } | null>(() => parsePublicRoute());
   const [joinTokenRoute, setJoinTokenRoute] = useState<string | null>(() => parseJoinRoute());
   const [legalRoute, setLegalRoute] = useState<LegalPageType | null>(() => parseLegalRoute());
-  const [isImportRoute, setIsImportRoute] = useState(() =>
-    /^\/import\/?$/.test(window.location.pathname),
-  );
+  const [isGhostRoute, setIsGhostRoute] = useState<boolean>(() => parseGhostRoute());
+  const [ghostChecking, setGhostChecking] = useState<boolean>(false);
+  const [ghostAdminRecord, setGhostAdminRecord] = useState<SystemAdminRecord | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -123,14 +131,35 @@ export default function App() {
   ) : null;
 
   useEffect(() => {
+    if (/^\/import(?:\/|$)/i.test(window.location.pathname)) {
+      window.history.replaceState({}, '', '/');
+    }
     const onPopState = () => {
+      if (/^\/import(?:\/|$)/i.test(window.location.pathname)) {
+        window.history.replaceState({}, '', '/');
+      }
       setPublicRoute(parsePublicRoute());
       setJoinTokenRoute(parseJoinRoute());
       setLegalRoute(parseLegalRoute());
-      setIsImportRoute(/^\/import\/?$/.test(window.location.pathname));
+      setIsGhostRoute(parseGhostRoute());
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (publicRoute || legalRoute || joinTokenRoute || isGhostRoute) return;
+    const sessionHint = getSavedSessionWorkspaceHint();
+    if (sessionHint.hasSavedSession || isLocalModePreferred()) {
+      void loadAuthenticatedApp();
+      void (sessionHint.hasWorkspace
+        ? import('./views/OverviewView.tsx')
+        : import('./views/WorkspaceDirectoryView.tsx'));
+    } else {
+      void loadLandingPageView();
+    }
+    // Intentionally run once on boot to overlap JS chunk fetches with Firebase Auth resolution.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -143,14 +172,54 @@ export default function App() {
         setLocalMode(false);
       } else if (hadUser) {
         hadUser = false;
+        setGhostAdminRecord(null);
         setActiveStorageMode(isLocalModePreferred() ? 'local' : 'cloud');
         void import('./lib/firebase.ts').then((m) => m.purgeClientSessionCaches());
+        void import('./services/systemAdminService.ts').then((m) => m.clearAdminCheckCache());
       }
       setUser(u);
       setAuthLoading(false);
     });
     return () => unsub();
   }, []);
+
+  // Stealth /ghost gate: silently redirect unauthenticated or non-admin visitors to '/'
+  useEffect(() => {
+    if (!isGhostRoute || authLoading) return;
+    if (!user) {
+      setGhostAdminRecord(null);
+      setGhostChecking(false);
+      setIsGhostRoute(false);
+      window.history.replaceState({}, '', '/');
+      return;
+    }
+    let cancelled = false;
+    setGhostChecking(true);
+    void import('./services/systemAdminService.ts')
+      .then((mod) => mod.checkIsSystemAdmin(user.uid))
+      .then((rec) => {
+        if (cancelled) return;
+        if (rec) {
+          setGhostAdminRecord(rec);
+        } else {
+          setGhostAdminRecord(null);
+          setIsGhostRoute(false);
+          window.history.replaceState({}, '', '/');
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setGhostAdminRecord(null);
+        setIsGhostRoute(false);
+        window.history.replaceState({}, '', '/');
+      })
+      .finally(() => {
+        if (!cancelled) setGhostChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isGhostRoute, authLoading, user]);
 
   // Ensure an offline Local Mode user is never blocked if Firebase Auth takes long to resolve
   useEffect(() => {
@@ -233,27 +302,14 @@ export default function App() {
     setJoinTokenRoute(null);
   }, []);
 
-  const handleClearImportRoute = useCallback(() => {
-    setIsImportRoute(false);
-    if (/^\/import\/?$/.test(window.location.pathname)) {
-      window.history.replaceState({}, '', '/');
+  const handleEnterLocalMode = useCallback(() => {
+    if (localFundCount > 0) {
+      setLocalModePreferred(true);
     }
-  }, []);
-
-  const handleEnterLocalMode = useCallback(
-    (openImport = false) => {
-      if (localFundCount > 0) {
-        setLocalModePreferred(true);
-      }
-      setActiveStorageMode('local');
-      setLocalBootReady(true);
-      setLocalMode(true);
-      if (openImport) {
-        setIsImportRoute(true);
-      }
-    },
-    [localFundCount],
-  );
+    setActiveStorageMode('local');
+    setLocalBootReady(true);
+    setLocalMode(true);
+  }, [localFundCount]);
 
   const handleExitLocalMode = useCallback(() => {
     setLocalModePreferred(false);
@@ -314,10 +370,10 @@ export default function App() {
     );
   }
 
-  // 2. Loading Auth / Local Mode Check
-  if (authLoading || !localBootReady) {
+  // 2. Loading Auth / Local Mode Check / Silent Admin Gate
+  if (authLoading || !localBootReady || (isGhostRoute && (ghostChecking || !ghostAdminRecord))) {
     const sessionHint = getSavedSessionWorkspaceHint();
-    if (!joinTokenRoute && !isImportRoute && sessionHint.hasSavedSession) {
+    if (!joinTokenRoute && sessionHint.hasSavedSession) {
       return (
         <>
           <AppShellSkeleton hasWorkspaceHint={sessionHint.hasWorkspace} />
@@ -364,80 +420,26 @@ export default function App() {
     );
   }
 
-  // 3a. Dedicated /import route when NOT signed in and NOT in local mode
-  if (!user && !localMode && isImportRoute) {
+  // 3. Stealth /ghost Admin Portal (accessible strictly to active /system_admins/{uid})
+  if (isGhostRoute && user && ghostAdminRecord) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center px-6 py-10">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-5">
-          <div className="flex items-center gap-3">
-            <img
-              src="/assets/aistudio/logo-fundhub_9886d8fa.svg"
-              alt="FundHub"
-              className="w-10 h-10 object-contain shrink-0"
-            />
-            <div>
-              <h1 className="text-lg font-bold text-slate-900">
-                {lang === 'vi' ? 'Khôi phục Quỹ Cũ' : 'Restore Previous Fund'}
-              </h1>
-              <p className="text-xs text-slate-500">FundHub — Your Funds, One Place</p>
-            </div>
-          </div>
-
-          <p className="text-sm text-slate-600 leading-relaxed">
-            {lang === 'vi'
-              ? 'Đăng nhập bằng tài khoản Google để đồng bộ quỹ cũ lên đám mây, hoặc khôi phục trực tiếp vào bộ nhớ thiết bị này mà không cần đăng nhập.'
-              : 'Sign in with Google to restore into your cloud account, or restore directly into local device storage without signing in.'}
-          </p>
-
-          <div className="space-y-2.5">
-            <GoogleSignInButton
-              lang={lang}
-              variant="signin"
-              size="md"
-              fullWidth
-              loading={signingIn}
-              loadingText={t.signingIn}
-              onClick={handleSignInWithGoogle}
-              className="min-h-[48px]"
-            />
-
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={() => handleEnterLocalMode(true)}
-              className="w-full min-h-[46px] px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-2 transition-colors"
-            >
-              <HardDrive className="w-4 h-4 text-brand shrink-0" />
-              <span>
-                {lang === 'vi'
-                  ? 'Khôi phục vào bộ nhớ máy (không cần đăng nhập)'
-                  : 'Restore to Local Device Storage (No Sign-in)'}
-              </span>
-            </button>
-          </div>
-
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-            <button
-              type="button"
-              onClick={handleClearImportRoute}
-              className="hover:text-slate-900 font-medium"
-            >
-              ← {lang === 'vi' ? 'Về trang chủ' : 'Back to Home'}
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleLang}
-              aria-label={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
-              title={lang === 'vi' ? 'Chuyển sang tiếng Anh' : 'Switch to Vietnamese'}
-              className="inline-flex items-center gap-1.5 hover:text-slate-900 font-semibold"
-            >
-              <LangFlag lang={lang} className="w-4 h-3" />
-              <span>{lang === 'vi' ? 'Tiếng Việt' : 'English'}</span>
-            </button>
-          </div>
-        </div>
-        <ToastHost />
-      </div>
+      <>
+        <Suspense fallback={<AppShellSkeleton />}>
+          <GhostAdminView
+            user={user}
+            adminRecord={ghostAdminRecord}
+            lang={lang}
+            onExitGhost={(targetWorkspaceId) => {
+              if (targetWorkspaceId) {
+                saveLastWorkspaceId(user.uid, targetWorkspaceId);
+              }
+              window.history.pushState({}, '', '/');
+              setIsGhostRoute(false);
+            }}
+          />
+        </Suspense>
+        {pwaUpdateBanner}
+      </>
     );
   }
 
@@ -458,7 +460,7 @@ export default function App() {
             toast=""
             localFundCount={localFundCount}
             onSignIn={handleSignInWithGoogle}
-            onUseLocalMode={() => handleEnterLocalMode(false)}
+            onUseLocalMode={() => handleEnterLocalMode()}
             onToggleLang={handleToggleLang}
             onNavigateLegal={navigateLegal}
           />
@@ -493,8 +495,10 @@ export default function App() {
           onClearJoinRoute={handleExitJoinRoute}
           onOpenJoinRoute={handleOpenJoinRoute}
           onOpenPublicRoute={handleOpenPublicRoute}
-          initialImportOpen={isImportRoute}
-          onClearImportRoute={handleClearImportRoute}
+          onOpenGhostRoute={() => {
+            window.history.pushState({}, '', '/ghost');
+            setIsGhostRoute(true);
+          }}
         />
       </Suspense>
       {pwaUpdateBanner}

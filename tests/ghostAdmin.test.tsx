@@ -1,0 +1,441 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockStore = vi.hoisted(() => ({
+  docs: new Map<string, Record<string, unknown>>(),
+  collections: new Map<string, Array<{ id: string; data: Record<string, unknown> }>>(),
+}));
+
+const setDocMock = vi.fn(async (ref: { path: string }, data: Record<string, unknown>) => {
+  mockStore.docs.set(ref.path, data);
+});
+const updateDocMock = vi.fn(async (ref: { path: string }, patch: Record<string, unknown>) => {
+  const existing = mockStore.docs.get(ref.path) ?? {};
+  mockStore.docs.set(ref.path, { ...existing, ...patch });
+});
+const deleteDocMock = vi.fn(async (ref: { path: string }) => {
+  mockStore.docs.delete(ref.path);
+});
+const getDocMock = vi.fn(async (ref: { path: string }) => {
+  const data = mockStore.docs.get(ref.path);
+  return {
+    id: ref.path.split('/').pop() || '',
+    exists: () => Boolean(data),
+    data: () => data,
+  };
+});
+const getDocsMock = vi.fn(async (q: { path?: string }) => {
+  const path = q?.path || '';
+  const items = mockStore.collections.get(path) ?? [];
+  return {
+    empty: items.length === 0,
+    docs: items.map((entry) => ({
+      id: entry.id,
+      data: () => entry.data,
+    })),
+  };
+});
+
+vi.mock('firebase/firestore', () => ({
+  collection: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
+  collectionGroup: (_db: unknown, name: string) => ({ path: `group:${name}` }),
+  deleteDoc: (ref: { path: string }) => deleteDocMock(ref),
+  doc: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
+  getDoc: (ref: { path: string }) => getDocMock(ref),
+  getDocs: (q: { path?: string }) => getDocsMock(q),
+  limit: (n: number) => ({ type: 'limit', n }),
+  orderBy: (field: string, dir: string) => ({ type: 'orderBy', field, dir }),
+  query: (target: { path: string }) => target,
+  setDoc: (ref: { path: string }, data: Record<string, unknown>) => setDocMock(ref, data),
+  updateDoc: (ref: { path: string }, patch: Record<string, unknown>) => updateDocMock(ref, patch),
+  where: (field: string, op: string, value: unknown) => ({ type: 'where', field, op, value }),
+}));
+
+vi.mock('../src/lib/firebase.ts', () => ({
+  auth: { currentUser: { uid: 'uid_admin_1', email: 'ghost@fundhub.app' } },
+  db: {},
+}));
+
+import {
+  checkIsSystemAdmin,
+  resetSystemAdminCachesForTests,
+  submitUserFeedback,
+} from '../src/services/systemAdminService.ts';
+import { clearClientErrorTelemetry, reportClientError } from '../src/core/errorTelemetry.ts';
+import { DatabaseImportModal } from '../src/components/DatabaseImportModal.tsx';
+import { GhostAdminView } from '../src/views/GhostAdminView.tsx';
+import { handleAiChatCore, resetAiProxyCachesForTests } from '../api/chat.ts';
+import { resetGroqModelCacheForTests } from '../src/core/aiPrompt.ts';
+
+function toBase64Url(input: Uint8Array | string): string {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function makeSignedToken(projectId: string, uid: string, nowSec: number) {
+  const keyPair = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  );
+  const pubJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
+  const jwk = { ...pubJwk, kid: 'ghost-kid', use: 'sig', alg: 'RS256' };
+  const h = toBase64Url(JSON.stringify({ alg: 'RS256', kid: 'ghost-kid', typ: 'JWT' }));
+  const p = toBase64Url(
+    JSON.stringify({
+      aud: projectId,
+      iss: `https://securetoken.google.com/${projectId}`,
+      sub: uid,
+      iat: nowSec - 10,
+      exp: nowSec + 3600,
+      auth_time: nowSec - 10,
+    }),
+  );
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', keyPair.privateKey, new TextEncoder().encode(`${h}.${p}`));
+  return { token: `${h}.${p}.${toBase64Url(new Uint8Array(sig))}`, jwk };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockStore.docs.clear();
+  mockStore.collections.clear();
+  clearClientErrorTelemetry();
+  resetSystemAdminCachesForTests();
+  resetAiProxyCachesForTests();
+  resetGroqModelCacheForTests();
+});
+
+afterEach(() => {
+  cleanup();
+  clearClientErrorTelemetry();
+  resetSystemAdminCachesForTests();
+  resetAiProxyCachesForTests();
+  resetGroqModelCacheForTests();
+});
+
+describe('/ghost Admin System', () => {
+  it('checkIsSystemAdmin only authorizes /system_admins/{uid} docs with active === true', async () => {
+    expect(await checkIsSystemAdmin('uid_regular')).toBeNull();
+
+    mockStore.docs.set('system_admins/uid_inactive', { active: false, email: 'off@test.dev' });
+    expect(await checkIsSystemAdmin('uid_inactive')).toBeNull();
+
+    mockStore.docs.set('system_admins/uid_admin', {
+      active: true,
+      email: 'admin@test.dev',
+      role: 'SUPER_ADMIN',
+    });
+    const rec = await checkIsSystemAdmin('uid_admin');
+    expect(rec).toEqual({
+      uid: 'uid_admin',
+      active: true,
+      email: 'admin@test.dev',
+      role: 'SUPER_ADMIN',
+      note: undefined,
+    });
+  });
+
+  it('DatabaseImportModal blocks legacy DB dump JSON for regular users but allows it in /ghost admin mode', async () => {
+    const legacyDump = {
+      funds: {
+        old_f1: {
+          name: 'Quỹ Lớp Cũ',
+          currency: 'VND',
+          _subcollections: {
+            members: { m1: { name: 'Lan', role: 'member' } },
+            expenses: {},
+            contributions: {},
+          },
+        },
+      },
+    };
+    const nativeBackup = {
+      schema: 'fundhub.workspace.backup.v1',
+      workspace: {
+        id: 'ws_n1',
+        name: 'Quỹ chuẩn',
+        mode: 'GROUP',
+        base_currency: 'VND',
+      },
+      cycles: [],
+      members: [],
+      funds: [],
+      accounts: [],
+      transactions: [],
+    };
+
+    const toastSpy = vi.fn();
+    const { rerender } = render(
+      <DatabaseImportModal
+        isOpen={true}
+        userUid="uid_user"
+        userEmail="user@test.dev"
+        userProfile={null}
+        allowLegacyImport={false}
+        lang="vi"
+        initialBackupData={legacyDump}
+        onClose={() => {}}
+        onSelectWorkspace={() => {}}
+        onToast={toastSpy}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledWith(
+        expect.stringContaining('không phải bản sao lưu chuẩn của FundHub'),
+      );
+    });
+    expect(screen.queryByText('Quỹ Lớp Cũ')).toBeNull();
+
+    rerender(
+      <DatabaseImportModal
+        isOpen={true}
+        userUid="uid_user"
+        userEmail="user@test.dev"
+        userProfile={null}
+        allowLegacyImport={false}
+        lang="vi"
+        initialBackupData={nativeBackup}
+        onClose={() => {}}
+        onSelectWorkspace={() => {}}
+        onToast={toastSpy}
+      />,
+    );
+    expect(await screen.findByText('Quỹ chuẩn')).toBeTruthy();
+
+    rerender(
+      <DatabaseImportModal
+        isOpen={true}
+        userUid="uid_admin_1"
+        userEmail="ghost@fundhub.app"
+        userProfile={null}
+        allowLegacyImport={true}
+        lang="vi"
+        initialBackupData={legacyDump}
+        onClose={() => {}}
+        onSelectWorkspace={() => {}}
+        onToast={toastSpy}
+      />,
+    );
+    expect(await screen.findByText('Quỹ Lớp Cũ')).toBeTruthy();
+  });
+
+  it('handleAiChatCore enforces remote /system_config/global ai_enabled and ai_vip_uids', async () => {
+    const nowMs = Date.UTC(2026, 11, 10, 12, 0, 0);
+    const { token, jwk } = await makeSignedToken('battrace', 'uid_vip', Math.floor(nowMs / 1000));
+
+    let aiEnabledRemote = false;
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('googleapis.com/service_accounts')) {
+        return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+      }
+      if (url.includes('/documents/system_config/global')) {
+        return new Response(
+          JSON.stringify({
+            fields: {
+              ai_enabled: { booleanValue: aiEnabledRemote },
+              ai_daily_limit: { integerValue: '1' },
+              ai_rpm_limit: { integerValue: '1' },
+              ai_primary_model: { stringValue: 'llama-3.1-8b-instant' },
+              ai_vip_uids: { arrayValue: { values: [{ stringValue: 'uid_vip' }] } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          model: 'llama-3.1-8b-instant',
+          choices: [{ message: { content: 'VIP OK' } }],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const disabledRes = await handleAiChatCore({
+      method: 'POST',
+      authHeader: `Bearer ${token}`,
+      body: { messages: [{ role: 'user', content: 'Hi' }], lang: 'vi' },
+      env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'battrace' },
+      fetchImpl: mockFetch,
+      nowMs,
+      enableRemoteConfig: true,
+    });
+    expect(disabledRes.status).toBe(429);
+    expect(disabledRes.body.code).toBe('AI_DISABLED');
+
+    aiEnabledRemote = true;
+    const vipRes1 = await handleAiChatCore({
+      method: 'POST',
+      authHeader: `Bearer ${token}`,
+      body: { messages: [{ role: 'user', content: 'Test 1' }], lang: 'vi' },
+      env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'battrace' },
+      fetchImpl: mockFetch,
+      nowMs: nowMs + 65_000,
+      enableRemoteConfig: true,
+    });
+    expect(vipRes1.status).toBe(200);
+    expect(vipRes1.body.remainingToday).toBe(999);
+
+    const vipRes2 = await handleAiChatCore({
+      method: 'POST',
+      authHeader: `Bearer ${token}`,
+      body: { messages: [{ role: 'user', content: 'Test 2' }], lang: 'vi' },
+      env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'battrace' },
+      fetchImpl: mockFetch,
+      nowMs: nowMs + 65_500,
+      enableRemoteConfig: true,
+    });
+    expect(vipRes2.status).toBe(200);
+    expect(vipRes2.body.reply).toBe('VIP OK');
+  });
+
+  it('GhostAdminView enforces zero-access privacy (never queries users/transactions), manages migrated workspaces, saves config, and revokes public links', async () => {
+    const pendingWs = {
+      id: 'ws_migrated_1',
+      name: 'Quỹ Di Trú Chờ Nhận',
+      mode: 'GROUP',
+      base_currency: 'VND',
+      owner_uid: 'uid_admin_1',
+      member_uids: ['uid_admin_1'],
+      member_emails: ['old-owner@test.dev'],
+      migrated_pending_claim: true,
+      archived: false,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-10T00:00:00Z',
+    };
+    mockStore.docs.set('workspaces/ws_migrated_1', pendingWs);
+    mockStore.collections.set('system_admins', [
+      { id: 'uid_admin_1', data: { active: true, email: 'ghost@fundhub.app', role: 'SUPER_ADMIN' } },
+    ]);
+    mockStore.collections.set('workspaces', [{ id: 'ws_migrated_1', data: pendingWs }]);
+    mockStore.collections.set('public_cycles', [
+      {
+        id: 'pub_tok_123456',
+        data: {
+          public_token: 'pub_tok_123456',
+          workspace_id: 'ws_other',
+          workspace_name: 'Quỹ Công Khai',
+          cycle_name: 'Tháng 12',
+          privacy_masked: false,
+          account_number: '123456789',
+          updated_at: '2026-12-10T00:00:00Z',
+        },
+      },
+    ]);
+
+    render(
+      <GhostAdminView
+        user={{ uid: 'uid_admin_1', email: 'ghost@fundhub.app' } as never}
+        adminRecord={{ uid: 'uid_admin_1', active: true, email: 'ghost@fundhub.app', role: 'SUPER_ADMIN' }}
+        lang="vi"
+        onExitGhost={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText(/Cam kết Zero-Access Privacy/i)).toBeTruthy();
+
+    const queriedPaths = getDocsMock.mock.calls.map((c) => (c[0] as { path?: string })?.path);
+    expect(queriedPaths).not.toContain('users');
+    expect(queriedPaths.some((p) => Boolean(p?.includes('/transactions')))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /Di trú & Khôi phục hộ/i }));
+    expect(await screen.findByText('Quỹ Di Trú Chờ Nhận')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Chỉnh email \/ trạng thái/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Lưu thay đổi/i }));
+
+    await waitFor(() => {
+      expect(updateDocMock).toHaveBeenCalledWith(
+        { path: 'workspaces/ws_migrated_1' },
+        expect.objectContaining({ member_emails: ['old-owner@test.dev'], migrated_pending_claim: true }),
+      );
+      expect(setDocMock).toHaveBeenCalledWith(
+        expect.objectContaining({ path: expect.stringMatching(/^system_admin_logs\/adm_/) }),
+        expect.objectContaining({ action: 'UPDATE_MIGRATED_WORKSPACE', target_id: 'ws_migrated_1' }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /AI & Thông báo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Lưu cấu hình hệ thống/i }));
+
+    await waitFor(() => {
+      expect(setDocMock).toHaveBeenCalledWith(
+        { path: 'system_config/global' },
+        expect.objectContaining({ ai_enabled: true, ai_daily_limit: 25 }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Link công khai & Mời/i }));
+    const revokeBtn = await screen.findByRole('button', { name: 'Thu hồi' });
+    fireEvent.click(revokeBtn);
+
+    await waitFor(() => {
+      expect(deleteDocMock).toHaveBeenCalledWith({ path: 'public_cycles/pub_tok_123456' });
+    });
+  });
+
+  it('submitUserFeedback writes sanitized feedback and GhostAdminView reviews, notes, and resolves it', async () => {
+    reportClientError('Runtime', new Error('Token secret_abc1234567890 failed for user@secret.com'), {
+      operationType: 'sync-test',
+    });
+
+    const created = await submitUserFeedback({
+      uid: 'uid_reporter',
+      category: 'BUG',
+      message: 'Nút xuất PDF trên mobile bị chậm',
+      contact: 'reporter@test.dev',
+      includeDiagnostics: true,
+      platformLabel: 'Web',
+    });
+
+    expect(created.status).toBe('NEW');
+    expect(created.diagnostic_summary).toContain('Platform: Web');
+    expect(created.diagnostic_summary).toContain('[redacted-email]');
+    expect(created.diagnostic_summary).not.toContain('user@secret.com');
+    expect(setDocMock).toHaveBeenCalledWith(
+      { path: `system_feedback/${created.id}` },
+      expect.objectContaining({ id: created.id, status: 'NEW', uid: 'uid_reporter' }),
+    );
+
+    mockStore.collections.set('system_admins', [
+      { id: 'uid_admin_1', data: { active: true, email: 'ghost@fundhub.app', role: 'SUPER_ADMIN' } },
+    ]);
+    mockStore.collections.set('system_feedback', [
+      { id: created.id, data: created as unknown as Record<string, unknown> },
+    ]);
+
+    render(
+      <GhostAdminView
+        user={{ uid: 'uid_admin_1', email: 'ghost@fundhub.app' } as never}
+        adminRecord={{ uid: 'uid_admin_1', active: true, email: 'ghost@fundhub.app', role: 'SUPER_ADMIN' }}
+        lang="vi"
+        onExitGhost={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Góp ý & Báo lỗi/i }));
+    expect(await screen.findByText('Nút xuất PDF trên mobile bị chậm')).toBeTruthy();
+
+    const noteInput = screen.getByPlaceholderText(/Ghi chú xử lý nội bộ/i);
+    fireEvent.change(noteInput, { target: { value: 'Đã kiểm tra và tối ưu' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đã xử lý' }));
+
+    await waitFor(() => {
+      expect(updateDocMock).toHaveBeenCalledWith(
+        { path: `system_feedback/${created.id}` },
+        expect.objectContaining({ status: 'RESOLVED', admin_note: 'Đã kiểm tra và tối ưu' }),
+      );
+      expect(setDocMock).toHaveBeenCalledWith(
+        expect.objectContaining({ path: expect.stringMatching(/^system_admin_logs\/adm_/) }),
+        expect.objectContaining({ action: 'UPDATE_FEEDBACK', target_id: created.id }),
+      );
+    });
+  });
+});

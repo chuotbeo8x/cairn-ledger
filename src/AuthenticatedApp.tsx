@@ -19,6 +19,7 @@ import {
   Landmark,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Plus,
   Receipt,
   Repeat,
@@ -26,9 +27,11 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Terminal,
   Users,
   Wallet,
   WifiOff,
+  X,
 } from 'lucide-react';
 import {
   ActiveNavTab,
@@ -42,7 +45,6 @@ import {
 } from './types/ledger.ts';
 import {
   logoutUser,
-  testFirestoreConnection,
 } from './lib/firebase.ts';
 import {
   type AppSessionUser,
@@ -87,9 +89,12 @@ import {
   setGlobalPrivacyDisplayMask,
 } from './core/ledgerMath.ts';
 import {
+  clearLastCycleId,
   clearLastWorkspaceId,
+  loadLastCycleId,
   loadLastWorkspaceId,
   loadUserPreferences,
+  saveLastCycleId,
   saveLastWorkspaceId,
   savePinnedWorkspaceIds,
   saveUserPreferences,
@@ -109,6 +114,7 @@ import { LangFlag } from './components/LangFlag.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
 import type { ShareScenario } from './components/ShareSheetModal.tsx';
+import type { SystemGlobalConfig } from './services/systemAdminService.ts';
 
 // Code-split workspace views & heavy modals so initial workspace load stays lean
 const loadWorkspaceDirectoryView = () => import('./views/WorkspaceDirectoryView.tsx');
@@ -182,6 +188,23 @@ function preloadTabChunk(tab: ActiveNavTab) {
   PRELOADERS[tab]?.();
 }
 
+function scheduleIdleTask(fn: () => void, fallbackMs = 450): () => void {
+  if (typeof window === 'undefined') {
+    fn();
+    return () => {};
+  }
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (handle: number) => void;
+  };
+  if (typeof win.requestIdleCallback === 'function') {
+    const id = win.requestIdleCallback(fn, { timeout: Math.max(fallbackMs, 1000) });
+    return () => win.cancelIdleCallback?.(id);
+  }
+  const timer = window.setTimeout(fn, fallbackMs);
+  return () => window.clearTimeout(timer);
+}
+
 const EMPTY_DATA: WorkspaceHydratedData = {
   subGroups: [],
   members: [],
@@ -212,8 +235,7 @@ export interface AuthenticatedAppProps {
   onClearJoinRoute: () => void;
   onOpenJoinRoute: (joinToken: string) => void;
   onOpenPublicRoute: (publicToken: string, claimToken?: string, memberId?: string) => void;
-  initialImportOpen: boolean;
-  onClearImportRoute: () => void;
+  onOpenGhostRoute?: () => void;
 }
 
 export function AuthenticatedApp({
@@ -228,8 +250,7 @@ export function AuthenticatedApp({
   onClearJoinRoute,
   onOpenJoinRoute,
   onOpenPublicRoute,
-  initialImportOpen,
-  onClearImportRoute,
+  onOpenGhostRoute,
 }: AuthenticatedAppProps) {
   const t = useDict(lang);
 
@@ -237,21 +258,26 @@ export function AuthenticatedApp({
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 
   // Workspaces & hydrated active workspace data (with instant in-memory LRU cache)
+  const initialSavedWsId = useMemo(
+    () => (loadUserPreferences().rememberLastWorkspace ? loadLastWorkspaceId(user.uid) || '' : ''),
+    [user.uid],
+  );
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspacesLoading, setWorkspacesLoading] = useState<boolean>(true);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
-    if (!loadUserPreferences().rememberLastWorkspace) return '';
-    return loadLastWorkspaceId(user.uid) || '';
-  });
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => initialSavedWsId);
   // Holds workspace skeleton until the remembered last-viewed fund resolves so All Funds never flashes
-  const [isRestoringLastWorkspace, setIsRestoringLastWorkspace] = useState<boolean>(() => {
-    if (!loadUserPreferences().rememberLastWorkspace) return false;
-    return Boolean(loadLastWorkspaceId(user.uid));
-  });
+  const [isRestoringLastWorkspace, setIsRestoringLastWorkspace] = useState<boolean>(() =>
+    Boolean(initialSavedWsId),
+  );
   // True once the last-viewed fund has been restored for the current signed-in session
   const wsRestoreDoneRef = useRef(false);
+  const [optimisticSavedWsId, setOptimisticSavedWsId] = useState<string>(() => initialSavedWsId);
   const pendingJoinWorkspaceIdRef = useRef('');
+  const [pendingJoinWorkspaceId, setPendingJoinWorkspaceId] = useState<string>('');
   const confirmedWorkspaceIdsRef = useRef<Set<string>>(new Set());
+  const [confirmedWorkspaceSet, setConfirmedWorkspaceSet] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [workspacesConfirmedTick, setWorkspacesConfirmedTick] = useState(0);
   const wsListUnsubRef = useRef<(() => void) | null>(null);
   const wsDataUnsubRef = useRef<(() => void) | null>(null);
@@ -263,7 +289,13 @@ export function AuthenticatedApp({
   const attemptedClaimWsIdsRef = useRef<Set<string>>(new Set());
   const signingOutRef = useRef(false);
   const wsMemoryCacheRef = useRef<Map<string, WorkspaceHydratedData>>(new Map());
-  const [activeCycleId, setActiveCycleId] = useState<string>('');
+  const [activeCycleId, setActiveCycleId] = useState<string>(() =>
+    initialSavedWsId ? loadLastCycleId(initialSavedWsId) || '' : '',
+  );
+  const [bootIdleReady, setBootIdleReady] = useState(false);
+  const [systemConfig, setSystemConfig] = useState<SystemGlobalConfig | null>(null);
+  const [bannerDismissedText, setBannerDismissedText] = useState('');
+  const [isSystemAdmin, setIsSystemAdmin] = useState(false);
   const [collectionsNeedsAllHistory, setCollectionsNeedsAllHistory] = useState(false);
   const [rawWsData, setWsData] = useState<WorkspaceHydratedData>(EMPTY_DATA);
   const [memberSecrets, setMemberSecrets] = useState<Record<string, string>>({});
@@ -315,13 +347,7 @@ export function AuthenticatedApp({
     void loadCreateWorkspaceModal();
     setNewWsModalOpen(true);
   }, []);
-  const [importDbModalOpen, setImportDbModalOpen] = useState(() => initialImportOpen);
-
-  useEffect(() => {
-    if (initialImportOpen) {
-      setImportDbModalOpen(true);
-    }
-  }, [initialImportOpen]);
+  const [importDbModalOpen, setImportDbModalOpen] = useState(false);
   const [creatingWs, setCreatingWs] = useState(false);
   const [restoringWs, setRestoringWs] = useState(false);
 
@@ -416,37 +442,76 @@ export function AuthenticatedApp({
   }, [isLocalMode, user.uid]);
 
   useEffect(() => {
+    if (activeWorkspaceId) {
+      void loadOverviewView();
+    } else {
+      void loadWorkspaceDirectoryView();
+    }
+    return scheduleIdleTask(() => setBootIdleReady(true), 1200);
+    // Run once on mount to preload primary view and defer non-critical background backup checks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!bootIdleReady || isLocalMode || !user.uid) return;
+    let cancelled = false;
+    let cleanupSink: (() => void) | undefined;
+
+    void Promise.all([
+      import('./core/errorTelemetry.ts'),
+      import('./services/systemAdminService.ts'),
+    ])
+      .then(([telemetryMod, adminMod]) => {
+        if (cancelled) return;
+        cleanupSink = telemetryMod.registerCloudErrorSink((rec) => {
+          void adminMod.pushClientErrorToFirestore(user.uid, rec);
+        });
+        void adminMod.fetchSystemGlobalConfig().then((cfg) => {
+          if (!cancelled) setSystemConfig(cfg);
+        });
+        void adminMod.checkIsSystemAdmin(user.uid).then((rec) => {
+          if (!cancelled) setIsSystemAdmin(Boolean(rec));
+        });
+      })
+      .catch(() => {
+        // Non-fatal global config / admin probe
+      });
+
+    return () => {
+      cancelled = true;
+      cleanupSink?.();
+    };
+  }, [bootIdleReady, isLocalMode, user.uid]);
+
+  useEffect(() => {
     if (isLocalMode || !user.uid) {
       setLocalSyncCandidates([]);
       return;
     }
     let cancelled = false;
-    void refreshLocalSyncCandidates().then((list) => {
+    const cancelIdle = scheduleIdleTask(() => {
       if (cancelled) return;
-      const hasPending = list.some((c) => !c.alreadySyncedRecord);
-      if (
-        hasPending &&
-        localSyncPromptedUidRef.current !== user.uid &&
-        !joinTokenRoute &&
-        !initialImportOpen
-      ) {
-        localSyncPromptedUidRef.current = user.uid;
-        void loadLocalSyncMigrationModal();
-        setLocalSyncModalOpen(true);
-      }
-    });
+      void refreshLocalSyncCandidates().then((list) => {
+        if (cancelled) return;
+        const hasPending = list.some((c) => !c.alreadySyncedRecord);
+        if (
+          hasPending &&
+          localSyncPromptedUidRef.current !== user.uid &&
+          !joinTokenRoute
+        ) {
+          localSyncPromptedUidRef.current = user.uid;
+          void loadLocalSyncMigrationModal();
+          setLocalSyncModalOpen(true);
+        }
+      });
+    }, 600);
     return () => {
       cancelled = true;
+      cancelIdle();
     };
-  }, [isLocalMode, user.uid, joinTokenRoute, initialImportOpen, refreshLocalSyncCandidates]);
+  }, [isLocalMode, user.uid, joinTokenRoute, refreshLocalSyncCandidates]);
 
-  // Boot Firestore connectivity check
-  useEffect(() => {
-    if (isLocalMode) return;
-    testFirestoreConnection();
-  }, [isLocalMode]);
-
-  // Refresh IndexedDB offline queue (scoped to current active user)
+  // Refresh IndexedDB offline queue (scoped to current active user) after initial paint
   const refreshOfflineQueue = useCallback(async () => {
     if (isLocalMode || !user.uid) {
       setOfflineQueue([]);
@@ -457,7 +522,9 @@ export function AuthenticatedApp({
   }, [isLocalMode, user.uid]);
 
   useEffect(() => {
-    refreshOfflineQueue();
+    return scheduleIdleTask(() => {
+      void refreshOfflineQueue();
+    }, 350);
   }, [refreshOfflineQueue, user]);
 
   // Instant in-memory LRU cache helpers (zero-flash workspace switching + hover prefetch)
@@ -504,22 +571,26 @@ export function AuthenticatedApp({
     });
   }, []);
 
-  // Hydrate authenticated user's profile on mount / uid change
+  // Hydrate authenticated user's profile after initial workspace paint
   useEffect(() => {
     let cancelled = false;
-    void upsertUserProfile(user, 'vi')
-      .then((prof) => {
-        if (cancelled) return;
-        setUserProfile(prof);
-        if (prof.preferred_lang === 'vi' || prof.preferred_lang === 'en') {
-          onChangeLang(prof.preferred_lang);
-        }
-      })
-      .catch(() => {
-        // Non-fatal profile sync error
-      });
+    const cancelIdle = scheduleIdleTask(() => {
+      if (cancelled) return;
+      void upsertUserProfile(user, 'vi')
+        .then((prof) => {
+          if (cancelled) return;
+          setUserProfile(prof);
+          if (prof.preferred_lang === 'vi' || prof.preferred_lang === 'en') {
+            onChangeLang(prof.preferred_lang);
+          }
+        })
+        .catch(() => {
+          // Non-fatal profile sync error
+        });
+    }, 350);
     return () => {
       cancelled = true;
+      cancelIdle();
     };
   }, [user, onChangeLang]);
 
@@ -527,22 +598,29 @@ export function AuthenticatedApp({
   useEffect(() => {
     if (!user) {
       confirmedWorkspaceIdsRef.current.clear();
+      setConfirmedWorkspaceSet(new Set());
+      setOptimisticSavedWsId('');
       return;
     }
     let cancelled = false;
     wsRestoreDoneRef.current = false;
     confirmedWorkspaceIdsRef.current.clear();
+    setConfirmedWorkspaceSet(new Set());
     setWorkspacesLoading(true);
     const savedLastId = loadUserPreferences().rememberLastWorkspace
       ? loadLastWorkspaceId(user.uid) || ''
       : '';
+    setOptimisticSavedWsId(savedLastId);
     setIsRestoringLastWorkspace(Boolean(savedLastId));
 
     const applyWorkspaceList = (list: Workspace[], fromCache: boolean) => {
       if (cancelled) return;
       setWorkspaces(list);
       if (!fromCache) {
-        confirmedWorkspaceIdsRef.current = new Set(list.map((w) => w.id));
+        const nextConfirmed = new Set(list.map((w) => w.id));
+        confirmedWorkspaceIdsRef.current = nextConfirmed;
+        setConfirmedWorkspaceSet(nextConfirmed);
+        setOptimisticSavedWsId('');
         setWorkspacesConfirmedTick((n) => n + 1);
       }
       if (!fromCache || list.length > 0) {
@@ -551,9 +629,11 @@ export function AuthenticatedApp({
       const pendingJoinId = pendingJoinWorkspaceIdRef.current;
       if (pendingJoinId && list.some((w) => w.id === pendingJoinId)) {
         pendingJoinWorkspaceIdRef.current = '';
+        setPendingJoinWorkspaceId('');
         wsRestoreDoneRef.current = true;
         setIsRestoringLastWorkspace(false);
         confirmedWorkspaceIdsRef.current.add(pendingJoinId);
+        setConfirmedWorkspaceSet(new Set(confirmedWorkspaceIdsRef.current));
         setActiveWorkspaceId(pendingJoinId);
         return;
       }
@@ -680,8 +760,11 @@ export function AuthenticatedApp({
       if (signingOutRef.current) return;
       disposeAllOptionalListeners();
       confirmedWorkspaceIdsRef.current.delete(deniedWorkspaceId);
+      setConfirmedWorkspaceSet(new Set(confirmedWorkspaceIdsRef.current));
+      setOptimisticSavedWsId((prev) => (prev === deniedWorkspaceId ? '' : prev));
       wsMemoryCacheRef.current.delete(deniedWorkspaceId);
       clearCycleTransactionsCache(deniedWorkspaceId);
+      clearLastCycleId(deniedWorkspaceId);
       void deleteWorkspaceSnapshotCache(`ws_${deniedWorkspaceId}`);
       if (user) {
         const last = loadLastWorkspaceId(user.uid);
@@ -704,6 +787,18 @@ export function AuthenticatedApp({
   useEffect(() => {
     activeTabRef.current = activeTab;
   });
+
+  const isConfirmedActiveWorkspace = Boolean(
+    activeWorkspaceId &&
+      (confirmedWorkspaceSet.has(activeWorkspaceId) ||
+        pendingJoinWorkspaceId === activeWorkspaceId),
+  );
+  // Allow the remembered last workspace to attach core listeners in parallel with subscribeUserWorkspaces
+  // instead of waiting for a serial round-trip; permission-denied callbacks still fall back safely.
+  const canAttachCoreWorkspaceListeners = Boolean(
+    activeWorkspaceId &&
+      (isConfirmedActiveWorkspace || optimisticSavedWsId === activeWorkspaceId),
+  );
 
   // Subscribe active workspace collections with 2-tier progressive hydration, memory cache & debounced IDB writes
   useEffect(() => {
@@ -746,12 +841,7 @@ export function AuthenticatedApp({
       }
     }
 
-    // Only attach Firestore subcollection listeners once membership is verified against live Firestore
-    // (or immediately after creating/joining the workspace in this session).
-    const isVerifiedMember =
-      confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) ||
-      pendingJoinWorkspaceIdRef.current === activeWorkspaceId;
-    if (!isVerifiedMember) {
+    if (!canAttachCoreWorkspaceListeners) {
       return () => {
         cancelled = true;
       };
@@ -763,6 +853,9 @@ export function AuthenticatedApp({
         if (cancelled) return;
         for (const k of Object.keys(partial) as Array<keyof WorkspaceHydratedData>) {
           liveKeys.add(k);
+        }
+        if ('cycles' in partial) {
+          setWsDataLoading(false);
         }
         setWsData((prev) => {
           const next = { ...prev, ...partial };
@@ -800,7 +893,7 @@ export function AuthenticatedApp({
     user,
     isLocalMode,
     activeWorkspaceId,
-    workspacesConfirmedTick,
+    canAttachCoreWorkspaceListeners,
     putMemoryCache,
     showToast,
     handleWorkspacePermissionDenied,
@@ -811,14 +904,14 @@ export function AuthenticatedApp({
     [workspaces, activeWorkspaceId],
   );
   const activeWorkspaceMode = activeWorkspace?.mode;
-  useReceiptBackupSync(user.uid, activeWorkspaceId || '');
+  useReceiptBackupSync(user.uid, isConfirmedActiveWorkspace ? activeWorkspaceId || '' : '');
   useDataBackupSync({
     uid: user.uid,
     email: user.email || '',
     displayName: userProfile?.display_name || user.displayName || '',
     lang,
     workspaces,
-    ready: !workspacesLoading,
+    ready: !workspacesLoading && !wsDataLoading && bootIdleReady,
   });
   const [importInitialData, setImportInitialData] = useState<Record<string, unknown> | null>(null);
   useEffect(
@@ -1070,14 +1163,25 @@ export function AuthenticatedApp({
   // Clean up all optional listeners on App unmount
   useEffect(() => disposeAllOptionalListeners, [disposeAllOptionalListeners]);
 
-  // Keep activeCycleId synchronized with active workspace cycles
+  // Keep activeCycleId synchronized with active workspace cycles (and persisted fallback on cold boot)
   useEffect(() => {
     setActiveCycleId((prev) => {
+      if (wsData.cycles.length === 0) {
+        return activeWorkspaceId ? loadLastCycleId(activeWorkspaceId) || '' : '';
+      }
       if (prev && wsData.cycles.some((c) => c.id === prev)) return prev;
+      const saved = activeWorkspaceId ? loadLastCycleId(activeWorkspaceId) : '';
+      if (saved && wsData.cycles.some((c) => c.id === saved)) return saved;
       const openOne = wsData.cycles.find((c) => c.status === 'OPEN');
       return openOne?.id || wsData.cycles[0]?.id || '';
     });
-  }, [wsData.cycles]);
+  }, [wsData.cycles, activeWorkspaceId]);
+
+  useEffect(() => {
+    if (!activeWorkspaceId || !activeCycleId) return;
+    if (!wsData.cycles.some((c) => c.id === activeCycleId)) return;
+    saveLastCycleId(activeWorkspaceId, activeCycleId);
+  }, [activeWorkspaceId, activeCycleId, wsData.cycles]);
 
   const resolvedTxCycleId = useMemo(
     () =>
@@ -1105,25 +1209,22 @@ export function AuthenticatedApp({
     () => wsData.cycles.find((c) => c.id === resolvedTxCycleId),
     [wsData.cycles, resolvedTxCycleId],
   );
-  const resolvedTxCycleStatus = resolvedTxCycle?.status;
+  const isResolvedTxCycleClosed = resolvedTxCycle?.status === 'CLOSED';
+  const effectiveTxCycleId =
+    resolvedTxCycleId ||
+    (activeWorkspaceId && canAttachCoreWorkspaceListeners ? activeCycleId : '');
 
   const needsAllHistoryTx =
     (activeTab === 'collections' && collectionsNeedsAllHistory) ||
     (activeTab === 'funds' && !canRollupFundsFromSummaries);
 
   // Cycle-scoped real-time transactions subscription (O(cycle_size) Firestore reads).
-  // Depends ONLY on the boolean `needsAllHistoryTx` (not `activeTab`) so switching tabs
-  // within the same cycle NEVER tears down or re-subscribes Firestore listeners.
+  // Starts immediately for remembered workspace+cycle in parallel with core subscriptions.
   useEffect(() => {
     if (!user || !activeWorkspaceId || signingOutRef.current) return;
-    if (
-      !confirmedWorkspaceIdsRef.current.has(activeWorkspaceId) &&
-      pendingJoinWorkspaceIdRef.current !== activeWorkspaceId
-    ) {
-      return;
-    }
+    if (!canAttachCoreWorkspaceListeners) return;
 
-    if (!needsAllHistoryTx && !resolvedTxCycleId) return;
+    if (!needsAllHistoryTx && !effectiveTxCycleId) return;
 
     let cancelled = false;
     const cacheKey = `ws_${activeWorkspaceId}`;
@@ -1153,12 +1254,12 @@ export function AuthenticatedApp({
         )
       : subscribeCycleTransactions(
           activeWorkspaceId,
-          resolvedTxCycleId,
+          effectiveTxCycleId,
           handleTransactions,
           (err) => showToast(err.message),
           {
             onPermissionDenied: onPermDenied,
-            isClosed: resolvedTxCycleStatus === 'CLOSED',
+            isClosed: isResolvedTxCycleClosed,
           },
         );
 
@@ -1172,10 +1273,10 @@ export function AuthenticatedApp({
     user,
     isLocalMode,
     activeWorkspaceId,
-    resolvedTxCycleId,
-    resolvedTxCycleStatus,
+    effectiveTxCycleId,
+    isResolvedTxCycleClosed,
     needsAllHistoryTx,
-    workspacesConfirmedTick,
+    canAttachCoreWorkspaceListeners,
     putMemoryCache,
     showToast,
     handleWorkspacePermissionDenied,
@@ -1438,7 +1539,9 @@ export function AuthenticatedApp({
       wsListUnsubRef.current = null;
 
       confirmedWorkspaceIdsRef.current.clear();
+      setConfirmedWorkspaceSet(new Set());
       pendingJoinWorkspaceIdRef.current = '';
+      setPendingJoinWorkspaceId('');
       wsMemoryCacheRef.current.clear();
       setMemberSecrets({});
       setActiveWorkspaceId('');
@@ -1467,7 +1570,9 @@ export function AuthenticatedApp({
     disposeAllOptionalListeners();
     clearCycleTransactionsCache();
     confirmedWorkspaceIdsRef.current.clear();
+    setConfirmedWorkspaceSet(new Set());
     pendingJoinWorkspaceIdRef.current = '';
+    setPendingJoinWorkspaceId('');
     wsMemoryCacheRef.current.clear();
 
     await clearAllLocalDocuments();
@@ -1492,7 +1597,9 @@ export function AuthenticatedApp({
   const handleJoinedWorkspace = (workspaceId: string) => {
     onClearJoinRoute();
     pendingJoinWorkspaceIdRef.current = workspaceId;
+    setPendingJoinWorkspaceId(workspaceId);
     confirmedWorkspaceIdsRef.current.add(workspaceId);
+    setConfirmedWorkspaceSet(new Set(confirmedWorkspaceIdsRef.current));
     setWorkspacesConfirmedTick((n) => n + 1);
     wsRestoreDoneRef.current = true;
     if (user && userPrefs.rememberLastWorkspace) {
@@ -1526,6 +1633,7 @@ export function AuthenticatedApp({
         ownerPaymentAccountName: userProfile?.payment_account_name,
       });
       confirmedWorkspaceIdsRef.current.add(created.id);
+      setConfirmedWorkspaceSet(new Set(confirmedWorkspaceIdsRef.current));
       setWorkspacesConfirmedTick((n) => n + 1);
       setActiveWorkspaceId(created.id);
       setNewWsModalOpen(false);
@@ -2166,7 +2274,7 @@ export function AuthenticatedApp({
                 <span className="sm:hidden font-mono">{pendingLocalSyncCount}</span>
               </button>
             )}
-            {activeWorkspace && (
+            {activeWorkspace && systemConfig?.ai_enabled !== false && (
               <button
                 type="button"
                 onMouseEnter={() => void loadAiAssistantSheet()}
@@ -2187,6 +2295,17 @@ export function AuthenticatedApp({
                 <span className="hidden lg:inline">
                   {lang === 'vi' ? 'Trợ lý AI' : 'AI Chat'}
                 </span>
+              </button>
+            )}
+            {isSystemAdmin && onOpenGhostRoute && !isLocalMode && (
+              <button
+                type="button"
+                onClick={onOpenGhostRoute}
+                aria-label="Ghost Admin Console"
+                title="Ghost Admin Console (/ghost)"
+                className="h-9 w-9 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-sky-300 inline-flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Terminal className="w-4 h-4" />
               </button>
             )}
             {(activeWorkspace || workspaces.length > 0) && (
@@ -2325,6 +2444,39 @@ export function AuthenticatedApp({
             key={`${activeWorkspaceId || 'none'}-${activeTab}`}
             className="animate-view-in"
           >
+          {(() => {
+            if (!systemConfig?.banner_enabled) return null;
+            const bannerMsg =
+              lang === 'en' && systemConfig.banner_text_en.trim()
+                ? systemConfig.banner_text_en.trim()
+                : systemConfig.banner_text_vi.trim() || systemConfig.banner_text_en.trim();
+            if (!bannerMsg || bannerDismissedText === bannerMsg) return null;
+            const toneClass =
+              systemConfig.banner_tone === 'warning'
+                ? 'bg-amber-50 border-amber-200 text-amber-950'
+                : systemConfig.banner_tone === 'emerald'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                  : 'bg-sky-50 border-sky-200 text-sky-950';
+            return (
+              <div
+                role="status"
+                className={`mb-4 rounded-2xl border px-4 py-2.5 flex items-center justify-between gap-3 text-xs ${toneClass}`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Megaphone className="w-4 h-4 shrink-0 opacity-80" />
+                  <span className="font-medium break-words">{bannerMsg}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBannerDismissedText(bannerMsg)}
+                  aria-label={lang === 'vi' ? 'Đóng thông báo' : 'Dismiss banner'}
+                  className="w-7 h-7 rounded-lg hover:bg-black/5 inline-flex items-center justify-center shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })()}
           <ReceiptBackupBanner lang={lang} />
           <DataBackupBanner lang={lang} />
           <Suspense fallback={<ViewChunkSkeleton />}>
@@ -2949,15 +3101,16 @@ export function AuthenticatedApp({
             activeWorkspace={activeWorkspace}
             activeMembers={wsData.members}
             isLocalMode={isLocalMode}
+            allowLegacyImport={false}
             lang={lang}
             initialBackupData={importInitialData}
             onClose={() => {
               setImportDbModalOpen(false);
               setImportInitialData(null);
-              onClearImportRoute();
             }}
             onSelectWorkspace={(newWsId) => {
               confirmedWorkspaceIdsRef.current.add(newWsId);
+              setConfirmedWorkspaceSet(new Set(confirmedWorkspaceIdsRef.current));
               setWorkspacesConfirmedTick((n) => n + 1);
               selectWorkspaceSmooth(newWsId, true);
             }}
@@ -2983,12 +3136,14 @@ export function AuthenticatedApp({
                 confirmedWorkspaceIdsRef.current.add(item.cloudWorkspaceId);
               }
               if (result.synced.length > 0) {
+                setConfirmedWorkspaceSet(new Set(confirmedWorkspaceIdsRef.current));
                 setWorkspacesConfirmedTick((n) => n + 1);
               }
               void refreshLocalSyncCandidates();
             }}
             onSelectCloudWorkspace={(cloudWorkspaceId) => {
               confirmedWorkspaceIdsRef.current.add(cloudWorkspaceId);
+              setConfirmedWorkspaceSet(new Set(confirmedWorkspaceIdsRef.current));
               setWorkspacesConfirmedTick((n) => n + 1);
               setLocalSyncModalOpen(false);
               selectWorkspaceSmooth(cloudWorkspaceId, true);

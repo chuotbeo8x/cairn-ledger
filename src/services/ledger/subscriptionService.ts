@@ -218,6 +218,10 @@ export function subscribeWorkspaceData(
             options?.onCoreReady?.();
             return;
           }
+          if (key === 'cycles') {
+            flushBatch();
+            return;
+          }
         }
         scheduleFlush(coreReadyFired ? 16 : 30);
       },

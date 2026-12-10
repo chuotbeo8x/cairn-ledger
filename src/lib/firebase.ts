@@ -121,7 +121,8 @@ export async function purgeClientSessionCaches(): Promise<void> {
             k === 'cairn_user_prefs_v1' ||
             k === 'cairn_dir_view_mode_v1' ||
             (k.startsWith('cairn_last_ws_v1:') && k !== `cairn_last_ws_v1:${LOCAL_USER_UID}`) ||
-            (k.startsWith('cairn_pinned_ws_v1:') && k !== `cairn_pinned_ws_v1:${LOCAL_USER_UID}`))
+            (k.startsWith('cairn_pinned_ws_v1:') && k !== `cairn_pinned_ws_v1:${LOCAL_USER_UID}`) ||
+            k.startsWith('cairn_last_cycle_v1:'))
         ) {
           keysToRemove.push(k);
         }

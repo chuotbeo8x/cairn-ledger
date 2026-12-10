@@ -11,8 +11,7 @@
  */
 import { reportClientError } from '../../core/errorTelemetry.ts';
 import { getPlatformInfo } from '../../core/platformBridge.ts';
-import { buildSystemFullJsonPayload, type SystemFullJsonParams, type SystemFullJsonPayload } from '../../core/exportEngine.ts';
-import { isFundHubNativeBackup } from '../import/nativeBackupService.ts';
+import type { SystemFullJsonParams, SystemFullJsonPayload } from '../../core/exportEngine.ts';
 import { DriveApiError, DriveClient, type DriveFileListing } from '../receiptBackup/driveApi.ts';
 import {
   clearAccessToken,
@@ -295,6 +294,7 @@ async function gather(): Promise<{ payload: SystemFullJsonPayload; fingerprint: 
   if (!source) return null;
   const params = await source();
   if (!params) return null;
+  const { buildSystemFullJsonPayload } = await import('../../core/exportEngine.ts');
   const payload = buildSystemFullJsonPayload({ ...params, exportedAt: new Date(deps.now()).toISOString() });
   const fingerprint = await fingerprintBackup(payload);
   return { payload, fingerprint };
@@ -569,6 +569,7 @@ export async function downloadDriveBackup(fileId: string): Promise<Record<string
   } catch {
     throw new UnreadableBackupError();
   }
+  const { isFundHubNativeBackup } = await import('../import/nativeBackupService.ts');
   if (!isFundHubNativeBackup(data)) throw new UnreadableBackupError();
   return data as Record<string, unknown>;
 }

@@ -26,9 +26,13 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
-    // System admin must be granted via Firebase Auth Custom Claims (never hardcoded email)
+    // System admin must be granted via Firebase Auth Custom Claims or manual /system_admins/{uid} Console doc
     function isAppAdmin() {
-      return isSignedIn() && request.auth.token.admin == true;
+      let adminPath = /databases/$(database)/documents/system_admins/$(request.auth.uid);
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (exists(adminPath) && get(adminPath).data.active == true)
+      );
     }
 
     function hasWorkspaceEmail(wsData) {
@@ -719,6 +723,127 @@ service cloud.firestore {
         data.created_at is string && data.created_at.size() <= 64;
     }
 
+    function isValidSystemConfig(data) {
+      return data.keys().hasAll([
+          'ai_enabled', 'ai_daily_limit', 'ai_rpm_limit', 'ai_primary_model', 'ai_vip_uids',
+          'banner_enabled', 'banner_text_vi', 'banner_text_en', 'banner_tone',
+          'updated_at', 'updated_by_uid'
+        ]) &&
+        data.keys().hasOnly([
+          'ai_enabled', 'ai_daily_limit', 'ai_rpm_limit', 'ai_primary_model', 'ai_vip_uids',
+          'banner_enabled', 'banner_text_vi', 'banner_text_en', 'banner_tone',
+          'updated_at', 'updated_by_uid'
+        ]) &&
+        data.ai_enabled is bool &&
+        data.ai_daily_limit is int && data.ai_daily_limit >= 1 && data.ai_daily_limit <= 5000 &&
+        data.ai_rpm_limit is int && data.ai_rpm_limit >= 1 && data.ai_rpm_limit <= 300 &&
+        data.ai_primary_model is string && data.ai_primary_model.size() <= 120 &&
+        data.ai_vip_uids is list && data.ai_vip_uids.size() <= 100 &&
+        data.banner_enabled is bool &&
+        data.banner_text_vi is string && data.banner_text_vi.size() <= 400 &&
+        data.banner_text_en is string && data.banner_text_en.size() <= 400 &&
+        data.banner_tone in ['info', 'warning', 'emerald'] &&
+        data.updated_at is string && data.updated_at.size() <= 64 &&
+        data.updated_by_uid is string && data.updated_by_uid.size() <= 128;
+    }
+
+    function isValidSystemErrorLog(data, logId) {
+      return data.keys().hasAll(['id', 'uid', 'source', 'code', 'message', 'route', 'created_at']) &&
+        data.keys().hasOnly(['id', 'uid', 'source', 'code', 'message', 'route', 'created_at']) &&
+        isValidId(logId) &&
+        data.id == logId &&
+        data.uid == request.auth.uid &&
+        data.source in ['ErrorBoundary', 'Firestore', 'UnhandledRejection', 'Runtime'] &&
+        data.code is string && data.code.size() <= 64 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
+        data.route is string && data.route.size() <= 120 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidSystemAdminLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'actor_uid', 'actor_email', 'action', 'target_type', 'target_id', 'summary', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'actor_uid', 'actor_email', 'action', 'target_type', 'target_id', 'summary', 'created_at'
+        ]) &&
+        isValidId(logId) &&
+        data.id == logId &&
+        data.actor_uid == request.auth.uid &&
+        data.actor_email is string && data.actor_email.size() <= 200 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.target_type is string && data.target_type.size() <= 64 &&
+        data.target_id is string && data.target_id.size() <= 128 &&
+        data.summary is string && data.summary.size() <= 500 &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
+    function isValidSystemFeedback(data, feedbackId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'category', 'message', 'contact',
+          'diagnostic_summary', 'status', 'admin_note', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'category', 'message', 'contact',
+          'diagnostic_summary', 'status', 'admin_note', 'created_at', 'updated_at'
+        ]) &&
+        isValidId(feedbackId) &&
+        data.id == feedbackId &&
+        data.uid == request.auth.uid &&
+        data.category in ['BUG', 'FEATURE', 'QUESTION', 'OTHER'] &&
+        data.message is string && data.message.size() >= 3 && data.message.size() <= 1500 &&
+        data.contact is string && data.contact.size() <= 200 &&
+        data.diagnostic_summary is string && data.diagnostic_summary.size() <= 800 &&
+        data.status in ['NEW', 'REVIEWED', 'RESOLVED'] &&
+        data.admin_note is string && data.admin_note.size() <= 500 &&
+        data.created_at is string && data.created_at.size() <= 64 &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    // 0. Console-Managed System Admin Registry, Global Config, Client Error Telemetry & Admin Logs
+    // /system_admins/{uid} can ONLY be created/modified directly inside Firebase Console.
+    match /system_admins/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || isAppAdmin());
+      allow list: if isAppAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /system_config/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if false;
+      allow create, update: if configId == 'global' && isAppAdmin() && isValidSystemConfig(incoming());
+      allow delete: if false;
+    }
+
+    match /system_error_logs/{logId} {
+      allow create: if isSignedIn() && isValidSystemErrorLog(incoming(), logId);
+      allow get, list, delete: if isAppAdmin();
+      allow update: if false;
+    }
+
+    match /system_admin_logs/{logId} {
+      allow get, list: if isAppAdmin();
+      allow create: if isAppAdmin() && isValidSystemAdminLog(incoming(), logId);
+      allow update, delete: if false;
+    }
+
+    match /system_feedback/{feedbackId} {
+      allow create: if isSignedIn() &&
+        isValidSystemFeedback(incoming(), feedbackId) &&
+        incoming().status == 'NEW' &&
+        incoming().admin_note == '';
+      allow get, list, delete: if isAppAdmin();
+      allow update: if isAppAdmin() &&
+        isValidId(feedbackId) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().created_at == existing().created_at &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'admin_note', 'updated_at']) &&
+        incoming().status in ['NEW', 'REVIEWED', 'RESOLVED'] &&
+        incoming().admin_note is string && incoming().admin_note.size() <= 500 &&
+        incoming().updated_at is string && incoming().updated_at.size() <= 64;
+    }
+
     // Connection Probe Document (Read-only null doc check)
     match /test/connection {
       allow get: if isSignedIn();
@@ -746,12 +871,13 @@ service cloud.firestore {
     match /workspaces/{workspaceId} {
       allow get: if isSignedIn() && isValidId(workspaceId) && (
         isWorkspaceMemberDoc(existing()) ||
-        isAppAdmin()
+        (isAppAdmin() && 'migrated_pending_claim' in existing() && existing().migrated_pending_claim == true)
       );
       allow list: if isSignedIn() && (
         request.auth.uid in resource.data.member_uids ||
         resource.data.owner_uid == request.auth.uid ||
-        isWorkspaceEmailMember(resource.data)
+        isWorkspaceEmailMember(resource.data) ||
+        (isAppAdmin() && 'migrated_pending_claim' in resource.data && resource.data.migrated_pending_claim == true)
       );
       allow create: if isSignedIn() && isValidId(workspaceId) &&
         isValidWorkspace(incoming()) &&
@@ -936,6 +1062,13 @@ service cloud.firestore {
         'last_claimed_member_id' in incoming() &&
         incoming().last_claimed_member_id == 'mem_join_' + request.auth.uid &&
         canUpdateWorkspaceQuickJoin(existing(), incoming());
+      allow update: if isAppAdmin() &&
+        isValidId(workspaceId) &&
+        'migrated_pending_claim' in existing() &&
+        existing().migrated_pending_claim == true &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'member_emails', 'migrated_pending_claim', 'updated_at']) &&
+        incoming().owner_uid == existing().owner_uid &&
+        isValidWorkspaceBaseUpdate(existing(), incoming());
       allow delete: if false;
 
       match /sub_groups/{subGroupId} {
@@ -1498,10 +1631,10 @@ service cloud.firestore {
       }
     }
 
-    // 3. Tokenized Public Cycle Projection (Anti-Enumeration: get ONLY, no list; Admin-only write)
+    // 3. Tokenized Public Cycle Projection (Anti-Enumeration: get ONLY for public, list/revoke for System Admin)
     match /public_cycles/{publicToken} {
       allow get: if isValidId(publicToken) && publicToken.size() >= 12 && publicToken.size() <= 64;
-      allow list: if false;
+      allow list: if isAppAdmin();
       allow create: if isSignedIn() && isValidId(publicToken) &&
         isValidPublicCycle(incoming(), publicToken) &&
         isWorkspaceAdmin(incoming().workspace_id);
@@ -1517,23 +1650,23 @@ service cloud.firestore {
           'members_summary', 'recent_transactions', 'settlement_transfers', 'updated_at'
         ]) &&
         isWorkspaceAdmin(existing().workspace_id);
-      allow delete: if false;
+      allow delete: if isAppAdmin();
     }
 
-    // 4. Append-Only SHA-256 Audit Bundle Verification Registry (get ONLY, no list)
+    // 4. Append-Only SHA-256 Audit Bundle Verification Registry (get ONLY for public, list for System Admin)
     match /public_bundle_hashes/{sha256Hash} {
       allow get: if isValidId(sha256Hash) && sha256Hash.size() == 64 && sha256Hash.matches('^[a-fA-F0-9]+$');
-      allow list: if false;
+      allow list: if isAppAdmin();
       allow create: if isSignedIn() && isValidId(sha256Hash) &&
         isValidPublicBundleHash(incoming(), sha256Hash) &&
         canWorkspaceWrite(incoming().workspace_id);
       allow update, delete: if false;
     }
 
-    // 5. Tokenized Quick Join Invite Metadata (Anti-Enumeration: get ONLY, no list; Admin-only write)
+    // 5. Tokenized Quick Join Invite Metadata (Anti-Enumeration: get ONLY for public, list/lock/revoke for System Admin)
     match /workspace_invites/{joinToken} {
       allow get: if isValidId(joinToken);
-      allow list: if false;
+      allow list: if isAppAdmin();
       allow create: if isSignedIn() && isValidId(joinToken) &&
         isValidWorkspaceInvite(incoming(), joinToken) &&
         isWorkspaceAdmin(incoming().workspace_id);
@@ -1541,13 +1674,15 @@ service cloud.firestore {
         isValidWorkspaceInvite(incoming(), joinToken) &&
         incoming().join_token == existing().join_token &&
         incoming().workspace_id == existing().workspace_id &&
-        incoming().created_at == existing().created_at &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'workspace_name', 'default_role', 'inviter_name', 'member_count', 'is_active', 'updated_at'
-        ]) &&
-        isWorkspaceAdmin(existing().workspace_id);
-      allow delete: if isSignedIn() && isValidId(joinToken) &&
-        isWorkspaceAdmin(existing().workspace_id);
+        incoming().created_at == existing().created_at && (
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+            'workspace_name', 'default_role', 'inviter_name', 'member_count', 'is_active', 'updated_at'
+          ]) && isWorkspaceAdmin(existing().workspace_id)) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['is_active', 'updated_at']) && isAppAdmin())
+        );
+      allow delete: if isSignedIn() && isValidId(joinToken) && (
+        isWorkspaceAdmin(existing().workspace_id) || isAppAdmin()
+      );
     }
   }
 }

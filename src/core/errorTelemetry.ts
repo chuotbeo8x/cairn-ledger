@@ -10,6 +10,17 @@ export interface ClientErrorRecord {
 const MAX_TELEMETRY_RECORDS = 25;
 const STORAGE_KEY = 'fundhub_error_telemetry_v1';
 const inMemoryRecords: ClientErrorRecord[] = [];
+type CloudErrorSink = (record: ClientErrorRecord) => void;
+let activeCloudErrorSink: CloudErrorSink | null = null;
+
+export function registerCloudErrorSink(sink: CloudErrorSink | null): () => void {
+  activeCloudErrorSink = sink;
+  return () => {
+    if (activeCloudErrorSink === sink) {
+      activeCloudErrorSink = null;
+    }
+  };
+}
 
 function sanitizeTelemetryMessage(raw: string): string {
   return raw
@@ -92,6 +103,14 @@ export function reportClientError(
       );
     } catch {
       // Non-fatal beacon failure
+    }
+  }
+
+  if (activeCloudErrorSink) {
+    try {
+      activeCloudErrorSink(record);
+    } catch {
+      // Never let cloud sink recursion break client telemetry
     }
   }
 

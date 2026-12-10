@@ -68,6 +68,8 @@ export default defineConfig(({ mode }) => {
             '**/PublicCyclePage*.js',
             '**/QuickJoinPage*.js',
             '**/AuditExportsView*.js',
+            '**/GhostAdminView*.js',
+            '**/systemAdminService*.js',
           ],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
@@ -213,16 +215,31 @@ export default defineConfig(({ mode }) => {
           codeSplitting: {
             groups: [
               {
+                name: 'vendor-react',
+                test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
                 name: 'vendor-firebase-auth',
                 test: /node_modules[\\/](?:@firebase[\\/](?:app|auth|component|logger|util)|firebase[\\/](?:app|auth))/,
+                priority: 25,
               },
               {
                 name: 'vendor-firebase-firestore',
                 test: /node_modules[\\/](?:@firebase[\\/]firestore|firebase[\\/]firestore)/,
+                priority: 20,
               },
-              { name: 'vendor-firebase', test: /node_modules[\\/]@?firebase/ },
-              { name: 'vendor-motion', test: /node_modules[\\/](motion|framer-motion)/ },
-              { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)/ },
+              {
+                name: 'vendor-firebase',
+                test: /node_modules[\\/]@?firebase/,
+                priority: 15,
+              },
+              {
+                name: 'vendor-motion',
+                test: /node_modules[\\/](?:motion|framer-motion)[\\/]/,
+                priority: 10,
+                includeDependenciesRecursively: false,
+              },
             ],
           },
         },

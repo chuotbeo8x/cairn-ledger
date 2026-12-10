@@ -41,6 +41,7 @@ interface DatabaseImportModalProps {
   activeWorkspace?: Workspace;
   activeMembers?: WorkspaceMember[];
   isLocalMode?: boolean;
+  allowLegacyImport?: boolean;
   lang: Lang;
   /** A backup already read elsewhere (e.g. downloaded from Google Drive): skips the file picker. */
   initialBackupData?: Record<string, unknown> | null;
@@ -57,6 +58,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   activeWorkspace,
   activeMembers = [],
   isLocalMode = false,
+  allowLegacyImport = false,
   lang,
   initialBackupData = null,
   onClose,
@@ -138,6 +140,14 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
           : `Loaded FundHub backup (${parsedNative.totalWorkspaces} workspaces)!`,
       );
     } else {
+      if (!allowLegacyImport) {
+        onToast(
+          lang === 'vi'
+            ? 'Tệp này không phải bản sao lưu chuẩn của FundHub (.json).'
+            : 'This file is not a valid FundHub backup (.json).',
+        );
+        return;
+      }
       const parsed = parseOldDatabase(data);
       setInspection(parsed);
       setNativeInspection(null);
@@ -147,7 +157,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
       setStep('SELECT');
       onToast(`Đã đọc xong ${parsed.totalFunds} quỹ từ tệp sao lưu!`);
     }
-  }, [lang, onToast]);
+  }, [allowLegacyImport, lang, onToast]);
 
   // A backup picked from Google Drive opens straight on the "choose what to restore" step.
   const appliedInitialRef = useRef<Record<string, unknown> | null>(null);
@@ -437,13 +447,17 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                 </span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {isLocalMode
+                {allowLegacyImport
                   ? lang === 'vi'
-                    ? 'Chỉ nhập & khôi phục vào bộ nhớ trên thiết bị này. Hỗ trợ tệp sao lưu nhiều quỹ, từng quỹ hoặc bản sao lưu cũ.'
-                    : "Restores only into this device's local storage. Supports multi-fund, single-fund, and legacy JSON backups."
-                  : lang === 'vi'
-                    ? 'Chỉ nhập & khôi phục vào tài khoản của bạn. Hỗ trợ tệp sao lưu nhiều quỹ, từng quỹ hoặc bản sao lưu cũ.'
-                    : 'Restores only into your own account. Supports multi-fund, single-fund, and legacy JSON backups.'}
+                    ? 'Chế độ quản trị: hỗ trợ bản sao lưu FundHub và tệp dump DB hệ thống cũ.'
+                    : 'Admin mode: supports FundHub backups and legacy database dumps.'
+                  : isLocalMode
+                    ? lang === 'vi'
+                      ? 'Chỉ nhập & khôi phục bản sao lưu FundHub (.json) vào bộ nhớ trên thiết bị này.'
+                      : "Restores only FundHub backups (.json) into this device's local storage."
+                    : lang === 'vi'
+                      ? 'Chỉ nhập & khôi phục bản sao lưu FundHub (.json) vào tài khoản của bạn.'
+                      : 'Restores only FundHub backups (.json) into your own account.'}
               </p>
             </div>
           </div>
@@ -466,9 +480,13 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                   {lang === 'vi' ? 'Chọn tệp sao lưu JSON cần khôi phục' : 'Choose a JSON backup file to restore'}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {lang === 'vi'
-                    ? 'Tự nhận diện tệp sao lưu tất cả quỹ của tài khoản, bản xuất từng quỹ và tệp sao lưu cũ. Quỹ khôi phục luôn được tạo mới trong phạm vi của riêng bạn.'
-                    : 'Automatically detects multi-fund account backups, single-fund exports, and legacy backups. Restored funds are always created under your own workspace.'}
+                  {allowLegacyImport
+                    ? lang === 'vi'
+                      ? 'Tự nhận diện tệp sao lưu FundHub và bản dump hệ thống cũ để di trú hoặc khôi phục hộ chủ quỹ.'
+                      : 'Automatically detects FundHub backups and legacy DB dumps for migration or recovery.'
+                    : lang === 'vi'
+                      ? 'Tự nhận diện tệp sao lưu tất cả quỹ của tài khoản hoặc bản xuất từng quỹ FundHub (.json). Quỹ khôi phục luôn được tạo mới trong phạm vi của riêng bạn.'
+                      : 'Automatically detects multi-fund account backups and single-fund FundHub exports (.json). Restored workspaces are created under your own account.'}
                 </p>
               </div>
 

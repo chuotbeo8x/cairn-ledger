@@ -19,6 +19,7 @@ export interface HandleAiChatParams {
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
   nowMs?: number;
+  enableRemoteConfig?: boolean;
 }
 
 export interface HandleAiChatResult {
@@ -45,7 +46,21 @@ const MAX_MESSAGES = 12;
 const MAX_MESSAGE_CHARS = 1200;
 const MAX_CONTEXT_CHARS = 6000;
 
+interface RemoteAiConfig {
+  aiEnabled: boolean;
+  dailyLimit: number;
+  rpmLimit: number;
+  primaryModel: string;
+  vipUids: string[];
+}
+
+interface RemoteConfigCacheEntry {
+  value: RemoteAiConfig | null;
+  expiresAtMs: number;
+}
+
 let jwksCache: JwkCacheEntry | null = null;
+let remoteConfigCache: RemoteConfigCacheEntry | null = null;
 const rateLimitMap = new Map<string, RateLimitEntry>();
 
 function getRuntimeEnv(explicit?: Record<string, string | undefined>): Record<string, string | undefined> {
@@ -56,8 +71,64 @@ function getRuntimeEnv(explicit?: Record<string, string | undefined>): Record<st
 
 export function resetAiProxyCachesForTests(): void {
   jwksCache = null;
+  remoteConfigCache = null;
   rateLimitMap.clear();
   resetGroqModelCacheForTests();
+}
+
+interface FirestoreFieldValue {
+  booleanValue?: boolean;
+  integerValue?: string | number;
+  stringValue?: string;
+  arrayValue?: { values?: Array<{ stringValue?: string }> };
+}
+
+async function fetchRemoteAiConfig(params: {
+  projectId: string;
+  databaseId: string;
+  idToken: string;
+  fetchImpl: typeof fetch;
+  nowMs: number;
+}): Promise<RemoteAiConfig | null> {
+  if (remoteConfigCache && remoteConfigCache.expiresAtMs > params.nowMs) {
+    return remoteConfigCache.value;
+  }
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    params.projectId,
+  )}/databases/${encodeURIComponent(params.databaseId)}/documents/system_config/global`;
+  try {
+    const resp = await params.fetchImpl(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${params.idToken}` },
+    });
+    if (!resp.ok) {
+      remoteConfigCache = { value: null, expiresAtMs: params.nowMs + 30_000 };
+      return null;
+    }
+    const docJson = (await resp.json()) as { fields?: Record<string, FirestoreFieldValue> };
+    const fields = docJson.fields;
+    if (!fields) {
+      remoteConfigCache = { value: null, expiresAtMs: params.nowMs + 30_000 };
+      return null;
+    }
+    const parsedDaily = Number(fields.ai_daily_limit?.integerValue);
+    const parsedRpm = Number(fields.ai_rpm_limit?.integerValue);
+    const vipValues = fields.ai_vip_uids?.arrayValue?.values ?? [];
+    const value: RemoteAiConfig = {
+      aiEnabled: fields.ai_enabled?.booleanValue !== false,
+      dailyLimit: Number.isFinite(parsedDaily) && parsedDaily > 0 ? Math.floor(parsedDaily) : DEFAULT_DAILY_LIMIT,
+      rpmLimit: Number.isFinite(parsedRpm) && parsedRpm > 0 ? Math.floor(parsedRpm) : DEFAULT_RPM_LIMIT,
+      primaryModel: (fields.ai_primary_model?.stringValue || '').trim(),
+      vipUids: vipValues
+        .map((v) => (v.stringValue || '').trim())
+        .filter(Boolean),
+    };
+    remoteConfigCache = { value, expiresAtMs: params.nowMs + 60_000 };
+    return value;
+  } catch {
+    remoteConfigCache = { value: null, expiresAtMs: params.nowMs + 30_000 };
+    return null;
+  }
 }
 
 function decodeBase64UrlToBytes(input: string): Uint8Array {
@@ -303,9 +374,47 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
   };
   const lang: Lang = payload.lang === 'en' ? 'en' : 'vi';
 
-  const rpmLimit = parsePositiveIntEnv(env.AI_RPM_LIMIT, DEFAULT_RPM_LIMIT);
-  const dailyLimit = parsePositiveIntEnv(env.AI_DAILY_LIMIT, DEFAULT_DAILY_LIMIT);
-  const rate = checkAndConsumeRateLimit(uid, nowMs, { rpm: rpmLimit, daily: dailyLimit });
+  const shouldUseRemoteConfig = params.enableRemoteConfig ?? !params.fetchImpl;
+  const defaultDatabaseId =
+    projectId === 'fundhubcc' ? 'fundhubdb' : 'ai-studio-2f8a6eaa-5551-42d9-b63d-59c8fe30c218';
+  const databaseId = (
+    env.FIREBASE_DATABASE_ID ||
+    env.VITE_FIREBASE_DATABASE_ID ||
+    defaultDatabaseId
+  ).trim();
+  const remoteConfig = shouldUseRemoteConfig
+    ? await fetchRemoteAiConfig({
+        projectId,
+        databaseId,
+        idToken: bearerMatch[1],
+        fetchImpl,
+        nowMs,
+      })
+    : null;
+
+  const rpmLimit = remoteConfig?.rpmLimit ?? parsePositiveIntEnv(env.AI_RPM_LIMIT, DEFAULT_RPM_LIMIT);
+  const dailyLimit =
+    remoteConfig?.dailyLimit ?? parsePositiveIntEnv(env.AI_DAILY_LIMIT, DEFAULT_DAILY_LIMIT);
+
+  if (remoteConfig?.aiEnabled === false) {
+    return {
+      status: 429,
+      body: {
+        error:
+          lang === 'en'
+            ? 'The AI accountant is taking a short maintenance break right now. Please check back in a little while!'
+            : 'Trợ lý kế toán AI đang tạm nghỉ bảo trì một chút theo cấu hình hệ thống. Bạn quay lại sau nhé!',
+        code: 'AI_DISABLED',
+        remainingToday: 0,
+        dailyLimit,
+      },
+    };
+  }
+
+  const isVip = Boolean(remoteConfig?.vipUids.includes(uid));
+  const rate = isVip
+    ? { allowed: true, remainingToday: 999, dailyLimit: 999, retryAfterSeconds: 0 }
+    : checkAndConsumeRateLimit(uid, nowMs, { rpm: rpmLimit, daily: dailyLimit });
   if (!rate.allowed) {
     const dailyQuipsVi = [
       `Hôm nay tôi gõ máy tính sổ quỹ đủ ${rate.dailyLimit} lượt rồi, xin phép cất bàn phím đi pha ly cà phê nghỉ tay chút nha. Mai mình tính tiếp nhé!`,
@@ -357,7 +466,7 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
     };
   }
 
-  const primaryModel = (env.GROQ_MODEL || GROQ_DEFAULT_MODEL).trim();
+  const primaryModel = (remoteConfig?.primaryModel || env.GROQ_MODEL || GROQ_DEFAULT_MODEL).trim();
   const fallbackModel = (env.GROQ_FALLBACK_MODEL || GROQ_FALLBACK_MODEL_DEFAULT).trim();
   const systemPrompt = buildAiSystemPrompt(lang, contextSummary);
   const fullMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [

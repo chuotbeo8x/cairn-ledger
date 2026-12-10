@@ -47,7 +47,9 @@ import {
 import {
   clearCycleTransactionsCache,
   subscribeCycleTransactions,
+  subscribeWorkspaceData,
 } from '../src/services/ledger/subscriptionService.ts';
+import { subscribeUserWorkspaces } from '../src/services/ledger/userAndWorkspaceService.ts';
 
 describe('Firestore read-cost & performance optimizations', () => {
   beforeEach(() => {
@@ -133,5 +135,65 @@ describe('Firestore read-cost & performance optimizations', () => {
     expect(onSnapshotMock).not.toHaveBeenCalled();
     expect(getDocsMock).toHaveBeenCalledTimes(1);
     unsub2();
+  });
+
+  it('subscribeWorkspaceData flushes cycles immediately before remaining core collections resolve', () => {
+    const callbacks = new Map<string, (snap: { docs: Array<{ data: () => unknown }> }) => void>();
+    onSnapshotMock.mockImplementation((q: { ref?: { path?: string } }, cb: (snap: { docs: Array<{ data: () => unknown }> }) => void) => {
+      const path = q?.ref?.path ?? '';
+      callbacks.set(path, cb);
+      return vi.fn();
+    });
+
+    const partials: Array<Record<string, unknown>> = [];
+    const onCoreReady = vi.fn();
+    const unsub = subscribeWorkspaceData(
+      'ws_fast',
+      (partial) => partials.push(partial),
+      () => {},
+      { onCoreReady },
+    );
+
+    const cyclesCb = callbacks.get('workspaces/ws_fast/cycles');
+    expect(cyclesCb).toBeDefined();
+    cyclesCb?.({
+      docs: [{ data: () => ({ id: 'cyc_1', workspace_id: 'ws_fast', status: 'OPEN', created_at: '2026-12-01T00:00:00Z' }) }],
+    });
+
+    // Flushed synchronously on the very first cycles snapshot without waiting for members/funds/accounts
+    expect(partials).toHaveLength(1);
+    expect(partials[0]).toHaveProperty('cycles');
+    expect(onCoreReady).not.toHaveBeenCalled();
+
+    callbacks.get('workspaces/ws_fast/members')?.({ docs: [] });
+    callbacks.get('workspaces/ws_fast/funds')?.({ docs: [] });
+    callbacks.get('workspaces/ws_fast/payment_accounts')?.({ docs: [] });
+    expect(onCoreReady).toHaveBeenCalledTimes(1);
+    unsub();
+  });
+
+  it('subscribeUserWorkspaces emits immediately on the first UID snapshot without timer delay', () => {
+    let uidCb: ((snap: { docs: Array<{ data: () => unknown }> }) => void) | undefined;
+    onSnapshotMock.mockImplementation((_q: unknown, cb: (snap: { docs: Array<{ data: () => unknown }> }) => void) => {
+      uidCb = cb;
+      return vi.fn();
+    });
+
+    const received: unknown[][] = [];
+    const unsub = subscribeUserWorkspaces(
+      'uid_test',
+      (list) => received.push(list),
+      () => {},
+    );
+
+    expect(uidCb).toBeDefined();
+    uidCb?.({
+      docs: [{ data: () => ({ id: 'ws_1', name: 'Quỹ A', created_at: '2026-12-01T00:00:00Z' }) }],
+    });
+
+    // Synchronous emission on first snapshot (0ms delay)
+    expect(received).toHaveLength(1);
+    expect(received[0]).toHaveLength(1);
+    unsub();
   });
 });

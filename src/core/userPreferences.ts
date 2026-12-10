@@ -2,6 +2,7 @@ import { UserPreferences } from '../types/ledger.ts';
 
 const PREFS_KEY = 'cairn_user_prefs_v1';
 const LAST_WS_KEY_PREFIX = 'cairn_last_ws_v1:';
+const LAST_CYCLE_KEY_PREFIX = 'cairn_last_cycle_v1:';
 export const USER_PREFS_EVENT = 'cairn-user-prefs-updated';
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
@@ -91,6 +92,34 @@ export function clearLastWorkspaceId(uid: string): void {
   if (!uid) return;
   try {
     localStorage.removeItem(LAST_WS_KEY_PREFIX + uid);
+  } catch {
+    // ignore
+  }
+}
+
+/** Last active cycle id per workspace so cold start subscribes cycle transactions immediately. */
+export function loadLastCycleId(workspaceId: string): string | null {
+  if (!workspaceId) return null;
+  try {
+    return localStorage.getItem(LAST_CYCLE_KEY_PREFIX + workspaceId);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastCycleId(workspaceId: string, cycleId: string): void {
+  if (!workspaceId || !cycleId) return;
+  try {
+    localStorage.setItem(LAST_CYCLE_KEY_PREFIX + workspaceId, cycleId);
+  } catch {
+    // Storage quota or private mode fallback
+  }
+}
+
+export function clearLastCycleId(workspaceId: string): void {
+  if (!workspaceId) return;
+  try {
+    localStorage.removeItem(LAST_CYCLE_KEY_PREFIX + workspaceId);
   } catch {
     // ignore
   }

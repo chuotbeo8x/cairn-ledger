@@ -17,7 +17,10 @@
     "import:inspect": "node scripts/importDbCli.mjs",
     "icons:generate": "node scripts/generate-pwa-icons.mjs",
     "android:sync": "npm run build && npx cap sync android",
-    "android:build": "npm run android:sync && ./android/gradlew -p android assembleDebug"
+    "android:build": "npm run android:sync && ./android/gradlew -p android assembleDebug",
+    "deploy:firestore": "firebase deploy --only firestore --project fundhubcc",
+    "deploy:firestore:staging": "firebase deploy --only firestore --project battrace --config firebase.battrace.json",
+    "deploy:firestore:all": "firebase deploy --only firestore --project fundhubcc && firebase deploy --only firestore --project battrace --config firebase.battrace.json"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",

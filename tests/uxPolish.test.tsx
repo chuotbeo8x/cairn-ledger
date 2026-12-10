@@ -2,7 +2,15 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getSavedSessionWorkspaceHint, saveLastWorkspaceId, saveUserPreferences, DEFAULT_USER_PREFERENCES } from '../src/core/userPreferences.ts';
+import {
+  clearLastCycleId,
+  DEFAULT_USER_PREFERENCES,
+  getSavedSessionWorkspaceHint,
+  loadLastCycleId,
+  saveLastCycleId,
+  saveLastWorkspaceId,
+  saveUserPreferences,
+} from '../src/core/userPreferences.ts';
 import { useEscapeKey } from '../src/hooks/useEscapeKey.ts';
 import { useServiceWorkerUpdate } from '../src/hooks/usePWAInstall.ts';
 import { MobileNavAndMenu } from '../src/components/MobileNavAndMenu.tsx';
@@ -134,6 +142,20 @@ describe('getSavedSessionWorkspaceHint', () => {
       hasSavedSession: true,
       hasWorkspace: false,
     });
+  });
+});
+
+describe('lastCycleId persistence', () => {
+  it('saves, loads, and clears the last active cycle id per workspace', () => {
+    expect(loadLastCycleId('ws_1')).toBeNull();
+    saveLastCycleId('ws_1', 'cyc_nov');
+    saveLastCycleId('ws_2', 'cyc_dec');
+    expect(loadLastCycleId('ws_1')).toBe('cyc_nov');
+    expect(loadLastCycleId('ws_2')).toBe('cyc_dec');
+
+    clearLastCycleId('ws_1');
+    expect(loadLastCycleId('ws_1')).toBeNull();
+    expect(loadLastCycleId('ws_2')).toBe('cyc_dec');
   });
 });
 

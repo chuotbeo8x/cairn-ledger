@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 
 type ToastListener = (msg: string) => void;
 const listeners = new Set<ToastListener>();
@@ -33,20 +32,16 @@ export const ToastHost: React.FC = () => {
     };
   }, []);
 
+  if (!toast) return null;
+
   return (
-    <AnimatePresence>
-      {toast && (
-        <motion.div
-          key={toast}
-          initial={{ opacity: 0, y: 12, scale: 0.97 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 8, scale: 0.97 }}
-          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 max-w-sm bg-slate-900/96 text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-xl border border-slate-700/80 will-change-transform transform-gpu"
-        >
-          {toast}
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div
+      key={toast}
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 max-w-sm bg-slate-900/96 text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-xl border border-slate-700/80 animate-view-in"
+    >
+      {toast}
+    </div>
   );
 };

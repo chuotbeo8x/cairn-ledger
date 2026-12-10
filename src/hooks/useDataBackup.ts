@@ -6,7 +6,6 @@ import {
   subscribeDataBackup,
   type DataBackupState,
 } from '../services/dataBackup/dataBackupService.ts';
-import { fetchAllWorkspacesFullSnapshot } from '../services/ledger/offlineAndSharingService.ts';
 import type { SystemFullJsonParams } from '../core/exportEngine.ts';
 import type { Lang, Workspace } from '../types/ledger.ts';
 
@@ -53,6 +52,9 @@ export function useDataBackupSync(params: DataBackupSyncParams): void {
     setDataBackupSource(async (): Promise<SystemFullJsonParams | null> => {
       const current = latest.current;
       if (!current.ready) return null;
+      const { fetchAllWorkspacesFullSnapshot } = await import(
+        '../services/ledger/offlineAndSharingService.ts'
+      );
       const items = await fetchAllWorkspacesFullSnapshot(current.workspaces);
       return {
         account: {

@@ -5,8 +5,10 @@ import {
   Database,
   Download,
   HardDrive,
+  MessageSquarePlus,
   RefreshCw,
   RotateCcw,
+  Send,
   ShieldAlert,
   Smartphone,
   Trash2,
@@ -15,11 +17,14 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { Lang, OfflineQueuedTx, Workspace } from '../../types/ledger.ts';
+import type { SystemFeedbackCategory } from '../../services/systemAdminService.ts';
 import { PWAInstallButton } from '../../components/PWAInstallButton.tsx';
 import { ReceiptBackupSettingsCard } from '../../components/receiptBackup/ReceiptBackupSettingsCard.tsx';
 
 export interface SystemSettingsTabProps {
   lang: Lang;
+  userUid?: string;
+  userEmail?: string;
   onToast?: (msg: string) => void;
   isOnline: boolean;
   isLocalMode?: boolean;
@@ -63,6 +68,8 @@ export interface SystemSettingsTabProps {
 
 export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
   lang,
+  userUid = '',
+  userEmail = '',
   onToast,
   isOnline,
   isLocalMode = false,
@@ -94,6 +101,46 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
 }) => {
   const [confirmWipeLocal, setConfirmWipeLocal] = useState(false);
   const [wipingLocal, setWipingLocal] = useState(false);
+
+  const [fbCategory, setFbCategory] = useState<SystemFeedbackCategory>('BUG');
+  const [fbMessage, setFbMessage] = useState('');
+  const [fbContact, setFbContact] = useState(() => userEmail || '');
+  const [fbIncludeDiag, setFbIncludeDiag] = useState(true);
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [feedbackSentOnce, setFeedbackSentOnce] = useState(false);
+
+  const handleCategoryChange = (next: SystemFeedbackCategory) => {
+    setFbCategory(next);
+    setFbIncludeDiag(next === 'BUG');
+  };
+
+  const handleSubmitFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userUid || isLocalMode) return;
+    setSendingFeedback(true);
+    try {
+      const { submitUserFeedback } = await import('../../services/systemAdminService.ts');
+      await submitUserFeedback({
+        uid: userUid,
+        category: fbCategory,
+        message: fbMessage,
+        contact: fbContact,
+        includeDiagnostics: fbIncludeDiag,
+        platformLabel: platform.isNativeCapacitor ? 'Mobile App' : 'Web',
+      });
+      setFbMessage('');
+      setFeedbackSentOnce(true);
+      onToast?.(
+        lang === 'vi'
+          ? 'Cảm ơn bạn! Góp ý đã được gửi tới đội ngũ phát triển.'
+          : 'Thank you! Your feedback has been sent.',
+      );
+    } catch (err) {
+      onToast?.((err as Error).message);
+    } finally {
+      setSendingFeedback(false);
+    }
+  };
 
   return (
   <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -471,6 +518,141 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Voluntary Feedback & Bug Report Card */}
+      <form
+        onSubmit={(e) => void handleSubmitFeedback(e)}
+        className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3 shadow-xs"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+              <MessageSquarePlus className="w-4 h-4 text-brand" />
+              <span>{lang === 'vi' ? 'Góp ý & Báo lỗi' : 'Feedback & Bug Report'}</span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+              {lang === 'vi'
+                ? 'Chỉ nội dung bạn tự điền tại đây mới được gửi đi. Dữ liệu quỹ và số tiền của bạn luôn hoàn toàn riêng tư.'
+                : 'Only what you submit here is sent. Your workspace ledgers and amounts always stay strictly private.'}
+            </p>
+          </div>
+        </div>
+
+        {isLocalMode || !userUid ? (
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {lang === 'vi'
+                ? 'Đăng nhập Google để gửi góp ý hoặc báo lỗi trực tuyến tới quản trị viên.'
+                : 'Sign in with Google to send online feedback or bug reports.'}
+            </p>
+            {onRequestGoogleSignIn && (
+              <button
+                type="button"
+                disabled={signingInGoogle}
+                onClick={onRequestGoogleSignIn}
+                className="h-8 px-3 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                <span>{lang === 'vi' ? 'Đăng nhập Google' : 'Sign in with Google'}</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'BUG', vi: 'Báo lỗi', en: 'Bug' },
+                  { id: 'FEATURE', vi: 'Đề xuất', en: 'Idea' },
+                  { id: 'QUESTION', vi: 'Hỏi đáp', en: 'Question' },
+                  { id: 'OTHER', vi: 'Khác', en: 'Other' },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => handleCategoryChange(cat.id)}
+                  className={`h-8 rounded-lg border text-[11px] font-semibold transition-colors ${
+                    fbCategory === cat.id
+                      ? 'border-brand bg-sky-50 text-brand'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {lang === 'vi' ? cat.vi : cat.en}
+                </button>
+              ))}
+            </div>
+
+            <textarea
+              rows={3}
+              required
+              minLength={3}
+              maxLength={1500}
+              value={fbMessage}
+              onChange={(e) => setFbMessage(e.target.value)}
+              placeholder={
+                lang === 'vi'
+                  ? 'Mô tả lỗi bạn gặp phải hoặc ý tưởng cải tiến...'
+                  : 'Describe an issue or share a suggestion...'
+              }
+              className="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-brand/25"
+            />
+
+            <input
+              type="text"
+              maxLength={200}
+              value={fbContact}
+              onChange={(e) => setFbContact(e.target.value)}
+              placeholder={
+                lang === 'vi'
+                  ? 'Email / Zalo liên hệ lại (tùy chọn, có thể để trống)'
+                  : 'Contact email / handle (optional)'
+              }
+              className="w-full h-9 px-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-brand/25"
+            />
+
+            <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer leading-relaxed">
+              <input
+                type="checkbox"
+                checked={fbIncludeDiag}
+                onChange={(e) => setFbIncludeDiag(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300"
+              />
+              <span>
+                {lang === 'vi'
+                  ? 'Đính kèm log lỗi kỹ thuật gần nhất (đã che sạch email, số tiền và mã riêng tư)'
+                  : 'Include recent technical error log (emails, amounts & tokens redacted)'}
+              </span>
+            </label>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-[11px] text-emerald-700 font-medium">
+                {feedbackSentOnce
+                  ? lang === 'vi'
+                    ? 'Đã gửi thành công!'
+                    : 'Sent!'
+                  : ''}
+              </span>
+              <button
+                type="submit"
+                disabled={sendingFeedback || fbMessage.trim().length < 3}
+                className="h-9 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {sendingFeedback
+                    ? lang === 'vi'
+                      ? 'Đang gửi...'
+                      : 'Sending...'
+                    : lang === 'vi'
+                      ? 'Gửi góp ý'
+                      : 'Send Feedback'}
+                </span>
+              </button>
+            </div>
+          </>
+        )}
+      </form>
     </div>
   </div>
   );

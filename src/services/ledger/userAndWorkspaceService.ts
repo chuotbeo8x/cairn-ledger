@@ -229,11 +229,13 @@ export function subscribeUserWorkspaces(
 
   const cleanEmail = (email || '').trim().toLowerCase();
   let emitTimer: ReturnType<typeof setTimeout> | null = null;
+  let hasEmitted = false;
   let disposed = false;
 
   const flushEmit = () => {
     emitTimer = null;
     if (disposed) return;
+    hasEmitted = true;
     const merged = new Map<string, Workspace>([...byEmail, ...byUid]);
     const list = Array.from(merged.values())
       .filter((w) => {
@@ -268,7 +270,11 @@ export function subscribeUserWorkspaces(
           const w = d.data() as Workspace;
           byUid.set(w.id, w);
         }
-        scheduleEmit();
+        if (!hasEmitted) {
+          flushEmit();
+        } else {
+          scheduleEmit();
+        }
       },
       (error) => {
         if (disposed || !getActiveUid()) return;

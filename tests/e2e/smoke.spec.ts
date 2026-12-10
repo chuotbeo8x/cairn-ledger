@@ -100,9 +100,7 @@ test.describe('Cairn Ledger public routes & PWA E2E smoke tests', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('Unauthenticated /import route renders restore prompt and allows returning home', async ({
-    page,
-  }) => {
+  test('Retired /import route redirects to the landing page', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -110,12 +108,7 @@ test.describe('Cairn Ledger public routes & PWA E2E smoke tests', () => {
     await page.route('**/*firebaseio.com/**', (route) => route.abort());
 
     await page.goto('/import', { waitUntil: 'domcontentloaded' });
-    await expect(
-      page.getByRole('heading', { name: 'Khôi phục Quỹ Cũ' }),
-    ).toBeVisible();
-
-    await expect(page.getByRole('button', { name: /Google/i })).toBeVisible();
-    await page.getByRole('button', { name: /Về trang chủ/i }).click();
+    await expect(page).toHaveURL(/\/$/);
 
     await expect(
       page.getByRole('heading', {

@@ -15,6 +15,8 @@
  * cách app đang hiển thị dữ liệu cũ. Script chạy lại nhiều lần cũng an toàn: chỉ bổ sung trường còn thiếu.
  */
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inferLegacySystemKind } from '../src/core/ledgerMath.ts';
 import { SYSTEM_KINDS } from '../src/types/ledger.ts';
 
@@ -136,7 +138,9 @@ async function main() {
   if (!apply) console.log('\nChưa ghi gì. Thêm --apply để ghi thật (nên sao lưu trước).');
 }
 
-const isDirectRun = process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop());
+// path.basename hiểu cả dấu \ của Windows lẫn dấu / của macOS / Linux.
+const isDirectRun =
+  Boolean(process.argv[1]) && path.basename(fileURLToPath(import.meta.url)) === path.basename(process.argv[1]);
 if (isDirectRun) {
   main().catch((err) => {
     console.error(err);

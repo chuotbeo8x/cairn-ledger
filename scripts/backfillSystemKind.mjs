@@ -7,11 +7,14 @@
  * Cách chạy (cần quyền quản trị dự án Firebase qua Application Default Credentials):
  *   npm i --no-save firebase-admin
  *   GOOGLE_APPLICATION_CREDENTIALS=/duong/dan/service-account.json \
- *     npx tsx scripts/backfillSystemKind.mjs --project <firebase-project-id> [--workspace <ws_id>] [--apply]
+ *     npx tsx scripts/backfillSystemKind.mjs --project <firebase-project-id> [--database <db_id>] [--workspace <ws_id>] [--apply]
+ *
+ * --database: mặc định lấy từ firebase.json (cùng cơ sở dữ liệu mà lệnh triển khai luật dùng).
  *
  * Cách đoán loại bút toán dùng đúng hàm `inferLegacySystemKind` của app, nên kết quả khớp với
  * cách app đang hiển thị dữ liệu cũ. Script chạy lại nhiều lần cũng an toàn: chỉ bổ sung trường còn thiếu.
  */
+import fs from 'node:fs';
 import { inferLegacySystemKind } from '../src/core/ledgerMath.ts';
 import { SYSTEM_KINDS } from '../src/types/ledger.ts';
 
@@ -21,6 +24,16 @@ const PARENT_TYPE_MARKER = /\[PARENT_TYPE:([A-Z_]+)\]/;
 function readArg(name) {
   const idx = process.argv.indexOf(name);
   return idx >= 0 ? process.argv[idx + 1] : '';
+}
+
+/** Cơ sở dữ liệu Firestore mặc định của dự án, đọc từ firebase.json (khớp với nơi triển khai luật). */
+function defaultDatabaseId() {
+  try {
+    const config = JSON.parse(fs.readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
+    return config?.firestore?.database || '(default)';
+  } catch {
+    return '(default)';
+  }
 }
 
 async function loadAdmin() {
@@ -66,6 +79,7 @@ async function main() {
   const projectId = readArg('--project');
   const onlyWorkspaceId = readArg('--workspace');
   const apply = process.argv.includes('--apply');
+  const databaseId = readArg('--database') || defaultDatabaseId();
   if (!projectId) {
     console.error('Thiếu --project <firebase-project-id>.');
     process.exit(1);
@@ -73,9 +87,9 @@ async function main() {
 
   const { app, firestore } = await loadAdmin();
   app.initializeApp({ projectId });
-  const db = firestore.getFirestore();
+  const db = firestore.getFirestore(databaseId);
 
-  console.log(`Dự án: ${projectId} | Chế độ: ${apply ? 'GHI THẬT' : 'chạy thử (không ghi)'}`);
+  console.log(`Dự án: ${projectId} | Cơ sở dữ liệu: ${databaseId} | Chế độ: ${apply ? 'GHI THẬT' : 'chạy thử (không ghi)'}`);
 
   const workspaceIds = onlyWorkspaceId
     ? [onlyWorkspaceId]

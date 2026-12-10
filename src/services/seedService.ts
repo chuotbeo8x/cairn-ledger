@@ -246,6 +246,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       splits: [],
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: '',
@@ -278,6 +282,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       splits: [],
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: '',
@@ -310,6 +318,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       splits: seafoodSplit.splits,
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: 'bill_haisan_beman.jpg',
@@ -342,6 +354,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       splits: carSplit.splits,
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: '',
@@ -379,6 +395,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       }).splits,
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: 'booking_mykhe_usd.pdf',
@@ -716,6 +736,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       splits: [],
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: '',
@@ -748,6 +772,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       splits: [{ member_id: oStaff.id, weight: 1, amount: 10000000 }],
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: 'phieu_tam_ung_02.pdf',
@@ -783,6 +811,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       ],
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '0301234567',
       e_invoice_number: '00001829',
       receipt_filename: 'HD_Bitexco_00001829.xml',
@@ -818,6 +850,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
       ],
       parent_transaction_id: '',
       transfer_tag: '',
+
+      system_kind: '',
+
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: 'de_nghi_chi_ads.pdf',
@@ -1007,6 +1043,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
     splits: [],
     parent_transaction_id: '',
     transfer_tag: '',
+
+    system_kind: '',
+
+    parent_tx_type: '',
     e_invoice_tax_code: '',
     e_invoice_number: '',
     receipt_filename: '',
@@ -1039,6 +1079,10 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
     splits: [{ member_id: pOwner.id, weight: 1, amount: 2450000 }],
     parent_transaction_id: '',
     transfer_tag: '',
+
+    system_kind: '',
+
+    parent_tx_type: '',
     e_invoice_tax_code: '',
     e_invoice_number: '',
     receipt_filename: '',

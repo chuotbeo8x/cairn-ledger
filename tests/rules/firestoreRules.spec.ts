@@ -128,6 +128,8 @@ function baseTxDoc(overrides: Record<string, unknown> = {}) {
     splits: [{ member_id: 'm1', weight: 1, amount: 100_000 }],
     parent_transaction_id: '',
     transfer_tag: '',
+    system_kind: '',
+    parent_tx_type: '',
     e_invoice_tax_code: '',
     e_invoice_number: '',
     receipt_filename: '',
@@ -1441,7 +1443,7 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
     );
 
     // The trimmed checks still reject what they used to reject:
-    // unknown extra key (with a known key dropped so the count stays 30)
+    // unknown extra key (with a known key dropped so the count stays 32)
     const { receipt_filename: _dropped, ...withoutReceipt } = memberTx('tx_bad_keys');
     await assertFails(
       setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_bad_keys'), { ...withoutReceipt, hacked_field: 'x' }),
@@ -1576,5 +1578,231 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       ),
     );
     await assertFails(getDoc(doc(ctxFor('uid_stranger'), 'workspaces/ws_1/receipt_backups/tx_1')));
+  });
+
+  describe('money bug fixes (12/2026)', () => {
+    const ownerCtx = () =>
+      testEnv.authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true }).firestore();
+    const memberCtx = () =>
+      testEnv.authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true }).firestore();
+
+    async function seedApprovalOffWorkspace() {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc({ approval_required: false }));
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+        await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+      });
+    }
+
+    const memberTx = (id: string, overrides: Record<string, unknown> = {}) =>
+      baseTxDoc({
+        id,
+        tx_type: 'CONTRIBUTION',
+        status: 'APPROVED',
+        payer_member_id: 'm_member',
+        split_mode: 'NONE',
+        splits: [],
+        created_by_uid: 'uid_member',
+        created_by_member_id: 'm_member',
+        approved_by_member_id: 'm_member',
+        ...overrides,
+      });
+
+    it('with approval off, a MEMBER cannot post carry-over or system entries (negative splits) but can still post normal ones', async () => {
+      await seedApprovalOffWorkspace();
+      const memberDb = memberCtx();
+      const ownerDb = ownerCtx();
+
+      // Normal self contribution still works when approval is off
+      await assertSucceeds(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_ok'), memberTx('tx_ok')));
+
+      // CARRY_OVER_IN with a negative split (wipes another member's debt) is denied
+      await assertFails(
+        setDoc(
+          doc(memberDb, 'workspaces/ws_1/transactions/tx_carry'),
+          memberTx('tx_carry', {
+            tx_type: 'TRANSFER',
+            transfer_tag: 'CARRY_OVER_IN',
+            payer_member_id: 'SYSTEM_POOL',
+            split_mode: 'EXACT_AMOUNT',
+            splits: [{ member_id: 'm_owner', weight: 1, amount: -500_000 }],
+          }),
+        ),
+      );
+      // CARRY_OVER_OUT (money leaving the pool) is denied
+      await assertFails(
+        setDoc(
+          doc(memberDb, 'workspaces/ws_1/transactions/tx_out'),
+          memberTx('tx_out', { tx_type: 'TRANSFER', transfer_tag: 'CARRY_OVER_OUT', payer_member_id: 'SYSTEM_POOL' }),
+        ),
+      );
+      // A plain-looking entry that claims to be a system entry is denied
+      await assertFails(
+        setDoc(
+          doc(memberDb, 'workspaces/ws_1/transactions/tx_kind'),
+          memberTx('tx_kind', { system_kind: 'SETTLEMENT_COLLECT' }),
+        ),
+      );
+      // The owner can still post carry-over entries
+      await assertSucceeds(
+        setDoc(
+          doc(ownerDb, 'workspaces/ws_1/transactions/tx_owner_carry'),
+          baseTxDoc({
+            id: 'tx_owner_carry',
+            tx_type: 'TRANSFER',
+            transfer_tag: 'CARRY_OVER_IN',
+            system_kind: 'OVERDUE_DEBT_CLEAR',
+            split_mode: 'EXACT_AMOUNT',
+            splits: [{ member_id: 'm_member', weight: 1, amount: -500_000 }],
+          }),
+        ),
+      );
+      // Old 30-field shape (no system_kind / parent_tx_type) is rejected for new writes
+      const { system_kind: _k, parent_tx_type: _p, ...legacyShape } = memberTx('tx_legacy');
+      await assertFails(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_legacy'), legacyShape));
+    });
+
+    it('parent_tx_type must match the real parent transaction', async () => {
+      await seedApprovalOffWorkspace();
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(
+          doc(ctx.firestore(), 'workspaces/ws_1/transactions/tx_parent_exp'),
+          baseTxDoc({ id: 'tx_parent_exp', tx_type: 'EXPENSE' }),
+        );
+      });
+      const memberDb = memberCtx();
+      const refund = (id: string, overrides: Record<string, unknown>) =>
+        memberTx(id, { tx_type: 'REFUND', payer_member_id: 'SYSTEM_POOL', ...overrides });
+
+      await assertSucceeds(
+        setDoc(
+          doc(memberDb, 'workspaces/ws_1/transactions/tx_refund_ok'),
+          refund('tx_refund_ok', { parent_transaction_id: 'tx_parent_exp', parent_tx_type: 'EXPENSE' }),
+        ),
+      );
+      // Claiming the parent was a CONTRIBUTION changes how the refund is booked -> denied
+      await assertFails(
+        setDoc(
+          doc(memberDb, 'workspaces/ws_1/transactions/tx_refund_lie'),
+          refund('tx_refund_lie', { parent_transaction_id: 'tx_parent_exp', parent_tx_type: 'CONTRIBUTION' }),
+        ),
+      );
+      // A parent type without any parent is denied
+      await assertFails(
+        setDoc(
+          doc(memberDb, 'workspaces/ws_1/transactions/tx_refund_orphan'),
+          refund('tx_refund_orphan', { parent_tx_type: 'CONTRIBUTION' }),
+        ),
+      );
+    });
+
+    it('allows the one-shot atomic cycle rollover for the owner, but not a late carry-out into an already closed cycle', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+        await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('SETTLING'));
+        await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_old'), baseCycleDoc('CLOSED', { id: 'cyc_old' }));
+      });
+      const ownerDb = ownerCtx();
+
+      await assertSucceeds(
+        runTransaction(ownerDb, async (tx) => {
+          const wsRef = doc(ownerDb, 'workspaces/ws_1');
+          const srcRef = doc(ownerDb, 'workspaces/ws_1/cycles/cyc_1');
+          const nextRef = doc(ownerDb, 'workspaces/ws_1/cycles/cyc_1_next');
+          const wsSnap = await tx.get(wsRef);
+          await tx.get(srcRef);
+          await tx.get(nextRef);
+          const seq = wsSnap.data()?.next_server_seq as number;
+          tx.set(
+            doc(ownerDb, 'workspaces/ws_1/transactions/tx_cyc_1_rollout'),
+            baseTxDoc({
+              id: 'tx_cyc_1_rollout',
+              server_seq: seq,
+              tx_type: 'TRANSFER',
+              transfer_tag: 'CARRY_OVER_OUT',
+              system_kind: 'ROLLOVER_OUT',
+              split_mode: 'NONE',
+              splits: [],
+            }),
+          );
+          tx.set(
+            doc(ownerDb, 'workspaces/ws_1/transactions/tx_cyc_1_rollin'),
+            baseTxDoc({
+              id: 'tx_cyc_1_rollin',
+              cycle_id: 'cyc_1_next',
+              server_seq: seq,
+              tx_type: 'TRANSFER',
+              transfer_tag: 'CARRY_OVER_IN',
+              system_kind: 'ROLLOVER_IN',
+              split_mode: 'NONE',
+              splits: [{ member_id: 'm_member', weight: 1, amount: -50_000 }],
+            }),
+          );
+          tx.update(wsRef, { next_server_seq: seq + 1, updated_at: NOW });
+          tx.set(nextRef, baseCycleDoc('OPEN', { id: 'cyc_1_next', source_cycle_id: 'cyc_1', opening_pool_balance: 100_000 }));
+          tx.set(doc(ownerDb, 'workspaces/ws_1/overdue_debts/dbt_cyc_1_m_x'), {
+            id: 'dbt_cyc_1_m_x',
+            workspace_id: 'ws_1',
+            source_cycle_id: 'cyc_1',
+            member_id: 'm_x',
+            member_name: 'X',
+            amount: 20_000,
+            status: 'OPEN',
+            settled_at: '',
+            created_at: NOW,
+          });
+          tx.update(srcRef, { status: 'CLOSED', closed_at: NOW, end_date: '2026-12-31' });
+        }),
+      );
+
+      // A carry-out into a cycle that was already closed before this write is still denied
+      await assertFails(
+        setDoc(
+          doc(ownerDb, 'workspaces/ws_1/transactions/tx_late_rollout'),
+          baseTxDoc({
+            id: 'tx_late_rollout',
+            cycle_id: 'cyc_old',
+            tx_type: 'TRANSFER',
+            transfer_tag: 'CARRY_OVER_OUT',
+            system_kind: 'ROLLOVER_OUT',
+            split_mode: 'NONE',
+            splits: [],
+          }),
+        ),
+      );
+    });
+
+    it('still lets the author edit an old pending transaction saved before the new fields existed', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+        await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+        const { system_kind: _k, parent_tx_type: _p, ...legacyPending } = memberTx('tx_old_pending', {
+          tx_type: 'EXPENSE',
+          status: 'PENDING',
+          approved_by_member_id: '',
+          split_mode: 'EQUAL',
+          splits: [{ member_id: 'm_member', weight: 1, amount: 100_000 }],
+        });
+        await setDoc(doc(db, 'workspaces/ws_1/transactions/tx_old_pending'), legacyPending);
+      });
+      const memberDb = memberCtx();
+      await assertSucceeds(
+        updateDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_old_pending'), { title: 'Cafe sửa', updated_at: NOW }),
+      );
+      // ...but cannot sneak a system kind onto it
+      await assertFails(
+        updateDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_old_pending'), {
+          system_kind: 'OVERDUE_DEBT_CLEAR',
+          updated_at: NOW,
+        }),
+      );
+    });
   });
 });

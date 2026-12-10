@@ -2304,6 +2304,15 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                         setBusy(true);
                         try {
                           const openCycleTarget = cycles.find((c) => c.status === 'OPEN');
+                          if (!openCycleTarget) {
+                            // Tiền thu nợ phải vào sổ của một kỳ đang mở, nếu không quỹ sẽ lệch.
+                            onToast(
+                              lang === 'vi'
+                                ? 'Cần mở một kỳ quỹ trước khi ghi nhận thu nợ quá hạn.'
+                                : 'Open a fund cycle before recording an overdue debt payment.',
+                            );
+                            return;
+                          }
                           await settleOverdueDebt(workspace.id, d, actorMember, {
                             workspace,
                             activeCycle: openCycleTarget,
@@ -2311,13 +2320,9 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                             paymentAccountId: accounts[0]?.id || '',
                           });
                           onToast(
-                            openCycleTarget
-                              ? lang === 'vi'
-                                ? 'Đã tất toán nợ quá hạn và ghi nhận thu quỹ.'
-                                : 'Overdue debt settled and posted to ledger.'
-                              : lang === 'vi'
-                                ? 'Đã tất toán công nợ quá hạn.'
-                                : 'Overdue debt settled.',
+                            lang === 'vi'
+                              ? 'Đã thu nợ quá hạn và ghi vào sổ quỹ.'
+                              : 'Overdue debt collected and posted to the ledger.',
                           );
                         } catch (err) {
                           onToast((err as Error).message);

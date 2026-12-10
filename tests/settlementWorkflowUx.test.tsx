@@ -520,7 +520,7 @@ describe('ledgerMath: collectDebtsOnly & computeCarriedCredits', () => {
 });
 
 describe('cycleAndSettlementService: single-active-cycle rule & single refund', () => {
-  it('createNewCycle blocks when an OPEN or SETTLING cycle exists unless sourceCycleId is set', async () => {
+  it('createNewCycle blocks when an OPEN or SETTLING cycle exists', async () => {
     const ws = makeWorkspace();
     const owner = makeMember('m_owner', 'Chủ nhóm');
     putDoc(`workspaces/${ws.id}`, ws);

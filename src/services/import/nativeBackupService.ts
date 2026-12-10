@@ -14,7 +14,9 @@ import {
   RecurringRule,
   SettlementItem,
   SubGroup,
+  SYSTEM_KINDS,
   SYSTEM_POOL_ID,
+  SystemKind,
   TransactionSplit,
   TxType,
   UnmatchedIncoming,
@@ -26,9 +28,16 @@ import {
   generateToken,
   getMemberSubGroupIds,
   getLocalTodayIso,
+  inferLegacySystemKind,
   normalizeSubGroupIds,
 } from "../../core/ledgerMath.ts";
 import { ImportFundResult, ImportProgress, nowIso, parseIso } from "./shared.ts";
+
+const RESTORABLE_TX_TYPES: readonly TxType[] = ['CONTRIBUTION', 'EXPENSE', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER'];
+
+function normalizeRestoredTxType(raw: unknown): TxType {
+  return RESTORABLE_TX_TYPES.includes(raw as TxType) ? (raw as TxType) : 'EXPENSE';
+}
 
 export interface NativeBackupWorkspaceEntry {
   id: string;
@@ -551,19 +560,12 @@ export async function importNativeWorkspaceBundle(
   let totalExpenseAmount = 0;
   let totalContributionAmount = 0;
 
+  const srcTxById = new Map(srcTxs.map((t) => [t.id, t]));
   const sortedTxs = [...srcTxs].sort((a, b) => (a.server_seq || 0) - (b.server_seq || 0));
   sortedTxs.forEach((tx, idx) => {
     const newTxId = txIdMap.get(tx.id) || generateId('tx');
     const mappedCycleId = cycleIdMap.get(tx.cycle_id) || fallbackCycleId;
-    const txType: TxType =
-      tx.tx_type === 'CONTRIBUTION' ||
-      tx.tx_type === 'EXPENSE' ||
-      tx.tx_type === 'ADVANCE' ||
-      tx.tx_type === 'SETTLE_ADVANCE' ||
-      tx.tx_type === 'REFUND' ||
-      tx.tx_type === 'TRANSFER'
-        ? tx.tx_type
-        : 'EXPENSE';
+    const txType = normalizeRestoredTxType(tx.tx_type);
     const baseAmount = Math.max(0, Math.round(Number(tx.base_amount) || 0));
     if (txType === 'EXPENSE' && tx.status === 'APPROVED') totalExpenseAmount += baseAmount;
     if (txType === 'CONTRIBUTION' && tx.status === 'APPROVED') totalContributionAmount += baseAmount;
@@ -626,6 +628,13 @@ export async function importNativeWorkspaceBundle(
           tx.transfer_tag === 'CARRY_OVER_IN'
             ? tx.transfer_tag
             : '',
+        // Bản sao lưu cũ chưa có system_kind -> đọc lại theo chữ đúng một lần lúc khôi phục.
+        system_kind: SYSTEM_KINDS.includes(tx.system_kind as SystemKind)
+          ? (tx.system_kind as SystemKind)
+          : inferLegacySystemKind(tx),
+        parent_tx_type: tx.parent_transaction_id && srcTxById.has(tx.parent_transaction_id)
+          ? normalizeRestoredTxType(srcTxById.get(tx.parent_transaction_id)?.tx_type)
+          : '',
         e_invoice_tax_code: String(tx.e_invoice_tax_code || '').slice(0, 32),
         e_invoice_number: String(tx.e_invoice_number || '').slice(0, 64),
         receipt_filename: String(tx.receipt_filename || '').slice(0, 200),

@@ -9,6 +9,7 @@ import {
   PaymentAccount,
   SettlementAlgorithm,
   SplitMode,
+  SystemKind,
   SYSTEM_POOL_ID,
   TransactionSplit,
   TxType,
@@ -470,17 +471,61 @@ export interface CycleLedgerMetrics {
   pending_txs: LedgerTransaction[];
 }
 
-export function getRefundParentType(
-  tx: LedgerTransaction,
-  approvedById: Map<string, LedgerTransaction>,
-): TxType | null {
-  if (tx.tx_type !== 'REFUND') return null;
-  const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
-  if (parentTx) return parentTx.tx_type;
-  if (tx.notes.includes('[PARENT_TYPE:CONTRIBUTION]')) return 'CONTRIBUTION';
-  if (tx.notes.includes('[PARENT_TYPE:ADVANCE]')) return 'ADVANCE';
-  if (tx.notes.includes('[PARENT_TYPE:SETTLE_ADVANCE]')) return 'SETTLE_ADVANCE';
-  if (tx.notes.includes('[PARENT_TYPE:EXPENSE]')) return 'EXPENSE';
+const REFUND_PARENT_TYPES: readonly TxType[] = ['CONTRIBUTION', 'ADVANCE', 'SETTLE_ADVANCE', 'EXPENSE'];
+
+/**
+ * Đọc loại bút toán hệ thống từ chữ trong tiêu đề / ghi chú.
+ * CHỈ dùng cho dữ liệu cũ chưa có trường system_kind (trước bản sửa 12/2026).
+ * Đây là nơi duy nhất còn đoán theo chữ; script backfill, khôi phục sao lưu và nhập dữ liệu cũ đều gọi hàm này.
+ */
+export function inferLegacySystemKind(
+  tx: Pick<LedgerTransaction, 'tx_type' | 'transfer_tag' | 'title' | 'notes' | 'parent_transaction_id' | 'payer_member_id'>,
+): SystemKind {
+  const title = tx.title || '';
+  const notes = tx.notes || '';
+  const isCarryOut = tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_OUT';
+  const isCarryIn = tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_IN';
+
+  if (notes.includes('[UNDO_STL:')) return 'SETTLEMENT_UNDO';
+  if (notes.includes('[STL:')) {
+    if (tx.tx_type === 'CONTRIBUTION') return 'SETTLEMENT_COLLECT';
+    if (isCarryOut && !tx.parent_transaction_id) return 'SETTLEMENT_PAYOUT';
+    if (isCarryIn) return tx.payer_member_id === SYSTEM_POOL_ID ? 'SETTLEMENT_PAYOUT_ADJUST' : 'SETTLEMENT_P2P';
+  }
+  if (isCarryOut) {
+    if (!tx.parent_transaction_id && title.startsWith('Chi quyết toán')) return 'SETTLEMENT_PAYOUT';
+    if (tx.parent_transaction_id && (title.includes('Chi quyết toán') || notes.includes('[SETTLEMENT_PAYOUT]'))) {
+      return 'SETTLEMENT_UNDO';
+    }
+    if (!tx.parent_transaction_id && notes.includes('[ROLLOVER_IN]')) return 'ROLLOVER_OUT';
+  }
+  if (isCarryIn) {
+    if (title.startsWith('Kết chuyển số dư thành viên')) return 'MEMBER_CARRY_IN';
+    if (
+      notes.includes('[ROLLOVER_IN]') ||
+      title.startsWith('Nhận kết chuyển đầu kỳ') ||
+      title.startsWith('Carry-over')
+    ) {
+      return 'ROLLOVER_IN';
+    }
+  }
+  if (tx.tx_type === 'CONTRIBUTION') {
+    if (notes.includes('[OVERDUE_DEBT:')) return 'OVERDUE_DEBT_COLLECT';
+    if (title.startsWith('Thu quyết toán')) return 'SETTLEMENT_COLLECT';
+  }
+  return '';
+}
+
+/** Loại bút toán hệ thống: ưu tiên trường dữ liệu, chỉ đoán theo chữ khi là dữ liệu cũ. */
+export function getSystemKind(tx: LedgerTransaction): SystemKind {
+  if (typeof tx.system_kind === 'string') return tx.system_kind;
+  return inferLegacySystemKind(tx);
+}
+
+function inferLegacyRefundParentType(tx: LedgerTransaction): TxType | null {
+  for (const type of REFUND_PARENT_TYPES) {
+    if (tx.notes.includes(`[PARENT_TYPE:${type}]`)) return type;
+  }
   if (
     tx.splits.length === 0 &&
     tx.payer_member_id !== SYSTEM_POOL_ID &&
@@ -489,6 +534,17 @@ export function getRefundParentType(
     return 'CONTRIBUTION';
   }
   return null;
+}
+
+export function getRefundParentType(
+  tx: LedgerTransaction,
+  approvedById: Map<string, LedgerTransaction>,
+): TxType | null {
+  if (tx.tx_type !== 'REFUND') return null;
+  const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
+  if (parentTx) return parentTx.tx_type;
+  if (typeof tx.parent_tx_type === 'string') return tx.parent_tx_type || null;
+  return inferLegacyRefundParentType(tx);
 }
 
 export function isContributionRefundTx(
@@ -505,14 +561,23 @@ export function isAdvanceRefundTx(
   return getRefundParentType(tx, approvedById) === 'ADVANCE';
 }
 
+/**
+ * Bút toán nhận số dư từ kỳ trước (hoặc xoá nợ quá hạn đã thu). Phần công nợ thành viên của
+ * các bút toán này đã được tính ở kỳ trước nên bị loại khỏi phép kiểm tra cân bằng của kỳ này.
+ */
 export function isInterCycleCarryOverInTx(tx: LedgerTransaction): boolean {
+  if (tx.tx_type !== 'TRANSFER' || tx.transfer_tag !== 'CARRY_OVER_IN') return false;
+  const kind = getSystemKind(tx);
+  return kind === 'ROLLOVER_IN' || kind === 'MEMBER_CARRY_IN' || kind === 'OVERDUE_DEBT_CLEAR';
+}
+
+/** Khoản quỹ chi trả cho thành viên khi quyết toán (tiền thật ra khỏi quỹ). */
+export function isSettlementPayoutTx(tx: LedgerTransaction): boolean {
   return (
     tx.tx_type === 'TRANSFER' &&
-    tx.transfer_tag === 'CARRY_OVER_IN' &&
-    (tx.notes.includes('[ROLLOVER_IN]') ||
-      tx.title.startsWith('Kết chuyển số dư thành viên') ||
-      tx.title.startsWith('Nhận kết chuyển đầu kỳ') ||
-      tx.title.startsWith('Carry-over'))
+    tx.transfer_tag === 'CARRY_OVER_OUT' &&
+    !tx.parent_transaction_id &&
+    getSystemKind(tx) === 'SETTLEMENT_PAYOUT'
   );
 }
 
@@ -523,11 +588,9 @@ export function isSettlementPayoutReversalTx(
   if (tx.tx_type !== 'TRANSFER' || tx.transfer_tag !== 'CARRY_OVER_OUT' || !tx.parent_transaction_id) {
     return false;
   }
-  return Boolean(
-    approvedById.get(tx.parent_transaction_id)?.title.startsWith('Chi quyết toán') ||
-      tx.title.includes('Chi quyết toán') ||
-      tx.notes.includes('[SETTLEMENT_PAYOUT]'),
-  );
+  if (getSystemKind(tx) === 'SETTLEMENT_UNDO') return true;
+  const parentTx = approvedById.get(tx.parent_transaction_id);
+  return Boolean(parentTx && getSystemKind(parentTx) === 'SETTLEMENT_PAYOUT');
 }
 
 /**
@@ -556,7 +619,7 @@ export function classifyCashBookEntry(
     if (tx.parent_transaction_id) {
       return isSettlementPayoutReversalTx(tx, approvedById) ? 'IN' : null;
     }
-    return tx.title.startsWith('Chi quyết toán') ? 'OUT' : null;
+    return isSettlementPayoutTx(tx) ? 'OUT' : null;
   }
   return null;
 }
@@ -757,7 +820,7 @@ export function computeCycleMetrics(
       }
     } else if (tx.tx_type === 'TRANSFER') {
       if (tx.transfer_tag === 'CARRY_OVER_OUT') {
-        const isSettlementPayout = tx.title.startsWith('Chi quyết toán');
+        const isSettlementPayout = isSettlementPayoutTx(tx);
         const isSettlementPayoutReversal = isSettlementPayoutReversalTx(tx, approvedById);
         if (tx.parent_transaction_id) {
           if (isSettlementPayoutReversal) {
@@ -1203,7 +1266,7 @@ export function computeFundAndAccountBalances(
           if (tx.payment_account_id && accountBalances.has(tx.payment_account_id)) {
             accountBalances.set(tx.payment_account_id, (accountBalances.get(tx.payment_account_id) ?? 0) + tx.base_amount);
           }
-        } else if (!tx.parent_transaction_id && tx.title.startsWith('Chi quyết toán')) {
+        } else if (isSettlementPayoutTx(tx)) {
           if (f) {
             f.balance -= tx.base_amount;
           }
@@ -1330,7 +1393,7 @@ export function computeCycleFundAndAccountDeltas(
             f.balance += tx.base_amount;
           }
           addAccount(tx.payment_account_id, tx.base_amount);
-        } else if (!tx.parent_transaction_id && tx.title.startsWith('Chi quyết toán')) {
+        } else if (isSettlementPayoutTx(tx)) {
           if (f) {
             f.balance -= tx.base_amount;
           }

@@ -10,6 +10,7 @@ import {
   PaymentAccount,
   SettlementItem,
   SplitMode,
+  SystemKind,
   SYSTEM_POOL_ID,
   TransactionSplit,
   TxType,
@@ -445,6 +446,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
     split_mode: SplitMode;
     splits: TransactionSplit[];
     transfer_tag: '' | 'INTERNAL' | 'CARRY_OVER_OUT' | 'CARRY_OVER_IN';
+    system_kind?: SystemKind;
     occurred_at: string;
     created_at: string;
     updated_at: string;
@@ -696,6 +698,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
             split_mode: 'NONE',
             splits: [],
             transfer_tag: '',
+            system_kind: 'SETTLEMENT_COLLECT',
             occurred_at: occurredAt,
             created_at: parseIso(p.paidAt || p.confirmedAt || p.createdAt, occurredAt),
             updated_at: parseIso(p.updatedAt || p.paidAt || p.confirmedAt, occurredAt),
@@ -714,6 +717,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
             split_mode: 'NONE',
             splits: [],
             transfer_tag: 'CARRY_OVER_OUT',
+            system_kind: 'SETTLEMENT_PAYOUT',
             occurred_at: occurredAt,
             created_at: parseIso(p.paidAt || p.confirmedAt || p.createdAt, occurredAt),
             updated_at: parseIso(p.updatedAt || p.paidAt || p.confirmedAt, occurredAt),
@@ -732,6 +736,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
             split_mode: 'EXACT_AMOUNT',
             splits: [{ member_id: toId, weight: 1, amount: -pAmt }],
             transfer_tag: 'CARRY_OVER_IN',
+            system_kind: 'SETTLEMENT_PAYOUT_ADJUST',
             occurred_at: occurredAt,
             created_at: parseIso(p.paidAt || p.confirmedAt || p.createdAt, occurredAt),
             updated_at: parseIso(p.updatedAt || p.paidAt || p.confirmedAt, occurredAt),
@@ -754,6 +759,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
               { member_id: toId, weight: 1, amount: -pAmt },
             ],
             transfer_tag: 'CARRY_OVER_IN',
+            system_kind: 'SETTLEMENT_P2P',
             occurred_at: occurredAt,
             created_at: parseIso(p.paidAt || p.confirmedAt || p.createdAt, occurredAt),
             updated_at: parseIso(p.updatedAt || p.paidAt || p.confirmedAt, occurredAt),
@@ -797,6 +803,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
           split_mode: 'EXACT_AMOUNT',
           splits: carrySplits.slice(0, 50),
           transfer_tag: 'CARRY_OVER_IN',
+          system_kind: 'MEMBER_CARRY_IN',
           occurred_at: cyStartIso,
           created_at: cyStartIso,
           updated_at: cyStartIso,
@@ -851,6 +858,8 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
       splits: it.splits,
       parent_transaction_id: '',
       transfer_tag: it.transfer_tag,
+      system_kind: it.system_kind ?? '',
+      parent_tx_type: '',
       e_invoice_tax_code: '',
       e_invoice_number: '',
       receipt_filename: '',

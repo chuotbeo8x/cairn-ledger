@@ -26,6 +26,37 @@ export type TxStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 export type SplitMode = 'EQUAL' | 'EXACT_AMOUNT' | 'PERCENTAGE' | 'WEIGHTED' | 'NONE';
 export type TransferTag = '' | 'INTERNAL' | 'CARRY_OVER_OUT' | 'CARRY_OVER_IN';
 
+/**
+ * Loại bút toán do hệ thống tự sinh. Lưu thành trường riêng để kế toán không phải đoán
+ * từ tiêu đề / ghi chú do người dùng gõ. '' = giao dịch thường do người dùng nhập.
+ */
+export type SystemKind =
+  | ''
+  | 'ROLLOVER_OUT'
+  | 'ROLLOVER_IN'
+  | 'MEMBER_CARRY_IN'
+  | 'SETTLEMENT_COLLECT'
+  | 'SETTLEMENT_PAYOUT'
+  | 'SETTLEMENT_PAYOUT_ADJUST'
+  | 'SETTLEMENT_P2P'
+  | 'SETTLEMENT_UNDO'
+  | 'OVERDUE_DEBT_COLLECT'
+  | 'OVERDUE_DEBT_CLEAR';
+
+export const SYSTEM_KINDS: readonly SystemKind[] = [
+  '',
+  'ROLLOVER_OUT',
+  'ROLLOVER_IN',
+  'MEMBER_CARRY_IN',
+  'SETTLEMENT_COLLECT',
+  'SETTLEMENT_PAYOUT',
+  'SETTLEMENT_PAYOUT_ADJUST',
+  'SETTLEMENT_P2P',
+  'SETTLEMENT_UNDO',
+  'OVERDUE_DEBT_COLLECT',
+  'OVERDUE_DEBT_CLEAR',
+];
+
 export type RecurringRuleKind = 'CONTRIBUTION_CALL' | 'FIXED_EXPENSE';
 export type RecurringCadence = 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'PER_CYCLE';
 
@@ -216,6 +247,10 @@ export interface LedgerTransaction {
   splits: TransactionSplit[];
   parent_transaction_id: string;
   transfer_tag: TransferTag;
+  /** Có từ bản sửa lỗi 12/2026. Dữ liệu cũ thiếu trường này -> đọc qua inferLegacySystemKind. */
+  system_kind?: SystemKind;
+  /** Loại giao dịch gốc (cho REFUND / SETTLE_ADVANCE / hoàn tác). '' khi không có gốc. */
+  parent_tx_type?: TxType | '';
   e_invoice_tax_code: string;
   e_invoice_number: string;
   receipt_filename: string;

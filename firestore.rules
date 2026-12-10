@@ -383,16 +383,22 @@ service cloud.firestore {
         data.updated_at is string && data.updated_at.size() <= 64;
     }
 
-    // Exact key set: every one of the 30 allowed fields below is read (and type-checked) here
+    // Exact key set: every one of the 32 allowed fields below is read (and type-checked) here
     // or in isValidEditableTxFields, and reading a missing field denies the write. So
-    // "size() == 30" + "all 30 fields present" already means no extra or unknown keys.
-    // The explicit 30-item hasOnly() list was dropped to stay under Firestore's
+    // "size() == 32" + "all 32 fields present" already means no extra or unknown keys.
+    // The explicit 32-item hasOnly() list was dropped to stay under Firestore's
     // 1000-expression limit per document (Ghi nhanh thu chi with many splits hit it).
-    // When adding a field: bump the 30 here and in canEditPendingTransaction, and
-    // validate the new field in this function or in isValidEditableTxFields.
+    // When adding a field: bump the 32 here, and validate the new field in this function
+    // or in isValidEditableTxFields. (canEditPendingTransaction keeps the existing key count.)
+    // system_kind: loại bút toán hệ thống (kế toán đọc trường này, không đoán theo chữ).
+    // parent_tx_type: loại giao dịch gốc, kiểm tra khớp với giao dịch gốc thật ở canCreateTransaction.
     function isValidTransaction(data, workspaceId) {
       let keys = data.keys();
-      return keys.size() == 30 &&
+      return keys.size() == 32 &&
+        // Kiểm tra gọn để giữ dưới giới hạn 1000 biểu thức: system_kind khác '' chỉ Chủ quỹ/Quản trị viên
+        // ghi được, parent_tx_type phải khớp giao dịch gốc thật (xem canCreateTransaction).
+        data.system_kind is string && data.system_kind.size() <= 32 &&
+        data.parent_tx_type is string && data.parent_tx_type.size() <= 16 &&
         isValidId(data.id) &&
         data.workspace_id == workspaceId &&
         isValidId(data.cycle_id) &&
@@ -1393,7 +1399,13 @@ service cloud.firestore {
       let wsSnap = getWorkspace(workspaceId);
       let wsData = wsSnap.data;
       let role = getWorkspaceRoleDoc(wsData);
-      let cycStatus = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incomingData.cycle_id)).data.status;
+      let cycPath = /databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(incomingData.cycle_id);
+      let cycStatus = getAfter(cycPath).data.status;
+      let isAdminRole = role in ['OWNER', 'ADMIN'];
+      // Bút toán kết chuyển / quyết toán / hệ thống (có thể mang số âm) chỉ dành cho Chủ quỹ & Quản trị viên,
+      // kể cả khi tắt phê duyệt.
+      let isSystemEntry = incomingData.system_kind != '' ||
+        incomingData.transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN'];
       // txId is validated via incomingData.id == txId plus isValidId(data.id) in isValidTransaction.
       return isValidId(workspaceId) &&
         wsSnap != null &&
@@ -1404,12 +1416,21 @@ service cloud.firestore {
         role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
         isAllowedCreateTxStatus(wsData, role, incomingData) &&
         canWriteFundByPermission(workspaceId, role, incomingData.fund_id, incomingData.created_by_member_id, incomingData.tx_type) &&
-        isValidTransaction(incomingData, workspaceId) && (
+        isValidTransaction(incomingData, workspaceId) &&
+        (isAdminRole || !isSystemEntry) &&
+        (incomingData.parent_transaction_id == ''
+          ? incomingData.parent_tx_type == ''
+          : incomingData.parent_tx_type == getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(incomingData.parent_transaction_id)).data.tx_type) && (
           cycStatus == 'OPEN' ||
           (cycStatus == 'SETTLING' &&
-            role in ['OWNER', 'ADMIN'] &&
+            isAdminRole &&
             (incomingData.tx_type == 'CONTRIBUTION' ||
-              (incomingData.tx_type == 'TRANSFER' && incomingData.transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN'])))
+              (incomingData.tx_type == 'TRANSFER' && incomingData.transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN']))) ||
+          // Kết chuyển kỳ: bút toán chuyển số dư ghi cùng lần với việc khóa sổ kỳ nguồn.
+          (cycStatus == 'CLOSED' &&
+            isAdminRole &&
+            incomingData.system_kind == 'ROLLOVER_OUT' &&
+            get(cycPath).data.status != 'CLOSED')
         );
     }
 
@@ -1461,7 +1482,7 @@ service cloud.firestore {
         (existingData.created_by_uid == request.auth.uid || role in ['OWNER', 'ADMIN']) &&
         get(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(existingData.cycle_id)).data.status != 'CLOSED' &&
         canWriteFundByPermission(workspaceId, role, incomingData.fund_id, existingData.created_by_member_id, incomingData.tx_type) &&
-        incomingData.keys().size() == 30 &&
+        incomingData.keys().size() == existingData.keys().size() &&
         isValidEditableTxFields(incomingData);
     }
 

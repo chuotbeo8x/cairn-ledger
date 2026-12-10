@@ -40,6 +40,9 @@ import {
   formatDate,
   getLocalTodayIso,
   maskDisplayName,
+  getRefundParentType,
+  isSettlementPayoutReversalTx,
+  isSettlementPayoutTx,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
@@ -188,8 +191,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       } else if (tx.tx_type === 'SETTLE_ADVANCE') {
         continue;
       } else if (tx.tx_type === 'REFUND') {
-        const parentTx = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
-        if (parentTx?.tx_type === 'CONTRIBUTION') {
+        if (getRefundParentType(tx, approvedById) === 'CONTRIBUTION') {
           dOut = tx.base_amount;
         } else if (tx.payer_member_id === SYSTEM_POOL_ID) {
           dIn = tx.base_amount;
@@ -198,12 +200,12 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
         }
       } else if (tx.tx_type === 'TRANSFER') {
         if (tx.transfer_tag === 'CARRY_OVER_OUT' && tx.parent_transaction_id) {
-          if (cycle || approvedById.get(tx.parent_transaction_id)?.title.startsWith('Chi quyết toán')) {
+          if (cycle || isSettlementPayoutReversalTx(tx, approvedById)) {
             dIn = tx.base_amount;
           } else {
             continue;
           }
-        } else if (tx.transfer_tag === 'CARRY_OVER_OUT' && (cycle || tx.title.startsWith('Chi quyết toán'))) {
+        } else if (tx.transfer_tag === 'CARRY_OVER_OUT' && (cycle || isSettlementPayoutTx(tx))) {
           dOut = tx.base_amount;
         } else {
           continue;

@@ -140,7 +140,7 @@ export type OptionalWorkspaceCollectionKey =
   | 'recurringRules'
   | 'auditData';
 
-export async function appendAuditLog(params: {
+export interface AuditLogInput {
   workspaceId: string;
   actorMemberId: string;
   actorName: string;
@@ -149,13 +149,18 @@ export async function appendAuditLog(params: {
   entityId: string;
   oldSummary?: string;
   newSummary?: string;
-}): Promise<AuditLog> {
-  const uid = requireUid();
-  const id = generateId('aud');
-  const log: AuditLog = {
+}
+
+/** Mã nhật ký cố định theo sự kiện, để ghi cùng lần với giao dịch và thử lại không sinh bản trùng. */
+export function auditLogIdFor(entityId: string, event: string): string {
+  return `aud_${entityId}_${event}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+}
+
+export function buildAuditLog(params: AuditLogInput, id: string = generateId('aud')): AuditLog {
+  return {
     id,
     workspace_id: params.workspaceId,
-    actor_uid: uid,
+    actor_uid: requireUid(),
     actor_member_id: params.actorMemberId || 'SYSTEM',
     actor_name: params.actorName.slice(0, 120),
     action: params.action.slice(0, 80),
@@ -165,9 +170,17 @@ export async function appendAuditLog(params: {
     new_summary: (params.newSummary ?? '').slice(0, 1000),
     created_at: nowIso(),
   };
-  const path = `workspaces/${params.workspaceId}/audit_logs/${id}`;
+}
+
+export function auditLogRef(workspaceId: string, id: string) {
+  return doc(db, 'workspaces', workspaceId, 'audit_logs', id);
+}
+
+export async function appendAuditLog(params: AuditLogInput): Promise<AuditLog> {
+  const log = buildAuditLog(params);
+  const path = `workspaces/${params.workspaceId}/audit_logs/${log.id}`;
   try {
-    await setDoc(doc(db, 'workspaces', params.workspaceId, 'audit_logs', id), log);
+    await setDoc(auditLogRef(params.workspaceId, log.id), log);
     return log;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);

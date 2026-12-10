@@ -33,6 +33,8 @@ import {
   computeCycleFundAndAccountDeltas,
   computeCycleMetrics,
 } from "../../core/ledgerMath.ts";
+import { diffCycleSummary, type SummaryDiff } from "../../core/summaryReconcile.ts";
+import { reportClientError } from "../../core/errorTelemetry.ts";
 import {
   getActiveUid,
   isFirestoreIndexPrecondition,
@@ -668,9 +670,37 @@ export async function backfillCycleClosedSummary(
     await updateDoc(doc(db, 'workspaces', workspaceId, 'cycles', cycleId), {
       closed_summary: summary,
     });
-  } catch {
-    // Best-effort optimization only; ignore permission or already-set conflicts
+  } catch (err) {
+    // Chỉ là tối ưu: bỏ qua khi không có quyền hoặc đã có bản tóm tắt, nhưng ghi lại các lỗi khác để còn biết.
+    if (!isFirestorePermissionDenied(err)) {
+      reportClientError('Firestore', err, { operationType: 'BACKFILL_CLOSED_SUMMARY' });
+    }
   }
+}
+
+export interface ClosedSummaryMismatch {
+  cycle: Cycle;
+  diffs: SummaryDiff[];
+}
+
+/**
+ * Tính lại bản tóm tắt của từng kỳ đã đóng từ giao dịch trên máy chủ và báo kỳ nào lệch.
+ * Bản tóm tắt chỉ được ghi một lần, nên ở đây chỉ báo chứ không sửa.
+ */
+export async function reconcileClosedCycleSummaries(params: {
+  workspaceId: string;
+  cycles: Cycle[];
+  members: WorkspaceMember[];
+}): Promise<{ checked: number; mismatches: ClosedSummaryMismatch[] }> {
+  const closed = params.cycles.filter((c) => c.status === 'CLOSED' && c.closed_summary);
+  const mismatches: ClosedSummaryMismatch[] = [];
+  for (const cycle of closed) {
+    const txs = await fetchCycleTransactionsOnce(params.workspaceId, cycle.id, true);
+    const actual = buildCycleSummarySnapshot(cycle, params.members, txs);
+    const diffs = diffCycleSummary(cycle.closed_summary!, actual);
+    if (diffs.length > 0) mismatches.push({ cycle, diffs });
+  }
+  return { checked: closed.length, mismatches };
 }
 
 /** Lazy-subscribe recurring rules only when the Recurring tab is active. */

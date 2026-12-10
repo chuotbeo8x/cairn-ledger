@@ -11,6 +11,7 @@ import {
   where,
   writeBatch,
 } from "../../lib/dataStore.ts";
+import { DEFAULT_CYCLE_PRIVACY_MASKED } from "../../core/publicPrivacy.ts";
 import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
 import { isLocalUserUid, saveLocalDisplayName } from "../../lib/localMode.ts";
 import {
@@ -463,7 +464,7 @@ export async function createWorkspace(params: {
     settlement_mode: ws.default_settlement_mode,
     rollover_mode: ws.default_rollover_mode,
     public_token: generateToken(16),
-    privacy_masked: false,
+    privacy_masked: DEFAULT_CYCLE_PRIVACY_MASKED,
     opening_pool_balance: 0,
     source_cycle_id: '',
     start_date: getLocalTodayIso(),

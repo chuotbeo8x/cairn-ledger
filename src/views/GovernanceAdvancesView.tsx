@@ -313,9 +313,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                   ? lang === 'vi'
                     ? 'Khoản chi, tạm ứng, hoàn ứng và hoàn tác luôn vào trạng thái Chờ duyệt để kiểm soát 2 người.'
                     : 'Expenses, advances, settlements, and reversals always require approval.'
-                  : lang === 'vi'
-                    ? 'Thành viên lập khoản chi / hoàn tác sẽ Chờ duyệt; Chủ quỹ & Quản trị viên được tự động xác nhận.'
-                    : 'Member submissions & reversals wait for approval; Owner/Admin actions auto-approve.'}
+                  : t.approvalPolicy.groupSelfApprove}
               </div>
             </div>
             <button

@@ -1,7 +1,12 @@
 import {
+  collection,
   doc,
+  getDoc,
+  getDocs,
+  query,
   runTransaction,
-  updateDoc,
+  where,
+  writeBatch,
 } from "../../lib/dataStore.ts";
 import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
 import {
@@ -22,9 +27,10 @@ import {
   getEffectiveWorkspaceRole,
   getLocalTodayIso,
 } from "../../core/ledgerMath.ts";
-import { reportClientError } from "../../core/errorTelemetry.ts";
 import {
-  appendAuditLog,
+  auditLogIdFor,
+  auditLogRef,
+  buildAuditLog,
   nowIso,
   requireUid,
 } from "./shared.ts";
@@ -246,29 +252,6 @@ function prepareLedgerEntry(params: PostLedgerTransactionParams): PreparedLedger
   }
   validateTransactionSplitSum(baseAmt, params.splits, params.splitMode, params.transferTag);
 
-  if (params.txType === "REFUND" && params.parentTransactionId && params.existingTransactions) {
-    const parentInList = params.existingTransactions.find((t) => t.id === params.parentTransactionId);
-    if (parentInList) {
-      if (parentInList.status !== "APPROVED") {
-        throw new Error("Chỉ có thể hoàn tác hoặc hoàn tiền đối với giao dịch đã được duyệt.");
-      }
-      const priorRefunded = params.existingTransactions
-        .filter(
-          (t) =>
-            t.status !== "REJECTED" &&
-            t.tx_type === "REFUND" &&
-            t.parent_transaction_id === params.parentTransactionId,
-        )
-        .reduce((acc, t) => acc + t.base_amount, 0);
-      if (priorRefunded + baseAmt > parentInList.base_amount) {
-        const rem = Math.max(0, parentInList.base_amount - priorRefunded);
-        throw new Error(
-          `Tổng số tiền hoàn (${priorRefunded + baseAmt}) vượt quá giao dịch gốc (${parentInList.base_amount}). Phần còn có thể hoàn: ${rem}.`,
-        );
-      }
-    }
-  }
-
   const needsApproval = doesTransactionRequireApproval({
     workspace: params.workspace,
     actorMember: params.actorMember,
@@ -298,6 +281,57 @@ function prepareLedgerEntry(params: PostLedgerTransactionParams): PreparedLedger
 
 type LedgerTransactionHandle = Parameters<Parameters<typeof runTransaction>[1]>[0];
 
+/** Loại giao dịch con bị giới hạn tổng theo giao dịch gốc: hoàn tiền và hoàn ứng. */
+function isCappedChildType(txType: TxType): boolean {
+  return txType === "REFUND" || txType === "SETTLE_ADVANCE";
+}
+
+/**
+ * Đọc từ máy chủ tổng các khoản hoàn (hoặc hoàn ứng) đã ghi cho một giao dịch gốc, không dựa vào
+ * danh sách đang có trên màn hình (danh sách đó có thể thiếu kỳ khác hoặc đã cũ).
+ */
+async function fetchCappedChildrenTotal(params: {
+  workspaceId: string;
+  parentTransactionId: string;
+  txType: TxType;
+  includePending: boolean;
+  excludeTxId?: string;
+}): Promise<number> {
+  const snap = await getDocs(
+    query(
+      collection(db, "workspaces", params.workspaceId, "transactions"),
+      where("workspace_id", "==", params.workspaceId),
+      where("parent_transaction_id", "==", params.parentTransactionId),
+    ),
+  );
+  return snap.docs
+    .map((d) => d.data() as LedgerTransaction)
+    .filter(
+      (t) =>
+        t.id !== params.excludeTxId &&
+        t.tx_type === params.txType &&
+        (t.status === "APPROVED" || (params.includePending && t.status === "PENDING")),
+    )
+    .reduce((acc, t) => acc + t.base_amount, 0);
+}
+
+/** Một cách kiểm tra chung cho lúc ghi và lúc duyệt: tổng các khoản con không vượt giao dịch gốc. */
+export function assertWithinParentCap(params: {
+  txType: TxType;
+  parentAmount: number;
+  priorTotal: number;
+  amount: number;
+}): void {
+  if (!isCappedChildType(params.txType)) return;
+  const total = params.priorTotal + params.amount;
+  if (total <= params.parentAmount) return;
+  const remaining = Math.max(0, params.parentAmount - params.priorTotal);
+  const label = params.txType === "SETTLE_ADVANCE" ? "Tổng số tiền hoàn ứng" : "Tổng số tiền hoàn";
+  throw new Error(
+    `${label} (${total}) vượt quá giao dịch gốc (${params.parentAmount}). Phần còn có thể hoàn: ${remaining}.`,
+  );
+}
+
 /**
  * Cách ghi sổ chung duy nhất: ghi một hoặc nhiều bút toán (kèm các thay đổi đi theo) trong
  * MỘT lần ghi Firestore. Nếu mạng rớt giữa chừng thì không có gì được ghi, thử lại an toàn.
@@ -321,6 +355,24 @@ export async function commitLedgerEntries(options: {
   const path = prepared[0]
     ? `workspaces/${workspace.id}/transactions/${prepared[0].txId}`
     : `workspaces/${workspace.id}`;
+
+  // Tổng các khoản hoàn / hoàn ứng đã có cho từng giao dịch gốc, đọc từ máy chủ trước khi ghi.
+  const priorChildTotals = new Map<string, number>();
+  for (const entry of prepared) {
+    const parentId = entry.params.parentTransactionId;
+    if (!parentId || !isCappedChildType(entry.params.txType)) continue;
+    const key = `${entry.params.txType}:${parentId}`;
+    if (priorChildTotals.has(key)) continue;
+    priorChildTotals.set(
+      key,
+      await fetchCappedChildrenTotal({
+        workspaceId: workspace.id,
+        parentTransactionId: parentId,
+        txType: entry.params.txType,
+        includePending: true,
+      }),
+    );
+  }
 
   try {
     const committedTxs = await runTransaction(db, async (transaction) => {
@@ -350,6 +402,18 @@ export async function commitLedgerEntries(options: {
           detectedParentType = parentData.tx_type;
           if (entry.params.txType === "REFUND" && entry.baseAmt > parentData.base_amount) {
             throw new Error("Số tiền hoàn không được vượt quá số tiền của giao dịch gốc.");
+          }
+          if (isCappedChildType(entry.params.txType)) {
+            const key = `${entry.params.txType}:${parentData.id}`;
+            const prior = priorChildTotals.get(key) ?? 0;
+            assertWithinParentCap({
+              txType: entry.params.txType,
+              parentAmount: parentData.base_amount,
+              priorTotal: prior,
+              amount: entry.baseAmt,
+            });
+            // Nhiều khoản con cho cùng một giao dịch gốc trong cùng lần ghi cũng được cộng dồn.
+            priorChildTotals.set(key, prior + entry.baseAmt);
           }
         }
         parentTypes.push(detectedParentType);
@@ -407,6 +471,23 @@ export async function commitLedgerEntries(options: {
           updated_at: now,
         };
         transaction.set(entry.txRef, tx);
+        // Nhật ký ghi cùng lần với giao dịch: không có chuyện giao dịch đã lưu mà nhật ký thì thiếu.
+        const auditId = auditLogIdFor(tx.id, 'post');
+        transaction.set(
+          auditLogRef(workspace.id, auditId),
+          buildAuditLog(
+            {
+              workspaceId: workspace.id,
+              actorMemberId: params.actorMember.id,
+              actorName: params.actorMember.display_name,
+              action: `POST_${tx.tx_type}`,
+              entityType: 'TRANSACTION',
+              entityId: tx.id,
+              newSummary: `#${tx.server_seq} ${tx.title} · ${tx.base_amount} ${workspace.base_currency} (${tx.status})`,
+            },
+            auditId,
+          ),
+        );
         if (entry.einvoiceRef) {
           transaction.set(entry.einvoiceRef, {
             id: entry.einvoiceLockKey,
@@ -428,25 +509,6 @@ export async function commitLedgerEntries(options: {
       options.extraWrites?.(transaction, txs);
       return txs;
     });
-
-    for (const committedTx of committedTxs) {
-      const actor = prepared.find((p) => p.txId === committedTx.id)?.params.actorMember;
-      try {
-        await appendAuditLog({
-          workspaceId: workspace.id,
-          actorMemberId: actor?.id || committedTx.created_by_member_id,
-          actorName: actor?.display_name || '',
-          action: `POST_${committedTx.tx_type}`,
-          entityType: 'TRANSACTION',
-          entityId: committedTx.id,
-          newSummary: `#${committedTx.server_seq} ${committedTx.title} · ${committedTx.base_amount} ${workspace.base_currency} (${committedTx.status})`,
-        });
-      } catch (auditErr) {
-        reportClientError('Firestore', auditErr, {
-          operationType: 'AUDIT_LOG',
-        });
-      }
-    }
 
     return committedTxs;
   } catch (err) {
@@ -520,41 +582,51 @@ export async function reviewPendingTransaction(params: {
   });
   const path = `workspaces/${params.workspaceId}/transactions/${params.tx.id}`;
   const txRef = doc(db, 'workspaces', params.workspaceId, 'transactions', params.tx.id);
+  if (
+    params.decision === 'APPROVED' &&
+    params.tx.parent_transaction_id &&
+    isCappedChildType(params.tx.tx_type)
+  ) {
+    // Kiểm tra lại lúc duyệt: hai yêu cầu hoàn cùng chờ duyệt không được cộng vượt giao dịch gốc.
+    const parentRef = doc(db, 'workspaces', params.workspaceId, 'transactions', params.tx.parent_transaction_id);
+    const [parentSnap, priorApproved] = await Promise.all([
+      getDoc(parentRef),
+      fetchCappedChildrenTotal({
+        workspaceId: params.workspaceId,
+        parentTransactionId: params.tx.parent_transaction_id,
+        txType: params.tx.tx_type,
+        includePending: false,
+        excludeTxId: params.tx.id,
+      }),
+    ]);
+    if (!parentSnap.exists()) {
+      throw new Error("Không tìm thấy giao dịch gốc để thực hiện hoàn tác / hoàn tiền / hoàn ứng.");
+    }
+    const parentData = parentSnap.data() as LedgerTransaction;
+    if (parentData.status !== 'APPROVED') {
+      throw new Error("Chỉ có thể hoàn tác, hoàn tiền hoặc hoàn ứng đối với giao dịch đã được duyệt.");
+    }
+    assertWithinParentCap({
+      txType: params.tx.tx_type,
+      parentAmount: parentData.base_amount,
+      priorTotal: priorApproved,
+      amount: params.tx.base_amount,
+    });
+  }
   const oldLockKey =
     params.decision === 'REJECTED'
       ? buildEInvoiceLockKey(params.tx.e_invoice_tax_code, params.tx.e_invoice_number)
       : '';
-  try {
-    if (oldLockKey) {
-      const lockRef = doc(db, 'workspaces', params.workspaceId, 'einvoice_index', oldLockKey);
-      try {
-        await runTransaction(db, async (transaction) => {
-          const lockSnap = await transaction.get(lockRef);
-          transaction.update(txRef, {
-            status: params.decision,
-            approved_by_member_id: params.approver.id,
-            updated_at: nowIso(),
-          });
-          if (lockSnap.exists() && lockSnap.data()?.transaction_id === params.tx.id) {
-            transaction.delete(lockRef);
-          }
-        });
-      } catch {
-        // Fallback if deployed Firestore rules still disallow deleting einvoice_index
-        await updateDoc(txRef, {
-          status: params.decision,
-          approved_by_member_id: params.approver.id,
-          updated_at: nowIso(),
-        });
-      }
-    } else {
-      await updateDoc(txRef, {
-        status: params.decision,
-        approved_by_member_id: params.approver.id,
-        updated_at: nowIso(),
-      });
-    }
-    await appendAuditLog({
+  const statusPatch = {
+    status: params.decision,
+    approved_by_member_id: params.approver.id,
+    updated_at: nowIso(),
+  };
+  // Nhật ký duyệt/từ chối ghi cùng lần với việc đổi trạng thái.
+  const auditId = auditLogIdFor(params.tx.id, params.decision === 'APPROVED' ? 'approve' : 'reject');
+  const auditDocRef = auditLogRef(params.workspaceId, auditId);
+  const auditLog = buildAuditLog(
+    {
       workspaceId: params.workspaceId,
       actorMemberId: params.approver.id,
       actorName: params.approver.display_name,
@@ -563,7 +635,34 @@ export async function reviewPendingTransaction(params: {
       entityId: params.tx.id,
       oldSummary: `status=PENDING · ${params.tx.base_amount}`,
       newSummary: `status=${params.decision} · ${params.tx.title}`,
-    });
+    },
+    auditId,
+  );
+  const commitStatusWithAudit = async () => {
+    const batch = writeBatch(db);
+    batch.update(txRef, statusPatch);
+    batch.set(auditDocRef, auditLog);
+    await batch.commit();
+  };
+  try {
+    if (oldLockKey) {
+      const lockRef = doc(db, 'workspaces', params.workspaceId, 'einvoice_index', oldLockKey);
+      try {
+        await runTransaction(db, async (transaction) => {
+          const lockSnap = await transaction.get(lockRef);
+          transaction.update(txRef, statusPatch);
+          transaction.set(auditDocRef, auditLog);
+          if (lockSnap.exists() && lockSnap.data()?.transaction_id === params.tx.id) {
+            transaction.delete(lockRef);
+          }
+        });
+      } catch {
+        // Fallback if deployed Firestore rules still disallow deleting einvoice_index
+        await commitStatusWithAudit();
+      }
+    } else {
+      await commitStatusWithAudit();
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -687,18 +786,19 @@ export async function updatePendingTransaction(params: {
       if (oldLockRef && oldSnap?.exists() && oldSnap.data()?.transaction_id === params.tx.id) {
         transaction.delete(oldLockRef);
       }
+      const auditLog = buildAuditLog({
+        workspaceId: params.workspace.id,
+        actorMemberId: params.actorMember.id,
+        actorName: params.actorMember.display_name,
+        action: 'UPDATE_PENDING_TRANSACTION',
+        entityType: 'TRANSACTION',
+        entityId: params.tx.id,
+        oldSummary: `#${params.tx.server_seq} ${params.tx.title} · ${params.tx.base_amount}`,
+        newSummary: `#${params.tx.server_seq} ${cleanTitle} · ${baseAmt} (PENDING)`,
+      });
+      transaction.set(auditLogRef(params.workspace.id, auditLog.id), auditLog);
     });
 
-    await appendAuditLog({
-      workspaceId: params.workspace.id,
-      actorMemberId: params.actorMember.id,
-      actorName: params.actorMember.display_name,
-      action: 'UPDATE_PENDING_TRANSACTION',
-      entityType: 'TRANSACTION',
-      entityId: params.tx.id,
-      oldSummary: `#${params.tx.server_seq} ${params.tx.title} · ${params.tx.base_amount}`,
-      newSummary: `#${params.tx.server_seq} ${cleanTitle} · ${baseAmt} (PENDING)`,
-    });
   } catch (err) {
     if (err instanceof Error && err.message.startsWith('Hóa đơn điện tử trùng lặp:')) {
       throw err;

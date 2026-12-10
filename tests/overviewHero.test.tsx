@@ -331,3 +331,32 @@ describe('OverviewView Hero Card layout and Fund VietQR', () => {
     expect(screen.queryByRole('menuitem', { name: 'Xem trang chia sẻ' })).toBeNull();
   });
 });
+
+describe('OverviewView cumulative balances', () => {
+  it('adds closed cycles from closed_summary so account balances are not limited to the current cycle', () => {
+    const closedCycle: Cycle = {
+      ...openCycle,
+      id: 'cyc_0',
+      name: 'Tháng 10/2026',
+      status: 'CLOSED',
+      closed_at: '2026-10-31T00:00:00.000Z',
+      closed_summary: {
+        total_contributions: 700_000,
+        total_expenses: 0,
+        pool_balance: 700_000,
+        approved_tx_count: 1,
+        pending_tx_count: 0,
+        fund_deltas: { f1: { inflow: 700_000, outflow: 0, balance: 700_000 } },
+        account_deltas: { acc_bank: 700_000 },
+        computed_at: '2026-10-31T00:00:00.000Z',
+      },
+    };
+    renderOverview({
+      workspace: { ...baseWorkspace, mode: 'PERSONAL' },
+      members: [members[0]],
+      cycles: [closedCycle, openCycle],
+    });
+    const accountButton = screen.getByText('Vietcombank Quỹ').closest('button');
+    expect(accountButton?.textContent).toContain('700.000');
+  });
+});

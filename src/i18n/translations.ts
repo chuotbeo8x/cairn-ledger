@@ -108,6 +108,32 @@ export const translations = {
       date: 'Ngày phát sinh',
       all: 'Tất cả',
     },
+    summaryReconcile: {
+      title: 'Đối chiếu số liệu kỳ đã đóng',
+      hint: 'Tính lại số dư của từng kỳ đã đóng từ giao dịch và so với bản tóm tắt mà tab này đang dùng.',
+      button: 'Đối chiếu lại',
+      running: 'Đang đối chiếu...',
+      none: 'Chưa có kỳ đã đóng nào để đối chiếu.',
+      allMatch: 'Cả {count} kỳ đã đóng đều khớp với giao dịch.',
+      mismatch:
+        'Có {count} kỳ lệch so với giao dịch: {names}. Số dư trên tab này lấy từ bản tóm tắt của các kỳ đó nên có thể chưa đúng; bản tóm tắt chỉ ghi một lần nên cần kiểm tra lại giao dịch của các kỳ này.',
+    },
+    approvalPolicy: {
+      groupSelfApprove:
+        'Khoản do thành viên tạo sẽ chờ duyệt. Chủ quỹ và Quản trị viên vẫn tự duyệt được khoản của chính mình; muốn bắt người khác duyệt, hãy dùng chế độ Tổ chức.',
+    },
+    rolloverBlock: {
+      negativePool:
+        'Quỹ chung đang âm {amount}. Hãy thu thêm hoặc ghi khoản bù cho đủ rồi mới chuyển sang kỳ mới, để khoản thiếu không bị mất khỏi sổ.',
+      exitingCredit:
+        'Người rời quỹ vẫn còn được nhận lại tiền: {names}. Hãy trả lại cho họ (hoặc bỏ chọn rời quỹ) rồi mới chuyển kỳ.',
+      droppedBalances:
+        'Cách chuyển kỳ đang chọn sẽ bỏ số dư của: {names}. Hãy quyết toán cho những người này trước, hoặc chọn chuyển toàn bộ số dư.',
+    },
+    publicShare: {
+      confirmShowNames:
+        'Hiện tên thật trên trang công khai? Ai có link sẽ thấy tên từng người, số tiền và số tài khoản nhận tiền.',
+    },
     vouchers: {
       receiptTitle: 'PHIẾU THU',
       paymentTitle: 'PHIẾU CHI',
@@ -226,6 +252,32 @@ export const translations = {
       notes: 'Notes',
       date: 'Date',
       all: 'All',
+    },
+    summaryReconcile: {
+      title: 'Check closed cycle figures',
+      hint: 'Recalculate each closed cycle from its transactions and compare with the stored summary this tab uses.',
+      button: 'Check again',
+      running: 'Checking...',
+      none: 'No closed cycles to check yet.',
+      allMatch: 'All {count} closed cycles match their transactions.',
+      mismatch:
+        '{count} cycle(s) differ from their transactions: {names}. Balances on this tab come from those summaries and may be off; summaries are written once, so review those cycles’ transactions.',
+    },
+    approvalPolicy: {
+      groupSelfApprove:
+        'Member entries wait for approval. Owners and admins can still approve their own entries; use Organization mode to require a second person.',
+    },
+    rolloverBlock: {
+      negativePool:
+        'The shared pool is negative by {amount}. Collect or record a top-up first so the shortfall is not lost from the books.',
+      exitingCredit:
+        'Members leaving still have money owed back to them: {names}. Pay them back (or keep them in the fund) before rolling over.',
+      droppedBalances:
+        'The selected rollover would drop the balances of: {names}. Settle with them first, or carry over all balances.',
+    },
+    publicShare: {
+      confirmShowNames:
+        "Show real names on the public page? Anyone with the link will see each person's name, amounts and the receiving account number.",
     },
     vouchers: {
       receiptTitle: 'RECEIPT VOUCHER (PHIẾU THU)',

@@ -36,6 +36,7 @@ import {
 import {
   computeCycleMetrics,
   computeFundAndAccountBalances,
+  computeFundAndAccountBalancesWithSummaries,
   formatCurrency,
   formatDate,
   getLocalTodayIso,
@@ -47,6 +48,7 @@ import {
 } from '../core/ledgerMath.ts';
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { confirmPublicPrivacyChange } from '../core/publicPrivacy.ts';
 import { ActionOverflowMenu, OverflowMenuItem } from '../components/ActionOverflowMenu.tsx';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
 import { VietQrCard } from '../components/VietQrCard.tsx';
@@ -61,6 +63,8 @@ interface OverviewViewProps {
   funds: Fund[];
   accounts: PaymentAccount[];
   transactions: LedgerTransaction[];
+  /** Mọi kỳ của quỹ: số dư lũy kế lấy từ closed_summary của các kỳ đã đóng (giống tab Quỹ & Tài khoản). */
+  cycles?: Cycle[];
   contributionRequests: ContributionRequest[];
   settlementItems?: SettlementItem[];
   actorMember: WorkspaceMember | undefined;
@@ -111,6 +115,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   funds,
   accounts,
   transactions,
+  cycles,
   contributionRequests,
   settlementItems,
   actorMember,
@@ -258,7 +263,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   // Top funds utilization snapshot (cumulative fund balance across all cycles + current cycle cap usage)
   const { fundHealth, personalFundRows, personalAccountRows } = useMemo(() => {
     const { fundBalances: allFundBalances, accountBalances: allAccountBalances } =
-      computeFundAndAccountBalances(funds, accounts, transactions);
+      computeFundAndAccountBalancesWithSummaries(funds, accounts, cycles ?? [], transactions);
     const { fundBalances: cycleFundBalances } = computeFundAndAccountBalances(funds, accounts, cycleTxs);
     const activeFunds = funds.filter((f) => f.is_active);
     const health = activeFunds.slice(0, 3).map((f) => {
@@ -277,7 +282,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       balance: allAccountBalances.get(a.id) ?? a.opening_balance,
     }));
     return { fundHealth: health, personalFundRows: fundRows, personalAccountRows: accRows };
-  }, [funds, accounts, transactions, cycleTxs]);
+  }, [funds, accounts, cycles, transactions, cycleTxs]);
 
   const personalNetCashflow = metrics.total_contributions - metrics.total_expenses;
   const personalSavingsRate =
@@ -311,9 +316,10 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       );
       return;
     }
+    const nextMask = togglePrivacy ? !cycle.privacy_masked : cycle.privacy_masked;
+    if (togglePrivacy && !confirmPublicPrivacyChange(nextMask, lang)) return;
     setSyncingPublic(true);
     try {
-      const nextMask = togglePrivacy ? !cycle.privacy_masked : cycle.privacy_masked;
       await publishPublicCycleProjection({
         workspace,
         cycle,

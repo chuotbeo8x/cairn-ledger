@@ -54,6 +54,7 @@ import {
   ShareMemberItem,
 } from '../core/shareTemplates.ts';
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
+import { confirmPublicPrivacyChange } from '../core/publicPrivacy.ts';
 
 export type ShareScenario = 'summary' | 'reminder' | 'member';
 type ShareFormatTab = 'message' | 'image' | 'link';
@@ -657,8 +658,10 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  const nextMasked = !privacyMasked;
+                  if (canPublishPublic && !confirmPublicPrivacyChange(nextMasked, lang)) return;
                   persistPrivacyRef.current = canPublishPublic;
-                  setPrivacyMasked((v) => !v);
+                  setPrivacyMasked(nextMasked);
                 }}
                 className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                   privacyMasked

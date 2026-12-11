@@ -2,6 +2,11 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-11 · File index Firestore khớp với database Enterprise
+- **Quyết định:** database `fundhubdb` là bản Enterprise, nên bỏ phần cấu hình index cho từng trường (`transactions.created_at`) khỏi `firestore.indexes.json`. Ghi lại 7 index cũ và chính sách tự xoá (TTL) của `notifications.expiresAt` đang có trên dự án, để lệnh deploy không đòi xoá chúng nữa. Deploy index bằng `--non-interactive` để không bao giờ tự xoá.
+- **Lý do:** bản Enterprise từ chối cập nhật cấu hình index của trường (lỗi 400), và truy vấn ở bản này không bắt buộc có index. Lần deploy ngày 11/12 đã lỡ xoá 7 index không có trong file.
+- **Không chọn:** để trống 7 index cũ (code hiện tại không dùng các bộ sưu tập đó, nhưng chưa chắc không có gì khác dùng).
+
 ## 2026-12-11 · Thông báo đẩy trên web dùng chung service worker của app
 - **Quyết định:** lấy mã Firebase Cloud Messaging với service worker do vite-plugin-pwa tạo, nạp thêm `public/push-sw.js` bằng `importScripts`. Máy chủ gửi phần `data` cho web (service worker tự hiện thông báo) và phần `notification` cho Android.
 - **Lý do:** một trang chỉ nên có một service worker; tạo thêm `firebase-messaging-sw.js` sẽ tranh quyền điều khiển với service worker lưu trang ngoại tuyến. Tự hiện thông báo trên web giúp tránh hiện hai lần.

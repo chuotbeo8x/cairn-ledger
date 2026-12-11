@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
+import { AccountLockedError, isAccountDisabledError } from '../core/moderation.ts';
 
 const hasEnvFirebaseConfig = Boolean(
   import.meta.env.VITE_FIREBASE_API_KEY && import.meta.env.VITE_FIREBASE_PROJECT_ID,
@@ -39,5 +40,10 @@ export async function signInWithGoogle() {
       'Bản APK Android hiện ưu tiên chế độ Lưu trên máy (offline). Đăng nhập Google trong APK cần cấu hình Firebase Android Native (google-services.json & SHA-1), hoặc bạn có thể mở FundHub trên Chrome để đồng bộ Google Cloud.',
     );
   }
-  return signInWithPopup(auth, googleProvider);
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (error) {
+    if (isAccountDisabledError(error)) throw new AccountLockedError();
+    throw error;
+  }
 }

@@ -13,3 +13,7 @@
 | Chữ hiển thị | `useDict(lang)` và `formatText(mẫu, { biến })` | `src/i18n/translations.ts` |
 | Ngày hiển thị | `formatDate`, `formatShortDate` (DD/MM/YYYY) | `src/core/ledgerMath.ts` |
 | Test hàm máy chủ có mã đăng nhập | `makeSignedFirebaseToken`, `makeServiceAccountJson` | `tests/helpers/firebaseTestTokens.ts` |
+| Test cổng quản trị với Firestore và tài khoản giả | `makeFakeServer(projectId, jwk, accounts)` | `tests/helpers/fakeAdminServer.ts` |
+| Khóa hoặc mở một đối tượng từ /ghost (lý do, ghi chú, Nhật ký) | `ModerationDialog` (chế độ khóa / mở), bản ghi `moderation_locks` | `src/components/ghost/ModerationDialog.tsx`, `api/_lib/moderation.ts` |
+| Báo lỗi chia sẻ bị khóa bằng lời dễ hiểu | `throwIfSharingLocked` (dịch vụ), `sharingErrorText` (màn hình) | `src/services/ledger/sharingLock.ts`, `src/services/ledger/sharingLockError.ts` |
+| Đăng nhập Google bị từ chối vì tài khoản bị khóa | `signInWithGoogle` ném `AccountLockedError`; màn hình `AccountLockedScreen` | `src/lib/firebaseAuth.ts`, `src/components/AccountLockedScreen.tsx` |

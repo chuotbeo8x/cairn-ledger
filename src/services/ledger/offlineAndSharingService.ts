@@ -58,6 +58,7 @@ import {
   WorkspaceHydratedData,
 } from "./shared.ts";
 import { postLedgerTransaction } from "./transactionService.ts";
+import { throwIfSharingLocked } from "./sharingLock.ts";
 import { relinkQueuedReceipt } from "../receiptBackup/receiptBackupService.ts";
 
 // ==========================================
@@ -448,6 +449,7 @@ export async function publishPublicCycleProjection(
   try {
     await setDoc(doc(db, 'public_cycles', projection.public_token), projection);
   } catch (err) {
+    await throwIfSharingLocked(err, projection.workspace_id);
     if (isFirestorePermissionDenied(err)) {
       throw new Error(
         'Firestore từ chối ghi trang chia sẻ (cần quyền OWNER/ADMIN và phải deploy firestore.rules mới nhất lên database).',
@@ -665,12 +667,15 @@ export async function ensureWorkspaceJoinInvite(params: {
     await batch.commit();
     return invite;
   } catch (err) {
+    await throwIfSharingLocked(err, params.workspace.id);
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
 export async function updateWorkspaceJoinInvite(params: {
   joinToken: string;
+  /** Có thì báo rõ khi quỹ đang bị khóa chia sẻ. */
+  workspaceId?: string;
   defaultRole?: 'MEMBER' | 'VIEWER';
   isActive?: boolean;
 }): Promise<void> {
@@ -685,6 +690,7 @@ export async function updateWorkspaceJoinInvite(params: {
   try {
     await updateDoc(doc(db, 'workspace_invites', clean), patch);
   } catch (err) {
+    if (params.isActive === true) await throwIfSharingLocked(err, params.workspaceId);
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -759,6 +765,7 @@ export async function rotateWorkspaceJoinToken(params: {
     }
     return invite;
   } catch (err) {
+    await throwIfSharingLocked(err, params.workspace.id);
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }

@@ -5,6 +5,10 @@
 // - GET  /api/admin?task=daily-stats  (tác vụ hằng ngày của Vercel, kèm CRON_SECRET)
 // - POST /api/admin { action: 'stats.recount' }  (quản trị viên, kèm mã đăng nhập Firebase)
 // - POST /api/admin { action: 'support.lookup', code | feedbackId | email/uid + reason }  (quản trị viên)
+// - POST /api/admin { action: 'account.lock' | 'account.unlock' | 'ai.block' | 'ai.unblock'
+//                     | 'sharing.lock' | 'sharing.unlock' | 'locks.list', ... }  (quản trị viên)
+// - GET  /api/admin?task=contact  (công khai: email liên hệ cho người bị khóa tài khoản)
+import { DEFAULT_SUPPORT_EMAIL, normalizeSupportEmail } from '../src/core/moderation.ts';
 import {
   adminError,
   isCallerAdmin,
@@ -24,6 +28,16 @@ import {
   type NodeLikeRes,
 } from './_lib/http.ts';
 import { listAuthUserActivity } from './_lib/identityToolkit.ts';
+import {
+  blockAi,
+  listLocks,
+  lockAccount,
+  lockSharing,
+  readSupportEmail,
+  unblockAi,
+  unlockAccount,
+  unlockSharing,
+} from './_lib/moderation.ts';
 import { supportLookup } from './_lib/supportLookup.ts';
 import {
   computeUsageStats,
@@ -89,7 +103,25 @@ const recountStats: AdminAction = async (ctx) => {
 const ACTIONS: Record<string, AdminAction> = {
   'stats.recount': recountStats,
   'support.lookup': supportLookup,
+  'account.lock': lockAccount,
+  'account.unlock': unlockAccount,
+  'ai.block': blockAi,
+  'ai.unblock': unblockAi,
+  'sharing.lock': lockSharing,
+  'sharing.unlock': unlockSharing,
+  'locks.list': listLocks,
 };
+
+/** Không cần đăng nhập. Lỗi gì cũng trả email mặc định, để màn hình tạm khóa luôn có cách liên hệ. */
+async function readContact(params: HandleAdminParams, env: RuntimeEnv): Promise<AdminResult> {
+  const fetchImpl = wrapFetch(params.fetchImpl);
+  try {
+    const server = await connectServer(env, fetchImpl, params.nowMs ?? Date.now());
+    return { status: 200, body: { supportEmail: normalizeSupportEmail(await readSupportEmail(server)) } };
+  } catch {
+    return { status: 200, body: { supportEmail: DEFAULT_SUPPORT_EMAIL } };
+  }
+}
 
 async function runDailyCron(params: HandleAdminParams, env: RuntimeEnv): Promise<AdminResult> {
   const fetchImpl = wrapFetch(params.fetchImpl);
@@ -134,6 +166,7 @@ export async function handleAdminCore(params: HandleAdminParams): Promise<AdminR
   const env = getRuntimeEnv(params.env);
   try {
     if (method === 'GET' && params.task === 'daily-stats') return await runDailyCron(params, env);
+    if (method === 'GET' && params.task === 'contact') return await readContact(params, env);
     if (method === 'POST') return await runAdminAction(params, env);
     return adminError(405, 'METHOD_NOT_ALLOWED');
   } catch (error) {
@@ -156,15 +189,17 @@ function readTask(req: NodeLikeReq): string | undefined {
 export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promise<void> {
   applyCorsHeaders(req, res, 'GET, POST, OPTIONS');
   const method = (req.method || '').toUpperCase();
+  const task = readTask(req);
   const result = await handleAdminCore({
     method: req.method,
     authHeader: headerValue(req, 'authorization'),
-    task: readTask(req),
+    task,
     body: method === 'POST' ? await readNodeRequestBody(req) : undefined,
   });
   if (result.status === 204) {
     res.status(204).end();
     return;
   }
+  if (method === 'GET' && task === 'contact') res.setHeader('Cache-Control', 'public, s-maxage=3600');
   res.status(result.status).json(result.body);
 }

@@ -1,17 +1,34 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { LifeBuoy, Search } from 'lucide-react';
+import { Bot, LifeBuoy, Lock, Search, Unlock } from 'lucide-react';
 import type { BaseRole, Lang } from '../../types/ledger.ts';
 import { formatText, useDict, type Dict } from '../../i18n/translations.ts';
 import { formatDate, formatDateTime } from '../../core/ledgerMath.ts';
 import { AdminGatewayError } from '../../services/systemAdmin/adminGateway.ts';
 import {
   lookupSupportUser,
+  type SupportAccount,
   type SupportLookupInput,
   type SupportLookupResult,
+  type SupportWorkspaceRow,
 } from '../../services/systemAdmin/supportLookup.ts';
+import {
+  blockAiForUser,
+  lockAccount,
+  lockWorkspaceSharing,
+  unblockAiForUser,
+  unlockAccount,
+  unlockWorkspaceSharing,
+} from '../../services/systemAdmin/moderation.ts';
+import { emitToast } from '../ToastHost.tsx';
+import { ModerationDialog, type ModerationDialogAction } from './ModerationDialog.tsx';
+import { LockedListSection, type UnlockRequest } from './LockedListSection.tsx';
 
 interface SupportLookupPanelProps {
   lang: Lang;
+  /** Quản trị viên đang dùng /ghost: không hiện nút khóa trên tài khoản của chính họ. */
+  currentUid: string;
+  /** Mục Hỗ trợ người dùng đang mở. Danh sách Đang khóa chỉ tải khi mở. */
+  active?: boolean;
   /** Mở từ nút "Xem người gửi" của một góp ý. key đổi mỗi lần bấm để tra lại. */
   feedbackRequest?: { feedbackId: string; key: number };
 }
@@ -23,6 +40,18 @@ type LookupState =
   | { status: 'ready'; data: SupportLookupResult };
 
 type SupportText = Dict['ghost']['support'];
+type ModerationText = Dict['ghost']['moderation'];
+
+/** Một hộp xác nhận đang mở. */
+type DialogSpec = { title: string; message?: string; warning?: string } & ModerationDialogAction;
+
+/** Các việc khóa trên kết quả tra cứu, do khung ngoài mở hộp xác nhận. */
+interface ModerationHandlers {
+  lockAccount: (account: SupportAccount, ownedCount: number) => void;
+  blockAi: (account: SupportAccount) => void;
+  lockSharing: (ws: SupportWorkspaceRow) => void;
+  unlock: (request: UnlockRequest) => void;
+}
 
 function errorMessage(error: unknown, t: SupportText): string {
   if (!(error instanceof AdminGatewayError)) return t.error;
@@ -46,9 +75,17 @@ const inputClass =
   'w-full h-9 px-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500/25';
 
 /** Mục "Hỗ trợ người dùng" của /ghost (tính năng E). Chỉ xem, không sửa, không có số tiền. */
-export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({ lang, feedbackRequest }) => {
+export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({
+  lang,
+  currentUid,
+  active = true,
+  feedbackRequest,
+}) => {
   const dict = useDict(lang);
   const t = dict.ghost.support;
+  const m = dict.ghost.moderation;
+  const [dialog, setDialog] = useState<DialogSpec | null>(null);
+  const [locksReloadKey, setLocksReloadKey] = useState(0);
   const [code, setCode] = useState('');
   const [showNoCode, setShowNoCode] = useState(false);
   const [emailOrUid, setEmailOrUid] = useState('');
@@ -86,6 +123,64 @@ export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({ lang, fe
     const timer = setTimeout(() => setNowMs(Date.now()), lockedUntilMs - nowMs);
     return () => clearTimeout(timer);
   }, [lockedUntilMs, nowMs]);
+
+  const patchResult = useCallback(
+    (uid: string | null, accountPatch: Partial<SupportAccount>, workspaceId?: string, wsPatch?: Partial<SupportWorkspaceRow>) => {
+      setState((prev) => {
+        if (prev.status !== 'ready') return prev;
+        const data = prev.data;
+        const account = uid && data.account.uid === uid ? { ...data.account, ...accountPatch } : data.account;
+        const workspaces = data.workspaces.map((w) => (w.id === workspaceId ? { ...w, ...wsPatch } : w));
+        return { status: 'ready', data: { ...data, account, workspaces } };
+      });
+    },
+    [],
+  );
+
+  /** Chạy việc khóa hoặc mở, báo kết quả, tải lại danh sách Đang khóa. */
+  const finish = useCallback((message: string) => {
+    setDialog(null);
+    setLocksReloadKey((k) => k + 1);
+    emitToast(message);
+  }, []);
+
+  const handlers: ModerationHandlers = {
+    lockAccount: (account, ownedCount) =>
+      setDialog({
+        mode: 'lock',
+        title: m.lockAccount,
+        message: m.lockAccountConfirm,
+        warning: ownedCount > 0 ? formatText(m.ownerWarning, { count: ownedCount }) : undefined,
+        onConfirm: async (input) => {
+          await lockAccount(account.uid, input);
+          patchResult(account.uid, { disabled: true });
+          finish(m.lockedDone);
+        },
+      }),
+    blockAi: (account) =>
+      setDialog({
+        mode: 'lock',
+        title: m.blockAi,
+        message: m.blockAiConfirm,
+        onConfirm: async (input) => {
+          await blockAiForUser(account.uid, input);
+          patchResult(account.uid, { aiBlocked: true });
+          finish(m.aiBlockedDone);
+        },
+      }),
+    lockSharing: (ws) =>
+      setDialog({
+        mode: 'lock',
+        title: m.lockSharing,
+        message: formatText(m.lockSharingConfirm, { name: ws.name || t.noName }),
+        onConfirm: async (input) => {
+          const result = await lockWorkspaceSharing(ws.id, input);
+          patchResult(null, {}, ws.id, { sharingLocked: true, hasPublicLink: false, hasActiveInvite: false });
+          finish(formatText(m.sharingLockedDone, { links: result.removedLinks, invites: result.disabledInvites }));
+        },
+      }),
+    unlock: (request) => setDialog(unlockDialog(request, m, patchResult, finish)),
+  };
 
   const locked = lockedUntilMs > nowMs;
   const loading = state.status === 'loading';
@@ -183,17 +278,83 @@ export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({ lang, fe
         )}
       </section>
 
-      {state.status === 'ready' && <SupportLookupResultView data={state.data} t={t} roles={dict.roles} />}
+      {state.status === 'ready' && (
+        <SupportLookupResultView
+          data={state.data}
+          t={t}
+          m={m}
+          roles={dict.roles}
+          currentUid={currentUid}
+          handlers={handlers}
+        />
+      )}
+
+      <LockedListSection lang={lang} active={active} reloadKey={locksReloadKey} onUnlock={handlers.unlock} />
+
+      {dialog && <ModerationDialog lang={lang} {...dialog} onClose={() => setDialog(null)} />}
     </div>
   );
 };
 
+function unlockDialog(
+  request: UnlockRequest,
+  m: ModerationText,
+  patchResult: (
+    uid: string | null,
+    accountPatch: Partial<SupportAccount>,
+    workspaceId?: string,
+    wsPatch?: Partial<SupportWorkspaceRow>,
+  ) => void,
+  finish: (message: string) => void,
+): DialogSpec {
+  if (request.kind === 'sharing') {
+    return {
+      mode: 'unlock',
+      title: `${m.unlockSharing}: ${request.label}`,
+      onConfirm: async (note) => {
+        await unlockWorkspaceSharing(request.workspaceId, note);
+        patchResult(null, {}, request.workspaceId, { sharingLocked: false });
+        finish(m.sharingUnlockedDone);
+      },
+    };
+  }
+  if (request.kind === 'ai') {
+    return {
+      mode: 'unlock',
+      title: `${m.unblockAi}: ${request.label}`,
+      onConfirm: async (note) => {
+        await unblockAiForUser(request.uid, note);
+        patchResult(request.uid, { aiBlocked: false });
+        finish(m.aiUnblockedDone);
+      },
+    };
+  }
+  return {
+    mode: 'unlock',
+    title: `${m.unlockAccount}: ${request.label}`,
+    onConfirm: async (note) => {
+      await unlockAccount(request.uid, note);
+      patchResult(request.uid, { disabled: false });
+      finish(m.unlockedDone);
+    },
+  };
+}
+
+const actionButton =
+  'h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5';
+
 const SupportLookupResultView: React.FC<{
   data: SupportLookupResult;
   t: SupportText;
+  m: ModerationText;
   roles: Record<BaseRole, string>;
-}> = ({ data, t, roles }) => {
+  currentUid: string;
+  handlers: ModerationHandlers;
+}> = ({ data, t, m, roles, currentUid, handlers }) => {
   const { account } = data;
+  const accountLabel = account.email || account.uid;
+  const ownedCount = data.workspaces.filter((w) => w.role === 'OWNER' && !w.archived).length;
+  const protectedNote = account.uid === currentUid ? m.selfNote : account.isAdmin ? m.adminNote : '';
   const accountRows: Array<[string, string]> = [
     [t.displayName, account.displayName || t.noName],
     [t.email, account.email || '—'],
@@ -201,6 +362,7 @@ const SupportLookupResultView: React.FC<{
     [t.createdAt, formatDateTime(account.createdAt)],
     [t.lastActive, formatDateTime(account.lastActiveAt)],
     [t.status, account.disabled ? t.statusDisabled : t.statusActive],
+    ...(account.aiBlocked ? [[m.typeAi, m.aiBlockedBadge] as [string, string]] : []),
     [t.aiToday, String(data.aiToday)],
   ];
 
@@ -218,6 +380,50 @@ const SupportLookupResultView: React.FC<{
             </div>
           ))}
         </dl>
+        {protectedNote ? (
+          <p className="text-[11px] text-slate-500">{protectedNote}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {account.disabled ? (
+              <button
+                type="button"
+                onClick={() => handlers.unlock({ kind: 'account', uid: account.uid, label: accountLabel })}
+                className={`${actionButton} border-slate-200 hover:bg-slate-50 text-slate-700`}
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>{m.unlockAccount}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handlers.lockAccount(account, ownedCount)}
+                className={`${actionButton} border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700`}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{m.lockAccount}</span>
+              </button>
+            )}
+            {account.aiBlocked ? (
+              <button
+                type="button"
+                onClick={() => handlers.unlock({ kind: 'ai', uid: account.uid, label: accountLabel })}
+                className={`${actionButton} border-slate-200 hover:bg-slate-50 text-slate-700`}
+              >
+                <Bot className="w-3.5 h-3.5" />
+                <span>{m.unblockAi}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handlers.blockAi(account)}
+                className={`${actionButton} border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800`}
+              >
+                <Bot className="w-3.5 h-3.5" />
+                <span>{m.blockAi}</span>
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
@@ -230,7 +436,28 @@ const SupportLookupResultView: React.FC<{
           <ul className="divide-y divide-slate-100">
             {data.workspaces.map((ws) => (
               <li key={ws.id} className="py-2 space-y-1">
-                <div className="text-xs font-semibold text-slate-900">{ws.name || t.noName}</div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="text-xs font-semibold text-slate-900">{ws.name || t.noName}</div>
+                  {ws.sharingLocked ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlers.unlock({ kind: 'sharing', workspaceId: ws.id, label: ws.name || t.noName })
+                      }
+                      className={`${actionButton} shrink-0 border-slate-200 hover:bg-slate-50 text-slate-700`}
+                    >
+                      {m.unlockSharing}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handlers.lockSharing(ws)}
+                      className={`${actionButton} shrink-0 border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700`}
+                    >
+                      {m.lockSharing}
+                    </button>
+                  )}
+                </div>
                 <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
                   <span>{roles[ws.role as BaseRole] ?? ws.role}</span>
                   <span>{formatText(t.members, { count: ws.memberCount })}</span>
@@ -238,6 +465,7 @@ const SupportLookupResultView: React.FC<{
                   {ws.archived && <span className="text-slate-500">{t.archived}</span>}
                   {ws.hasPublicLink && <span className="text-amber-700">{t.publicLinkOn}</span>}
                   {ws.hasActiveInvite && <span className="text-sky-700">{t.inviteOn}</span>}
+                  {ws.sharingLocked && <span className="text-rose-700">{m.sharingLockedBadge}</span>}
                 </div>
               </li>
             ))}

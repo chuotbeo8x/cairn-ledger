@@ -20,6 +20,8 @@ import {
 } from './core/userPreferences.ts';
 import { useServiceWorkerUpdate } from './hooks/usePWAInstall.ts';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
+import { AccountLockedScreen } from './components/AccountLockedScreen.tsx';
+import { AccountLockedError } from './core/moderation.ts';
 import type { LegalPageType } from './views/LegalPageView.tsx';
 import type { SystemAdminRecord } from './services/systemAdminService.ts';
 
@@ -96,6 +98,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
+  const [accountLocked, setAccountLocked] = useState(false);
   const [localMode, setLocalMode] = useState<boolean>(() => isLocalModePreferred());
   const [localBootReady, setLocalBootReady] = useState<boolean>(() => !isLocalModePreferred());
   const [localFundCount, setLocalFundCount] = useState<number>(0);
@@ -323,7 +326,8 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      emitToast((err as Error).message);
+      if (err instanceof AccountLockedError) setAccountLocked(true);
+      else emitToast((err as Error).message);
     } finally {
       setSigningIn(false);
     }
@@ -441,6 +445,11 @@ export default function App() {
         {pwaUpdateBanner}
       </>
     );
+  }
+
+  // 3a. Tài khoản bị quản trị viên khóa: Google từ chối đăng nhập
+  if (!user && accountLocked) {
+    return <AccountLockedScreen lang={lang} onBack={() => setAccountLocked(false)} />;
   }
 
   // 3b. Landing & Sign-In Experience (zero Firestore SDK preloaded)

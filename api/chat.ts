@@ -6,6 +6,8 @@ import {
   resetGroqModelCacheForTests,
 } from '../src/core/aiPrompt.ts';
 import { decideAiUsage, type AiUsageCounter, type AiUsageDecision } from '../src/core/aiUsageLimit.ts';
+import { normalizeSupportEmail } from '../src/core/moderation.ts';
+import { formatText, translations } from '../src/i18n/translations.ts';
 import type { Lang } from '../src/types/ledger.ts';
 import { getRuntimeEnv, resolveFirebaseTarget, wrapFetch } from './_lib/firebaseEnv.ts';
 import { resetIdTokenCacheForTests, verifyFirebaseIdToken } from './_lib/firebaseIdToken.ts';
@@ -53,6 +55,9 @@ interface RemoteAiConfig {
   rpmLimit: number;
   primaryModel: string;
   vipUids: string[];
+  /** Người bị quản trị viên tắt trợ lý AI. */
+  blockedUids: string[];
+  supportEmail: string;
 }
 
 interface RemoteConfigCacheEntry {
@@ -108,6 +113,7 @@ async function fetchRemoteAiConfig(params: {
     const parsedDaily = Number(fields.ai_daily_limit?.integerValue);
     const parsedRpm = Number(fields.ai_rpm_limit?.integerValue);
     const vipValues = fields.ai_vip_uids?.arrayValue?.values ?? [];
+    const blockedValues = fields.ai_blocked_uids?.arrayValue?.values ?? [];
     const value: RemoteAiConfig = {
       aiEnabled: fields.ai_enabled?.booleanValue !== false,
       dailyLimit: Number.isFinite(parsedDaily) && parsedDaily > 0 ? Math.floor(parsedDaily) : DEFAULT_DAILY_LIMIT,
@@ -116,6 +122,8 @@ async function fetchRemoteAiConfig(params: {
       vipUids: vipValues
         .map((v) => (v.stringValue || '').trim())
         .filter(Boolean),
+      blockedUids: blockedValues.map((v) => (v.stringValue || '').trim()).filter(Boolean),
+      supportEmail: normalizeSupportEmail(fields.support_email?.stringValue),
     };
     remoteConfigCache = { value, expiresAtMs: params.nowMs + 60_000 };
     return value;
@@ -345,6 +353,18 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
             ? 'The AI accountant is taking a short maintenance break right now. Please check back in a little while!'
             : 'Trợ lý kế toán AI đang tạm nghỉ bảo trì một chút theo cấu hình hệ thống. Bạn quay lại sau nhé!',
         code: 'AI_DISABLED',
+        remainingToday: 0,
+        dailyLimit,
+      },
+    };
+  }
+
+  if (remoteConfig?.blockedUids.includes(uid)) {
+    return {
+      status: 403,
+      body: {
+        error: formatText(translations[lang].moderation.aiBlocked, { email: remoteConfig.supportEmail }),
+        code: 'AI_BLOCKED',
         remainingToday: 0,
         dailyLimit,
       },

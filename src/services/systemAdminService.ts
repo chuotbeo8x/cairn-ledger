@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -13,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase.ts';
 import { getRecentClientErrors, type ClientErrorRecord } from '../core/errorTelemetry.ts';
+import { DEFAULT_SUPPORT_EMAIL, normalizeSupportEmail } from '../core/moderation.ts';
 import type {
   PublicCycleProjection,
   Workspace,
@@ -39,6 +41,8 @@ export interface SystemGlobalConfig {
   banner_text_vi: string;
   banner_text_en: string;
   banner_tone: SystemBannerTone;
+  /** Email liên hệ cho người bị khóa tài khoản hoặc bị tắt trợ lý AI. */
+  support_email: string;
   updated_at: string;
   updated_by_uid: string;
 }
@@ -90,6 +94,7 @@ export const DEFAULT_SYSTEM_GLOBAL_CONFIG: SystemGlobalConfig = {
   banner_text_vi: '',
   banner_text_en: '',
   banner_tone: 'info',
+  support_email: DEFAULT_SUPPORT_EMAIL,
   updated_at: '',
   updated_by_uid: '',
 };
@@ -216,6 +221,7 @@ function normalizeGlobalConfig(raw: Record<string, unknown> | undefined): System
     banner_text_en:
       typeof raw.banner_text_en === 'string' ? raw.banner_text_en.slice(0, 400) : '',
     banner_tone: tone,
+    support_email: normalizeSupportEmail(raw.support_email),
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : '',
     updated_by_uid: typeof raw.updated_by_uid === 'string' ? raw.updated_by_uid : '',
   };
@@ -260,11 +266,19 @@ export async function saveSystemGlobalConfig(
       config.banner_tone === 'warning' || config.banner_tone === 'emerald'
         ? config.banner_tone
         : 'info',
+    support_email: normalizeSupportEmail(config.support_email),
     updated_at: nowIso(),
     updated_by_uid: actor.uid.slice(0, 128),
   };
 
-  await setDoc(doc(db, 'system_config', 'global'), payload);
+  // Gộp vào tài liệu có sẵn để giữ danh sách tắt trợ lý AI do máy chủ quản lý.
+  // Email mặc định thì không lưu, để cấu hình cũ vẫn hợp luật khi luật mới chưa được đưa lên.
+  const { support_email: supportEmail, ...rest } = payload;
+  await setDoc(
+    doc(db, 'system_config', 'global'),
+    { ...rest, support_email: supportEmail === DEFAULT_SUPPORT_EMAIL ? deleteField() : supportEmail },
+    { merge: true },
+  );
   globalConfigCache = { value: payload, fetchedAt: Date.now() };
 
   await appendSystemAdminLog({

@@ -12,6 +12,11 @@ export type AdminGatewayErrorCode =
   | 'USER_NOT_FOUND'
   | 'REASON_REQUIRED'
   | 'MISSING_TARGET'
+  | 'CANNOT_TARGET_SELF'
+  | 'CANNOT_TARGET_ADMIN'
+  | 'NOTE_TOO_LONG'
+  | 'WORKSPACE_NOT_FOUND'
+  | 'LIST_FULL'
   | 'NETWORK'
   | 'ADMIN_FAILED';
 
@@ -26,6 +31,11 @@ const KNOWN_CODES: AdminGatewayErrorCode[] = [
   'USER_NOT_FOUND',
   'REASON_REQUIRED',
   'MISSING_TARGET',
+  'CANNOT_TARGET_SELF',
+  'CANNOT_TARGET_ADMIN',
+  'NOTE_TOO_LONG',
+  'WORKSPACE_NOT_FOUND',
+  'LIST_FULL',
 ];
 
 export class AdminGatewayError extends Error {

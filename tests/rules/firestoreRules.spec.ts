@@ -2116,6 +2116,135 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
     });
   });
 
+  describe('khóa chia sẻ và khóa tài khoản (tính năng G)', () => {
+    const userCtx = (uid: string) =>
+      testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true }).firestore();
+    const projection = {
+      public_token: 'pub_tok_lock_1234',
+      workspace_id: 'ws_1',
+      workspace_name: 'Test Group',
+      workspace_mode: 'GROUP',
+      cycle_id: 'cyc_1',
+      cycle_name: 'Tháng 12/2026',
+      cycle_code: 'CK-202612',
+      cycle_status: 'SETTLING',
+      base_currency: 'VND',
+      privacy_masked: true,
+      pool_balance: 0,
+      total_contributions: 0,
+      total_expenses: 0,
+      bank_bin: '',
+      bank_name: '',
+      account_number: '',
+      account_holder: '',
+      members_summary: [],
+      recent_transactions: [],
+      settlement_transfers: [],
+      updated_at: NOW,
+    };
+    const invite = (token: string, isActive: boolean) => ({
+      join_token: token,
+      workspace_id: 'ws_1',
+      workspace_name: 'Test Group',
+      workspace_mode: 'GROUP',
+      base_currency: 'VND',
+      default_role: 'MEMBER',
+      inviter_name: 'Owner',
+      member_count: 2,
+      is_active: isActive,
+      created_at: NOW,
+      updated_at: NOW,
+    });
+    const seed = async (locked: boolean) => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+        await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('SETTLING'));
+        await setDoc(doc(db, 'workspace_invites/join_tok_off_1234'), invite('join_tok_off_1234', false));
+        await setDoc(doc(db, 'system_admins/uid_ghost'), { active: true });
+        if (locked) {
+          await setDoc(doc(db, 'workspace_share_locks/ws_1'), { workspace_id: 'ws_1', locked_at: NOW });
+        }
+      });
+    };
+
+    it('still lets the owner publish links and create invites when sharing is not locked', async () => {
+      await seed(false);
+      const owner = userCtx('uid_owner');
+      await assertSucceeds(setDoc(doc(owner, 'public_cycles/pub_tok_lock_1234'), projection));
+      // Cùng một lần ghi như khi app tạo mã QR mời: lời mời mới + gắn mã vào quỹ.
+      const batch = writeBatch(owner);
+      batch.set(doc(owner, 'workspace_invites/join_tok_new_1234'), invite('join_tok_new_1234', true));
+      batch.update(doc(owner, 'workspaces/ws_1'), { join_token: 'join_tok_new_1234', updated_at: NOW });
+      await assertSucceeds(batch.commit());
+      await assertSucceeds(updateDoc(doc(owner, 'workspace_invites/join_tok_off_1234'), { is_active: true }));
+    });
+
+    it('blocks new public links and turning invites back on while sharing is locked', async () => {
+      await seed(true);
+      const owner = userCtx('uid_owner');
+      await assertFails(setDoc(doc(owner, 'public_cycles/pub_tok_lock_1234'), projection));
+      await assertFails(
+        setDoc(doc(owner, 'workspace_invites/join_tok_new_1234'), invite('join_tok_new_1234', true)),
+      );
+      await assertFails(updateDoc(doc(owner, 'workspace_invites/join_tok_off_1234'), { is_active: true }));
+      // Sửa lời mời đang tắt (tên quỹ, số người) vẫn được.
+      await assertSucceeds(
+        updateDoc(doc(owner, 'workspace_invites/join_tok_off_1234'), { member_count: 3, updated_at: NOW }),
+      );
+      // Chủ quỹ đọc được dấu khóa để app báo rõ; thành viên thường và người lạ thì không.
+      await assertSucceeds(getDoc(doc(owner, 'workspace_share_locks/ws_1')));
+      await assertFails(getDoc(doc(userCtx('uid_member'), 'workspace_share_locks/ws_1')));
+      await assertFails(getDoc(doc(userCtx('uid_stranger'), 'workspace_share_locks/ws_1')));
+      // Không ai tự gỡ dấu khóa từ app.
+      await assertFails(deleteDoc(doc(owner, 'workspace_share_locks/ws_1')));
+      await assertFails(deleteDoc(doc(userCtx('uid_ghost'), 'workspace_share_locks/ws_1')));
+    });
+
+    it('keeps lock records (reason, note) for admins only and writable only by the server', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'moderation_locks/lock_1'), {
+          target_type: 'user', target_id: 'uid_bad', reason: 'SPAM_INVITES', note: 'x', active: true,
+        });
+        await setDoc(doc(ctx.firestore(), 'system_admins/uid_ghost'), { active: true });
+      });
+      await assertFails(getDoc(doc(userCtx('uid_bad'), 'moderation_locks/lock_1')));
+      await assertFails(getDocs(collection(userCtx('uid_bad'), 'moderation_locks')));
+      await assertSucceeds(getDoc(doc(userCtx('uid_ghost'), 'moderation_locks/lock_1')));
+      await assertFails(
+        setDoc(doc(userCtx('uid_ghost'), 'moderation_locks/lock_2'), { target_type: 'user', target_id: 'u' }),
+      );
+    });
+
+    it('accepts the new config fields (AI-off list, contact email) and still rejects bad values', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'system_admins/uid_ghost'), { active: true });
+      });
+      const admin = userCtx('uid_ghost');
+      const config = {
+        ai_enabled: true,
+        ai_daily_limit: 25,
+        ai_rpm_limit: 6,
+        ai_primary_model: '',
+        ai_vip_uids: [],
+        banner_enabled: false,
+        banner_text_vi: '',
+        banner_text_en: '',
+        banner_tone: 'info',
+        updated_at: NOW,
+        updated_by_uid: 'uid_ghost',
+      };
+      const ref = doc(admin, 'system_config/global');
+      await assertSucceeds(setDoc(ref, config));
+      await assertSucceeds(
+        setDoc(ref, { ...config, ai_blocked_uids: ['uid_bad'], support_email: 'help@example.com' }),
+      );
+      await assertFails(setDoc(ref, { ...config, support_email: 42 }));
+      await assertFails(setDoc(ref, { ...config, ai_blocked_uids: 'uid_bad' }));
+      await assertFails(setDoc(ref, { ...config, something_else: true }));
+    });
+  });
+
   describe('support_codes (mã hỗ trợ)', () => {
     const userCtx = (uid: string) =>
       testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true }).firestore();

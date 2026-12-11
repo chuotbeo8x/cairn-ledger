@@ -42,6 +42,7 @@ vi.mock('firebase/firestore', () => ({
   collection: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
   collectionGroup: (_db: unknown, name: string) => ({ path: `group:${name}` }),
   deleteDoc: (ref: { path: string }) => deleteDocMock(ref),
+  deleteField: () => ({ type: 'deleteField' }),
   doc: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
   getDoc: (ref: { path: string }) => getDocMock(ref),
   getDocs: (q: { path?: string }) => getDocsMock(q),
@@ -297,6 +298,46 @@ describe('/ghost Admin System', () => {
     expect(vipRes2.body.reply).toBe('VIP OK');
   });
 
+  it('handleAiChatCore refuses a person whose AI assistant was turned off, with the contact email', async () => {
+    const nowMs = Date.UTC(2026, 11, 10, 12, 0, 0);
+    const { token, jwk } = await makeSignedToken('battrace', 'uid_spam', Math.floor(nowMs / 1000));
+    const groqCalls: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('googleapis.com/service_accounts')) {
+        return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+      }
+      if (url.includes('/documents/system_config/global')) {
+        return new Response(
+          JSON.stringify({
+            fields: {
+              ai_enabled: { booleanValue: true },
+              ai_blocked_uids: { arrayValue: { values: [{ stringValue: 'uid_spam' }] } },
+              support_email: { stringValue: 'help@fundhub.cc' },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      groqCalls.push(url);
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'không được gọi' } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const res = await handleAiChatCore({
+      method: 'POST',
+      authHeader: `Bearer ${token}`,
+      body: { messages: [{ role: 'user', content: 'Hi' }], lang: 'vi' },
+      env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'battrace' },
+      fetchImpl: mockFetch,
+      nowMs,
+      enableRemoteConfig: true,
+    });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('AI_BLOCKED');
+    expect(String(res.body.error)).toContain('help@fundhub.cc');
+    expect(groqCalls).toEqual([]);
+  });
+
   it('GhostAdminView enforces zero-access privacy (never queries users/transactions), manages migrated workspaces, saves config, and revokes public links', async () => {
     const pendingWs = {
       id: 'ws_migrated_1',
@@ -368,7 +409,8 @@ describe('/ghost Admin System', () => {
     await waitFor(() => {
       expect(setDocMock).toHaveBeenCalledWith(
         { path: 'system_config/global' },
-        expect.objectContaining({ ai_enabled: true, ai_daily_limit: 25 }),
+        // Email liên hệ mặc định không ghi vào cấu hình; ai_blocked_uids do máy chủ giữ nên phải gộp.
+        expect.objectContaining({ ai_enabled: true, ai_daily_limit: 25, support_email: { type: 'deleteField' } }),
       );
     });
 

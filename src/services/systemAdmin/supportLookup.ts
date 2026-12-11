@@ -7,6 +7,9 @@ export interface SupportAccount {
   createdAt: string | null;
   lastActiveAt: string | null;
   disabled: boolean;
+  /** Quản trị viên thì không có nút khóa. */
+  isAdmin: boolean;
+  aiBlocked: boolean;
 }
 
 export interface SupportWorkspaceRow {
@@ -18,6 +21,7 @@ export interface SupportWorkspaceRow {
   archived: boolean;
   hasPublicLink: boolean;
   hasActiveInvite: boolean;
+  sharingLocked: boolean;
 }
 
 export interface SupportErrorRow {

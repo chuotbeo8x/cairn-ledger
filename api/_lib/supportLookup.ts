@@ -5,6 +5,7 @@ import { normalizeSupportCode, SUPPORT_CODE_TTL_MS, SUPPORT_CODES_COLLECTION } f
 import { adminError, appendAdminLog, type AdminActionContext, type AdminResult } from './adminGate.ts';
 import type { PlainValue } from './firestoreRest.ts';
 import { lookupAuthUser, type AuthUserProfile } from './identityToolkit.ts';
+import { readModerationState } from './moderation.ts';
 
 const GUARDS_COLLECTION = 'support_lookup_guards';
 const MAX_FAILURES = 5;
@@ -119,6 +120,8 @@ export interface SupportWorkspace {
   archived: boolean;
   hasPublicLink: boolean;
   hasActiveInvite: boolean;
+  /** Chia sẻ của quỹ đang bị quản trị viên khóa. */
+  sharingLocked: boolean;
 }
 
 function roleOf(uid: string, data: Record<string, PlainValue>): string {
@@ -131,7 +134,10 @@ function roleOf(uid: string, data: Record<string, PlainValue>): string {
   return 'VIEWER';
 }
 
-async function loadWorkspaces(ctx: AdminActionContext, uid: string): Promise<SupportWorkspace[]> {
+async function loadWorkspaces(
+  ctx: AdminActionContext,
+  uid: string,
+): Promise<Omit<SupportWorkspace, 'sharingLocked'>[]> {
   const docs = await ctx.firestore.queryDocuments(
     { collectionId: 'workspaces', filters: [{ field: 'member_uids', op: 'ARRAY_CONTAINS', value: uid }] },
     MAX_WORKSPACES,
@@ -214,6 +220,11 @@ export async function supportLookup(ctx: AdminActionContext): Promise<AdminResul
     loadRecent(ctx, 'system_feedback', account.uid, ['category', 'message', 'status', 'created_at']),
     loadAiToday(ctx, account.uid),
   ]);
+  const moderation = await readModerationState(
+    ctx,
+    account.uid,
+    workspaces.map((w) => w.id),
+  );
 
   await appendAdminLog(ctx, {
     action: 'SUPPORT_LOOKUP',
@@ -234,8 +245,10 @@ export async function supportLookup(ctx: AdminActionContext): Promise<AdminResul
         createdAt: account.createdAtMs === null ? null : new Date(account.createdAtMs).toISOString(),
         lastActiveAt: account.lastActiveMs === null ? null : new Date(account.lastActiveMs).toISOString(),
         disabled: account.disabled,
+        isAdmin: account.adminClaim || moderation.isAdmin,
+        aiBlocked: moderation.aiBlocked,
       },
-      workspaces,
+      workspaces: workspaces.map((w) => ({ ...w, sharingLocked: moderation.sharingLockedIds.includes(w.id) })),
       errors,
       feedback,
       aiToday,

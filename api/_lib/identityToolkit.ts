@@ -68,6 +68,17 @@ export interface AuthUserProfile {
   createdAtMs: number | null;
   lastActiveMs: number | null;
   disabled: boolean;
+  /** Tài khoản có dấu quản trị viên gắn trực tiếp (custom claim admin == true). */
+  adminClaim: boolean;
+}
+
+function hasAdminClaim(customAttributes: string | undefined): boolean {
+  if (!customAttributes) return false;
+  try {
+    return (JSON.parse(customAttributes) as { admin?: unknown }).admin === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Tìm một tài khoản theo mã người dùng hoặc email. Trả null khi không có (đã xoá hoặc chưa từng có). */
@@ -87,7 +98,15 @@ export async function lookupAuthUser(
   });
   if (!resp.ok) throw new Error(`Identity Toolkit lookup failed (${resp.status})`);
   const json = (await resp.json()) as {
-    users?: Array<RawAuthUser & { localId?: string; email?: string; displayName?: string; disabled?: boolean }>;
+    users?: Array<
+      RawAuthUser & {
+        localId?: string;
+        email?: string;
+        displayName?: string;
+        disabled?: boolean;
+        customAttributes?: string;
+      }
+    >;
   };
   const raw = json.users?.[0];
   if (!raw?.localId) return null;
@@ -97,5 +116,25 @@ export async function lookupAuthUser(
     displayName: raw.displayName ?? null,
     ...toAuthUserActivity(raw),
     disabled: raw.disabled === true,
+    adminClaim: hasAdminClaim(raw.customAttributes),
   };
+}
+
+/** Khóa hoặc mở khóa đăng nhập của một tài khoản. Phiên đang mở hết hạn trong vòng khoảng 1 giờ. */
+export async function setAuthUserDisabled(
+  target: FirebaseTarget,
+  accessToken: string,
+  fetchImpl: typeof fetch,
+  uid: string,
+  disabled: boolean,
+): Promise<void> {
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(
+    target.projectId,
+  )}/accounts:update`;
+  const resp = await fetchImpl(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ localId: uid, disableUser: disabled }),
+  });
+  if (!resp.ok) throw new Error(`Identity Toolkit update failed (${resp.status})`);
 }

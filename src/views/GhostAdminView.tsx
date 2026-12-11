@@ -50,7 +50,10 @@ import { DatabaseImportModal } from '../components/DatabaseImportModal.tsx';
 import { AiUsageTodayCard } from '../components/ghost/AiUsageTodayCard.tsx';
 import { UsageStatsCard } from '../components/ghost/UsageStatsCard.tsx';
 import { SupportLookupPanel } from '../components/ghost/SupportLookupPanel.tsx';
-import { useDict } from '../i18n/translations.ts';
+import { ModerationDialog } from '../components/ghost/ModerationDialog.tsx';
+import { lockWorkspaceSharing } from '../services/systemAdmin/moderation.ts';
+import { formatText, useDict } from '../i18n/translations.ts';
+import { isValidSupportEmail } from '../core/moderation.ts';
 import { emitToast, ToastHost } from '../components/ToastHost.tsx';
 import { normalizeSearchText } from '../core/searchText.ts';
 import type {
@@ -88,6 +91,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<GhostTab>('overview');
   const supportText = useDict(lang).ghost.support;
+  const moderationText = useDict(lang).ghost.moderation;
   const [supportRequest, setSupportRequest] = useState<{ feedbackId: string; key: number } | undefined>();
   const openFeedbackSender = (feedbackId: string) => {
     setSupportRequest((prev) => ({ feedbackId, key: (prev?.key ?? 0) + 1 }));
@@ -110,6 +114,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
   const [adminLogs, setAdminLogs] = useState<SystemAdminLogRecord[]>([]);
 
   const [sharesSearch, setSharesSearch] = useState('');
+  const [sharingLockTarget, setSharingLockTarget] = useState<{ workspaceId: string; name: string } | null>(null);
   const [errorSourceFilter, setErrorSourceFilter] = useState<'ALL' | SystemErrorLogRecord['source']>('ALL');
   const [feedbackStatusFilter, setFeedbackStatusFilter] = useState<'ALL' | SystemFeedbackStatus>('ALL');
   const [feedbackNotesDraft, setFeedbackNotesDraft] = useState<Record<string, string>>({});
@@ -190,6 +195,10 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isValidSupportEmail(config.support_email)) {
+      emitToast(moderationText.supportEmailInvalid);
+      return;
+    }
     setSavingConfig(true);
     try {
       const vipList = vipUidsDraft
@@ -207,6 +216,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
           banner_text_vi: config.banner_text_vi,
           banner_text_en: config.banner_text_en,
           banner_tone: config.banner_tone,
+          support_email: config.support_email,
         },
         actor,
       );
@@ -252,6 +262,23 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
     } finally {
       setSavingWsEdit(false);
     }
+  };
+
+  const confirmSharingLock = async (
+    target: { workspaceId: string; name: string },
+    input: Parameters<typeof lockWorkspaceSharing>[1],
+  ) => {
+    const result = await lockWorkspaceSharing(target.workspaceId, input);
+    setPublicCycles((prev) => prev.filter((p) => p.workspace_id !== target.workspaceId));
+    setInvites((prev) => prev.map((i) => (i.workspace_id === target.workspaceId ? { ...i, is_active: false } : i)));
+    setSharingLockTarget(null);
+    emitToast(
+      formatText(moderationText.sharingLockedDone, {
+        links: result.removedLinks,
+        invites: result.disabledInvites,
+      }),
+    );
+    setAdminLogs(await fetchSystemAdminLogs(120));
   };
 
   const handleRevokePublicCycle = async (publicToken: string) => {
@@ -983,6 +1010,20 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
                   </div>
                 </div>
 
+                <div className="space-y-1 pt-3 border-t border-slate-100">
+                  <label htmlFor="ghost-support-email" className="block text-xs font-semibold text-slate-700">
+                    {moderationText.supportEmailLabel}
+                  </label>
+                  <input
+                    id="ghost-support-email"
+                    type="email"
+                    value={config.support_email}
+                    onChange={(e) => setConfig((prev) => ({ ...prev, support_email: e.target.value }))}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm"
+                  />
+                  <p className="text-[11px] text-slate-500">{moderationText.supportEmailHint}</p>
+                </div>
+
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
                   <div className="text-[11px] text-slate-500">
                     Cập nhật lần cuối: {formatIsoShort(config.updated_at)}
@@ -1064,6 +1105,15 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
                           </a>
                           <button
                             type="button"
+                            onClick={() =>
+                              setSharingLockTarget({ workspaceId: pc.workspace_id, name: pc.workspace_name })
+                            }
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                          >
+                            {moderationText.lockSharing}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => void handleRevokePublicCycle(pc.public_token)}
                             className="h-8 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold"
                           >
@@ -1112,6 +1162,15 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
+                          onClick={() =>
+                            setSharingLockTarget({ workspaceId: inv.workspace_id, name: inv.workspace_name })
+                          }
+                          className="h-8 px-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                        >
+                          {moderationText.lockSharing}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void handleToggleInvite(inv)}
                           className="h-8 px-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1"
                         >
@@ -1136,6 +1195,17 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {sharingLockTarget && (
+          <ModerationDialog
+            lang={lang}
+            mode="lock"
+            title={moderationText.lockSharing}
+            message={formatText(moderationText.lockSharingConfirm, { name: sharingLockTarget.name })}
+            onConfirm={(input) => confirmSharingLock(sharingLockTarget, input)}
+            onClose={() => setSharingLockTarget(null)}
+          />
         )}
 
         {/* MODULE 5: CLIENT ERRORS TELEMETRY */}
@@ -1204,7 +1274,12 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
         {/* MODULE 6: ADMIN AUDIT LOGS */}
         {/* Luôn giữ trong trang để quay lại tab không tra lại lần nữa (mỗi lần tra là một dòng nhật ký). */}
         <div hidden={activeTab !== 'support'}>
-          <SupportLookupPanel lang={lang} feedbackRequest={supportRequest} />
+          <SupportLookupPanel
+            lang={lang}
+            currentUid={user.uid}
+            active={activeTab === 'support'}
+            feedbackRequest={supportRequest}
+          />
         </div>
 
         {activeTab === 'logs' && (

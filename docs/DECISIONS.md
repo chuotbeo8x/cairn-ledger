@@ -2,6 +2,11 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-11 · Lưu khóa chia sẻ tách khỏi lý do khóa
+- **Quyết định:** dấu khóa chia sẻ là `workspace_share_locks/{quỹ}` chỉ có mã quỹ và giờ khóa; lý do và ghi chú nằm trong `moderation_locks`, chỉ quản trị viên đọc.
+- **Lý do:** luật Firestore cần đọc dấu khóa khi chủ quỹ tạo link, và chủ quỹ cần đọc nó để thấy câu báo. Đặc tả coi lý do là nhạy cảm, nên không để chung chỗ chủ quỹ đọc được. Không đặt dấu trong chính tài liệu quỹ vì chủ quỹ sửa được tài liệu đó.
+- **Không chọn:** trường `sharing_locked` trên `workspaces/{id}` (chủ quỹ tự gỡ được); để lý do cạnh dấu khóa (chủ quỹ đọc được lý do).
+
 ## 2026-12-11 · Cổng quản trị một cửa trên Vercel cho /ghost
 
 - **Quyết định:** Các việc quản trị cần quyền cao (đếm số liệu, tra cứu người dùng, khoá tài khoản, gửi thông báo) đi qua một hàm Vercel duy nhất `api/admin.ts`, dùng khoá dịch vụ Firebase đặt trong biến môi trường `FIREBASE_SERVICE_ACCOUNT` trên Vercel. Ký mã bằng WebCrypto và gọi REST của Firestore / Firebase Auth, không cài `firebase-admin`. Phần dùng chung nằm trong `api/_lib/` (thư mục bắt đầu bằng `_` nên Vercel không tính là hàm).

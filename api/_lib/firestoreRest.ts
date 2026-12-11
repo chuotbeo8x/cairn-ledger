@@ -124,6 +124,17 @@ export class FirestoreRestClient {
     await this.commit([{ update: { name: this.documentName(path), fields: toFirestoreFields(data) } }]);
   }
 
+  /** Chỉ ghi các trường được nêu, giữ nguyên trường khác của tài liệu (tài liệu phải tồn tại sẵn). */
+  async updateFields(path: string, data: Record<string, PlainValue>): Promise<void> {
+    await this.commit([
+      {
+        update: { name: this.documentName(path), fields: toFirestoreFields(data) },
+        updateMask: { fieldPaths: Object.keys(data) },
+        currentDocument: { exists: true },
+      },
+    ]);
+  }
+
   async deleteDocuments(paths: string[]): Promise<void> {
     if (paths.length === 0) return;
     await this.commit(paths.map((path) => ({ delete: this.documentName(path) })));

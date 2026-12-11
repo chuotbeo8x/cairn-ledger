@@ -96,6 +96,11 @@ service cloud.firestore {
       return ws != null && isWorkspaceAdminDoc(ws.data);
     }
 
+    // Quản trị viên khóa chia sẻ của quỹ (tính năng G): không tạo link công khai, không bật lời mời.
+    function isSharingUnlocked(workspaceId) {
+      return !exists(/databases/$(database)/documents/workspace_share_locks/$(workspaceId));
+    }
+
     function isWorkspaceApprover(workspaceId) {
       let ws = getWorkspace(workspaceId);
       return ws != null && isWorkspaceApproverDoc(ws.data);
@@ -737,8 +742,10 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ai_enabled', 'ai_daily_limit', 'ai_rpm_limit', 'ai_primary_model', 'ai_vip_uids',
           'banner_enabled', 'banner_text_vi', 'banner_text_en', 'banner_tone',
-          'updated_at', 'updated_by_uid'
+          'updated_at', 'updated_by_uid', 'ai_blocked_uids', 'support_email'
         ]) &&
+        (!('ai_blocked_uids' in data) || (data.ai_blocked_uids is list && data.ai_blocked_uids.size() <= 500)) &&
+        (!('support_email' in data) || (data.support_email is string && data.support_email.size() <= 254)) &&
         data.ai_enabled is bool &&
         data.ai_daily_limit is int && data.ai_daily_limit >= 1 && data.ai_daily_limit <= 5000 &&
         data.ai_rpm_limit is int && data.ai_rpm_limit >= 1 && data.ai_rpm_limit <= 300 &&
@@ -916,6 +923,20 @@ service cloud.firestore {
       allow create, update: if isSignedIn() && request.auth.uid == uid &&
         isValidSupportCode(incoming(), uid);
       allow list: if false;
+    }
+
+    // Khóa tài khoản và khóa chia sẻ (tính năng G). Chỉ cổng quản trị (khóa dịch vụ) ghi.
+    // Lý do và ghi chú chỉ quản trị viên đọc được.
+    match /moderation_locks/{lockId} {
+      allow get, list: if isAppAdmin();
+      allow write: if false;
+    }
+
+    // Dấu đang khóa chia sẻ, không có lý do: chủ quỹ đọc được để app báo rõ khi không tạo được link.
+    match /workspace_share_locks/{workspaceId} {
+      allow get: if isAppAdmin() || (isSignedIn() && isWorkspaceAdmin(workspaceId));
+      allow list: if isAppAdmin();
+      allow write: if false;
     }
 
     // Connection Probe Document (Read-only null doc check)
@@ -1746,7 +1767,8 @@ service cloud.firestore {
       allow list: if isAppAdmin();
       allow create: if isSignedIn() && isValidId(publicToken) &&
         isValidPublicCycle(incoming(), publicToken) &&
-        isWorkspaceAdmin(incoming().workspace_id);
+        isWorkspaceAdmin(incoming().workspace_id) &&
+        isSharingUnlocked(incoming().workspace_id);
       allow update: if isSignedIn() && isValidId(publicToken) &&
         isValidPublicCycle(incoming(), publicToken) &&
         incoming().workspace_id == existing().workspace_id &&
@@ -1758,7 +1780,8 @@ service cloud.firestore {
           'bank_bin', 'bank_name', 'account_number', 'account_holder',
           'members_summary', 'recent_transactions', 'settlement_transfers', 'updated_at'
         ]) &&
-        isWorkspaceAdmin(existing().workspace_id);
+        isWorkspaceAdmin(existing().workspace_id) &&
+        isSharingUnlocked(existing().workspace_id);
       allow delete: if isAppAdmin();
     }
 
@@ -1778,7 +1801,8 @@ service cloud.firestore {
       allow list: if isAppAdmin();
       allow create: if isSignedIn() && isValidId(joinToken) &&
         isValidWorkspaceInvite(incoming(), joinToken) &&
-        isWorkspaceAdmin(incoming().workspace_id);
+        isWorkspaceAdmin(incoming().workspace_id) &&
+        (incoming().is_active == false || isSharingUnlocked(incoming().workspace_id));
       allow update: if isSignedIn() && isValidId(joinToken) &&
         isValidWorkspaceInvite(incoming(), joinToken) &&
         incoming().join_token == existing().join_token &&
@@ -1786,7 +1810,8 @@ service cloud.firestore {
         incoming().created_at == existing().created_at && (
           (incoming().diff(existing()).affectedKeys().hasOnly([
             'workspace_name', 'default_role', 'inviter_name', 'member_count', 'is_active', 'updated_at'
-          ]) && isWorkspaceAdmin(existing().workspace_id)) ||
+          ]) && isWorkspaceAdmin(existing().workspace_id) &&
+            (incoming().is_active == false || isSharingUnlocked(existing().workspace_id))) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['is_active', 'updated_at']) && isAppAdmin())
         );
       allow delete: if isSignedIn() && isValidId(joinToken) && (

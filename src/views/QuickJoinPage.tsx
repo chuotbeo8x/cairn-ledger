@@ -15,6 +15,8 @@ import {
 import { Lang, UserProfile, Workspace, WorkspaceInvite } from '../types/ledger.ts';
 import { fetchWorkspaceInvite, joinWorkspaceViaToken } from '../services/ledger/offlineAndSharingService.ts';
 import { signInWithGoogle } from '../lib/firebase.ts';
+import { AccountLockedError } from '../core/moderation.ts';
+import { accountLockedMessage } from '../services/supportContact.ts';
 import { useDict } from '../i18n/translations.ts';
 import { LangFlag } from '../components/LangFlag.tsx';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
@@ -96,7 +98,8 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
     try {
       await signInWithGoogle();
     } catch (err) {
-      setErrorMsg((err as Error).message || 'Đăng nhập không thành công.');
+      if (err instanceof AccountLockedError) setErrorMsg(await accountLockedMessage(lang));
+      else setErrorMsg((err as Error).message || 'Đăng nhập không thành công.');
     } finally {
       setSigningIn(false);
     }

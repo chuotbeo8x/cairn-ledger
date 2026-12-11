@@ -54,6 +54,7 @@ import {
   ShareMemberItem,
 } from '../core/shareTemplates.ts';
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
+import { sharingErrorText } from '../services/ledger/sharingLockError.ts';
 import { confirmPublicPrivacyChange } from '../core/publicPrivacy.ts';
 
 export type ShareScenario = 'summary' | 'reminder' | 'member';
@@ -252,7 +253,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
           onToast(lang === 'vi' ? 'Đã đồng bộ dữ liệu chia sẻ mới nhất.' : 'Share page synced.');
         }
       } catch (err) {
-        setSyncError((err as Error).message || 'Không thể đồng bộ trang chia sẻ.');
+        setSyncError(sharingErrorText(err, lang, 'Không thể đồng bộ trang chia sẻ.'));
       } finally {
         setSyncing(false);
       }

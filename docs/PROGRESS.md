@@ -10,6 +10,7 @@
 - Gửi Google xác minh thương hiệu trước khi mở sao lưu Drive cho mọi người.
 
 ## Đã xong
+- 2026-12-11 · /ghost: khóa tài khoản, tắt trợ lý AI cho một người, khóa chia sẻ của quỹ, kèm lý do bắt buộc và danh sách Đang khóa. Người bị khóa thấy email liên hệ (đổi được trên /ghost). Cần deploy luật Firestore. Đặc tả: `docs/features/khoa-tai-khoan-va-chia-se.md`.
 - 2026-12-11 · /ghost: mục "Hỗ trợ người dùng" tra một tài khoản bằng mã hỗ trợ (người dùng lấy mã trong Cài đặt), từ nút Xem người gửi trên góp ý, hoặc bằng email kèm lý do. Thấy tài khoản, quỹ, lỗi, góp ý, lượt hỏi AI hôm nay; không có số tiền. Mỗi lần tra ghi Nhật ký quản trị. Đặc tả: `docs/features/tra-cuu-ho-tro-nguoi-dung.md`.
 - 2026-12-11 · /ghost: "Tình hình sử dụng" ở mục Tổng quan (4 ô số so với tuần trước, biểu đồ 30 ngày, nút Đếm lại bây giờ). Tác vụ hằng ngày trên Vercel đếm vào `system_stats`. Dựng cổng quản trị `api/admin.ts` dùng chung cho các tính năng quản trị sau. Cần đặt `FIREBASE_SERVICE_ACCOUNT` và `CRON_SECRET` trên Vercel. Đặc tả: `docs/features/bang-so-lieu-su-dung.md`.
 - 2026-12-11 · /ghost: khung "Lượt dùng hôm nay" của trợ lý AI (tổng lượt, số người hỏi, chạm giới hạn, 10 người hỏi nhiều nhất). Quản trị viên được đọc bộ đếm `/ai_usage`, không sửa được. Đặc tả: `docs/features/theo-doi-luot-dung-ai.md`.

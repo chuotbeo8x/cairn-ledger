@@ -34,6 +34,8 @@ import {
   fetchPublicCycle,
 } from '../services/ledger/offlineAndSharingService.ts';
 import { auth, signInWithGoogle } from '../lib/firebaseAuth.ts';
+import { AccountLockedError } from '../core/moderation.ts';
+import { accountLockedMessage } from '../services/supportContact.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
 import { useDict } from '../i18n/translations.ts';
@@ -331,7 +333,8 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
           : `Successfully claimed "${claimedMember.display_name}"!`,
       );
     } catch (err) {
-      showToast((err as Error).message || 'Không thể liên kết tài khoản.');
+      if (err instanceof AccountLockedError) showToast(await accountLockedMessage(lang));
+      else showToast((err as Error).message || 'Không thể liên kết tài khoản.');
     } finally {
       setClaiming(false);
     }

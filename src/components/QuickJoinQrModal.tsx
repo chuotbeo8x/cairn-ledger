@@ -23,6 +23,7 @@ import {
   rotateWorkspaceJoinToken,
   updateWorkspaceJoinInvite,
 } from '../services/ledger/offlineAndSharingService.ts';
+import { sharingErrorText } from '../services/ledger/sharingLockError.ts';
 import { renderQrDataUrl } from '../core/vietqr.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
@@ -108,7 +109,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
         }
       })
       .catch((err) => {
-        if (active) setErrorMsg((err as Error).message || 'Không thể tải mã QR mời tham gia.');
+        if (active) setErrorMsg(sharingErrorText(err, currentLang, 'Không thể tải mã QR mời tham gia.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -216,6 +217,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
     try {
       await updateWorkspaceJoinInvite({
         joinToken: invite.join_token,
+        workspaceId: workspace.id,
         isActive: nextActive,
       });
       setInvite((prev) => (prev ? { ...prev, is_active: nextActive } : prev));
@@ -229,7 +231,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
             : 'Paused quick-join QR.',
       );
     } catch (err) {
-      onToast((err as Error).message);
+      onToast(sharingErrorText(err, lang, ''));
     } finally {
       setBusy(false);
     }
@@ -253,7 +255,7 @@ export const QuickJoinQrModal: React.FC<QuickJoinQrModalProps> = ({
           : 'Generated a new QR token. Previous QR links are revoked.',
       );
     } catch (err) {
-      onToast((err as Error).message);
+      onToast(sharingErrorText(err, lang, ''));
     } finally {
       setBusy(false);
     }

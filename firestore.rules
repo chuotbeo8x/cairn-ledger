@@ -1357,8 +1357,9 @@ service cloud.firestore {
       let memberRef = /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(memberId);
       let fpPath = /databases/$(database)/documents/workspaces/$(workspaceId)/fund_permissions/$(fundId + '_' + memberId);
       let fpRole = get(fpPath).data.role;
+      // Thành viên thường phải ghi rõ quỹ: giao dịch "không quỹ" sẽ được app cộng vào quỹ đầu tiên,
+      // nên trước đây đi vòng qua được quyền theo quỹ.
       return role in ['OWNER', 'ADMIN'] ||
-        fundId == '' ||
         (
           isValidId(fundId) &&
           isValidId(memberId) &&

@@ -1199,6 +1199,22 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       ),
     );
 
+    // Mục 12: thành viên thường không được ghi giao dịch "không quỹ" để đi vòng qua quyền theo quỹ
+    await assertFails(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/transactions/tx_nofund'),
+        baseTxDoc({
+          id: 'tx_nofund',
+          fund_id: '',
+          tx_type: 'EXPENSE',
+          status: 'PENDING',
+          created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
+          approved_by_member_id: '',
+        }),
+      ),
+    );
+
     // Fund CONTRIBUTOR can post EXPENSE on f_contrib, but cannot post ADVANCE
     await assertSucceeds(
       setDoc(

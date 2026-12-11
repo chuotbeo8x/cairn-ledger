@@ -658,9 +658,9 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const nextMasked = !privacyMasked;
-                  if (canPublishPublic && !confirmPublicPrivacyChange(nextMasked, lang)) return;
+                  if (canPublishPublic && !(await confirmPublicPrivacyChange(nextMasked, lang))) return;
                   persistPrivacyRef.current = canPublishPublic;
                   setPrivacyMasked(nextMasked);
                 }}

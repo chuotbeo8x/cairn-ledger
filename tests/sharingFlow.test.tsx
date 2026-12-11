@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const publishMock = vi.fn().mockResolvedValue({});
@@ -23,6 +23,7 @@ vi.mock('../src/lib/firebaseAuth.ts', () => ({
 }));
 
 import { ShareSheetModal } from '../src/components/ShareSheetModal.tsx';
+import { ConfirmHost } from '../src/components/ConfirmHost.tsx';
 import { VietQrCard } from '../src/components/VietQrCard.tsx';
 import { PublicCyclePage } from '../src/views/PublicCyclePage.tsx';
 import { PlatformBridge } from '../src/core/platformBridge.ts';
@@ -200,6 +201,46 @@ describe('ShareSheetModal permissions & privacy masking', () => {
       privacyMasked: true,
       persistCyclePrivacy: true,
     });
+  });
+
+  it('asks in the app (not the browser) before showing real names, and Cancel keeps names hidden', async () => {
+    const browserConfirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    publishMock.mockClear();
+    render(
+      <>
+        <ShareSheetModal
+          open={true}
+          onClose={vi.fn()}
+          workspace={workspace}
+          cycle={{ ...cycle, privacy_masked: true }}
+          actorMember={ownerMember}
+          members={[ownerMember, regularMember]}
+          accounts={accounts}
+          transactions={[]}
+          contributionRequests={[]}
+          settlementItems={settlementItems}
+          lang="vi"
+          onOpenPublicRoute={vi.fn()}
+          onToast={vi.fn()}
+        />
+        <ConfirmHost />
+      </>,
+    );
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /Đang ẩn tên/i }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByRole('button', { name: /Đang ẩn tên/i })).toBeTruthy();
+    expect(publishMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Đang ẩn tên/i }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Xác nhận' }));
+    await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
+    expect(publishMock.mock.calls[1][0]).toMatchObject({ privacyMasked: false, persistCyclePrivacy: true });
+    expect(browserConfirm).not.toHaveBeenCalled();
+    browserConfirm.mockRestore();
   });
 });
 

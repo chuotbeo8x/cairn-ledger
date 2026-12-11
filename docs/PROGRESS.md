@@ -10,6 +10,7 @@
 - Gửi Google xác minh thương hiệu trước khi mở sao lưu Drive cho mọi người.
 
 ## Đã xong
+- 2026-12-11 · Bỏ hộp hỏi của trình duyệt: câu hỏi "Hiện tên thật trên trang công khai?" (ở Tổng quan và khung Chia sẻ) giờ hiện trong hộp của app, bấm Hủy thì giữ nguyên. Thêm `askConfirm` + `ConfirmHost` dùng chung và luật lint `no-alert` để hộp của trình duyệt không quay lại.
 - 2026-12-11 · Thông báo chung: người dùng bật thông báo trong app (Android và trình duyệt), tắt tin chung trong Cài đặt; /ghost gửi tối đa một tin mỗi ngày, hai thứ tiếng, xem trước, lịch sử gửi, tùy chọn hiện trên dải thông báo. Cần `VITE_FIREBASE_VAPID_KEY` trên Vercel, `google-services.json` cho APK mới và deploy luật Firestore. Đặc tả: `docs/features/thong-bao-chung.md`.
 - 2026-12-11 · /ghost: khóa tài khoản, tắt trợ lý AI cho một người, khóa chia sẻ của quỹ, kèm lý do bắt buộc và danh sách Đang khóa. Người bị khóa thấy email liên hệ (đổi được trên /ghost). Cần deploy luật Firestore. Đặc tả: `docs/features/khoa-tai-khoan-va-chia-se.md`.
 - 2026-12-11 · /ghost: mục "Hỗ trợ người dùng" tra một tài khoản bằng mã hỗ trợ (người dùng lấy mã trong Cài đặt), từ nút Xem người gửi trên góp ý, hoặc bằng email kèm lý do. Thấy tài khoản, quỹ, lỗi, góp ý, lượt hỏi AI hôm nay; không có số tiền. Mỗi lần tra ghi Nhật ký quản trị. Đặc tả: `docs/features/tra-cuu-ho-tro-nguoi-dung.md`.

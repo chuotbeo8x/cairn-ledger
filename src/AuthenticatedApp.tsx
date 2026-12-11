@@ -112,6 +112,7 @@ import {
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
 import { LangFlag } from './components/LangFlag.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
+import { ConfirmHost } from './components/ConfirmHost.tsx';
 import { PushPermissionPrompt } from './components/PushPermissionPrompt.tsx';
 import { forgetPushDevice } from './services/push/pushService.ts';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
@@ -3198,6 +3199,7 @@ export function AuthenticatedApp({
 
       {/* ISOLATED TOAST HOST */}
       <ToastHost />
+      <ConfirmHost />
     </div>
     </MotionConfig>
   );

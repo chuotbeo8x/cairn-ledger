@@ -63,11 +63,14 @@ export const PushPermissionPrompt: React.FC<PushPermissionPromptProps> = ({ lang
   };
 
   return (
+    // Trên điện thoại, đáy màn hình đã có thanh điều hướng và thanh Ghi nhanh, nên thẻ nằm ngay
+    // dưới thanh tiêu đề (cao 3.5rem, có tính vùng tai thỏ). Màn hình rộng không có hai thanh đó
+    // nên thẻ vẫn ở dưới.
     <div
       role="dialog"
       aria-labelledby="push-prompt-title"
       data-testid="push-permission-prompt"
-      className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5rem)] z-40 mx-auto max-w-sm bg-white border border-slate-200 rounded-2xl shadow-lg p-4 space-y-3"
+      className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+4rem)] lg:top-auto lg:bottom-6 z-40 mx-auto max-w-sm bg-white border border-slate-200 rounded-2xl shadow-lg p-4 space-y-3 animate-view-in"
     >
       <div className="flex items-start gap-2">
         <BellRing className="w-5 h-5 text-brand shrink-0 mt-0.5" />

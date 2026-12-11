@@ -2673,6 +2673,7 @@ export function AuthenticatedApp({
                   funds={wsData.funds}
                   accounts={wsData.accounts}
                   transactions={wsData.transactions}
+                  cycles={wsData.cycles}
                   contributionRequests={wsData.contributionRequests}
                   settlementItems={hasSettlementItemsSubscribed ? wsData.settlementItems : undefined}
                   actorMember={actorMember}

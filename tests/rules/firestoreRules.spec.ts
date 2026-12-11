@@ -1437,6 +1437,24 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
     // MEMBER + fund_permissions CONTRIBUTOR lookup + 6 splits (heaviest member path)
     await assertSucceeds(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_heavy_member'), memberTx('tx_heavy_member')));
 
+    // Mục 13: giao dịch và nhật ký ghi cùng một lần vẫn nằm trong giới hạn của luật
+    const heavyBatch = writeBatch(memberDb);
+    heavyBatch.set(doc(memberDb, 'workspaces/ws_1/transactions/tx_heavy_audit'), memberTx('tx_heavy_audit'));
+    heavyBatch.set(doc(memberDb, 'workspaces/ws_1/audit_logs/aud_tx_heavy_audit_post'), {
+      id: 'aud_tx_heavy_audit_post',
+      workspace_id: 'ws_1',
+      actor_uid: 'uid_member',
+      actor_member_id: 'm_member',
+      actor_name: 'Member',
+      action: 'POST_EXPENSE',
+      entity_type: 'TRANSACTION',
+      entity_id: 'tx_heavy_audit',
+      old_summary: '',
+      new_summary: '#1 Cafe team · 120000 VND (PENDING)',
+      created_at: NOW,
+    });
+    await assertSucceeds(heavyBatch.commit());
+
     // OWNER in single-member ORGANIZATION posting an APPROVED governed EXPENSE with 6 splits
     await assertSucceeds(
       setDoc(

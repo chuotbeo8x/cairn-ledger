@@ -32,6 +32,7 @@ import {
   normalizeSubGroupIds,
 } from "../../core/ledgerMath.ts";
 import { ImportFundResult, ImportProgress, nowIso, parseIso } from "./shared.ts";
+import { DEFAULT_CYCLE_PRIVACY_MASKED } from '../../core/publicPrivacy.ts';
 
 const RESTORABLE_TX_TYPES: readonly TxType[] = ['CONTRIBUTION', 'EXPENSE', 'ADVANCE', 'SETTLE_ADVANCE', 'REFUND', 'TRANSFER'];
 
@@ -498,7 +499,7 @@ export async function importNativeWorkspaceBundle(
         settlement_mode: initialWsDoc.default_settlement_mode,
         rollover_mode: initialWsDoc.default_rollover_mode,
         public_token: generateToken(20),
-        privacy_masked: false,
+        privacy_masked: DEFAULT_CYCLE_PRIVACY_MASKED,
         opening_pool_balance: 0,
         source_cycle_id: '',
         start_date: getLocalTodayIso(),

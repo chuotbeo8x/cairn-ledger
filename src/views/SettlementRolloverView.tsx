@@ -66,6 +66,7 @@ import {
 import { useDict } from '../i18n/translations.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { findBankByBin } from '../core/vietqr.ts';
+import { describeRolloverBlocker, findRolloverBlockers, willCarryMemberBalance } from '../core/rolloverGuards.ts';
 
 const HISTORY_PREVIEW = 6;
 
@@ -414,6 +415,12 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   const rolloverSummary = useMemo(() => {
     const exitingSet = new Set(exitingIds);
     const nextPoolOpening = Math.max(0, metrics.pool_balance);
+    const blockers = findRolloverBlockers({
+      metrics,
+      rolloverMode,
+      exitingMemberIds: exitingIds,
+      workspaceMode: workspace.mode,
+    });
     let carriedMembersCount = 0;
     let carriedCreditsCount = 0;
     let carriedCreditsSum = 0;
@@ -422,11 +429,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
 
     for (const pos of metrics.member_positions) {
       const isExiting = exitingSet.has(pos.member_id);
-      const willCarry =
-        !isExiting &&
-        pos.net_position !== 0 &&
-        (rolloverMode === 'FULL_ROLLOVER' ||
-          (rolloverMode === 'PARTIAL_ROLLOVER' && pos.member_kind === 'REAL'));
+      const willCarry = willCarryMemberBalance(pos, rolloverMode, isExiting);
       if (willCarry) {
         carriedMembersCount += 1;
         if (pos.net_position > 0) {
@@ -454,8 +457,9 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       carriedDebtsCount,
       pendingItemsCount,
       exitingOverdueCount,
+      blockers,
     };
-  }, [metrics.pool_balance, metrics.member_positions, rolloverMode, exitingIds, cycleSettlements, cycle?.status]);
+  }, [metrics, rolloverMode, exitingIds, cycleSettlements, cycle?.status, workspace.mode]);
 
   type StepState = 'done' | 'active' | 'skipped' | 'upcoming';
   const totalCycleItems = cycleSettlements.length;
@@ -765,6 +769,10 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
           ? 'Hãy xử lý hết các mục đang chờ trước khi chuyển sang kỳ mới.'
           : 'Please resolve pending items before rolling over.',
       );
+      return;
+    }
+    if (rolloverSummary.blockers.length > 0) {
+      onToast(describeRolloverBlocker(rolloverSummary.blockers[0], lang, workspace.base_currency));
       return;
     }
     if (!confirmRollover) {
@@ -2084,6 +2092,20 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 );
               })()}
 
+              {rolloverSummary.blockers.length > 0 && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 p-3 flex items-start gap-2 text-xs text-rose-950"
+                >
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    {rolloverSummary.blockers.map((b) => (
+                      <p key={b.kind}>{describeRolloverBlocker(b, lang, workspace.base_currency)}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {confirmRollover ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="text-xs text-amber-950 font-medium">
@@ -2102,7 +2124,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     </button>
                     <button
                       type="submit"
-                      disabled={busy || !guards.canTransitionToSettling}
+                      disabled={busy || !guards.canTransitionToSettling || rolloverSummary.blockers.length > 0}
                       className="min-h-[38px] px-4 rounded-lg bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
                     >
                       {busy ? '...' : lang === 'vi' ? 'Xác nhận chuyển kỳ' : 'Confirm Rollover'}
@@ -2112,7 +2134,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               ) : (
                 <button
                   type="submit"
-                  disabled={busy || !guards.canTransitionToSettling}
+                  disabled={busy || !guards.canTransitionToSettling || rolloverSummary.blockers.length > 0}
                   className="min-h-[44px] px-5 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
                 >
                   {busy ? '...' : lang === 'vi' ? 'Chốt kỳ & Mở kỳ mới' : 'Close & Start Next Cycle'}

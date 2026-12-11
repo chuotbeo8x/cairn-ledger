@@ -190,14 +190,20 @@ import {
   parseFundHubBackup,
 } from '../src/services/import/nativeBackupService.ts';
 import {
+  confirmSettlementItemPaid,
   executeInterCycleRollover,
   settleOverdueDebt,
+  syncCycleOpeningBalance,
   settlementItemHasLedgerEntry,
 } from '../src/services/ledger/cycleAndSettlementService.ts';
 import {
   flushOfflineQueueToServer,
   resolveQuarantinedItem,
 } from '../src/services/ledger/offlineAndSharingService.ts';
+import {
+  buildCycleSummarySnapshot,
+  reconcileClosedCycleSummaries,
+} from '../src/services/ledger/subscriptionService.ts';
 import {
   allocateUnmatchedIncoming,
   ingestBankWebhook,
@@ -713,11 +719,17 @@ describe('Service workflows integration tests', () => {
     const full = await runScenario('FULL_ROLLOVER');
     expect(full.carryInTx.splits.map((s) => s.member_id).sort()).toEqual(['owner', 'vguest']);
 
-    const poolOnly = await runScenario('POOL_ONLY_ROLLOVER');
-    expect(poolOnly.carryInTx.splits).toHaveLength(0);
+    // POOL_ONLY và PARTIAL sẽ bỏ số dư của người ở lại nên bị chặn, kỳ nguồn giữ nguyên.
+    await expect(runScenario('POOL_ONLY_ROLLOVER')).rejects.toThrow(
+      /bỏ số dư của: Member owner \(\+500\.000 ₫\), Member vguest \(-100\.000 ₫\)/,
+    );
+    expect(store.get(`workspaces/${ws.id}/cycles/cyc_src_POOL_ONLY_ROLLOVER`)?.status).toBe('SETTLING');
+    expect(listDocsIn(`workspaces/${ws.id}/overdue_debts`)).toHaveLength(0);
 
-    const partial = await runScenario('PARTIAL_ROLLOVER');
-    expect(partial.carryInTx.splits.map((s) => s.member_id)).toEqual(['owner']);
+    await expect(runScenario('PARTIAL_ROLLOVER')).rejects.toThrow(/bỏ số dư của: Member vguest \(-100\.000 ₫\)\./);
+    expect(store.get(`workspaces/${ws.id}/cycles/cyc_src_PARTIAL_ROLLOVER`)?.status).toBe('SETTLING');
+
+    const partial = full;
 
     // Re-running rollover on an already CLOSED cycle throws
     await expect(
@@ -1267,5 +1279,276 @@ describe('money bug fixes (12/2026)', () => {
     };
     const typed = baseTx({ id: 'tx_typed', cycle_id: cycle.id, payer_member_id: 'member', notes: '[STL:stl_9]' });
     expect(settlementItemHasLedgerEntry(item, [typed])).toBe(false);
+  });
+});
+
+describe('medium fixes (12/2026)', () => {
+  const ws = makeWorkspace({ next_server_seq: 5, approval_required: true });
+  const owner = makeMember('owner', 'OWNER');
+  const memberActor = makeMember('member', 'MEMBER');
+  const members = [owner, memberActor];
+
+  function seedWorkspaceAndCycle(cycleId = 'cyc_1') {
+    store.set(`workspaces/${ws.id}`, clone(ws) as unknown as Record<string, unknown>);
+    const cycle = makeCycle(cycleId, 'OPEN');
+    store.set(`workspaces/${ws.id}/cycles/${cycle.id}`, cycle as unknown as Record<string, unknown>);
+    return cycle;
+  }
+
+  function putTx(tx: LedgerTransaction) {
+    store.set(`workspaces/${ws.id}/transactions/${tx.id}`, tx as unknown as Record<string, unknown>);
+  }
+
+  beforeEach(async () => {
+    store.clear();
+    await clearAllOfflineData();
+  });
+
+  it('items 6 & 7: rollover is blocked while the shared pool is negative, and nothing is written', async () => {
+    const cycle = seedWorkspaceAndCycle();
+    const expense = baseTx({
+      id: 'tx_over',
+      cycle_id: cycle.id,
+      tx_type: 'EXPENSE',
+      payer_member_id: SYSTEM_POOL_ID,
+      original_amount: 300_000,
+      base_amount: 300_000,
+      split_mode: 'EQUAL',
+      splits: [
+        { member_id: 'owner', weight: 1, amount: 150_000 },
+        { member_id: 'member', weight: 1, amount: 150_000 },
+      ],
+    });
+    putTx(expense);
+    await expect(
+      executeInterCycleRollover({
+        workspace: ws,
+        sourceCycle: cycle,
+        nextCycleName: 'Kỳ 2',
+        nextCycleCode: 'CK2',
+        rolloverMode: 'FULL_ROLLOVER',
+        exitingMemberIds: [],
+        members,
+        transactions: [expense],
+        settlementItems: [],
+        defaultFundId: 'f1',
+        defaultAccountId: 'a1',
+        actor: owner,
+      }),
+    ).rejects.toThrow(/Quỹ chung đang âm 300\.000 ₫/);
+    expect(store.get(`workspaces/${ws.id}/cycles/${cycle.id}`)?.status).toBe('OPEN');
+    expect(listDocsIn(`workspaces/${ws.id}/transactions`)).toHaveLength(1);
+  });
+
+  it('item 6: rollover is blocked when a leaving member is still owed money', async () => {
+    const cycle = seedWorkspaceAndCycle();
+    const contribution = baseTx({
+      id: 'tx_c',
+      cycle_id: cycle.id,
+      tx_type: 'CONTRIBUTION',
+      payer_member_id: 'member',
+      original_amount: 200_000,
+      base_amount: 200_000,
+    });
+    putTx(contribution);
+    await expect(
+      executeInterCycleRollover({
+        workspace: ws,
+        sourceCycle: cycle,
+        nextCycleName: 'Kỳ 2',
+        nextCycleCode: 'CK2',
+        rolloverMode: 'FULL_ROLLOVER',
+        exitingMemberIds: ['member'],
+        members,
+        transactions: [contribution],
+        settlementItems: [],
+        defaultFundId: 'f1',
+        defaultAccountId: 'a1',
+        actor: owner,
+      }),
+    ).rejects.toThrow(/Người rời quỹ vẫn còn được nhận lại tiền: Member member \(\+200\.000 ₫\)/);
+    expect(store.get(`workspaces/${ws.id}/cycles/${cycle.id}`)?.status).toBe('OPEN');
+  });
+
+  it('item 13: the audit log is written in the same commit as the transaction and its review', async () => {
+    const cycle = seedWorkspaceAndCycle();
+    const tx = await postLedgerTransaction({
+      workspace: ws,
+      cycle,
+      actorMember: memberActor,
+      txType: 'EXPENSE',
+      title: 'Mua nước',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 50_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 50_000,
+      splitMode: 'EQUAL',
+      splits: [
+        { member_id: 'owner', weight: 1, amount: 25_000 },
+        { member_id: 'member', weight: 1, amount: 25_000 },
+      ],
+    });
+    const postLog = store.get(`workspaces/${ws.id}/audit_logs/aud_${tx.id}_post`);
+    expect(postLog?.action).toBe('POST_EXPENSE');
+    expect(postLog?.entity_id).toBe(tx.id);
+
+    await reviewPendingTransaction({ workspaceId: ws.id, workspace: ws, tx, decision: 'APPROVED', approver: owner });
+    expect(store.get(`workspaces/${ws.id}/audit_logs/aud_${tx.id}_approve`)?.action).toBe('APPROVE_TRANSACTION');
+    expect(store.get(`workspaces/${ws.id}/transactions/${tx.id}`)?.status).toBe('APPROVED');
+  });
+
+  it('item 14: reconciling closed cycles flags a stored summary that no longer matches its transactions', async () => {
+    seedWorkspaceAndCycle();
+    const goodCycle: Cycle = { ...makeCycle('cyc_good', 'CLOSED') };
+    const badCycle: Cycle = { ...makeCycle('cyc_bad', 'CLOSED') };
+    putTx(baseTx({ id: 'tx_g', cycle_id: 'cyc_good', payer_member_id: 'owner', original_amount: 100_000, base_amount: 100_000 }));
+    putTx(baseTx({ id: 'tx_b', cycle_id: 'cyc_bad', payer_member_id: 'owner', original_amount: 100_000, base_amount: 100_000 }));
+    const goodTxs = listDocsIn(`workspaces/${ws.id}/transactions`).filter((t) => t.cycle_id === 'cyc_good') as unknown as LedgerTransaction[];
+    goodCycle.closed_summary = buildCycleSummarySnapshot(goodCycle, members, goodTxs);
+    badCycle.closed_summary = { ...goodCycle.closed_summary, pool_balance: 999_000 };
+
+    const result = await reconcileClosedCycleSummaries({ workspaceId: ws.id, cycles: [goodCycle, badCycle], members });
+    expect(result.checked).toBe(2);
+    expect(result.mismatches.map((m) => m.cycle.id)).toEqual(['cyc_bad']);
+    expect(result.mismatches[0].diffs[0]).toMatchObject({ field: 'pool_balance', stored: 999_000, actual: 100_000 });
+  });
+
+  it('item 8: approving refunds re-checks the total against the original, read from the server', async () => {
+    const cycle = seedWorkspaceAndCycle();
+    putTx(baseTx({ id: 'tx_exp', cycle_id: cycle.id, tx_type: 'EXPENSE', original_amount: 100_000, base_amount: 100_000 }));
+    const pending = (id: string) =>
+      baseTx({
+        id,
+        cycle_id: cycle.id,
+        tx_type: 'REFUND',
+        status: 'PENDING',
+        payer_member_id: 'member',
+        parent_transaction_id: 'tx_exp',
+        parent_tx_type: 'EXPENSE',
+        original_amount: 60_000,
+        base_amount: 60_000,
+        created_by_uid: 'uid_member',
+        created_by_member_id: 'member',
+        approved_by_member_id: '',
+      });
+    putTx(pending('tx_ref_a'));
+    putTx(pending('tx_ref_b'));
+
+    await reviewPendingTransaction({ workspaceId: ws.id, workspace: ws, tx: pending('tx_ref_a'), decision: 'APPROVED', approver: owner });
+    // Trước bản sửa: khoản thứ hai cũng được duyệt, tổng hoàn 120.000 cho khoản chi 100.000.
+    await expect(
+      reviewPendingTransaction({ workspaceId: ws.id, workspace: ws, tx: pending('tx_ref_b'), decision: 'APPROVED', approver: owner }),
+    ).rejects.toThrow(/Tổng số tiền hoàn \(120000\) vượt quá/);
+    expect(store.get(`workspaces/${ws.id}/transactions/tx_ref_b`)?.status).toBe('PENDING');
+    // Từ chối vẫn được.
+    await reviewPendingTransaction({ workspaceId: ws.id, workspace: ws, tx: pending('tx_ref_b'), decision: 'REJECTED', approver: owner });
+    expect(store.get(`workspaces/${ws.id}/transactions/tx_ref_b`)?.status).toBe('REJECTED');
+  });
+
+  it('item 8: new refunds count earlier refunds even when the screen has no list loaded', async () => {
+    const cycle = seedWorkspaceAndCycle();
+    putTx(baseTx({ id: 'tx_exp', cycle_id: 'cyc_old', tx_type: 'EXPENSE', original_amount: 100_000, base_amount: 100_000 }));
+    putTx(
+      baseTx({
+        id: 'tx_ref_old',
+        cycle_id: 'cyc_old',
+        tx_type: 'REFUND',
+        parent_transaction_id: 'tx_exp',
+        parent_tx_type: 'EXPENSE',
+        original_amount: 70_000,
+        base_amount: 70_000,
+      }),
+    );
+    const refund = (amount: number, txType: 'REFUND' | 'SETTLE_ADVANCE' = 'REFUND', parent = 'tx_exp') =>
+      postLedgerTransaction({
+        workspace: ws,
+        cycle,
+        actorMember: owner,
+        txType,
+        title: 'Hoàn',
+        payerMemberId: 'owner',
+        fundId: 'f1',
+        paymentAccountId: 'a1',
+        originalAmount: amount,
+        originalCurrency: 'VND',
+        exchangeRate: 1,
+        baseAmount: amount,
+        splitMode: 'NONE',
+        splits: [],
+        parentTransactionId: parent,
+      });
+    await expect(refund(40_000)).rejects.toThrow(/Phần còn có thể hoàn: 30000/);
+    await refund(30_000);
+
+    // Hoàn ứng cũng có giới hạn tổng theo khoản tạm ứng.
+    putTx(baseTx({ id: 'tx_adv', cycle_id: cycle.id, tx_type: 'ADVANCE', original_amount: 100_000, base_amount: 100_000 }));
+    await refund(70_000, 'SETTLE_ADVANCE', 'tx_adv');
+    await expect(refund(40_000, 'SETTLE_ADVANCE', 'tx_adv')).rejects.toThrow(/Tổng số tiền hoàn ứng/);
+  });
+
+  it('item 9: confirming a settlement twice (two admins, stale screen) writes the ledger only once', async () => {
+    const cycle = seedWorkspaceAndCycle();
+    const item: SettlementItem = {
+      id: 'stl_1',
+      workspace_id: ws.id,
+      cycle_id: cycle.id,
+      from_member_id: 'member',
+      to_member_id: SYSTEM_POOL_ID,
+      amount: 50_000,
+      billing_mode: 'SEPARATE',
+      algorithm: 'POOL_SETTLEMENT',
+      status: 'PENDING',
+      reference_code: 'STL-1',
+      paid_at: '',
+      created_at: NOW,
+    };
+    store.set(`workspaces/${ws.id}/settlement_items/${item.id}`, item as unknown as Record<string, unknown>);
+    const ctx = { workspace: ws, cycle, members, transactions: [], defaultFundId: 'f1', defaultAccountId: 'a1' };
+
+    await confirmSettlementItemPaid(ws.id, item, owner, ctx);
+    expect(store.get(`workspaces/${ws.id}/settlement_items/${item.id}`)?.status).toBe('PAID');
+    expect(listDocsIn(`workspaces/${ws.id}/transactions`)).toHaveLength(1);
+
+    // Trước bản sửa: lần bấm thứ hai ghi thêm một khoản thu 50.000 nữa.
+    await expect(confirmSettlementItemPaid(ws.id, item, owner, ctx)).rejects.toThrow(/đã được xác nhận/);
+    expect(listDocsIn(`workspaces/${ws.id}/transactions`)).toHaveLength(1);
+  });
+
+  it('item 10: syncing the opening balance reads the previous cycle from the server, not the screen list', async () => {
+    const cycle = seedWorkspaceAndCycle('cyc_new');
+    const prev: Cycle = {
+      ...makeCycle('cyc_prev', 'CLOSED'),
+      closed_summary: {
+        total_contributions: 300_000,
+        total_expenses: 0,
+        pool_balance: 300_000,
+        approved_tx_count: 1,
+        pending_tx_count: 0,
+        computed_at: NOW,
+      },
+    };
+    store.set(`workspaces/${ws.id}/cycles/${prev.id}`, prev as unknown as Record<string, unknown>);
+    putTx(baseTx({ id: 'tx_prev', cycle_id: prev.id, original_amount: 300_000, base_amount: 300_000 }));
+
+    // Màn hình chỉ có giao dịch của kỳ mới (chưa có gì).
+    await syncCycleOpeningBalance({
+      workspace: ws,
+      cycle,
+      sourceCycle: prev,
+      members,
+      transactions: [],
+      defaultFundId: 'f1',
+      defaultAccountId: 'a1',
+      actor: owner,
+    });
+    // Trước bản sửa: đầu kỳ bị ghi đè thành 0 và không có dòng kết chuyển số dư thành viên.
+    expect(store.get(`workspaces/${ws.id}/cycles/${cycle.id}`)?.opening_pool_balance).toBe(300_000);
+    const carry = (listDocsIn(`workspaces/${ws.id}/transactions`) as unknown as LedgerTransaction[]).find(
+      (t) => t.cycle_id === cycle.id && t.system_kind === 'MEMBER_CARRY_IN',
+    );
+    expect(carry?.splits).toEqual([{ member_id: 'owner', weight: 1, amount: 300_000 }]);
   });
 });

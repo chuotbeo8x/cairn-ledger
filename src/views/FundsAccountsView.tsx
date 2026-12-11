@@ -34,7 +34,9 @@ import {
 import {
   backfillCycleClosedSummary,
   buildCycleSummarySnapshot,
+  reconcileClosedCycleSummaries,
 } from '../services/ledger/subscriptionService.ts';
+import { useDict } from '../i18n/translations.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { QrScannerModal } from '../components/QrScannerModal.tsx';
@@ -105,6 +107,37 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
       void backfillCycleClosedSummary(workspace.id, c.id, merged);
     }
   }, [hasAllHistoryTxs, isAdmin, workspace.id, workspace.archived, cycles, members, transactions]);
+
+  const t = useDict(lang);
+  const [reconciling, setReconciling] = useState(false);
+  const [reconcileMessage, setReconcileMessage] = useState<{ text: string; ok: boolean } | null>(null);
+  const handleReconcile = async () => {
+    setReconciling(true);
+    setReconcileMessage(null);
+    try {
+      const { checked, mismatches } = await reconcileClosedCycleSummaries({
+        workspaceId: workspace.id,
+        cycles,
+        members,
+      });
+      if (checked === 0) {
+        setReconcileMessage({ text: t.summaryReconcile.none, ok: true });
+      } else if (mismatches.length === 0) {
+        setReconcileMessage({ text: t.summaryReconcile.allMatch.replace('{count}', String(checked)), ok: true });
+      } else {
+        setReconcileMessage({
+          text: t.summaryReconcile.mismatch
+            .replace('{count}', String(mismatches.length))
+            .replace('{names}', mismatches.map((m) => m.cycle.name).join(', ')),
+          ok: false,
+        });
+      }
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setReconciling(false);
+    }
+  };
 
   // Add Fund form
   const [fundName, setFundName] = useState('');
@@ -375,8 +408,38 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
     }
   };
 
+  const hasClosedSummaries = cycles.some((c) => c.status === 'CLOSED' && c.closed_summary);
+
   return (
     <div className="space-y-6">
+      {isAdmin && hasClosedSummaries && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900">{t.summaryReconcile.title}</h3>
+              <p className="text-xs text-slate-500 mt-0.5">{t.summaryReconcile.hint}</p>
+            </div>
+            <button
+              type="button"
+              disabled={reconciling}
+              onClick={() => void handleReconcile()}
+              className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 shrink-0"
+            >
+              {reconciling ? t.summaryReconcile.running : t.summaryReconcile.button}
+            </button>
+          </div>
+          {reconcileMessage && (
+            <p
+              role="status"
+              className={`text-xs rounded-lg px-3 py-2 ${
+                reconcileMessage.ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'
+              }`}
+            >
+              {reconcileMessage.text}
+            </p>
+          )}
+        </section>
+      )}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         {/* Logical Purpose Funds */}
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">

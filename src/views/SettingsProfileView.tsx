@@ -1662,9 +1662,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                         ? lang === 'vi'
                           ? 'Bắt buộc ở chế độ Tổ chức để đảm bảo kiểm soát 2 người.'
                           : 'Mandatory in Organization mode for maker-checker control.'
-                        : lang === 'vi'
-                          ? 'Bật để thủ quỹ/duyệt viên xác nhận trước khi chốt sổ.'
-                          : 'Expenses wait in Pending until approved.'}
+                        : t.approvalPolicy.groupSelfApprove}
                     </div>
                   </div>
                   <button

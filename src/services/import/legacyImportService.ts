@@ -28,6 +28,7 @@ import {
   OldMemberSummary,
   parseIso,
 } from "./shared.ts";
+import { DEFAULT_CYCLE_PRIVACY_MASKED } from '../../core/publicPrivacy.ts';
 
 export function parseOldDatabase(rawData: unknown): OldDatabaseInspection {
   if (!rawData || typeof rawData !== 'object') {
@@ -409,7 +410,7 @@ export async function importFundToWorkspace(options: ImportFundOptions): Promise
       settlement_mode: 'HYBRID',
       rollover_mode: 'FULL_ROLLOVER',
       public_token: generateToken(16),
-      privacy_masked: false,
+      privacy_masked: DEFAULT_CYCLE_PRIVACY_MASKED,
       opening_pool_balance: 0,
       source_cycle_id: i > 0 ? createdCycles[i - 1].id : '',
       start_date: `${ym}-01`,

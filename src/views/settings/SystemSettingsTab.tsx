@@ -20,6 +20,7 @@ import { Lang, OfflineQueuedTx, Workspace } from '../../types/ledger.ts';
 import type { SystemFeedbackCategory } from '../../services/systemAdminService.ts';
 import { PWAInstallButton } from '../../components/PWAInstallButton.tsx';
 import { ReceiptBackupSettingsCard } from '../../components/receiptBackup/ReceiptBackupSettingsCard.tsx';
+import { SupportCodeCard } from '../../components/settings/SupportCodeCard.tsx';
 
 export interface SystemSettingsTabProps {
   lang: Lang;
@@ -653,6 +654,8 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
           </>
         )}
       </form>
+
+      <SupportCodeCard lang={lang} userUid={userUid} isLocalMode={isLocalMode} onToast={onToast} />
     </div>
   </div>
   );

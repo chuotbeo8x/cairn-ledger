@@ -898,6 +898,26 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // Mã hỗ trợ (tính năng E): mỗi người một mã, chỉ chính họ tạo, xem và hủy.
+    // Cổng quản trị đọc mã bằng khoá dịch vụ; app không ai liệt kê hay tra mã của người khác được.
+    function isValidSupportCode(data, uid) {
+      return data.keys().hasAll(['code', 'uid', 'created_at', 'expires_at']) &&
+        data.keys().hasOnly(['code', 'uid', 'created_at', 'expires_at']) &&
+        data.uid == uid &&
+        data.code is string && data.code.matches('^[A-HJ-NP-Z2-9]{6}$') &&
+        data.created_at == request.time &&
+        data.expires_at is timestamp &&
+        data.expires_at > request.time &&
+        data.expires_at <= request.time + duration.value(25, 'h');
+    }
+
+    match /support_codes/{uid} {
+      allow get, delete: if isSignedIn() && request.auth.uid == uid;
+      allow create, update: if isSignedIn() && request.auth.uid == uid &&
+        isValidSupportCode(incoming(), uid);
+      allow list: if false;
+    }
+
     // Connection Probe Document (Read-only null doc check)
     match /test/connection {
       allow get: if isSignedIn();

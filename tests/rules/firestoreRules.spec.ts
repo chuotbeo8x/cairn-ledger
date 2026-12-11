@@ -13,6 +13,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -2112,6 +2113,57 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       await assertFails(getDocs(collection(userOnly, 'system_stats')));
       await assertFails(getDoc(doc(userOnly, 'system_stats/2026-12-10')));
       await assertFails(setDoc(doc(userOnly, 'system_stats/2026-12-11'), stats));
+    });
+  });
+
+  describe('support_codes (mã hỗ trợ)', () => {
+    const userCtx = (uid: string) =>
+      testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true }).firestore();
+    const inHours = (hours: number) => Timestamp.fromMillis(Date.now() + hours * 3_600_000);
+    const validCode = (uid: string, overrides: Record<string, unknown> = {}) => ({
+      code: 'K7Q2MX',
+      uid,
+      created_at: serverTimestamp(),
+      expires_at: inHours(24),
+      ...overrides,
+    });
+
+    it('lets a person create, read, replace and cancel only their own code', async () => {
+      const lan = userCtx('uid_lan');
+      await assertSucceeds(setDoc(doc(lan, 'support_codes/uid_lan'), validCode('uid_lan')));
+      await assertSucceeds(getDoc(doc(lan, 'support_codes/uid_lan')));
+      await assertSucceeds(setDoc(doc(lan, 'support_codes/uid_lan'), validCode('uid_lan', { code: 'ABCDEF' })));
+      await assertSucceeds(deleteDoc(doc(lan, 'support_codes/uid_lan')));
+    });
+
+    it('blocks other people, listing, and searching by code', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'support_codes/uid_lan'), {
+          code: 'K7Q2MX', uid: 'uid_lan', created_at: Timestamp.now(), expires_at: inHours(24),
+        });
+        await setDoc(doc(ctx.firestore(), 'system_admins/uid_ghost'), { active: true });
+      });
+      const other = userCtx('uid_other');
+      await assertFails(getDoc(doc(other, 'support_codes/uid_lan')));
+      await assertFails(deleteDoc(doc(other, 'support_codes/uid_lan')));
+      await assertFails(setDoc(doc(other, 'support_codes/uid_lan'), validCode('uid_lan')));
+      await assertFails(getDocs(collection(other, 'support_codes')));
+      // Kể cả quản trị viên cũng không liệt kê mã từ app; chỉ cổng quản trị tra được.
+      await assertFails(getDocs(collection(userCtx('uid_ghost'), 'support_codes')));
+      await assertFails(getDoc(doc(testEnv.unauthenticatedContext().firestore(), 'support_codes/uid_lan')));
+    });
+
+    it('rejects codes with the wrong shape, extra fields or a long expiry', async () => {
+      const lan = userCtx('uid_lan');
+      const ref = doc(lan, 'support_codes/uid_lan');
+      await assertFails(setDoc(ref, validCode('uid_lan', { code: 'K7Q2M0' })));
+      await assertFails(setDoc(ref, validCode('uid_lan', { code: 'k7q2mx' })));
+      await assertFails(setDoc(ref, validCode('uid_lan', { code: 'K7Q2MXY' })));
+      await assertFails(setDoc(ref, validCode('uid_other')));
+      await assertFails(setDoc(ref, validCode('uid_lan', { email: 'lan@example.com' })));
+      await assertFails(setDoc(ref, validCode('uid_lan', { expires_at: inHours(26) })));
+      await assertFails(setDoc(ref, validCode('uid_lan', { expires_at: inHours(-1) })));
+      await assertFails(setDoc(ref, validCode('uid_lan', { created_at: inHours(-48) })));
     });
   });
 });

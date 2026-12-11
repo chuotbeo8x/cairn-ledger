@@ -10,6 +10,7 @@ import {
   Globe,
   History,
   KeyRound,
+  LifeBuoy,
   Lock,
   Megaphone,
   MessageSquare,
@@ -48,6 +49,8 @@ import {
 import { DatabaseImportModal } from '../components/DatabaseImportModal.tsx';
 import { AiUsageTodayCard } from '../components/ghost/AiUsageTodayCard.tsx';
 import { UsageStatsCard } from '../components/ghost/UsageStatsCard.tsx';
+import { SupportLookupPanel } from '../components/ghost/SupportLookupPanel.tsx';
+import { useDict } from '../i18n/translations.ts';
 import { emitToast, ToastHost } from '../components/ToastHost.tsx';
 import { normalizeSearchText } from '../core/searchText.ts';
 import type {
@@ -57,7 +60,7 @@ import type {
   WorkspaceInvite,
 } from '../types/ledger.ts';
 
-type GhostTab = 'overview' | 'feedback' | 'migration' | 'config' | 'shares' | 'errors' | 'logs';
+type GhostTab = 'overview' | 'feedback' | 'support' | 'migration' | 'config' | 'shares' | 'errors' | 'logs';
 
 interface GhostAdminViewProps {
   user: User;
@@ -84,6 +87,12 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
   onExitGhost,
 }) => {
   const [activeTab, setActiveTab] = useState<GhostTab>('overview');
+  const supportText = useDict(lang).ghost.support;
+  const [supportRequest, setSupportRequest] = useState<{ feedbackId: string; key: number } | undefined>();
+  const openFeedbackSender = (feedbackId: string) => {
+    setSupportRequest((prev) => ({ feedbackId, key: (prev?.key ?? 0) + 1 }));
+    setActiveTab('support');
+  };
   const [loading, setLoading] = useState(true);
 
   const [admins, setAdmins] = useState<SystemAdminRecord[]>([]);
@@ -362,6 +371,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
       icon: <MessageSquare className="w-4 h-4" />,
       badge: newFeedbackCount || undefined,
     },
+    { id: 'support', label: supportText.tab, icon: <LifeBuoy className="w-4 h-4" /> },
     {
       id: 'migration',
       label: 'Di trú & Khôi phục hộ',
@@ -609,6 +619,16 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
                         UID: {fb.uid}
                         {fb.contact ? ` · Liên hệ: ${fb.contact}` : ''}
                       </div>
+                      {fb.uid && (
+                        <button
+                          type="button"
+                          onClick={() => openFeedbackSender(fb.id)}
+                          className="h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-sky-700 inline-flex items-center gap-1"
+                        >
+                          <LifeBuoy className="w-3 h-3" />
+                          <span>{supportText.viewSender}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1182,6 +1202,11 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
         )}
 
         {/* MODULE 6: ADMIN AUDIT LOGS */}
+        {/* Luôn giữ trong trang để quay lại tab không tra lại lần nữa (mỗi lần tra là một dòng nhật ký). */}
+        <div hidden={activeTab !== 'support'}>
+          <SupportLookupPanel lang={lang} feedbackRequest={supportRequest} />
+        </div>
+
         {activeTab === 'logs' && (
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">

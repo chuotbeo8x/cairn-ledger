@@ -44,3 +44,22 @@ export function secretsMatch(given: string, expected: string): boolean {
   }
   return diff === 0;
 }
+
+/** Ghi một dòng vào Nhật ký quản trị (cùng dạng với app ghi trong systemAdminService). */
+export async function appendAdminLog(
+  ctx: Pick<AdminActionContext, 'firestore' | 'caller' | 'nowMs'>,
+  entry: { action: string; targetType: string; targetId: string; summary: string },
+): Promise<void> {
+  const rand = Math.random().toString(36).slice(2, 8);
+  const id = `adm_${ctx.nowMs.toString(36)}_${rand}`;
+  await ctx.firestore.setDocument(`system_admin_logs/${id}`, {
+    id,
+    actor_uid: ctx.caller.uid.slice(0, 128),
+    actor_email: (ctx.caller.email ?? '').slice(0, 200),
+    action: entry.action.slice(0, 80),
+    target_type: entry.targetType.slice(0, 64),
+    target_id: entry.targetId.slice(0, 128),
+    summary: entry.summary.slice(0, 500),
+    created_at: new Date(ctx.nowMs).toISOString(),
+  });
+}

@@ -7,6 +7,11 @@ export type AdminGatewayErrorCode =
   | 'COOLDOWN'
   | 'ADMIN_NOT_CONFIGURED'
   | 'UNKNOWN_ACTION'
+  | 'INVALID_CODE'
+  | 'LOCKED'
+  | 'USER_NOT_FOUND'
+  | 'REASON_REQUIRED'
+  | 'MISSING_TARGET'
   | 'NETWORK'
   | 'ADMIN_FAILED';
 
@@ -16,6 +21,11 @@ const KNOWN_CODES: AdminGatewayErrorCode[] = [
   'COOLDOWN',
   'ADMIN_NOT_CONFIGURED',
   'UNKNOWN_ACTION',
+  'INVALID_CODE',
+  'LOCKED',
+  'USER_NOT_FOUND',
+  'REASON_REQUIRED',
+  'MISSING_TARGET',
 ];
 
 export class AdminGatewayError extends Error {

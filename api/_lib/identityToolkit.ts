@@ -60,3 +60,42 @@ export async function listAuthUserActivity(
   }
   return result;
 }
+
+export interface AuthUserProfile {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  createdAtMs: number | null;
+  lastActiveMs: number | null;
+  disabled: boolean;
+}
+
+/** Tìm một tài khoản theo mã người dùng hoặc email. Trả null khi không có (đã xoá hoặc chưa từng có). */
+export async function lookupAuthUser(
+  target: FirebaseTarget,
+  accessToken: string,
+  fetchImpl: typeof fetch,
+  by: { uid: string } | { email: string },
+): Promise<AuthUserProfile | null> {
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(
+    target.projectId,
+  )}/accounts:lookup`;
+  const resp = await fetchImpl(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify('uid' in by ? { localId: [by.uid] } : { email: [by.email] }),
+  });
+  if (!resp.ok) throw new Error(`Identity Toolkit lookup failed (${resp.status})`);
+  const json = (await resp.json()) as {
+    users?: Array<RawAuthUser & { localId?: string; email?: string; displayName?: string; disabled?: boolean }>;
+  };
+  const raw = json.users?.[0];
+  if (!raw?.localId) return null;
+  return {
+    uid: raw.localId,
+    email: raw.email ?? null,
+    displayName: raw.displayName ?? null,
+    ...toAuthUserActivity(raw),
+    disabled: raw.disabled === true,
+  };
+}

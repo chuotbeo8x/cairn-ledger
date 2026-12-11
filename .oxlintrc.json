@@ -7,6 +7,7 @@
   "rules": {
     "no-unused-vars": "error",
     "no-debugger": "error",
+    "no-alert": "error",
     "no-dupe-keys": "error",
     "react/set-state-in-effect": "off",
     "react-hooks/rules-of-hooks": "error",

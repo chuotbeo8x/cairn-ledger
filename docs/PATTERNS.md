@@ -11,6 +11,8 @@
 | Dự án/cơ sở dữ liệu Firebase cho hàm máy chủ | `resolveFirebaseTarget(env)` | `api/_lib/firebaseEnv.ts` |
 | Nhận yêu cầu, CORS trong hàm Vercel | `applyCorsHeaders`, `readNodeRequestBody` | `api/_lib/http.ts` |
 | Chữ hiển thị | `useDict(lang)` và `formatText(mẫu, { biến })` | `src/i18n/translations.ts` |
+| Báo nhanh một câu | `emitToast(câu)`; gắn `<ToastHost />` ở gốc màn hình | `src/components/ToastHost.tsx` |
+| Hỏi lại trước một việc (thay `window.confirm`) | `await askConfirm({ message, lang })` trả true/false; gắn `<ConfirmHost />` cạnh `ToastHost`. Không dùng `alert`/`confirm`/`prompt` của trình duyệt (lint chặn bằng `no-alert`) | `src/components/ConfirmHost.tsx` |
 | Ngày hiển thị | `formatDate`, `formatShortDate` (DD/MM/YYYY) | `src/core/ledgerMath.ts` |
 | Test hàm máy chủ có mã đăng nhập | `makeSignedFirebaseToken`, `makeServiceAccountJson` | `tests/helpers/firebaseTestTokens.ts` |
 | Test cổng quản trị với Firestore và tài khoản giả | `makeFakeServer(projectId, jwk, accounts)` | `tests/helpers/fakeAdminServer.ts` |

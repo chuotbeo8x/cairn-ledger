@@ -317,7 +317,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       return;
     }
     const nextMask = togglePrivacy ? !cycle.privacy_masked : cycle.privacy_masked;
-    if (togglePrivacy && !confirmPublicPrivacyChange(nextMask, lang)) return;
+    if (togglePrivacy && !(await confirmPublicPrivacyChange(nextMask, lang))) return;
     setSyncingPublic(true);
     try {
       await publishPublicCycleProjection({

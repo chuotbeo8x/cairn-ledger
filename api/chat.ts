@@ -42,6 +42,8 @@ const DEFAULT_DAILY_LIMIT = 25;
 const MAX_MESSAGES = 12;
 const MAX_MESSAGE_CHARS = 1200;
 const MAX_CONTEXT_CHARS = 6000;
+/** Trần đếm cho người không giới hạn; khớp trần 100000 của luật /ai_usage. */
+const VIP_COUNT_LIMIT = 100_000;
 
 interface RemoteAiConfig {
   aiEnabled: boolean;
@@ -492,6 +494,18 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
   const shouldUseSharedRateLimit = params.enableSharedRateLimit ?? shouldUseRemoteConfig;
   let rate: RateDecision;
   if (isVip) {
+    // Người không giới hạn vẫn được đếm (trần rất cao) để /ghost thấy ai hỏi nhiều; kết quả đếm không chặn họ.
+    if (shouldUseSharedRateLimit) {
+      await checkAndConsumeSharedRateLimit({
+        uid,
+        idToken: bearerMatch[1],
+        projectId,
+        databaseId,
+        fetchImpl,
+        nowMs,
+        limits: { rpm: VIP_COUNT_LIMIT, daily: VIP_COUNT_LIMIT },
+      });
+    }
     rate = { allowed: true, remainingToday: 999, dailyLimit: 999, retryAfterSeconds: 0 };
   } else {
     const shared = shouldUseSharedRateLimit

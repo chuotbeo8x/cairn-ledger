@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "ai_usage",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "day_index", "order": "ASCENDING" },
+        { "fieldPath": "day_count", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "transactions",
       "queryScope": "COLLECTION",
       "fields": [

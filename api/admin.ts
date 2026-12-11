@@ -7,6 +7,7 @@
 // - POST /api/admin { action: 'support.lookup', code | feedbackId | email/uid + reason }  (quản trị viên)
 // - POST /api/admin { action: 'account.lock' | 'account.unlock' | 'ai.block' | 'ai.unblock'
 //                     | 'sharing.lock' | 'sharing.unlock' | 'locks.list', ... }  (quản trị viên)
+// - POST /api/admin { action: 'push.preview' | 'push.send' | 'push.history', ... }  (quản trị viên)
 // - GET  /api/admin?task=contact  (công khai: email liên hệ cho người bị khóa tài khoản)
 import { DEFAULT_SUPPORT_EMAIL, normalizeSupportEmail } from '../src/core/moderation.ts';
 import {
@@ -38,6 +39,7 @@ import {
   unlockAccount,
   unlockSharing,
 } from './_lib/moderation.ts';
+import { listPushHistory, previewPush, sendPush } from './_lib/pushNotify.ts';
 import { supportLookup } from './_lib/supportLookup.ts';
 import {
   computeUsageStats,
@@ -110,6 +112,9 @@ const ACTIONS: Record<string, AdminAction> = {
   'sharing.lock': lockSharing,
   'sharing.unlock': unlockSharing,
   'locks.list': listLocks,
+  'push.preview': previewPush,
+  'push.send': sendPush,
+  'push.history': listPushHistory,
 };
 
 /** Không cần đăng nhập. Lỗi gì cũng trả email mặc định, để màn hình tạm khóa luôn có cách liên hệ. */

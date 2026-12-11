@@ -112,6 +112,8 @@ import {
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
 import { LangFlag } from './components/LangFlag.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
+import { PushPermissionPrompt } from './components/PushPermissionPrompt.tsx';
+import { forgetPushDevice } from './services/push/pushService.ts';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
 import type { ShareScenario } from './components/ShareSheetModal.tsx';
 import type { SystemGlobalConfig } from './services/systemAdminService.ts';
@@ -1551,13 +1553,19 @@ export function AuthenticatedApp({
         onExitLocalMode?.();
         return;
       }
+      try {
+        // Máy này thôi nhận thông báo của tài khoản vừa đăng xuất.
+        await forgetPushDevice(user.uid);
+      } catch {
+        // Không xoá được (mất mạng): máy chủ tự bỏ mã khi gửi lỗi, vẫn cho đăng xuất.
+      }
       await logoutUser();
       // Hard reload ensures a fresh Firestore client instance after terminate() + clearIndexedDbPersistence()
       window.location.replace('/');
     } finally {
       signingOutRef.current = false;
     }
-  }, [disposeAllOptionalListeners, isLocalMode, onExitLocalMode]);
+  }, [disposeAllOptionalListeners, isLocalMode, onExitLocalMode, user.uid]);
 
   const handleClearAllLocalData = useCallback(async () => {
     if (!isLocalMode) return;
@@ -3185,6 +3193,8 @@ export function AuthenticatedApp({
           />
         </Suspense>
       )}
+
+      <PushPermissionPrompt lang={lang} uid={user.uid} enabled={bootIdleReady && !isLocalMode} />
 
       {/* ISOLATED TOAST HOST */}
       <ToastHost />

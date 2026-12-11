@@ -57,9 +57,18 @@ interface FakeWrite {
   delete?: string;
 }
 
+class AlreadyExistsError extends Error {}
+
+/** Tin gửi tới Firebase Cloud Messaging; `fcmReply` quyết định phản hồi cho từng mã thiết bị. */
+export interface FcmCall {
+  message: Record<string, any>;
+}
+
 export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: AuthAccount[]) {
   const docsPrefix = `projects/${projectId}/databases/fundhubdb/documents/`;
   const docs: Docs = new Map();
+  const fcmCalls: FcmCall[] = [];
+  let fcmReply: (token: string) => Response = () => jsonResponse({ name: 'projects/x/messages/1' });
   const applyWrite = (write: FakeWrite) => {
     if (write.delete) {
       docs.delete(write.delete.replace(docsPrefix, ''));
@@ -70,6 +79,7 @@ export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: Aut
     const fields = fromFirestoreFields(write.update.fields);
     const existing = docs.get(path);
     if (write.currentDocument?.exists && !existing) throw new Error(`missing ${path}`);
+    if (write.currentDocument?.exists === false && existing) throw new AlreadyExistsError(path);
     docs.set(path, write.updateMask ? { ...existing, ...fields } : fields);
   };
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -77,6 +87,11 @@ export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: Aut
     const method = init?.method ?? 'GET';
     if (url.includes('/jwk/securetoken')) return jsonResponse({ keys: [jwk] });
     if (url === 'https://oauth2.googleapis.com/token') return jsonResponse({ access_token: 'tok', expires_in: 3600 });
+    if (url.startsWith('https://fcm.googleapis.com/') && url.endsWith('/messages:send')) {
+      const body = JSON.parse(String(init?.body)) as FcmCall;
+      fcmCalls.push(body);
+      return fcmReply(String(body.message.token));
+    }
     if (url.endsWith('accounts:lookup')) {
       const body = JSON.parse(String(init?.body));
       const found = accounts.filter(
@@ -110,6 +125,7 @@ export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: Aut
       try {
         body.writes.forEach(applyWrite);
       } catch (err) {
+        if (err instanceof AlreadyExistsError) return jsonResponse({ error: { status: 'ALREADY_EXISTS' } }, 409);
         return jsonResponse({ error: String(err) }, 404);
       }
       return jsonResponse({});
@@ -120,5 +136,12 @@ export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: Aut
     }
     return jsonResponse({ error: `unexpected ${url}` }, 500);
   };
-  return { docs, fetchImpl };
+  return {
+    docs,
+    fetchImpl,
+    fcmCalls,
+    setFcmReply(reply: (token: string) => Response) {
+      fcmReply = reply;
+    },
+  };
 }

@@ -17,3 +17,6 @@
 | Khóa hoặc mở một đối tượng từ /ghost (lý do, ghi chú, Nhật ký) | `ModerationDialog` (chế độ khóa / mở), bản ghi `moderation_locks` | `src/components/ghost/ModerationDialog.tsx`, `api/_lib/moderation.ts` |
 | Báo lỗi chia sẻ bị khóa bằng lời dễ hiểu | `throwIfSharingLocked` (dịch vụ), `sharingErrorText` (màn hình) | `src/services/ledger/sharingLock.ts`, `src/services/ledger/sharingLockError.ts` |
 | Đăng nhập Google bị từ chối vì tài khoản bị khóa | `signInWithGoogle` ném `AccountLockedError`; màn hình `AccountLockedScreen` | `src/lib/firebaseAuth.ts`, `src/components/AccountLockedScreen.tsx` |
+| Nhận thông báo đẩy trên máy (xin quyền, ghi thiết bị, bỏ khi đăng xuất) | `registerPushDevice`, `forgetPushDevice`, `setGeneralOptIn` | `src/services/push/pushService.ts` |
+| Gửi thông báo chung từ máy chủ | `sendPush` (giữ chỗ `push_daily` bằng `createDocument`, gửi FCM, bỏ thiết bị hết hạn) | `api/_lib/pushNotify.ts` |
+| Tạo tài liệu chỉ khi chưa có (chặn bấm hai lần) | `FirestoreRestClient.createDocument` trả `false` nếu đã có | `api/_lib/firestoreRest.ts` |

@@ -939,6 +939,39 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Thiết bị nhận thông báo (tính năng F). Mã thiết bị là nhạy cảm (ai có mã gửi được thông báo tới máy đó):
+    // chỉ chủ tài khoản đọc; cổng quản trị đọc bằng khóa dịch vụ. Quản trị viên không đọc từ app.
+    function isValidPushDevice(data) {
+      return data.keys().hasOnly(['uid', 'token', 'platform', 'lang', 'general_opt_in', 'updated_at']) &&
+        data.uid == request.auth.uid &&
+        data.token is string && data.token.size() > 0 && data.token.size() <= 4096 &&
+        data.platform in ['web', 'android'] &&
+        data.lang in ['vi', 'en'] &&
+        data.general_opt_in is bool &&
+        data.updated_at == request.time;
+    }
+
+    match /push_devices/{deviceId} {
+      allow get, list, delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn() &&
+        deviceId.matches(request.auth.uid + '_[a-f0-9]{40}') &&
+        isValidPushDevice(request.resource.data);
+      allow update: if isSignedIn() &&
+        resource.data.uid == request.auth.uid &&
+        isValidPushDevice(request.resource.data);
+    }
+
+    // Lịch sử gửi thông báo chung: chỉ quản trị viên đọc, chỉ cổng quản trị ghi.
+    match /push_sends/{sendId} {
+      allow get, list: if isAppAdmin();
+      allow write: if false;
+    }
+
+    // Đánh dấu đã gửi trong ngày (giới hạn một lần mỗi ngày): chỉ cổng quản trị dùng.
+    match /push_daily/{dayKey} {
+      allow read, write: if false;
+    }
+
     // Connection Probe Document (Read-only null doc check)
     match /test/connection {
       allow get: if isSignedIn();

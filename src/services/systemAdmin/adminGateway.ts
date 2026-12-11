@@ -17,6 +17,10 @@ export type AdminGatewayErrorCode =
   | 'NOTE_TOO_LONG'
   | 'WORKSPACE_NOT_FOUND'
   | 'LIST_FULL'
+  | 'INVALID_MESSAGE'
+  | 'NO_RECIPIENTS'
+  | 'DAILY_LIMIT'
+  | 'SEND_FAILED'
   | 'NETWORK'
   | 'ADMIN_FAILED';
 
@@ -36,6 +40,10 @@ const KNOWN_CODES: AdminGatewayErrorCode[] = [
   'NOTE_TOO_LONG',
   'WORKSPACE_NOT_FOUND',
   'LIST_FULL',
+  'INVALID_MESSAGE',
+  'NO_RECIPIENTS',
+  'DAILY_LIMIT',
+  'SEND_FAILED',
 ];
 
 export class AdminGatewayError extends Error {

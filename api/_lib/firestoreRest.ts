@@ -135,6 +135,25 @@ export class FirestoreRestClient {
     ]);
   }
 
+  /** Tạo tài liệu mới. Trả false nếu tài liệu đã có (không ghi đè). */
+  async createDocument(path: string, data: Record<string, PlainValue>): Promise<boolean> {
+    const resp = await this.call(this.url(':commit'), {
+      method: 'POST',
+      body: JSON.stringify({
+        writes: [
+          {
+            update: { name: this.documentName(path), fields: toFirestoreFields(data) },
+            currentDocument: { exists: false },
+          },
+        ],
+      }),
+    });
+    if (resp.status === 409) return false;
+    if (resp.status === 400 && /FAILED_PRECONDITION|ALREADY_EXISTS/.test(await resp.text())) return false;
+    if (!resp.ok) throw new Error(`Firestore create failed (${resp.status})`);
+    return true;
+  }
+
   async deleteDocuments(paths: string[]): Promise<void> {
     if (paths.length === 0) return;
     await this.commit(paths.map((path) => ({ delete: this.documentName(path) })));

@@ -2094,4 +2094,24 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       await assertFails(getDoc(doc(userOnly, 'ai_usage/uid_ai')));
     });
   });
+
+  describe('system_stats (số liệu sử dụng mỗi ngày)', () => {
+    it('lets only system admins read daily numbers, and nobody writes them from the app', async () => {
+      const stats = { date: '2026-12-10', users_total: 12, computed_at: NOW, source: 'cron' };
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'system_admins/uid_ghost'), { active: true });
+        await setDoc(doc(ctx.firestore(), 'system_stats/2026-12-10'), stats);
+      });
+      const adminDb = testEnv.authenticatedContext('uid_ghost', { email: 'uid_ghost@example.com', email_verified: true }).firestore();
+      await assertSucceeds(getDocs(collection(adminDb, 'system_stats')));
+      await assertSucceeds(getDoc(doc(adminDb, 'system_stats/2026-12-10')));
+      await assertFails(setDoc(doc(adminDb, 'system_stats/2026-12-11'), { ...stats, date: '2026-12-11' }));
+      await assertFails(deleteDoc(doc(adminDb, 'system_stats/2026-12-10')));
+
+      const userOnly = testEnv.authenticatedContext('uid_plain', { email: 'uid_plain@example.com', email_verified: true }).firestore();
+      await assertFails(getDocs(collection(userOnly, 'system_stats')));
+      await assertFails(getDoc(doc(userOnly, 'system_stats/2026-12-10')));
+      await assertFails(setDoc(doc(userOnly, 'system_stats/2026-12-11'), stats));
+    });
+  });
 });

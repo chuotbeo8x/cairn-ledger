@@ -1,0 +1,167 @@
+// Cổng quản trị: một hàm Vercel duy nhất cho các việc cần quyền cao của trang /ghost
+// (gói Hobby của Vercel giới hạn 12 hàm, nên mọi việc quản trị đi chung một cửa).
+// Dùng khoá dịch vụ Firebase trong biến môi trường FIREBASE_SERVICE_ACCOUNT, chỉ có trên Vercel.
+//
+// - GET  /api/admin?task=daily-stats  (tác vụ hằng ngày của Vercel, kèm CRON_SECRET)
+// - POST /api/admin { action: 'stats.recount' }  (quản trị viên, kèm mã đăng nhập Firebase)
+import {
+  adminError,
+  isCallerAdmin,
+  secretsMatch,
+  type AdminAction,
+  type AdminResult,
+} from './_lib/adminGate.ts';
+import { getRuntimeEnv, resolveFirebaseTarget, wrapFetch, type RuntimeEnv } from './_lib/firebaseEnv.ts';
+import { readBearerToken, verifyFirebaseIdToken, type VerifiedFirebaseUser } from './_lib/firebaseIdToken.ts';
+import { FirestoreRestClient } from './_lib/firestoreRest.ts';
+import { getGoogleAccessToken, readServiceAccount, ServiceAccountMissingError } from './_lib/googleAuth.ts';
+import {
+  applyCorsHeaders,
+  headerValue,
+  readNodeRequestBody,
+  type NodeLikeReq,
+  type NodeLikeRes,
+} from './_lib/http.ts';
+import { listAuthUserActivity } from './_lib/identityToolkit.ts';
+import {
+  computeUsageStats,
+  previousVnDay,
+  pruneOldUsageStats,
+  recountWaitMs,
+  saveUsageStats,
+  STATS_COLLECTION,
+  type UsageStatsRecord,
+} from './_lib/usageStats.ts';
+
+export interface HandleAdminParams {
+  method?: string;
+  authHeader?: string;
+  task?: string;
+  body?: unknown;
+  env?: RuntimeEnv;
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+}
+
+interface ServerClients {
+  firestore: FirestoreRestClient;
+  accessToken: string;
+  target: ReturnType<typeof resolveFirebaseTarget>;
+}
+
+async function connectServer(env: RuntimeEnv, fetchImpl: typeof fetch, nowMs: number): Promise<ServerClients> {
+  const account = readServiceAccount(env);
+  const target = resolveFirebaseTarget(env);
+  const accessToken = await getGoogleAccessToken(account, fetchImpl, nowMs);
+  return { firestore: new FirestoreRestClient(target, accessToken, fetchImpl), accessToken, target };
+}
+
+async function countAndSave(
+  server: ServerClients,
+  fetchImpl: typeof fetch,
+  nowMs: number,
+  source: UsageStatsRecord['source'],
+): Promise<UsageStatsRecord> {
+  const record = await computeUsageStats({
+    firestore: server.firestore,
+    listUsers: () => listAuthUserActivity(server.target, server.accessToken, fetchImpl),
+    nowMs,
+    source,
+  });
+  await saveUsageStats(server.firestore, record);
+  await pruneOldUsageStats(server.firestore, nowMs);
+  return record;
+}
+
+const recountStats: AdminAction = async (ctx) => {
+  const { dateKey } = previousVnDay(ctx.nowMs);
+  const existing = await ctx.firestore.getDocument(`${STATS_COLLECTION}/${dateKey}`);
+  const waitMs = recountWaitMs(existing?.computed_at, ctx.nowMs);
+  if (waitMs > 0) {
+    return adminError(429, 'COOLDOWN', { retryAfterSec: Math.ceil(waitMs / 1000) });
+  }
+  const stats = await countAndSave(ctx, ctx.fetchImpl, ctx.nowMs, 'manual');
+  return { status: 200, body: { ok: true, stats } };
+};
+
+const ACTIONS: Record<string, AdminAction> = {
+  'stats.recount': recountStats,
+};
+
+async function runDailyCron(params: HandleAdminParams, env: RuntimeEnv): Promise<AdminResult> {
+  const fetchImpl = wrapFetch(params.fetchImpl);
+  const nowMs = params.nowMs ?? Date.now();
+  const given = readBearerToken(params.authHeader) ?? '';
+  // Không có CRON_SECRET thì từ chối luôn, để không ai gọi thay tác vụ hằng ngày.
+  if (!secretsMatch(given, (env.CRON_SECRET || '').trim())) {
+    return adminError(401, 'UNAUTHORIZED');
+  }
+  const server = await connectServer(env, fetchImpl, nowMs);
+  const stats = await countAndSave(server, fetchImpl, nowMs, 'cron');
+  return { status: 200, body: { ok: true, date: stats.date } };
+}
+
+async function runAdminAction(params: HandleAdminParams, env: RuntimeEnv): Promise<AdminResult> {
+  const fetchImpl = wrapFetch(params.fetchImpl);
+  const nowMs = params.nowMs ?? Date.now();
+  const token = readBearerToken(params.authHeader);
+  if (!token) return adminError(401, 'UNAUTHORIZED');
+
+  let caller: VerifiedFirebaseUser;
+  try {
+    caller = await verifyFirebaseIdToken(token, resolveFirebaseTarget(env).projectId, { fetchImpl, nowMs });
+  } catch {
+    return adminError(401, 'UNAUTHORIZED');
+  }
+
+  const body = (params.body && typeof params.body === 'object' ? params.body : {}) as Record<string, unknown>;
+  const action = typeof body.action === 'string' ? ACTIONS[body.action] : undefined;
+  if (!action) return adminError(400, 'UNKNOWN_ACTION');
+
+  const server = await connectServer(env, fetchImpl, nowMs);
+  if (!(await isCallerAdmin(server.firestore, caller))) {
+    return adminError(403, 'FORBIDDEN');
+  }
+  return action({ ...server, caller, fetchImpl, nowMs, env, body });
+}
+
+export async function handleAdminCore(params: HandleAdminParams): Promise<AdminResult> {
+  const method = (params.method || 'POST').toUpperCase();
+  if (method === 'OPTIONS') return { status: 204, body: {} };
+  const env = getRuntimeEnv(params.env);
+  try {
+    if (method === 'GET' && params.task === 'daily-stats') return await runDailyCron(params, env);
+    if (method === 'POST') return await runAdminAction(params, env);
+    return adminError(405, 'METHOD_NOT_ALLOWED');
+  } catch (error) {
+    if (error instanceof ServiceAccountMissingError) return adminError(503, 'ADMIN_NOT_CONFIGURED');
+    return adminError(500, 'ADMIN_FAILED');
+  }
+}
+
+function readTask(req: NodeLikeReq): string | undefined {
+  const fromQuery = req.query?.task;
+  if (typeof fromQuery === 'string') return fromQuery;
+  if (Array.isArray(fromQuery)) return fromQuery[0];
+  try {
+    return new URL(req.url || '', 'http://localhost').searchParams.get('task') ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promise<void> {
+  applyCorsHeaders(req, res, 'GET, POST, OPTIONS');
+  const method = (req.method || '').toUpperCase();
+  const result = await handleAdminCore({
+    method: req.method,
+    authHeader: headerValue(req, 'authorization'),
+    task: readTask(req),
+    body: method === 'POST' ? await readNodeRequestBody(req) : undefined,
+  });
+  if (result.status === 204) {
+    res.status(204).end();
+    return;
+  }
+  res.status(result.status).json(result.body);
+}

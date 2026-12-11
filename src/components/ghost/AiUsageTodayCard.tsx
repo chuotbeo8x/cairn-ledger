@@ -80,7 +80,7 @@ export const AiUsageTodayCard: React.FC<AiUsageTodayCardProps> = ({
 
       {state.status === 'error' && (
         <div className="flex items-center justify-between gap-3 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
-          <span>{t.aiUsage.loadError}</span>
+          <span>{t.loadError}</span>
           <button type="button" onClick={() => void load()} className="font-semibold underline">
             {t.retry}
           </button>

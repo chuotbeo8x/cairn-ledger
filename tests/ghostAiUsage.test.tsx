@@ -97,7 +97,7 @@ describe('AI usage on /ghost (feature C)', () => {
   it('shows an error with a retry button, and loads after retrying', async () => {
     store.fail = true;
     render(<AiUsageTodayCard lang="en" aiEnabled dailyLimit={25} unlimitedUids={[]} />);
-    expect(await screen.findByText(translations.en.ghost.aiUsage.loadError)).toBeTruthy();
+    expect(await screen.findByText(translations.en.ghost.loadError)).toBeTruthy();
     store.fail = false;
     store.docs = [{ id: 'uid_a', day_index: TODAY, day_count: 2 }];
     fireEvent.click(screen.getByText(translations.en.ghost.retry));

@@ -57,5 +57,11 @@
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/admin?task=daily-stats",
+      "schedule": "0 0 * * *"
+    }
   ]
 }

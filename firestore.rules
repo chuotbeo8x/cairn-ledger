@@ -892,6 +892,12 @@ service cloud.firestore {
         isValidAiUsageStep(incoming(), existing());
     }
 
+    // Số liệu sử dụng mỗi ngày cho /ghost. Chỉ máy chủ (cổng quản trị bằng khoá dịch vụ) ghi được.
+    match /system_stats/{dateKey} {
+      allow get, list: if isAppAdmin();
+      allow create, update, delete: if false;
+    }
+
     // Connection Probe Document (Read-only null doc check)
     match /test/connection {
       allow get: if isSignedIn();

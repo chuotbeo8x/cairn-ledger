@@ -1,0 +1,46 @@
+// Kiểm tra người gọi cổng quản trị có phải quản trị viên không, và kiểu dữ liệu dùng chung cho các việc quản trị.
+import type { FirebaseTarget, RuntimeEnv } from './firebaseEnv.ts';
+import type { FirestoreRestClient } from './firestoreRest.ts';
+import type { VerifiedFirebaseUser } from './firebaseIdToken.ts';
+
+export interface AdminResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+export interface AdminActionContext {
+  caller: VerifiedFirebaseUser;
+  firestore: FirestoreRestClient;
+  target: FirebaseTarget;
+  accessToken: string;
+  fetchImpl: typeof fetch;
+  nowMs: number;
+  env: RuntimeEnv;
+  body: Record<string, unknown>;
+}
+
+export type AdminAction = (ctx: AdminActionContext) => Promise<AdminResult>;
+
+/** Giống luật isAppAdmin(): có quyền admin gắn vào tài khoản, hoặc /system_admins/{uid}.active == true. */
+export async function isCallerAdmin(
+  firestore: FirestoreRestClient,
+  caller: VerifiedFirebaseUser,
+): Promise<boolean> {
+  if (caller.adminClaim) return true;
+  const record = await firestore.getDocument(`system_admins/${caller.uid}`);
+  return record?.active === true;
+}
+
+export function adminError(status: number, code: string, extra?: Record<string, unknown>): AdminResult {
+  return { status, body: { code, ...extra } };
+}
+
+/** So sánh chuỗi bí mật mà không lộ độ dài khớp qua thời gian chạy. */
+export function secretsMatch(given: string, expected: string): boolean {
+  if (!expected) return false;
+  let diff = given.length ^ expected.length;
+  for (let i = 0; i < expected.length; i++) {
+    diff |= (given.charCodeAt(i % Math.max(given.length, 1)) || 0) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}

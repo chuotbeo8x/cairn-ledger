@@ -11,6 +11,7 @@ import {
   getDoc,
   getDocs,
   runTransaction,
+  serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
@@ -1819,6 +1820,56 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
           updated_at: NOW,
         }),
       );
+    });
+  });
+
+  describe('AI question counter (/ai_usage)', () => {
+    const userDb = (uid = 'uid_ai') =>
+      testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true }).firestore();
+    const nowDay = () => Math.floor(Date.now() / 86_400_000);
+    const nowMinute = () => Math.floor(Date.now() / 60_000);
+    const counter = (dayCount: number, minuteCount: number, overrides: Record<string, unknown> = {}) => ({
+      day_index: nowDay(),
+      day_count: dayCount,
+      minute_index: nowMinute(),
+      minute_count: minuteCount,
+      updated_at: serverTimestamp(),
+      ...overrides,
+    });
+
+    it('lets a user start and raise only their own counter, one question at a time', async () => {
+      const db = userDb();
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(0, 0)));
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(5, 1)));
+      await assertFails(setDoc(doc(userDb('uid_other'), 'ai_usage/uid_ai'), counter(1, 1)));
+      await assertSucceeds(setDoc(doc(db, 'ai_usage/uid_ai'), counter(1, 1)));
+      await assertSucceeds(getDoc(doc(db, 'ai_usage/uid_ai')));
+      await assertFails(getDoc(doc(userDb('uid_other'), 'ai_usage/uid_ai')));
+      await assertSucceeds(setDoc(doc(db, 'ai_usage/uid_ai'), counter(2, 2)));
+      // Không được đặt lại, giảm, nhảy cóc hay xoá bộ đếm.
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(1, 1)));
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(4, 3)));
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(3, 3, { day_index: nowDay() - 5 })));
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(3, 3, { updated_at: NOW })));
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(3, 3, { extra: true })));
+      await assertFails(deleteDoc(doc(db, 'ai_usage/uid_ai')));
+      await assertSucceeds(setDoc(doc(db, 'ai_usage/uid_ai'), counter(3, 3)));
+    });
+
+    it('allows a fresh day to restart at 1 but not jumping far ahead to dodge the limit', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'ai_usage/uid_ai'), {
+          day_index: nowDay() - 1,
+          day_count: 25,
+          minute_index: nowMinute() - 2,
+          minute_count: 6,
+          updated_at: NOW,
+        });
+      });
+      const db = userDb();
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(1, 1, { day_index: nowDay() + 5 })));
+      await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(1, 1, { minute_index: nowMinute() + 5 })));
+      await assertSucceeds(setDoc(doc(db, 'ai_usage/uid_ai'), counter(1, 1)));
     });
   });
 });

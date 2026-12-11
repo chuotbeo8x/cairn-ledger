@@ -380,6 +380,113 @@ describe('AI Assistant service & Groq serverless proxy', () => {
     expect(String(rateLimited.body.error)).not.toMatch(/API Key/i);
   });
 
+  it('counts AI questions in Firestore so the daily limit survives a server restart, retries on a write race, and falls back when Firestore refuses', async () => {
+    const nowMs = Date.UTC(2026, 11, 11, 2, 0, 0);
+    const { token, jwk } = await makeSignedFirebaseToken({
+      projectId: 'fundhubcc',
+      uid: 'uid_daily',
+      nowSec: Math.floor(nowMs / 1000),
+    });
+
+    // Firestore giả qua REST: lưu một tài liệu ai_usage và kiểm tra điều kiện ghi theo phiên bản.
+    let usageDoc: { fields: Record<string, { integerValue: string }>; updateTime: string } | null = null;
+    let version = 0;
+    let groqCalls = 0;
+    let forceConflictOnce = false;
+    let refuseFirestore = false;
+    const fakeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('googleapis.com/service_accounts')) {
+        return new Response(JSON.stringify({ keys: [jwk] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', 'cache-control': 'max-age=3600' },
+        });
+      }
+      if (url.includes('firestore.googleapis.com')) {
+        expect(url).toContain('/databases/fundhubdb/');
+        if (refuseFirestore) return new Response('{"error":{"status":"PERMISSION_DENIED"}}', { status: 403 });
+        if (url.endsWith(':commit')) {
+          const body = JSON.parse(String(init?.body)) as {
+            writes: Array<{
+              update: { fields: Record<string, { integerValue: string }> };
+              currentDocument: { exists?: boolean; updateTime?: string };
+              updateTransforms: Array<{ fieldPath: string }>;
+            }>;
+          };
+          const w = body.writes[0];
+          expect(w.updateTransforms[0].fieldPath).toBe('updated_at');
+          if (forceConflictOnce) {
+            forceConflictOnce = false;
+            // Một lượt hỏi khác vừa ghi trước.
+            version += 1;
+            if (usageDoc) {
+              usageDoc.updateTime = `v${version}`;
+              usageDoc.fields.day_count = { integerValue: String(Number(usageDoc.fields.day_count.integerValue) + 1) };
+              usageDoc.fields.minute_count = {
+                integerValue: String(Number(usageDoc.fields.minute_count.integerValue) + 1),
+              };
+            }
+          }
+          const pre = w.currentDocument;
+          const ok = pre.exists === false ? usageDoc === null : usageDoc?.updateTime === pre.updateTime;
+          if (!ok) return new Response('{"error":{"status":"FAILED_PRECONDITION"}}', { status: 400 });
+          version += 1;
+          usageDoc = { fields: w.update.fields, updateTime: `v${version}` };
+          return new Response('{}', { status: 200 });
+        }
+        if (!usageDoc) return new Response('{"error":{"status":"NOT_FOUND"}}', { status: 404 });
+        return new Response(JSON.stringify(usageDoc), { status: 200 });
+      }
+      groqCalls += 1;
+      return new Response(
+        JSON.stringify({ model: 'llama-3.3-70b-versatile', choices: [{ message: { content: 'OK' } }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+
+    const ask = (atMs: number) =>
+      handleAiChatCore({
+        method: 'POST',
+        authHeader: `Bearer ${token}`,
+        body: { messages: [{ role: 'user', content: 'Quỹ còn bao nhiêu?' }], lang: 'vi' },
+        env: { GROQ_API_KEY: 'gsk_server_test', FIREBASE_PROJECT_ID: 'fundhubcc', AI_RPM_LIMIT: '5', AI_DAILY_LIMIT: '3' },
+        fetchImpl: fakeFetch,
+        nowMs: atMs,
+        enableSharedRateLimit: true,
+      });
+
+    const first = await ask(nowMs);
+    expect(first.status).toBe(200);
+    expect(first.body.remainingToday).toBe(2);
+    expect(usageDoc!.fields.day_count.integerValue).toBe('1');
+
+    // Máy chủ khởi động lại: bộ nhớ trống, nhưng bộ đếm ở Firestore vẫn còn.
+    resetAiProxyCachesForTests();
+    forceConflictOnce = true;
+    const second = await ask(nowMs + 120_000);
+    expect(second.status).toBe(200);
+    // Lượt giành ghi trước đã được tính, nên lượt này là lượt thứ 3.
+    expect(second.body.remainingToday).toBe(0);
+    expect(usageDoc!.fields.day_count.integerValue).toBe('3');
+
+    resetAiProxyCachesForTests();
+    const blocked = await ask(nowMs + 240_000);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.code).toBe('RATE_LIMITED');
+    expect(blocked.body.remainingToday).toBe(0);
+    expect(groqCalls).toBe(2);
+
+    // Firestore từ chối (ví dụ luật chưa triển khai): vẫn giới hạn bằng bộ đếm dự phòng trong bộ nhớ.
+    refuseFirestore = true;
+    resetAiProxyCachesForTests();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fallback = await ask(nowMs + 360_000);
+    expect(fallback.status).toBe(200);
+    expect(fallback.body.remainingToday).toBe(2);
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
   it('AiAssistantSheet hides key-entry UI, renders replies, applies drafts, and shows playful rate-limit messages', async () => {
     const fetchMock = vi
       .fn()

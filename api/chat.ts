@@ -5,6 +5,7 @@ import {
   GROQ_FALLBACK_MODEL_DEFAULT,
   resetGroqModelCacheForTests,
 } from '../src/core/aiPrompt.ts';
+import { decideAiUsage, type AiUsageCounter, type AiUsageDecision } from '../src/core/aiUsageLimit.ts';
 import type { Lang } from '../src/types/ledger.ts';
 
 export interface AiChatTurn {
@@ -20,6 +21,8 @@ export interface HandleAiChatParams {
   fetchImpl?: typeof fetch;
   nowMs?: number;
   enableRemoteConfig?: boolean;
+  /** Đếm lượt hỏi ở Firestore (dùng chung mọi máy chủ). Mặc định bật cùng lúc với cấu hình từ xa. */
+  enableSharedRateLimit?: boolean;
 }
 
 export interface HandleAiChatResult {
@@ -30,12 +33,6 @@ export interface HandleAiChatResult {
 interface JwkCacheEntry {
   keys: Record<string, JsonWebKey>;
   expiresAtMs: number;
-}
-
-interface RateLimitEntry {
-  minuteHits: number[];
-  dayKey: string;
-  dayCount: number;
 }
 
 const FIREBASE_JWKS_URL =
@@ -61,7 +58,7 @@ interface RemoteConfigCacheEntry {
 
 let jwksCache: JwkCacheEntry | null = null;
 let remoteConfigCache: RemoteConfigCacheEntry | null = null;
-const rateLimitMap = new Map<string, RateLimitEntry>();
+const rateLimitMap = new Map<string, AiUsageCounter>();
 
 function getRuntimeEnv(explicit?: Record<string, string | undefined>): Record<string, string | undefined> {
   if (explicit) return explicit;
@@ -258,60 +255,140 @@ export async function verifyFirebaseIdToken(
   return { uid: payload.sub };
 }
 
+type RateDecision = Omit<AiUsageDecision, 'next'>;
+
+function stripNext(decision: AiUsageDecision): RateDecision {
+  const { next: _next, ...rest } = decision;
+  return rest;
+}
+
+// Bộ đếm dự phòng trong bộ nhớ của một máy chủ. Chỉ dùng khi không đọc/ghi được bộ đếm ở Firestore.
 export function checkAndConsumeRateLimit(
   uid: string,
   nowMs = Date.now(),
   limits?: { rpm?: number; daily?: number },
-): {
-  allowed: boolean;
-  remainingToday: number;
-  dailyLimit: number;
-  retryAfterSeconds: number;
-} {
-  const rpmLimit = Math.max(1, limits?.rpm ?? DEFAULT_RPM_LIMIT);
-  const dailyLimit = Math.max(1, limits?.daily ?? DEFAULT_DAILY_LIMIT);
-  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
-
-  let entry = rateLimitMap.get(uid);
-  if (!entry) {
-    entry = { minuteHits: [], dayKey, dayCount: 0 };
-    rateLimitMap.set(uid, entry);
+): RateDecision {
+  const decision = decideAiUsage(rateLimitMap.get(uid) ?? null, nowMs, {
+    rpm: limits?.rpm ?? DEFAULT_RPM_LIMIT,
+    daily: limits?.daily ?? DEFAULT_DAILY_LIMIT,
+  });
+  if (decision.next) {
+    rateLimitMap.set(uid, decision.next);
   }
-  if (entry.dayKey !== dayKey) {
-    entry.dayKey = dayKey;
-    entry.dayCount = 0;
+  return stripNext(decision);
+}
+
+const AI_USAGE_COLLECTION = 'ai_usage';
+const AI_USAGE_MAX_ATTEMPTS = 3;
+
+function readIntField(field: FirestoreFieldValue | undefined): number {
+  const parsed = Number(field?.integerValue);
+  return Number.isFinite(parsed) ? Math.floor(parsed) : 0;
+}
+
+function intValue(n: number): { integerValue: string } {
+  return { integerValue: String(Math.floor(n)) };
+}
+
+/**
+ * Đếm lượt hỏi ở Firestore, tài liệu /ai_usage/{uid}, ghi bằng chính token của người hỏi.
+ * Luật Firestore chỉ cho bộ đếm tăng lên, nên người dùng không tự xoá hay đặt lại được.
+ * Ghi có điều kiện (đúng phiên bản vừa đọc) để hai lượt hỏi song song không ghi đè nhau.
+ * Trả về null khi không dùng được Firestore (chưa có luật, lỗi mạng): khi đó dùng bộ đếm dự phòng.
+ */
+export async function checkAndConsumeSharedRateLimit(params: {
+  uid: string;
+  idToken: string;
+  projectId: string;
+  databaseId: string;
+  fetchImpl: typeof fetch;
+  nowMs: number;
+  limits: { rpm: number; daily: number };
+}): Promise<RateDecision | null> {
+  const dbPath = `projects/${encodeURIComponent(params.projectId)}/databases/${encodeURIComponent(
+    params.databaseId,
+  )}/documents`;
+  const docName = `${dbPath}/${AI_USAGE_COLLECTION}/${encodeURIComponent(params.uid)}`;
+  const base = 'https://firestore.googleapis.com/v1';
+  const headers = {
+    Authorization: `Bearer ${params.idToken}`,
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    for (let attempt = 0; attempt < AI_USAGE_MAX_ATTEMPTS; attempt++) {
+      const getResp = await params.fetchImpl(`${base}/${docName}`, { method: 'GET', headers });
+      let stored: AiUsageCounter | null = null;
+      let updateTime: string | null = null;
+      if (getResp.ok) {
+        const json = (await getResp.json()) as {
+          fields?: Record<string, FirestoreFieldValue>;
+          updateTime?: string;
+        };
+        const f = json.fields ?? {};
+        stored = {
+          dayIndex: readIntField(f.day_index),
+          dayCount: readIntField(f.day_count),
+          minuteIndex: readIntField(f.minute_index),
+          minuteCount: readIntField(f.minute_count),
+        };
+        updateTime = json.updateTime ?? null;
+        if (!updateTime) return null;
+      } else if (getResp.status !== 404) {
+        console.warn(`[ai-usage] Không đọc được bộ đếm (${getResp.status}), dùng bộ đếm dự phòng.`);
+        return null;
+      }
+
+      const decision = decideAiUsage(stored, params.nowMs, params.limits);
+      if (!decision.next) {
+        return stripNext(decision);
+      }
+
+      const commitResp = await params.fetchImpl(`${base}/${dbPath}:commit`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          writes: [
+            {
+              update: {
+                name: docName,
+                fields: {
+                  day_index: intValue(decision.next.dayIndex),
+                  day_count: intValue(decision.next.dayCount),
+                  minute_index: intValue(decision.next.minuteIndex),
+                  minute_count: intValue(decision.next.minuteCount),
+                },
+              },
+              updateTransforms: [{ fieldPath: 'updated_at', setToServerValue: 'REQUEST_TIME' }],
+              currentDocument: updateTime ? { updateTime } : { exists: false },
+            },
+          ],
+        }),
+      });
+      if (commitResp.ok) {
+        return stripNext(decision);
+      }
+      const errText = await commitResp.text().catch(() => '');
+      const isConflict =
+        commitResp.status === 409 ||
+        (commitResp.status === 400 && /FAILED_PRECONDITION|ALREADY_EXISTS/.test(errText));
+      if (!isConflict) {
+        console.warn(`[ai-usage] Không ghi được bộ đếm (${commitResp.status}), dùng bộ đếm dự phòng.`);
+        return null;
+      }
+      // Có lượt hỏi khác vừa ghi trước: đọc lại và đếm tiếp.
+    }
+  } catch {
+    console.warn('[ai-usage] Lỗi mạng khi đếm lượt hỏi, dùng bộ đếm dự phòng.');
+    return null;
   }
 
-  const oneMinuteAgo = nowMs - 60_000;
-  entry.minuteHits = entry.minuteHits.filter((ts) => ts > oneMinuteAgo);
-
-  if (entry.dayCount >= dailyLimit) {
-    const nextMidnightMs = Date.parse(`${dayKey}T00:00:00.000Z`) + 86_400_000;
-    return {
-      allowed: false,
-      remainingToday: 0,
-      dailyLimit,
-      retryAfterSeconds: Math.max(60, Math.ceil((nextMidnightMs - nowMs) / 1000)),
-    };
-  }
-
-  if (entry.minuteHits.length >= rpmLimit) {
-    const oldestHit = entry.minuteHits[0];
-    return {
-      allowed: false,
-      remainingToday: Math.max(0, dailyLimit - entry.dayCount),
-      dailyLimit,
-      retryAfterSeconds: Math.max(1, Math.ceil((oldestHit + 60_000 - nowMs) / 1000)),
-    };
-  }
-
-  entry.minuteHits.push(nowMs);
-  entry.dayCount += 1;
+  // Nhiều lượt hỏi giành nhau liên tục: tạm chặn vài giây thay vì cho qua mà không đếm.
   return {
-    allowed: true,
-    remainingToday: Math.max(0, dailyLimit - entry.dayCount),
-    dailyLimit,
-    retryAfterSeconds: 0,
+    allowed: false,
+    remainingToday: 1,
+    dailyLimit: Math.max(1, Math.floor(params.limits.daily)),
+    retryAfterSeconds: 2,
   };
 }
 
@@ -412,9 +489,24 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
   }
 
   const isVip = Boolean(remoteConfig?.vipUids.includes(uid));
-  const rate = isVip
-    ? { allowed: true, remainingToday: 999, dailyLimit: 999, retryAfterSeconds: 0 }
-    : checkAndConsumeRateLimit(uid, nowMs, { rpm: rpmLimit, daily: dailyLimit });
+  const shouldUseSharedRateLimit = params.enableSharedRateLimit ?? shouldUseRemoteConfig;
+  let rate: RateDecision;
+  if (isVip) {
+    rate = { allowed: true, remainingToday: 999, dailyLimit: 999, retryAfterSeconds: 0 };
+  } else {
+    const shared = shouldUseSharedRateLimit
+      ? await checkAndConsumeSharedRateLimit({
+          uid,
+          idToken: bearerMatch[1],
+          projectId,
+          databaseId,
+          fetchImpl,
+          nowMs,
+          limits: { rpm: rpmLimit, daily: dailyLimit },
+        })
+      : null;
+    rate = shared ?? checkAndConsumeRateLimit(uid, nowMs, { rpm: rpmLimit, daily: dailyLimit });
+  }
   if (!rate.allowed) {
     const dailyQuipsVi = [
       `Hôm nay tôi gõ máy tính sổ quỹ đủ ${rate.dailyLimit} lượt rồi, xin phép cất bàn phím đi pha ly cà phê nghỉ tay chút nha. Mai mình tính tiếp nhé!`,

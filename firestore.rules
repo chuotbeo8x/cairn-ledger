@@ -850,6 +850,47 @@ service cloud.firestore {
         incoming().updated_at is string && incoming().updated_at.size() <= 64;
     }
 
+    // Bộ đếm lượt hỏi trợ lý AI của từng người (api/chat.ts ghi bằng token của chính người đó).
+    // Chỉ được tăng từng lượt một: không xoá, không giảm, không lùi ngày hay phút,
+    // nên không ai tự đặt lại bộ đếm để hỏi quá giới hạn. Ô thời gian lệch tối đa 1 so với giờ máy chủ.
+    function aiNowDay() {
+      return math.floor(request.time.toMillis() / 86400000);
+    }
+
+    function aiNowMinute() {
+      return math.floor(request.time.toMillis() / 60000);
+    }
+
+    function isValidAiUsageShape(data) {
+      return data.keys().hasOnly(['day_index', 'day_count', 'minute_index', 'minute_count', 'updated_at']) &&
+        data.keys().hasAll(['day_index', 'day_count', 'minute_index', 'minute_count', 'updated_at']) &&
+        data.updated_at == request.time &&
+        data.day_index is int && data.day_index >= aiNowDay() - 1 && data.day_index <= aiNowDay() + 1 &&
+        data.minute_index is int && data.minute_index >= aiNowMinute() - 1 && data.minute_index <= aiNowMinute() + 1 &&
+        data.day_count is int && data.day_count >= 1 && data.day_count <= 100000 &&
+        data.minute_count is int && data.minute_count >= 1 && data.minute_count <= 100000;
+    }
+
+    function isValidAiUsageStep(next, prev) {
+      return (next.day_index == prev.day_index
+          ? next.day_count == prev.day_count + 1
+          : next.day_index > prev.day_index && next.day_count == 1) &&
+        (next.minute_index == prev.minute_index
+          ? next.minute_count == prev.minute_count + 1
+          : next.minute_index > prev.minute_index && next.minute_count == 1);
+    }
+
+    match /ai_usage/{userId} {
+      allow get: if request.auth != null && request.auth.uid == userId;
+      allow list, delete: if false;
+      allow create: if request.auth != null && request.auth.uid == userId &&
+        isValidAiUsageShape(incoming()) &&
+        incoming().day_count == 1 && incoming().minute_count == 1;
+      allow update: if request.auth != null && request.auth.uid == userId &&
+        isValidAiUsageShape(incoming()) &&
+        isValidAiUsageStep(incoming(), existing());
+    }
+
     // Connection Probe Document (Read-only null doc check)
     match /test/connection {
       allow get: if isSignedIn();

@@ -4,6 +4,7 @@
 //
 // - GET  /api/admin?task=daily-stats  (tác vụ hằng ngày của Vercel, kèm CRON_SECRET)
 // - POST /api/admin { action: 'stats.recount' }  (quản trị viên, kèm mã đăng nhập Firebase)
+// - POST /api/admin { action: 'support.lookup', code | feedbackId | email/uid + reason }  (quản trị viên)
 import {
   adminError,
   isCallerAdmin,
@@ -23,6 +24,7 @@ import {
   type NodeLikeRes,
 } from './_lib/http.ts';
 import { listAuthUserActivity } from './_lib/identityToolkit.ts';
+import { supportLookup } from './_lib/supportLookup.ts';
 import {
   computeUsageStats,
   previousVnDay,
@@ -86,6 +88,7 @@ const recountStats: AdminAction = async (ctx) => {
 
 const ACTIONS: Record<string, AdminAction> = {
   'stats.recount': recountStats,
+  'support.lookup': supportLookup,
 };
 
 async function runDailyCron(params: HandleAdminParams, env: RuntimeEnv): Promise<AdminResult> {

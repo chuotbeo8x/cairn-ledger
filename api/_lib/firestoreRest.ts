@@ -56,7 +56,13 @@ export function fromFirestoreFields(
 
 export interface FirestoreFilter {
   field: string;
-  op: 'EQUAL' | 'GREATER_THAN_OR_EQUAL' | 'LESS_THAN' | 'LESS_THAN_OR_EQUAL' | 'GREATER_THAN';
+  op:
+    | 'EQUAL'
+    | 'GREATER_THAN_OR_EQUAL'
+    | 'LESS_THAN'
+    | 'LESS_THAN_OR_EQUAL'
+    | 'GREATER_THAN'
+    | 'ARRAY_CONTAINS';
   value: PlainValue;
 }
 
@@ -65,6 +71,14 @@ export interface CollectionQuery {
   /** true = đếm trong mọi quỹ (collection group). */
   allDescendants?: boolean;
   filters?: FirestoreFilter[];
+  /** Tài liệu cha, ví dụ "workspaces/abc" cho workspaces/abc/members. Bỏ trống = gốc. */
+  parentPath?: string;
+  orderBy?: { field: string; direction: 'ASCENDING' | 'DESCENDING' };
+}
+
+export interface QueriedDocument {
+  id: string;
+  data: Record<string, PlainValue>;
 }
 
 export class FirestoreRestClient {
@@ -78,8 +92,9 @@ export class FirestoreRestClient {
     this.root = `projects/${target.projectId}/databases/${target.databaseId}/documents`;
   }
 
-  private url(suffix: string): string {
-    return `https://firestore.googleapis.com/v1/${this.root}${suffix}`;
+  private url(suffix: string, parentPath?: string): string {
+    const parent = parentPath ? `${this.root}/${parentPath}` : this.root;
+    return `https://firestore.googleapis.com/v1/${parent}${suffix}`;
   }
 
   private async call(url: string, init: RequestInit): Promise<Response> {
@@ -127,9 +142,12 @@ export class FirestoreRestClient {
     const filters = (query.filters ?? []).map((f) => ({
       fieldFilter: { field: { fieldPath: f.field }, op: f.op, value: toFirestoreValue(f.value) },
     }));
-    if (filters.length === 0) return { from };
-    if (filters.length === 1) return { from, where: filters[0] };
-    return { from, where: { compositeFilter: { op: 'AND', filters } } };
+    const orderBy = query.orderBy
+      ? { orderBy: [{ field: { fieldPath: query.orderBy.field }, direction: query.orderBy.direction }] }
+      : {};
+    if (filters.length === 0) return { from, ...orderBy };
+    if (filters.length === 1) return { from, where: filters[0], ...orderBy };
+    return { from, where: { compositeFilter: { op: 'AND', filters } }, ...orderBy };
   }
 
   /** Đếm và cộng bằng phép tổng hợp của Firestore (khoảng 1 lượt đọc cho mỗi 1000 bản ghi). */
@@ -139,7 +157,7 @@ export class FirestoreRestClient {
   ): Promise<{ count: number; sum: number }> {
     const aggregations: unknown[] = [{ alias: 'n', count: {} }];
     if (sumField) aggregations.push({ alias: 's', sum: { field: { fieldPath: sumField } } });
-    const resp = await this.call(this.url(':runAggregationQuery'), {
+    const resp = await this.call(this.url(':runAggregationQuery', query.parentPath), {
       method: 'POST',
       body: JSON.stringify({
         structuredAggregationQuery: { structuredQuery: this.structuredQuery(query), aggregations },
@@ -157,21 +175,32 @@ export class FirestoreRestClient {
 
   /** Lấy tên các tài liệu (không lấy nội dung) khớp điều kiện. */
   async listDocumentIds(query: CollectionQuery, maxItems: number): Promise<string[]> {
-    const resp = await this.call(this.url(':runQuery'), {
+    const docs = await this.runQuery(query, maxItems, ['__name__']);
+    return docs.map((d) => d.id);
+  }
+
+  /** Lấy tài liệu khớp điều kiện; `fields` giới hạn những trường được trả về. */
+  async queryDocuments(query: CollectionQuery, maxItems: number, fields?: string[]): Promise<QueriedDocument[]> {
+    return this.runQuery(query, maxItems, fields);
+  }
+
+  private async runQuery(query: CollectionQuery, maxItems: number, fields?: string[]): Promise<QueriedDocument[]> {
+    const select = fields ? { select: { fields: fields.map((fieldPath) => ({ fieldPath })) } } : {};
+    const resp = await this.call(this.url(':runQuery', query.parentPath), {
       method: 'POST',
       body: JSON.stringify({
-        structuredQuery: {
-          ...this.structuredQuery(query),
-          select: { fields: [{ fieldPath: '__name__' }] },
-          limit: maxItems,
-        },
+        structuredQuery: { ...this.structuredQuery(query), ...select, limit: maxItems },
       }),
     });
     if (!resp.ok) throw new Error(`Firestore query failed (${resp.status})`);
-    const rows = (await resp.json()) as Array<{ document?: { name?: string } }>;
+    const rows = (await resp.json()) as Array<{
+      document?: { name?: string; fields?: Record<string, FirestoreValue> };
+    }>;
     return rows
-      .map((row) => row.document?.name ?? '')
-      .filter(Boolean)
-      .map((name) => name.slice(name.lastIndexOf('/') + 1));
+      .filter((row) => row.document?.name)
+      .map((row) => {
+        const name = row.document?.name ?? '';
+        return { id: name.slice(name.lastIndexOf('/') + 1), data: fromFirestoreFields(row.document?.fields) };
+      });
   }
 }

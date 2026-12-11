@@ -144,6 +144,65 @@ function baseTxDoc(overrides: Record<string, unknown> = {}) {
   };
 }
 
+type Db = ReturnType<ReturnType<RulesTestEnvironment['authenticatedContext']>['firestore']>;
+
+// Mục 13: nhật ký kiểm toán đi kèm giao dịch, cùng mã với auditLogIdFor() trong app.
+function txAuditLogDoc(
+  wsId: string,
+  txId: string,
+  event: 'post' | 'approve' | 'reject',
+  actorUid: string,
+  actorMemberId: string,
+  overrides: Record<string, unknown> = {},
+) {
+  const id = `aud_${txId}_${event}`;
+  return {
+    id,
+    workspace_id: wsId,
+    actor_uid: actorUid,
+    actor_member_id: actorMemberId,
+    actor_name: 'Tester',
+    action: event === 'post' ? 'POST_EXPENSE' : event === 'approve' ? 'APPROVE_TRANSACTION' : 'REJECT_TRANSACTION',
+    entity_type: 'TRANSACTION',
+    entity_id: txId,
+    old_summary: '',
+    new_summary: 'test',
+    created_at: NOW,
+    ...overrides,
+  };
+}
+
+// Ghi giao dịch cùng nhật ký trong một lần, như commitLedgerEntries.
+function postTxWithAudit(db: Db, txData: Record<string, unknown>) {
+  const wsId = String(txData.workspace_id);
+  const txId = String(txData.id);
+  const batch = writeBatch(db);
+  batch.set(doc(db, `workspaces/${wsId}/transactions/${txId}`), txData);
+  batch.set(
+    doc(db, `workspaces/${wsId}/audit_logs/aud_${txId}_post`),
+    txAuditLogDoc(wsId, txId, 'post', String(txData.created_by_uid), String(txData.created_by_member_id)),
+  );
+  return batch.commit();
+}
+
+// Duyệt hoặc từ chối cùng nhật ký trong một lần, như reviewTransaction.
+function reviewTxWithAudit(
+  db: Db,
+  wsId: string,
+  txId: string,
+  actorUid: string,
+  patch: { status: 'APPROVED' | 'REJECTED'; approved_by_member_id: string; updated_at: string },
+) {
+  const event = patch.status === 'APPROVED' ? 'approve' : 'reject';
+  const batch = writeBatch(db);
+  batch.update(doc(db, `workspaces/${wsId}/transactions/${txId}`), patch);
+  batch.set(
+    doc(db, `workspaces/${wsId}/audit_logs/aud_${txId}_${event}`),
+    txAuditLogDoc(wsId, txId, event, actorUid, patch.approved_by_member_id),
+  );
+  return batch.commit();
+}
+
 beforeAll(async () => {
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
   testEnv = await initializeTestEnvironment({
@@ -239,8 +298,8 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       ),
     );
     await assertSucceeds(
-      setDoc(
-        doc(memberDb, 'workspaces/ws_1/transactions/tx_mem_pending'),
+      postTxWithAudit(
+        memberDb,
         baseTxDoc({
           id: 'tx_mem_pending',
           status: 'PENDING',
@@ -319,8 +378,16 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
     const approverDb = testEnv
       .authenticatedContext('uid_approver', { email: 'approver@example.com', email_verified: true })
       .firestore();
-    await assertSucceeds(
+    // Mục 13: người duyệt không phải Chủ quỹ/Quản trị viên phải ghi nhật ký cùng lần duyệt
+    await assertFails(
       updateDoc(doc(approverDb, 'workspaces/ws_1/transactions/tx_pending_owner'), {
+        status: 'APPROVED',
+        approved_by_member_id: 'm_approver',
+        updated_at: NOW,
+      }),
+    );
+    await assertSucceeds(
+      reviewTxWithAudit(approverDb, 'ws_1', 'tx_pending_owner', 'uid_approver', {
         status: 'APPROVED',
         approved_by_member_id: 'm_approver',
         updated_at: NOW,
@@ -1218,8 +1285,8 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
 
     // Fund CONTRIBUTOR can post EXPENSE on f_contrib, but cannot post ADVANCE
     await assertSucceeds(
-      setDoc(
-        doc(memberDb, 'workspaces/ws_1/transactions/tx_fc_exp'),
+      postTxWithAudit(
+        memberDb,
         baseTxDoc({
           id: 'tx_fc_exp',
           fund_id: 'f_contrib',
@@ -1248,7 +1315,7 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
 
     // Fund APPROVER overrides MEMBER base role to approve PENDING tx on f_app
     await assertSucceeds(
-      updateDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_owner_pend'), {
+      reviewTxWithAudit(memberDb, 'ws_1', 'tx_owner_pend', 'uid_member', {
         status: 'APPROVED',
         approved_by_member_id: 'm_member',
         updated_at: NOW,
@@ -1345,6 +1412,10 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
             approved_by_member_id: '',
           }),
         );
+        tx.set(
+          doc(memberDb, 'workspaces/ws_1/audit_logs/aud_tx_quick_member_post'),
+          txAuditLogDoc('ws_1', 'tx_quick_member', 'post', 'uid_member', 'm_member'),
+        );
         tx.update(wsRef, { next_server_seq: seq + 1, updated_at: NOW });
       }),
     );
@@ -1434,8 +1505,9 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
         ...overrides,
       });
 
-    // MEMBER + fund_permissions CONTRIBUTOR lookup + 6 splits (heaviest member path)
-    await assertSucceeds(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_heavy_member'), memberTx('tx_heavy_member')));
+    // MEMBER + fund_permissions CONTRIBUTOR lookup + 6 splits (heaviest member path).
+    // Mục 13: thành viên ghi giao dịch mà không kèm nhật ký thì bị chặn.
+    await assertFails(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_heavy_member'), memberTx('tx_heavy_member')));
 
     // Mục 13: giao dịch và nhật ký ghi cùng một lần vẫn nằm trong giới hạn của luật
     const heavyBatch = writeBatch(memberDb);
@@ -1651,7 +1723,7 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       const ownerDb = ownerCtx();
 
       // Normal self contribution still works when approval is off
-      await assertSucceeds(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_ok'), memberTx('tx_ok')));
+      await assertSucceeds(postTxWithAudit(memberDb, memberTx('tx_ok')));
 
       // CARRY_OVER_IN with a negative split (wipes another member's debt) is denied
       await assertFails(
@@ -1712,8 +1784,8 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
         memberTx(id, { tx_type: 'REFUND', payer_member_id: 'SYSTEM_POOL', ...overrides });
 
       await assertSucceeds(
-        setDoc(
-          doc(memberDb, 'workspaces/ws_1/transactions/tx_refund_ok'),
+        postTxWithAudit(
+          memberDb,
           refund('tx_refund_ok', { parent_transaction_id: 'tx_parent_exp', parent_tx_type: 'EXPENSE' }),
         ),
       );
@@ -1838,6 +1910,116 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
           updated_at: NOW,
         }),
       );
+    });
+  });
+
+  describe('audit log required with each transaction (item 13)', () => {
+    async function seed() {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(
+          doc(db, 'workspaces/ws_1'),
+          baseWorkspaceDoc({
+            member_uids: ['uid_owner', 'uid_member', 'uid_approver'],
+            member_roles: { uid_owner: 'OWNER', uid_member: 'MEMBER', uid_approver: 'APPROVER' },
+          }),
+        );
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+        await setDoc(
+          doc(db, 'workspaces/ws_1/members/m_approver'),
+          baseMemberDoc('m_approver', 'uid_approver', 'APPROVER'),
+        );
+        await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+        for (const id of ['tx_wait_a', 'tx_wait_b', 'tx_wait_c']) {
+          await setDoc(
+            doc(db, `workspaces/ws_1/transactions/${id}`),
+            baseTxDoc({
+              id,
+              status: 'PENDING',
+              created_by_uid: 'uid_member',
+              created_by_member_id: 'm_member',
+              approved_by_member_id: '',
+            }),
+          );
+        }
+      });
+    }
+    const ctx = (uid: string, email: string) =>
+      testEnv.authenticatedContext(uid, { email, email_verified: true }).firestore();
+    const memberTx = (id: string) =>
+      baseTxDoc({
+        id,
+        status: 'PENDING',
+        created_by_uid: 'uid_member',
+        created_by_member_id: 'm_member',
+        approved_by_member_id: '',
+      });
+
+    it('a member cannot save a transaction without its audit log, and the log must point to that transaction', async () => {
+      await seed();
+      const memberDb = ctx('uid_member', 'mem@example.com');
+
+      await assertFails(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_m1'), memberTx('tx_m1')));
+      await assertSucceeds(postTxWithAudit(memberDb, memberTx('tx_m1')));
+
+      // A log written under another transaction's name does not count
+      const wrongLog = writeBatch(memberDb);
+      wrongLog.set(doc(memberDb, 'workspaces/ws_1/transactions/tx_m2'), memberTx('tx_m2'));
+      wrongLog.set(
+        doc(memberDb, 'workspaces/ws_1/audit_logs/aud_tx_m2_post'),
+        txAuditLogDoc('ws_1', 'tx_m2', 'post', 'uid_member', 'm_member', { entity_id: 'tx_other' }),
+      );
+      await assertFails(wrongLog.commit());
+
+      // A log for a different event does not count either
+      const wrongEvent = writeBatch(memberDb);
+      wrongEvent.set(doc(memberDb, 'workspaces/ws_1/transactions/tx_m3'), memberTx('tx_m3'));
+      wrongEvent.set(
+        doc(memberDb, 'workspaces/ws_1/audit_logs/aud_tx_m3_approve'),
+        txAuditLogDoc('ws_1', 'tx_m3', 'approve', 'uid_member', 'm_member'),
+      );
+      await assertFails(wrongEvent.commit());
+
+      // Ordinary logs with random ids still work
+      await assertSucceeds(
+        setDoc(
+          doc(memberDb, 'workspaces/ws_1/audit_logs/aud_Ab3dEf7Hj9'),
+          txAuditLogDoc('ws_1', 'tx_m1', 'post', 'uid_member', 'm_member', { id: 'aud_Ab3dEf7Hj9' }),
+        ),
+      );
+    });
+
+    it('an approver must log each approval or rejection; the owner and admins are not held to it', async () => {
+      await seed();
+      const approverDb = ctx('uid_approver', 'approver@example.com');
+      const ownerDb = ctx('uid_owner', 'owner@example.com');
+      const approve = { status: 'APPROVED' as const, approved_by_member_id: 'm_approver', updated_at: NOW };
+      const reject = { status: 'REJECTED' as const, approved_by_member_id: 'm_approver', updated_at: NOW };
+
+      await assertFails(updateDoc(doc(approverDb, 'workspaces/ws_1/transactions/tx_wait_a'), approve));
+      await assertSucceeds(reviewTxWithAudit(approverDb, 'ws_1', 'tx_wait_a', 'uid_approver', approve));
+
+      await assertFails(updateDoc(doc(approverDb, 'workspaces/ws_1/transactions/tx_wait_b'), reject));
+      // An approval log does not cover a rejection
+      const mismatch = writeBatch(approverDb);
+      mismatch.update(doc(approverDb, 'workspaces/ws_1/transactions/tx_wait_b'), reject);
+      mismatch.set(
+        doc(approverDb, 'workspaces/ws_1/audit_logs/aud_tx_wait_b_approve'),
+        txAuditLogDoc('ws_1', 'tx_wait_b', 'approve', 'uid_approver', 'm_approver'),
+      );
+      await assertFails(mismatch.commit());
+      await assertSucceeds(reviewTxWithAudit(approverDb, 'ws_1', 'tx_wait_b', 'uid_approver', reject));
+
+      // Owner bulk paths (import, cycle rollover) write many entries at once and keep working without a log
+      await assertSucceeds(
+        updateDoc(doc(ownerDb, 'workspaces/ws_1/transactions/tx_wait_c'), {
+          status: 'APPROVED',
+          approved_by_member_id: 'm_owner',
+          updated_at: NOW,
+        }),
+      );
+      await assertSucceeds(setDoc(doc(ownerDb, 'workspaces/ws_1/transactions/tx_owner_plain'), baseTxDoc({ id: 'tx_owner_plain' })));
     });
   });
 

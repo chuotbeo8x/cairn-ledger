@@ -347,8 +347,8 @@ service cloud.firestore {
     // hasOnly() plus reading member_id, weight and amount below means exactly these 3 keys
     // (a missing key makes the read fail, which denies), so no separate keys().size() check.
     function isValidSplitItem(sp, allowNeg) {
-      return sp is map &&
-        sp.keys().hasOnly(['member_id', 'weight', 'amount']) &&
+      // keys() chỉ chạy trên map; phần tử không phải map làm luật lỗi và bị từ chối.
+      return sp.keys().hasOnly(['member_id', 'weight', 'amount']) &&
         sp.member_id is string && sp.member_id.size() >= 1 && sp.member_id.size() <= 128 &&
         sp.weight is number && sp.weight >= 0 &&
         sp.amount is int && (allowNeg || sp.amount >= 0);
@@ -583,10 +583,9 @@ service cloud.firestore {
     }
 
     function isValidAuditLog(data, workspaceId) {
-      return data.keys().hasAll([
-          'id', 'workspace_id', 'actor_uid', 'actor_member_id', 'actor_name',
-          'action', 'entity_type', 'entity_id', 'old_summary', 'new_summary', 'created_at'
-        ]) &&
+      // Đủ 11 khóa và chỉ các khóa này (tương đương hasAll + hasOnly nhưng rẻ hơn, để giao dịch
+      // của thành viên ghi kèm nhật ký vẫn nằm trong giới hạn 1000 phép tính của luật).
+      return data.keys().size() == 11 &&
         data.keys().hasOnly([
           'id', 'workspace_id', 'actor_uid', 'actor_member_id', 'actor_name',
           'action', 'entity_type', 'entity_id', 'old_summary', 'new_summary', 'created_at'
@@ -1404,7 +1403,7 @@ service cloud.firestore {
         (
           isValidId(fundId) &&
           isValidId(memberId) &&
-          exists(memberRef) &&
+          // Hồ sơ thành viên không tồn tại thì get() lỗi và luật từ chối, nên không cần exists() riêng.
           get(memberRef).data.user_id == request.auth.uid && (
             !exists(fpPath) || (
               fpRole != 'VIEWER' &&
@@ -1437,6 +1436,15 @@ service cloud.firestore {
       );
     }
 
+    // Mục 13: nhật ký kiểm toán phải được ghi cùng lần với giao dịch (tạo, duyệt, từ chối).
+    // Chỉ bắt buộc với người không phải Chủ quỹ/Quản trị viên: các thao tác hàng loạt của admin
+    // (nhập dữ liệu, kết chuyển kỳ) ghi rất nhiều bút toán một lần, mà Firestore giới hạn số lần tra
+    // tài liệu trong mỗi lần ghi. Mã nhật ký khớp với auditLogIdFor() trong app: aud_{txId}_{event};
+    // luật tạo nhật ký (audit_logs) bảo đảm nhật ký mang mã đó trỏ đúng giao dịch.
+    function txAuditLogPath(workspaceId, txId, event) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/audit_logs/$('aud_' + txId + '_' + event);
+    }
+
     function canCreateTransaction(workspaceId, txId, incomingData) {
       let wsSnap = getWorkspace(workspaceId);
       let wsData = wsSnap.data;
@@ -1449,9 +1457,9 @@ service cloud.firestore {
       let isSystemEntry = incomingData.system_kind != '' ||
         incomingData.transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN'];
       // txId is validated via incomingData.id == txId plus isValidId(data.id) in isValidTransaction.
-      return isValidId(workspaceId) &&
-        wsSnap != null &&
-        (!('archived' in wsData) || wsData.archived != true) &&
+      // Gọn để vừa giới hạn 1000 phép tính: nhóm không tồn tại thì đọc wsData lỗi và luật từ chối, còn mã nhóm
+      // luôn hợp lệ vì luật tạo nhóm đã kiểm isValidId, nên không kiểm lại wsSnap != null và isValidId(workspaceId).
+      return (!('archived' in wsData) || wsData.archived != true) &&
         incomingData.id == txId &&
         incomingData.created_by_uid == request.auth.uid &&
         isWorkspaceMemberDoc(wsData) &&
@@ -1460,6 +1468,7 @@ service cloud.firestore {
         canWriteFundByPermission(workspaceId, role, incomingData.fund_id, incomingData.created_by_member_id, incomingData.tx_type) &&
         isValidTransaction(incomingData, workspaceId) &&
         (isAdminRole || !isSystemEntry) &&
+        (isAdminRole || existsAfter(txAuditLogPath(workspaceId, txId, 'post'))) &&
         (incomingData.parent_transaction_id == ''
           ? incomingData.parent_tx_type == ''
           : incomingData.parent_tx_type == getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(incomingData.parent_transaction_id)).data.tx_type) && (
@@ -1494,8 +1503,9 @@ service cloud.firestore {
         incomingData.updated_at.size() <= 64 &&
         isWorkspaceMemberDoc(wsData) &&
         get(/databases/$(database)/documents/workspaces/$(workspaceId)/cycles/$(existingData.cycle_id)).data.status != 'CLOSED' &&
-        (role in ['OWNER', 'ADMIN'] ||
-          canApproveFundByPermission(workspaceId, role, existingData.fund_id, incomingData.approved_by_member_id)) &&
+        (role in ['OWNER', 'ADMIN'] || (
+          canApproveFundByPermission(workspaceId, role, existingData.fund_id, incomingData.approved_by_member_id) &&
+          existsAfter(txAuditLogPath(workspaceId, txId, incomingData.status == 'APPROVED' ? 'approve' : 'reject')))) &&
         (wsData.mode != 'ORGANIZATION' ||
           wsData.member_uids.size() <= 1 ||
           existingData.created_by_uid != request.auth.uid);
@@ -1640,8 +1650,16 @@ service cloud.firestore {
       match /audit_logs/{logId} {
         allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        // Mục 13: nhật ký mang mã aud_{txId}_post|approve|reject là bằng chứng cho giao dịch txId
+        // (luật giao dịch kiểm tra nó tồn tại), nên phải trỏ đúng giao dịch đó.
         allow create: if isValidId(workspaceId) && isValidId(logId) &&
           isValidAuditLog(incoming(), workspaceId) && incoming().id == logId &&
+          (!logId.matches('^aud_.+_(post|approve|reject)$') ||
+            logId in [
+              'aud_' + incoming().entity_id + '_post',
+              'aud_' + incoming().entity_id + '_approve',
+              'aud_' + incoming().entity_id + '_reject'
+            ]) &&
           canWorkspaceWrite(workspaceId);
         allow update, delete: if false;
       }

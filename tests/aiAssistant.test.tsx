@@ -487,6 +487,62 @@ describe('AI Assistant service & Groq serverless proxy', () => {
     warnSpy.mockRestore();
   });
 
+  it('still counts questions from unlimited (VIP) users so /ghost can see them, without ever blocking them', async () => {
+    const nowMs = Date.UTC(2026, 11, 11, 3, 0, 0);
+    const { token, jwk } = await makeSignedFirebaseToken({
+      projectId: 'fundhubcc',
+      uid: 'uid_vip',
+      nowSec: Math.floor(nowMs / 1000),
+    });
+    const committed: Array<Record<string, { integerValue: string }>> = [];
+    const fakeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('googleapis.com/service_accounts')) {
+        return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+      }
+      if (url.includes('/documents/system_config/global')) {
+        return new Response(
+          JSON.stringify({
+            fields: {
+              ai_enabled: { booleanValue: true },
+              ai_daily_limit: { integerValue: '1' },
+              ai_rpm_limit: { integerValue: '1' },
+              ai_vip_uids: { arrayValue: { values: [{ stringValue: 'uid_vip' }] } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith(':commit')) {
+        const body = JSON.parse(String(init?.body)) as {
+          writes: Array<{ update: { name: string; fields: Record<string, { integerValue: string }> } }>;
+        };
+        expect(body.writes[0].update.name).toContain('/ai_usage/uid_vip');
+        committed.push(body.writes[0].update.fields);
+        return new Response('{}', { status: 200 });
+      }
+      if (url.includes('/ai_usage/')) {
+        return new Response('{"error":{"status":"NOT_FOUND"}}', { status: 404 });
+      }
+      return new Response(JSON.stringify({ model: 'm', choices: [{ message: { content: 'OK' } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    for (let i = 0; i < 3; i++) {
+      const res = await handleAiChatCore({
+        method: 'POST',
+        authHeader: `Bearer ${token}`,
+        body: { messages: [{ role: 'user', content: 'Hi' }], lang: 'vi' },
+        env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'fundhubcc' },
+        fetchImpl: fakeFetch,
+        nowMs: nowMs + i * 1000,
+        enableRemoteConfig: true,
+      });
+      // Giới hạn chung là 1 lượt/ngày, nhưng người không giới hạn vẫn được hỏi.
+      expect(res.status).toBe(200);
+    }
+    expect(committed).toHaveLength(3);
+  });
+
   it('AiAssistantSheet hides key-entry UI, renders replies, applies drafts, and shows playful rate-limit messages', async () => {
     const fetchMock = vi
       .fn()

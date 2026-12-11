@@ -46,6 +46,7 @@ import {
   updateSystemFeedbackAdmin,
 } from '../services/systemAdminService.ts';
 import { DatabaseImportModal } from '../components/DatabaseImportModal.tsx';
+import { AiUsageTodayCard } from '../components/ghost/AiUsageTodayCard.tsx';
 import { emitToast, ToastHost } from '../components/ToastHost.tsx';
 import { normalizeSearchText } from '../core/searchText.ts';
 import type {
@@ -87,6 +88,8 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
   const [admins, setAdmins] = useState<SystemAdminRecord[]>([]);
   const [pendingWorkspaces, setPendingWorkspaces] = useState<Workspace[]>([]);
   const [config, setConfig] = useState<SystemGlobalConfig>(DEFAULT_SYSTEM_GLOBAL_CONFIG);
+  // Bản đã lưu, để khung lượt dùng AI không tải lại theo từng phím gõ trong form.
+  const [savedConfig, setSavedConfig] = useState<SystemGlobalConfig>(DEFAULT_SYSTEM_GLOBAL_CONFIG);
   const [vipUidsDraft, setVipUidsDraft] = useState('');
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -143,6 +146,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
       }
       if (cfgRes.status === 'fulfilled') {
         setConfig(cfgRes.value);
+        setSavedConfig(cfgRes.value);
         setVipUidsDraft(cfgRes.value.ai_vip_uids.join('\n'));
       }
       if (sharesRes.status === 'fulfilled') {
@@ -197,6 +201,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
         actor,
       );
       setConfig(saved);
+      setSavedConfig(saved);
       setVipUidsDraft(saved.ai_vip_uids.join('\n'));
       emitToast('Đã lưu cấu hình toàn hệ thống.');
       const nextLogs = await fetchSystemAdminLogs(120);
@@ -788,187 +793,195 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
 
         {/* MODULE 3: GLOBAL SYSTEM CONFIG & AI */}
         {activeTab === 'config' && (
-          <form onSubmit={(e) => void handleSaveConfig(e)} className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Bot className="w-5 h-5 text-sky-600" />
-                  <h2 className="text-sm font-bold text-slate-900">Điều phối Trợ lý AI (`/api/chat`)</h2>
-                </div>
-                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={config.ai_enabled}
-                    onChange={(e) => setConfig((prev) => ({ ...prev, ai_enabled: e.target.checked }))}
-                    className="rounded border-slate-300"
-                  />
-                  <span className={config.ai_enabled ? 'text-emerald-700' : 'text-rose-700'}>
-                    {config.ai_enabled ? 'Đang bật' : 'Đã tắt khẩn cấp'}
-                  </span>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Hạn mức / ngày (mỗi user)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={5000}
-                    value={config.ai_daily_limit}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, ai_daily_limit: Number(e.target.value) || 25 }))
-                    }
-                    className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Hạn mức / phút (RPM)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={300}
-                    value={config.ai_rpm_limit}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, ai_rpm_limit: Number(e.target.value) || 6 }))
-                    }
-                    className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Groq Model ưu tiên (để trống = dùng mặc định của máy chủ)
-                </label>
-                <input
-                  type="text"
-                  value={config.ai_primary_model}
-                  onChange={(e) => setConfig((prev) => ({ ...prev, ai_primary_model: e.target.value }))}
-                  placeholder="Ví dụ: llama-3.3-70b-versatile hoặc qwen/qwen3-32b"
-                  className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm font-mono"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">
-                    Danh sách UID miễn giới hạn (VIP Whitelist, mỗi dòng 1 UID)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const lines = vipUidsDraft
-                        .split(/[\n,;]+/)
-                        .map((s) => s.trim())
-                        .filter(Boolean);
-                      if (!lines.includes(user.uid)) {
-                        setVipUidsDraft([...lines, user.uid].join('\n'));
-                      }
-                    }}
-                    className="text-[11px] font-semibold text-sky-600 hover:underline"
-                  >
-                    + Thêm UID của tôi
-                  </button>
-                </div>
-                <textarea
-                  rows={4}
-                  value={vipUidsDraft}
-                  onChange={(e) => setVipUidsDraft(e.target.value)}
-                  placeholder="Nhập Firebase UID..."
-                  className="w-full p-3 rounded-xl border border-slate-200 text-xs font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4 flex flex-col justify-between">
-              <div className="space-y-4">
+          <div className="space-y-5">
+            <form onSubmit={(e) => void handleSaveConfig(e)} className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Megaphone className="w-5 h-5 text-amber-600" />
-                    <h2 className="text-sm font-bold text-slate-900">Thông báo toàn hệ thống (Banner)</h2>
+                    <Bot className="w-5 h-5 text-sky-600" />
+                    <h2 className="text-sm font-bold text-slate-900">Điều phối Trợ lý AI (`/api/chat`)</h2>
                   </div>
                   <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={config.banner_enabled}
-                      onChange={(e) =>
-                        setConfig((prev) => ({ ...prev, banner_enabled: e.target.checked }))
-                      }
+                      checked={config.ai_enabled}
+                      onChange={(e) => setConfig((prev) => ({ ...prev, ai_enabled: e.target.checked }))}
                       className="rounded border-slate-300"
                     />
-                    <span>{config.banner_enabled ? 'Đang hiển thị' : 'Đang tắt'}</span>
+                    <span className={config.ai_enabled ? 'text-emerald-700' : 'text-rose-700'}>
+                      {config.ai_enabled ? 'Đang bật' : 'Đã tắt khẩn cấp'}
+                    </span>
                   </label>
                 </div>
 
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Hạn mức / ngày (mỗi user)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={5000}
+                      value={config.ai_daily_limit}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, ai_daily_limit: Number(e.target.value) || 25 }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Hạn mức / phút (RPM)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={300}
+                      value={config.ai_rpm_limit}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, ai_rpm_limit: Number(e.target.value) || 6 }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Mức độ / Màu sắc</label>
-                  <select
-                    value={config.banner_tone}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        banner_tone: e.target.value as SystemBannerTone,
-                      }))
-                    }
-                    className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm bg-white"
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Groq Model ưu tiên (để trống = dùng mặc định của máy chủ)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.ai_primary_model}
+                    onChange={(e) => setConfig((prev) => ({ ...prev, ai_primary_model: e.target.value }))}
+                    placeholder="Ví dụ: llama-3.3-70b-versatile hoặc qwen/qwen3-32b"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm font-mono"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Danh sách UID miễn giới hạn (VIP Whitelist, mỗi dòng 1 UID)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const lines = vipUidsDraft
+                          .split(/[\n,;]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        if (!lines.includes(user.uid)) {
+                          setVipUidsDraft([...lines, user.uid].join('\n'));
+                        }
+                      }}
+                      className="text-[11px] font-semibold text-sky-600 hover:underline"
+                    >
+                      + Thêm UID của tôi
+                    </button>
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={vipUidsDraft}
+                    onChange={(e) => setVipUidsDraft(e.target.value)}
+                    placeholder="Nhập Firebase UID..."
+                    className="w-full p-3 rounded-xl border border-slate-200 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4 flex flex-col justify-between">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Megaphone className="w-5 h-5 text-amber-600" />
+                      <h2 className="text-sm font-bold text-slate-900">Thông báo toàn hệ thống (Banner)</h2>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={config.banner_enabled}
+                        onChange={(e) =>
+                          setConfig((prev) => ({ ...prev, banner_enabled: e.target.checked }))
+                        }
+                        className="rounded border-slate-300"
+                      />
+                      <span>{config.banner_enabled ? 'Đang hiển thị' : 'Đang tắt'}</span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Mức độ / Màu sắc</label>
+                    <select
+                      value={config.banner_tone}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          banner_tone: e.target.value as SystemBannerTone,
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 text-sm bg-white"
+                    >
+                      <option value="info">Thông tin (Xanh dương)</option>
+                      <option value="warning">Cảnh báo / Bảo trì (Hổ phách)</option>
+                      <option value="emerald">Tin mới (Xanh ngọc)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Nội dung tiếng Việt
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={config.banner_text_vi}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, banner_text_vi: e.target.value }))
+                      }
+                      placeholder="Ví dụ: Hệ thống vừa tối ưu tốc độ tải trang và nâng cấp AI..."
+                      className="w-full p-3 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Nội dung tiếng Anh (tùy chọn)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={config.banner_text_en}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, banner_text_en: e.target.value }))
+                      }
+                      placeholder="Optional English announcement..."
+                      className="w-full p-3 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                  <div className="text-[11px] text-slate-500">
+                    Cập nhật lần cuối: {formatIsoShort(config.updated_at)}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingConfig}
+                    className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
                   >
-                    <option value="info">Thông tin (Xanh dương)</option>
-                    <option value="warning">Cảnh báo / Bảo trì (Hổ phách)</option>
-                    <option value="emerald">Tin mới (Xanh ngọc)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nội dung tiếng Việt
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={config.banner_text_vi}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, banner_text_vi: e.target.value }))
-                    }
-                    placeholder="Ví dụ: Hệ thống vừa tối ưu tốc độ tải trang và nâng cấp AI..."
-                    className="w-full p-3 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nội dung tiếng Anh (tùy chọn)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={config.banner_text_en}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, banner_text_en: e.target.value }))
-                    }
-                    placeholder="Optional English announcement..."
-                    className="w-full p-3 rounded-xl border border-slate-200 text-sm"
-                  />
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{savingConfig ? 'Đang lưu...' : 'Lưu cấu hình hệ thống'}</span>
+                  </button>
                 </div>
               </div>
-
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                <div className="text-[11px] text-slate-500">
-                  Cập nhật lần cuối: {formatIsoShort(config.updated_at)}
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingConfig}
-                  className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{savingConfig ? 'Đang lưu...' : 'Lưu cấu hình hệ thống'}</span>
-                </button>
-              </div>
-            </div>
-          </form>
+            </form>
+            <AiUsageTodayCard
+              lang={lang}
+              aiEnabled={savedConfig.ai_enabled}
+              dailyLimit={savedConfig.ai_daily_limit}
+              unlimitedUids={savedConfig.ai_vip_uids}
+            />
+          </div>
         )}
 
         {/* MODULE 4: PUBLIC SHARES & INVITES */}

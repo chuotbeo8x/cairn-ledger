@@ -2071,5 +2071,27 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       await assertFails(setDoc(doc(db, 'ai_usage/uid_ai'), counter(1, 1, { minute_index: nowMinute() + 5 })));
       await assertSucceeds(setDoc(doc(db, 'ai_usage/uid_ai'), counter(1, 1)));
     });
+
+    it('lets system admins read every counter (for /ghost) but never change one', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'system_admins/uid_ghost'), { active: true });
+        await setDoc(doc(ctx.firestore(), 'ai_usage/uid_ai'), {
+          day_index: nowDay(),
+          day_count: 3,
+          minute_index: nowMinute(),
+          minute_count: 1,
+          updated_at: NOW,
+        });
+      });
+      const adminDb = userDb('uid_ghost');
+      await assertSucceeds(getDocs(collection(adminDb, 'ai_usage')));
+      await assertSucceeds(getDoc(doc(adminDb, 'ai_usage/uid_ai')));
+      await assertFails(setDoc(doc(adminDb, 'ai_usage/uid_ai'), counter(4, 2)));
+      await assertFails(deleteDoc(doc(adminDb, 'ai_usage/uid_ai')));
+
+      const userOnly = userDb('uid_plain');
+      await assertFails(getDocs(collection(userOnly, 'ai_usage')));
+      await assertFails(getDoc(doc(userOnly, 'ai_usage/uid_ai')));
+    });
   });
 });

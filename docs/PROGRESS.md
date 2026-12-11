@@ -10,6 +10,7 @@
 - Gửi Google xác minh thương hiệu trước khi mở sao lưu Drive cho mọi người.
 
 ## Đã xong
+- 2026-12-11 · /ghost: khung "Lượt dùng hôm nay" của trợ lý AI (tổng lượt, số người hỏi, chạm giới hạn, 10 người hỏi nhiều nhất). Quản trị viên được đọc bộ đếm `/ai_usage`, không sửa được. Đặc tả: `docs/features/theo-doi-luot-dung-ai.md`.
 - 2026-12-10 · Sửa 4 lỗi tiền mức cao: thu nợ quá hạn không còn bị ghi thành đóng góp (người nợ không bị trả lại tiền); kết chuyển kỳ ghi trong một lần, thử lại không tạo kỳ trùng; thành viên không ghi được bút toán kết chuyển / quyết toán khi tắt duyệt (luật Firestore + kiểm tra trong code); phân loại kế toán theo trường `system_kind` / `parent_tx_type` thay vì đọc chữ trong tiêu đề, kèm script bổ sung cho dữ liệu cũ.
 - 2026-12-09 · Viết lại Chính sách bảo mật (/privacy/) cho Google Drive: quyền `drive.file`, dữ liệu dùng vào đâu, lưu ở đâu, cách thu hồi quyền, cam kết Limited Use; thêm mục Drive vào Điều khoản; thêm dòng nhắc + link chính sách cạnh nút Kết nối Google Drive. Email liên hệ: fundhubapp@gmail.com.
 - 2026-12-09 · Tự động sao lưu dữ liệu sổ quỹ (JSON, mọi quỹ) lên Google Drive, bản web: tự chạy khi mở app nếu quyền Drive còn hạn, nếu không thì dải nhắc một chạm; mỗi ngày hoặc mỗi tuần; chỉ tải khi dữ liệu đổi; giữ 7 bản theo ngày + 12 bản theo tháng; khôi phục từ Drive thành quỹ mới. Đặc tả: `docs/features/tu-dong-sao-luu-du-lieu-drive.md`.

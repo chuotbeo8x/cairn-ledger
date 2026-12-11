@@ -145,6 +145,23 @@ export const translations = {
       director: 'Giám đốc / Chủ quỹ',
       payerReceiver: 'Người nộp / nhận tiền',
     },
+    ghost: {
+      refresh: 'Làm mới',
+      retry: 'Thử lại',
+      aiUsage: {
+        title: 'Lượt dùng hôm nay',
+        dayNote: 'Ngày tính từ 7 giờ sáng',
+        totalQuestions: 'Tổng lượt hỏi',
+        askers: 'Số người hỏi',
+        hitLimit: 'Chạm giới hạn',
+        topAskers: 'Hỏi nhiều nhất',
+        unlimited: 'Không giới hạn',
+        questionsCount: '{count} lượt',
+        empty: 'Hôm nay chưa có ai hỏi trợ lý AI.',
+        loadError: 'Chưa tải được số liệu. Bạn thử lại sau nhé.',
+        aiOffNote: 'Trợ lý AI đang tắt. Số dưới đây là của những lượt hỏi trước khi tắt.',
+      },
+    },
   },
   en: {
     brand: 'FundHub',
@@ -290,9 +307,35 @@ export const translations = {
       director: 'Director / Owner',
       payerReceiver: 'Payer / Payee',
     },
+    ghost: {
+      refresh: 'Refresh',
+      retry: 'Try again',
+      aiUsage: {
+        title: 'Usage today',
+        dayNote: 'The day starts at 7 AM Vietnam time',
+        totalQuestions: 'Questions',
+        askers: 'People asking',
+        hitLimit: 'Hit the limit',
+        topAskers: 'Asked the most',
+        unlimited: 'Unlimited',
+        questionsCount: '{count} questions',
+        empty: 'Nobody has asked the AI assistant today.',
+        loadError: "Couldn't load the numbers. Please try again later.",
+        aiOffNote: 'The AI assistant is off. These numbers are from questions asked before it was turned off.',
+      },
+    },
   },
 };
 
-export function useDict(lang: Lang) {
+export type Dict = (typeof translations)['vi'];
+
+export function useDict(lang: Lang): Dict {
   return translations[lang];
+}
+
+/** Điền biến vào câu dịch, ví dụ formatText('{count} lượt', { count: 3 }). */
+export function formatText(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in vars ? String(vars[key]) : match,
+  );
 }

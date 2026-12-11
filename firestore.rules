@@ -879,9 +879,11 @@ service cloud.firestore {
           : next.minute_index > prev.minute_index && next.minute_count == 1);
     }
 
+    // Quản trị viên chỉ được đọc (xem lượt dùng AI trên /ghost), không sửa hay xoá bộ đếm.
     match /ai_usage/{userId} {
-      allow get: if request.auth != null && request.auth.uid == userId;
-      allow list, delete: if false;
+      allow get: if request.auth != null && (request.auth.uid == userId || isAppAdmin());
+      allow list: if isAppAdmin();
+      allow delete: if false;
       allow create: if request.auth != null && request.auth.uid == userId &&
         isValidAiUsageShape(incoming()) &&
         incoming().day_count == 1 && incoming().minute_count == 1;

@@ -521,7 +521,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
               aria-expanded={exportMenuOpen}
               aria-haspopup="menu"
               onClick={() => setExportMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-60 text-xs font-semibold transition-colors whitespace-nowrap shadow-xs"
+              className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-brand hover:bg-brand-hover text-white disabled:opacity-60 text-xs font-semibold transition-colors whitespace-nowrap shadow-xs"
             >
               <Download className="w-3.5 h-3.5" />
               <span>

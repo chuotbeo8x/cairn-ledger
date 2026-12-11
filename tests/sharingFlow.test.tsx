@@ -242,6 +242,45 @@ describe('ShareSheetModal permissions & privacy masking', () => {
     expect(browserConfirm).not.toHaveBeenCalled();
     browserConfirm.mockRestore();
   });
+
+  it('uses searchable AppSelect for 1-on-1 member selection and updates the message', () => {
+    render(
+      <ShareSheetModal
+        open={true}
+        onClose={vi.fn()}
+        workspace={workspace}
+        cycle={cycle}
+        actorMember={regularMember}
+        members={[ownerMember, regularMember]}
+        accounts={accounts}
+        transactions={[]}
+        contributionRequests={[]}
+        settlementItems={settlementItems}
+        lang="vi"
+        initialScenario="member"
+        initialMemberId="m1"
+        onOpenPublicRoute={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    const recipientSelect = screen.getByRole('button', { name: 'Chọn thành viên muốn gửi' });
+    expect(recipientSelect.textContent).toContain('Nguyễn Văn An');
+
+    fireEvent.click(recipientSelect);
+    const searchInput = screen.getByPlaceholderText('Tìm nhanh thành viên...');
+    fireEvent.change(searchInput, { target: { value: 'binh' } });
+
+    const optionBinh = screen.getByRole('option', { name: /Trần Thị Bình/ });
+    expect(screen.queryByRole('option', { name: /Nguyễn Văn An/ })).toBeNull();
+    fireEvent.click(optionBinh);
+
+    expect(screen.getByRole('button', { name: 'Chọn thành viên muốn gửi' }).textContent).toContain(
+      'Trần Thị Bình',
+    );
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(textarea.value).toContain('Chào Trần Thị Bình');
+  });
 });
 
 describe('PublicCyclePage error recovery & manual refresh', () => {

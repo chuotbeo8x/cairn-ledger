@@ -759,9 +759,16 @@ describe('SettlementRolloverView 3-step progressive stepper', () => {
 
     // Top card shows 3-step stepper; only Step 1 CTA active initially (no competing Step 3 form)
     const stepper = screen.getByRole('list', { name: 'Tiến trình quyết toán' });
-    expect(within(stepper).getByText('1. Phương án')).toBeTruthy();
-    expect(within(stepper).getByText('2. Thu & xác nhận')).toBeTruthy();
-    expect(within(stepper).getByText('3. Chốt kỳ')).toBeTruthy();
+    const step1Title = within(stepper).getByText('1. Phương án');
+    const step2Title = within(stepper).getByText('2. Thu & xác nhận');
+    const step3Title = within(stepper).getByText('3. Chốt kỳ');
+    expect(step1Title).toBeTruthy();
+    expect(step2Title).toBeTruthy();
+    expect(step3Title).toBeTruthy();
+    // On mobile, only active Step 1 shows full text while Steps 2 & 3 collapse to step numbers
+    expect(step1Title.parentElement?.className).not.toContain('hidden sm:block');
+    expect(step2Title.parentElement?.className).toContain('hidden sm:block');
+    expect(step3Title.parentElement?.className).toContain('hidden sm:block');
 
     expect(screen.getByText('Bước 1')).toBeTruthy();
     expect(screen.getByText('Chỉ thu người còn thiếu')).toBeTruthy();
@@ -776,26 +783,30 @@ describe('SettlementRolloverView 3-step progressive stepper', () => {
     expect(screen.queryByText(/tự động giữ lại chuyển sang kỳ sau/i)).toBeNull();
     expect(screen.getByRole('button', { name: /Bắt đầu thu tiền \(2 lệnh\)/i })).toBeTruthy();
 
-    // Switch back to POOL_DEBT_ONLY then skip Step 2 to enter Step 3
+    // Switch back to POOL_DEBT_ONLY then skip Step 2 -> collapses stepper cleanly to 2 steps
     fireEvent.click(screen.getByRole('button', { name: /Chỉ thu người còn thiếu/i }));
     fireEvent.click(screen.getByRole('button', { name: /Bỏ qua thu tiền, chốt kỳ luôn/i }));
 
-    // Compact summary + Back to Step 1 shown; Step 3 expanded with live summary
+    // Collection step hides dynamically; Finish renumbers to Step 2 and gets mobile focus
+    expect(within(stepper).queryByText(/Thu & xác nhận/)).toBeNull();
+    expect(within(stepper).getByText('1. Phương án').parentElement?.className).toContain('hidden sm:block');
+    expect(within(stepper).getByText('2. Chốt kỳ').parentElement?.className).not.toContain('hidden sm:block');
     expect(screen.getByRole('button', { name: /Quay lại Bước 1/i })).toBeTruthy();
-    expect(screen.getByText('Bước 3')).toBeTruthy();
+    expect(screen.getByText('Bước 2')).toBeTruthy();
     expect(screen.getByText(/Chuyển 2 số dư sang kỳ sau:/i)).toBeTruthy();
 
-    // Back to Step 1 works, then skip again
+    // Back to Step 1 restores 3-step stepper, then skip again
     fireEvent.click(screen.getByRole('button', { name: /Quay lại Bước 1/i }));
     expect(screen.getByText('Chỉ thu người còn thiếu')).toBeTruthy();
+    expect(within(stepper).getByText('2. Thu & xác nhận')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Bỏ qua thu tiền, chốt kỳ luôn/i }));
 
-    // Step 3: Advanced options collapsed by default, toggle opens Cách chuyển số dư
+    // Finish step: Advanced options collapsed by default, toggle opens Cách chuyển số dư
     expect(screen.queryByText('Cách chuyển số dư')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Tùy chọn nâng cao/i }));
     expect(screen.getByText('Cách chuyển số dư')).toBeTruthy();
 
-    // Step 3: Switch tab to "Chỉ khóa sổ" -> confirmation bar closes cycle directly
+    // Finish step: Switch tab to "Chỉ khóa sổ" -> confirmation bar closes cycle directly
     fireEvent.click(screen.getByRole('tab', { name: /Chỉ khóa sổ/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Khóa sổ kỳ này' }));
     expect(screen.getByText(/Xác nhận khóa sổ vĩnh viễn kỳ/i)).toBeTruthy();
@@ -807,7 +818,7 @@ describe('SettlementRolloverView 3-step progressive stepper', () => {
     });
   });
 
-  it('offers Continue to Step 3 directly in OPEN when there are no debtors under POOL_DEBT_ONLY', () => {
+  it('hides Step 2 and offers Continue to Step 2 directly in OPEN when there are no debtors under POOL_DEBT_ONLY', () => {
     const ws = makeWorkspace();
     const owner = makeMember('m_owner', 'Chủ nhóm');
     const creditor = makeMember('m_creditor', 'Bình');
@@ -841,7 +852,12 @@ describe('SettlementRolloverView 3-step progressive stepper', () => {
       />,
     );
 
-    const continueBtn = screen.getByRole('button', { name: /Tiếp tục sang Bước 3/i });
+    const stepper = screen.getByRole('list', { name: 'Tiến trình quyết toán' });
+    expect(within(stepper).getByText('1. Phương án')).toBeTruthy();
+    expect(within(stepper).queryByText(/Thu & xác nhận/)).toBeNull();
+    expect(within(stepper).getByText('2. Chốt kỳ')).toBeTruthy();
+
+    const continueBtn = screen.getByRole('button', { name: /Tiếp tục sang Bước 2/i });
     expect(screen.queryByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeNull();
     fireEvent.click(continueBtn);
     expect(screen.getByRole('tab', { name: /Chốt kỳ & Mở kỳ mới/i })).toBeTruthy();

@@ -220,7 +220,7 @@ export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({
           <button
             type="submit"
             disabled={locked || loading || !code.trim()}
-            className="h-9 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+            className="h-9 px-4 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs font-semibold shadow-xs inline-flex items-center justify-center gap-1.5"
           >
             <Search className="w-3.5 h-3.5" />
             <span>{loading ? t.looking : t.lookup}</span>
@@ -263,7 +263,7 @@ export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({
             <button
               type="submit"
               disabled={loading || !emailOrUid.trim() || reason.trim().length < 3}
-              className="h-9 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="h-9 px-4 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs font-semibold shadow-xs inline-flex items-center gap-1.5"
             >
               <Search className="w-3.5 h-3.5" />
               <span>{loading ? t.looking : t.lookup}</span>

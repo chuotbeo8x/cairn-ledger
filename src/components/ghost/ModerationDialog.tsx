@@ -168,8 +168,8 @@ export const ModerationDialog: React.FC<ModerationDialogProps> = (props) => {
           <button
             type="submit"
             disabled={!canSubmit}
-            className={`h-9 px-4 rounded-xl text-white text-xs font-semibold disabled:opacity-50 ${
-              mode === 'lock' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-slate-900 hover:bg-slate-800'
+            className={`h-9 px-4 rounded-xl text-white text-xs font-semibold shadow-xs disabled:opacity-50 ${
+              mode === 'lock' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-brand hover:bg-brand-hover'
             }`}
           >
             {submitting ? t.working : mode === 'lock' ? t.confirmLock : t.confirmUnlock}

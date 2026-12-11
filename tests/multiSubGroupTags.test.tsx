@@ -424,40 +424,48 @@ describe('MembersSubGroupsView & MemberSplitGrid multi-group UI', () => {
       />,
     );
 
-    const tagBar = screen.getByRole('group', { name: 'Lọc nhanh theo nhóm / tag' });
-    const memberSection = tagBar.closest('section')!;
-    expect(within(tagBar).getByRole('button', { name: /Team Sáng.*\(1\)/i })).toBeTruthy();
-    expect(within(tagBar).getByRole('button', { name: /Team Tối.*\(2\)/i })).toBeTruthy();
-    expect(within(tagBar).getByRole('button', { name: /Chưa gắn nhóm.*\(1\)/i })).toBeTruthy();
+    const filterButton = screen.getByRole('button', { name: 'Lọc theo nhóm' });
+    const memberSection = filterButton.closest('section')!;
+
+    // Open group filter dropdown and inspect counts
+    fireEvent.click(filterButton);
+    const filterListbox = screen.getByRole('listbox');
+    expect(within(filterListbox).getByRole('option', { name: /Team Sáng.*\(1\)/i })).toBeTruthy();
+    expect(within(filterListbox).getByRole('option', { name: /Team Tối.*\(2\)/i })).toBeTruthy();
+    expect(within(filterListbox).getByRole('option', { name: /Chưa gắn nhóm.*\(1\)/i })).toBeTruthy();
 
     // Filter by Team Sáng -> only An
-    fireEvent.click(within(tagBar).getByRole('button', { name: /Team Sáng/i }));
+    fireEvent.click(within(filterListbox).getByRole('option', { name: /Team Sáng/i }));
     expect(within(memberSection).getByText('An')).toBeTruthy();
     expect(within(memberSection).queryByText('Bình')).toBeNull();
     expect(within(memberSection).queryByText('Cường')).toBeNull();
 
     // Filter by Team Tối -> An and Bình
-    fireEvent.click(within(tagBar).getByRole('button', { name: /Team Tối/i }));
+    fireEvent.click(filterButton);
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /Team Tối/i }));
     expect(within(memberSection).getByText('An')).toBeTruthy();
     expect(within(memberSection).getByText('Bình')).toBeTruthy();
     expect(within(memberSection).queryByText('Cường')).toBeNull();
 
     // Reset filter to Tất cả nhóm
-    fireEvent.click(within(tagBar).getByRole('button', { name: 'Tất cả nhóm' }));
+    fireEvent.click(filterButton);
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Tất cả nhóm' }));
     expect(within(memberSection).getByText('Cường')).toBeTruthy();
 
     // Sub-Groups section counts overlapping member An in both Team Sáng (1) and Team Tối (2)
     expect(screen.getByText('1 người')).toBeTruthy();
     expect(screen.getByText('2 người')).toBeTruthy();
 
-    // Open inline edit for Cường and assign both Team Sáng + Team Tối
+    // Open inline edit for Cường and assign both Team Sáng + Team Tối via SubGroupMultiSelect
     fireEvent.click(within(memberSection).getByRole('button', { name: 'Thao tác khác cho Cường' }));
     fireEvent.click(await screen.findByText('Sửa thông tin thành viên'));
 
-    const chipLabel = within(memberSection).getByText('Nhóm / Tag (chọn nhiều)');
+    const chipLabel = within(memberSection).getByText('Nhóm tham gia');
     const chipContainer = chipLabel.parentElement!;
-    fireEvent.click(within(chipContainer).getByRole('button', { name: 'Team Sáng' }));
-    fireEvent.click(within(chipContainer).getByRole('button', { name: 'Team Tối' }));
+    fireEvent.click(within(chipContainer).getByRole('button', { name: 'Chưa gắn nhóm' }));
+    const multiListbox = screen.getByRole('listbox');
+    fireEvent.click(within(multiListbox).getByRole('option', { name: 'Team Sáng' }));
+    fireEvent.click(within(multiListbox).getByRole('option', { name: 'Team Tối' }));
 
     fireEvent.click(within(memberSection).getByRole('button', { name: 'Lưu' }));
 

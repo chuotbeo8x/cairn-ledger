@@ -201,7 +201,7 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
             type="button"
             disabled={exportingSystem || workspacesCount === 0}
             onClick={onExportFullSystem}
-            className="min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+            className="min-h-[42px] px-4 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs font-semibold shadow-xs inline-flex items-center justify-center gap-2 transition-colors"
           >
             <Download className="w-4 h-4" />
             <span>
@@ -638,7 +638,7 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
               <button
                 type="submit"
                 disabled={sendingFeedback || fbMessage.trim().length < 3}
-                className="h-9 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                className="h-9 px-4 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs font-semibold shadow-xs inline-flex items-center gap-1.5 transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>

@@ -745,7 +745,13 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   ];
 
   const activeBank = findBankByBin(bankBin);
-  const visibleWorkspaces = showAllWs ? workspaces : workspaces.slice(0, 5);
+  const activeWorkspaceId = workspace?.id;
+  const sortedWorkspaces = useMemo(() => {
+    if (!activeWorkspaceId) return workspaces;
+    return [...workspaces].sort((a, b) =>
+      a.id === activeWorkspaceId ? -1 : b.id === activeWorkspaceId ? 1 : 0,
+    );
+  }, [workspaces, activeWorkspaceId]);
 
   const renderSwitchRow = (opts: {
     label: string;
@@ -888,13 +894,13 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 )}
               </div>
 
-              <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
                     <div className="text-xs font-semibold text-slate-900">
                       {lang === 'vi' ? 'Tài khoản nhận hoàn tiền (VietQR)' : 'Payout Bank Account (VietQR)'}
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
                       {lang === 'vi'
                         ? 'Lưu trong hồ sơ cá nhân — tự động áp dụng khi tạo quỹ mới và đồng bộ sang các quỹ bạn tham gia.'
                         : 'Saved on your account profile — automatically inherited by new funds and synced across your funds.'}
@@ -903,39 +909,55 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setBankQrOpen(true)}
-                    className="min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 self-start sm:self-center shadow-2xs transition-colors"
                   >
                     <QrCode className="w-3.5 h-3.5 text-emerald-600" />
                     <span>{lang === 'vi' ? 'Quét QR điền nhanh' : 'Scan Bank QR'}</span>
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <AppSelect
-                    value={bankBin}
-                    onChange={setBankBin}
-                    searchable
-                    className="w-full h-10 text-xs"
-                    options={VIETNAM_BANKS.map((b) => ({
-                      value: b.bin,
-                      label: `${b.shortName} — ${b.name}`,
-                    }))}
-                  />
-                  <input
-                    type="text"
-                    maxLength={32}
-                    value={bankAccountNo}
-                    onChange={(e) => setBankAccountNo(e.target.value)}
-                    placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account number'}
-                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-brand/30"
-                  />
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={bankAccountName}
-                    onChange={(e) => setBankAccountName(e.target.value)}
-                    placeholder={lang === 'vi' ? 'Tên chủ TK (IN HOA)' : 'Account holder'}
-                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs uppercase focus:outline-none focus:ring-2 focus:ring-brand/30"
-                  />
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="block text-xs font-medium text-slate-600">
+                      {lang === 'vi' ? 'Ngân hàng' : 'Bank'}
+                    </label>
+                    <AppSelect
+                      value={bankBin}
+                      onChange={setBankBin}
+                      searchable
+                      className="w-full h-10 text-xs"
+                      options={VIETNAM_BANKS.map((b) => ({
+                        value: b.bin,
+                        label: `${b.shortName} — ${b.name}`,
+                      }))}
+                    />
+                  </div>
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="block text-xs font-medium text-slate-600">
+                      {lang === 'vi' ? 'Số tài khoản' : 'Account Number'}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={bankAccountNo}
+                      onChange={(e) => setBankAccountNo(e.target.value)}
+                      placeholder={lang === 'vi' ? 'VD: 0983229231' : 'Account number'}
+                      className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="block text-xs font-medium text-slate-600">
+                      {lang === 'vi' ? 'Tên chủ tài khoản' : 'Account Holder'}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={bankAccountName}
+                      onChange={(e) => setBankAccountName(e.target.value)}
+                      placeholder={lang === 'vi' ? 'NGUYEN VAN A' : 'Account holder'}
+                      className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
+                    />
+                  </div>
                 </div>
                 {personalQrUrl && (
                   <div className="lg:hidden rounded-xl border border-slate-200 bg-slate-50/70 p-3 flex items-center gap-3">
@@ -987,11 +1009,11 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                 )}
               </div>
 
-              <div className="flex justify-end">
+              <div className="pt-2 border-t border-slate-100 flex justify-end">
                 <button
                   type="submit"
                   disabled={savingProfile}
-                  className="min-h-[40px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-50 inline-flex items-center gap-1.5"
+                  className="w-full sm:w-auto min-h-[40px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover shadow-xs disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{savingProfile ? '...' : lang === 'vi' ? 'Lưu hồ sơ' : 'Save Profile'}</span>
@@ -1174,18 +1196,24 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
             </div>
 
             {/* Workspaces Quick Switch */}
-            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-2.5 shadow-xs">
-              <div className="flex items-center justify-between">
+            <div className="bg-white border border-slate-200/95 rounded-2xl p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
                   {lang === 'vi' ? `Không gian quỹ (${workspaces.length})` : `Workspaces (${workspaces.length})`}
                 </h3>
-                {workspaces.length > 5 && (
+                {workspaces.length > 1 && (
                   <button
                     type="button"
                     onClick={() => setShowAllWs((v) => !v)}
-                    className="text-[11px] font-semibold text-brand hover:underline"
+                    className="text-[11px] font-semibold text-brand hover:underline shrink-0"
                   >
-                    {showAllWs ? (lang === 'vi' ? 'Thu gọn' : 'Less') : lang === 'vi' ? 'Tất cả' : 'All'}
+                    {showAllWs
+                      ? lang === 'vi'
+                        ? 'Thu gọn'
+                        : 'Collapse'
+                      : lang === 'vi'
+                        ? `Danh sách (${workspaces.length})`
+                        : `View all (${workspaces.length})`}
                   </button>
                 )}
               </div>
@@ -1194,37 +1222,73 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   {lang === 'vi' ? 'Chưa tham gia quỹ nào.' : 'No workspaces yet.'}
                 </p>
               ) : (
-                <div className="divide-y divide-slate-100">
-                  {visibleWorkspaces.map((ws) => (
-                    <div key={ws.id} className="py-2 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 truncate">{ws.name}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {t.modes[ws.mode]} · {ws.base_currency}
-                          {ws.archived && (lang === 'vi' ? ' · Lưu trữ' : ' · Archived')}
+                <>
+                  {workspaces.length > 1 && (
+                    <AppSelect
+                      value={workspace?.id || ''}
+                      onChange={(nextWsId) => {
+                        if (nextWsId && nextWsId !== workspace?.id) {
+                          onSelectWorkspace(nextWsId);
+                        }
+                      }}
+                      searchable={workspaces.length > 5}
+                      placeholder={lang === 'vi' ? 'Chuyển nhanh sang quỹ khác...' : 'Switch workspace...'}
+                      ariaLabel={lang === 'vi' ? 'Chuyển nhanh không gian quỹ' : 'Switch workspace'}
+                      className="w-full h-10 text-xs"
+                      options={sortedWorkspaces.map((ws) => ({
+                        value: ws.id,
+                        label: ws.name,
+                        hint: `${t.modes[ws.mode]} · ${ws.base_currency}${ws.archived ? (lang === 'vi' ? ' · Lưu trữ' : ' · Archived') : ''}`,
+                      }))}
+                    />
+                  )}
+                  {(showAllWs || workspaces.length === 1) && (
+                    <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto pr-0.5">
+                      {sortedWorkspaces.map((ws) => (
+                        <div key={ws.id} className="py-2 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">{ws.name}</div>
+                            <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                              <span
+                                className={`px-1.5 py-0.2 rounded border text-[10px] font-semibold ${
+                                  ws.mode === 'PERSONAL'
+                                    ? 'bg-violet-50 border-violet-200/80 text-violet-700'
+                                    : ws.mode === 'ORGANIZATION'
+                                      ? 'bg-amber-50 border-amber-200/80 text-amber-800'
+                                      : 'bg-sky-50 border-sky-200/80 text-brand-hover'
+                                }`}
+                              >
+                                {t.modes[ws.mode]}
+                              </span>
+                              <span className="font-mono">{ws.base_currency}</span>
+                              {ws.archived && (
+                                <span>{lang === 'vi' ? '· Lưu trữ' : '· Archived'}</span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onSelectWorkspace(ws.id)}
+                            disabled={ws.id === workspace?.id}
+                            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold shrink-0 ${
+                              ws.id === workspace?.id
+                                ? 'text-emerald-700 bg-emerald-50 cursor-default'
+                                : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {ws.id === workspace?.id
+                              ? lang === 'vi'
+                                ? 'Đang mở'
+                                : 'Active'
+                              : lang === 'vi'
+                                ? 'Mở'
+                                : 'Open'}
+                          </button>
                         </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onSelectWorkspace(ws.id)}
-                        disabled={ws.id === workspace?.id}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold shrink-0 ${
-                          ws.id === workspace?.id
-                            ? 'text-emerald-700 bg-emerald-50 cursor-default'
-                            : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        {ws.id === workspace?.id
-                          ? lang === 'vi'
-                            ? 'Đang mở'
-                            : 'Active'
-                          : lang === 'vi'
-                            ? 'Mở'
-                            : 'Open'}
-                      </button>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
               )}
             </div>
 

@@ -2312,7 +2312,7 @@ export function AuthenticatedApp({
                 onClick={onOpenGhostRoute}
                 aria-label="Ghost Admin Console"
                 title="Ghost Admin Console (/ghost)"
-                className="h-9 w-9 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-sky-300 inline-flex items-center justify-center shrink-0 transition-colors"
+                className="h-9 w-9 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-brand-hover inline-flex items-center justify-center shrink-0 transition-colors"
               >
                 <Terminal className="w-4 h-4" />
               </button>

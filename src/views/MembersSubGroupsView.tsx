@@ -54,6 +54,7 @@ import {
 import { useDict } from '../i18n/translations.ts';
 import { MemberProfilePanel } from '../components/MemberProfilePanel.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
+import { JoinedSubGroupsBadge, SubGroupMultiSelect } from '../components/SubGroupDropdowns.tsx';
 import { ActionIconButton } from '../components/ActionIconButton.tsx';
 import { ActionOverflowMenu, OverflowMenuItem } from '../components/ActionOverflowMenu.tsx';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
@@ -621,99 +622,53 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 {t.common.all} <span className="font-mono">({members.length})</span>
               </button>
             </div>
-            <div className="relative w-full sm:w-64">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={memberQuery}
-                onChange={(e) => setMemberQuery(e.target.value)}
-                placeholder={lang === 'vi' ? 'Tìm thành viên...' : 'Search member...'}
-                className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25"
-              />
-              {memberQuery && (
-                <button
-                  type="button"
-                  onClick={() => setMemberQuery('')}
-                  aria-label={lang === 'vi' ? 'Xóa tìm kiếm' : 'Clear search'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+              {subGroups.length > 0 && (
+                <AppSelect
+                  value={subGroupFilterId}
+                  onChange={setSubGroupFilterId}
+                  searchable={subGroups.length > 6}
+                  ariaLabel={lang === 'vi' ? 'Lọc theo nhóm' : 'Filter by group'}
+                  className="w-full sm:w-48 h-10 text-xs"
+                  options={[
+                    { value: '', label: lang === 'vi' ? 'Tất cả nhóm' : 'All groups' },
+                    ...subGroups.map((sg) => ({
+                      value: sg.id,
+                      label: `${sg.name} (${subGroupFilterCounts.counts.get(sg.id) || 0})`,
+                    })),
+                    ...(subGroupFilterCounts.unassignedCount > 0
+                      ? [
+                          {
+                            value: '__unassigned__',
+                            label: `${lang === 'vi' ? 'Chưa gắn nhóm' : 'Unassigned'} (${subGroupFilterCounts.unassignedCount})`,
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               )}
+              <div className="relative w-full sm:w-56">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={memberQuery}
+                  onChange={(e) => setMemberQuery(e.target.value)}
+                  placeholder={lang === 'vi' ? 'Tìm thành viên...' : 'Search member...'}
+                  className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand/25"
+                />
+                {memberQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setMemberQuery('')}
+                    aria-label={lang === 'vi' ? 'Xóa tìm kiếm' : 'Clear search'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-
-          {subGroups.length > 0 && (
-            <div
-              className="flex flex-wrap items-center gap-1.5 pt-0.5"
-              role="group"
-              aria-label={lang === 'vi' ? 'Lọc nhanh theo nhóm / tag' : 'Filter by sub-group tags'}
-            >
-              <button
-                type="button"
-                aria-pressed={subGroupFilterId === ''}
-                onClick={() => setSubGroupFilterId('')}
-                className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
-                  subGroupFilterId === ''
-                    ? 'border-brand bg-brand text-white'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {lang === 'vi' ? 'Tất cả nhóm' : 'All groups'}
-              </button>
-              {subGroups.map((sg) => {
-                const isSelected = subGroupFilterId === sg.id;
-                const count = subGroupFilterCounts.counts.get(sg.id) || 0;
-                return (
-                  <button
-                    key={sg.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => setSubGroupFilterId(isSelected ? '' : sg.id)}
-                    className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
-                      isSelected
-                        ? 'border-brand bg-brand text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{sg.name}</span>
-                    <span
-                      className={`font-mono text-[11px] ${
-                        isSelected ? 'text-sky-100' : 'text-slate-400'
-                      }`}
-                    >
-                      ({count})
-                    </span>
-                  </button>
-                );
-              })}
-              {subGroupFilterCounts.unassignedCount > 0 && (
-                <button
-                  type="button"
-                  aria-pressed={subGroupFilterId === '__unassigned__'}
-                  onClick={() =>
-                    setSubGroupFilterId(
-                      subGroupFilterId === '__unassigned__' ? '' : '__unassigned__',
-                    )
-                  }
-                  className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
-                    subGroupFilterId === '__unassigned__'
-                      ? 'border-brand bg-brand text-white'
-                      : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <span>{lang === 'vi' ? 'Chưa gắn nhóm' : 'Unassigned'}</span>
-                  <span
-                    className={`font-mono text-[11px] ${
-                      subGroupFilterId === '__unassigned__' ? 'text-sky-100' : 'text-slate-400'
-                    }`}
-                  >
-                    ({subGroupFilterCounts.unassignedCount})
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Collapsible Add Member Form (1-field quick add + optional advanced fields) */}
@@ -796,37 +751,17 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   ]}
                 />
                 {subGroups.length > 0 && (
-                  <div className="sm:col-span-2 lg:col-span-5 space-y-1.5 pt-0.5">
-                    <div className="text-[11px] font-semibold text-slate-600">
-                      {lang === 'vi' ? 'Nhóm / Tag (chọn nhiều)' : 'Sub-Groups / Tags'}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {subGroups.map((sg) => {
-                        const selected = subGroupIds.includes(sg.id);
-                        return (
-                          <button
-                            key={sg.id}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() =>
-                              setSubGroupIds((prev) =>
-                                prev.includes(sg.id)
-                                  ? prev.filter((id) => id !== sg.id)
-                                  : [...prev, sg.id],
-                              )
-                            }
-                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                              selected
-                                ? 'border-brand bg-sky-50 text-brand'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            {selected && <Check className="w-3 h-3 stroke-[2.5]" />}
-                            <span>{sg.name}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="sm:col-span-2 lg:col-span-5 flex flex-col sm:flex-row sm:items-center gap-2 pt-0.5">
+                    <span className="text-[11px] font-semibold text-slate-600 shrink-0">
+                      {lang === 'vi' ? 'Nhóm tham gia' : 'Joined groups'}
+                    </span>
+                    <SubGroupMultiSelect
+                      subGroups={subGroups}
+                      selectedIds={subGroupIds}
+                      onChange={setSubGroupIds}
+                      lang={lang}
+                      className="sm:max-w-xs h-11 sm:h-10"
+                    />
                   </div>
                 )}
               </div>
@@ -904,39 +839,19 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                     />
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     {subGroups.length > 0 ? (
-                      <div className="space-y-1.5 flex-1">
-                        <div className="text-[11px] font-semibold text-slate-600">
-                          {lang === 'vi' ? 'Nhóm / Tag (chọn nhiều)' : 'Sub-Groups / Tags'}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {subGroups.map((s) => {
-                            const selected = editSubGroupIds.includes(s.id);
-                            return (
-                              <button
-                                key={s.id}
-                                type="button"
-                                aria-pressed={selected}
-                                onClick={() =>
-                                  setEditSubGroupIds((prev) =>
-                                    prev.includes(s.id)
-                                      ? prev.filter((id) => id !== s.id)
-                                      : [...prev, s.id],
-                                  )
-                                }
-                                className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                                  selected
-                                    ? 'border-brand bg-sky-50 text-brand'
-                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                {selected && <Check className="w-3 h-3 stroke-[2.5]" />}
-                                <span>{s.name}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1">
+                        <span className="text-[11px] font-semibold text-slate-600 shrink-0">
+                          {lang === 'vi' ? 'Nhóm tham gia' : 'Joined groups'}
+                        </span>
+                        <SubGroupMultiSelect
+                          subGroups={subGroups}
+                          selectedIds={editSubGroupIds}
+                          onChange={setEditSubGroupIds}
+                          lang={lang}
+                          className="sm:max-w-xs"
+                        />
                       </div>
                     ) : (
                       <span className="hidden sm:inline" />
@@ -1005,10 +920,9 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                 } justify-between gap-2.5 sm:gap-3 hover:border-slate-300/90 hover:bg-slate-50/50 transition-colors min-w-0`}
               >
                 {/* Identity Header: whole left block tappable on mobile to open profile */}
-                <button
-                  type="button"
+                <div
                   onClick={() => setSelectedMemberId(m.id)}
-                  className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left flex-1 group"
+                  className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left flex-1 group cursor-pointer"
                 >
                   {avatarUrl ? (
                     <img
@@ -1029,9 +943,16 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   )}
                   <div className="min-w-0 space-y-0.5 sm:space-y-1">
                     <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                      <span className="text-sm font-bold sm:font-semibold text-slate-900 group-hover:text-brand transition-colors break-words">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedMemberId(m.id);
+                        }}
+                        className="text-left text-sm font-bold sm:font-semibold text-slate-900 group-hover:text-brand transition-colors break-words"
+                      >
                         {shownName}
-                      </span>
+                      </button>
                       {m.status !== 'ACTIVE' && (
                         <span
                           className={`px-1.5 sm:px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${
@@ -1099,14 +1020,16 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                           </span>
                         </>
                       )}
-                      {memberSubGroups.map((sgItem) => (
-                        <React.Fragment key={sgItem.id}>
+                      {memberSubGroups.length > 0 && (
+                        <>
                           <span aria-hidden="true" className="text-slate-300">·</span>
-                          <span className="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200/80 text-brand text-[11px] font-semibold">
-                            {sgItem.name}
-                          </span>
-                        </React.Fragment>
-                      ))}
+                          <JoinedSubGroupsBadge
+                            subGroups={memberSubGroups}
+                            lang={lang}
+                            onSelectGroup={(sgId) => setSubGroupFilterId(sgId)}
+                          />
+                        </>
+                      )}
                       {m.merged_into_member_id && (
                         <>
                           <span aria-hidden="true" className="text-slate-300">·</span>
@@ -1117,7 +1040,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                       )}
                     </div>
                   </div>
-                </button>
+                </div>
 
                 {/* Primary Action + Overflow Dropdown Menu */}
                 {(() => {
@@ -1230,7 +1153,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               onClick={() => onOpenShareSheet({ scenario: 'member', memberId: m.id })}
                               aria-label={lang === 'vi' ? 'Gửi riêng' : 'Share'}
                               title={lang === 'vi' ? 'Gửi riêng' : 'Share'}
-                              className="w-10 h-10 sm:w-auto sm:min-h-[36px] sm:px-3 md:w-10 md:h-10 md:px-0 xl:w-auto xl:min-h-[36px] xl:px-3 rounded-xl sm:rounded-lg border border-brand/25 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-9 h-9 sm:h-[34px] sm:w-auto sm:px-3 md:w-[34px] md:px-0 xl:w-auto xl:px-3 rounded-xl sm:rounded-lg border border-brand/25 bg-brand/5 hover:bg-brand/10 text-brand text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <Share2 className="w-3.5 h-3.5 shrink-0" />
                               <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Gửi riêng' : 'Share'}</span>
@@ -1249,7 +1172,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               }}
                               aria-label={lang === 'vi' ? 'Chép link' : 'Copy link'}
                               title={lang === 'vi' ? 'Chép link' : 'Copy link'}
-                              className="w-10 h-10 sm:w-auto sm:min-h-[36px] sm:px-3 md:w-10 md:h-10 md:px-0 xl:w-auto xl:min-h-[36px] xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-9 h-9 sm:h-[34px] sm:w-auto sm:px-3 md:w-[34px] md:px-0 xl:w-auto xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <Copy className="w-3.5 h-3.5 shrink-0" />
                               <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Chép link' : 'Copy link'}</span>
@@ -1262,7 +1185,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               onClick={() => handleToggleExit(m, 'ACTIVE')}
                               aria-label={lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}
                               title={lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}
-                              className="w-10 h-10 sm:w-auto sm:min-h-[36px] sm:px-3 md:w-10 md:h-10 md:px-0 xl:w-auto xl:min-h-[36px] xl:px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-45"
+                              className="w-9 h-9 sm:h-[34px] sm:w-auto sm:px-3 md:w-[34px] md:px-0 xl:w-auto xl:px-3 rounded-xl sm:rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-45"
                             >
                               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                               <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Kích hoạt lại' : 'Reactivate'}</span>
@@ -1274,7 +1197,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                               onClick={() => setSelectedMemberId(m.id)}
                               aria-label={lang === 'vi' ? 'Hồ sơ' : 'Profile'}
                               title={lang === 'vi' ? 'Hồ sơ' : 'Profile'}
-                              className="w-10 h-10 sm:w-auto sm:min-h-[36px] sm:px-3 md:w-10 md:h-10 md:px-0 xl:w-auto xl:min-h-[36px] xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                              className="w-9 h-9 sm:h-[34px] sm:w-auto sm:px-3 md:w-[34px] md:px-0 xl:w-auto xl:px-3 rounded-xl sm:rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                             >
                               <UserCircle className="w-3.5 h-3.5 shrink-0" />
                               <span className="hidden sm:inline md:hidden xl:inline">{lang === 'vi' ? 'Hồ sơ' : 'Profile'}</span>

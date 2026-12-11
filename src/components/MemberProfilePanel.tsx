@@ -46,6 +46,7 @@ import { normalizeSearchText } from '../core/searchText.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { AppSelect } from './AppSelect.tsx';
 import { QrScannerModal } from './QrScannerModal.tsx';
+import { JoinedSubGroupsBadge, SubGroupMultiSelect } from './SubGroupDropdowns.tsx';
 import {
   anonymizeMemberAccount,
   buildAnonymizedMemberLabel,
@@ -495,14 +496,12 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                     <span className="font-mono">×{member.default_weight}</span>
                   </>
                 )}
-                {memberSubGroups.map((sg) => (
-                  <React.Fragment key={sg.id}>
+                {memberSubGroups.length > 0 && (
+                  <>
                     <span aria-hidden="true">·</span>
-                    <span className="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200/80 text-brand text-[11px] font-semibold">
-                      {sg.name}
-                    </span>
-                  </React.Fragment>
-                ))}
+                    <JoinedSubGroupsBadge subGroups={memberSubGroups} lang={lang} />
+                  </>
+                )}
                 {sponsor && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -962,48 +961,17 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
               </div>
 
               {subGroups.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-medium text-slate-600">
-                      {lang === 'vi' ? 'Nhóm / Tag (chọn nhiều)' : 'Sub-Groups / Tags'}
-                    </label>
-                    {editSubGroupIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setEditSubGroupIds([])}
-                        className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
-                      >
-                        {lang === 'vi' ? 'Bỏ chọn tất cả' : 'Clear all'}
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {subGroups.map((sg) => {
-                      const selected = editSubGroupIds.includes(sg.id);
-                      return (
-                        <button
-                          key={sg.id}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() =>
-                            setEditSubGroupIds((prev) =>
-                              prev.includes(sg.id)
-                                ? prev.filter((id) => id !== sg.id)
-                                : [...prev, sg.id],
-                            )
-                          }
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                            selected
-                              ? 'border-brand bg-sky-50 text-brand'
-                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          {selected && <Check className="w-3 h-3 stroke-[2.5]" />}
-                          <span>{sg.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-600">
+                    {lang === 'vi' ? 'Nhóm tham gia' : 'Joined groups'}
+                  </label>
+                  <SubGroupMultiSelect
+                    subGroups={subGroups}
+                    selectedIds={editSubGroupIds}
+                    onChange={setEditSubGroupIds}
+                    lang={lang}
+                    className="h-10 sm:h-10"
+                  />
                 </div>
               )}
 

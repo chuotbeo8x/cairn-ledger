@@ -424,21 +424,23 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Dark Obsidian Admin Header */}
-      <header className="sticky top-0 z-30 bg-slate-950 text-white border-b border-slate-800 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+      {/* Brand Blue Admin Header */}
+      <header className="sticky top-0 z-30 hero-obsidian text-white border-b border-white/15">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-[3.75rem] py-2 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-300 shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-white/16 border border-white/25 flex items-center justify-center text-white shrink-0 shadow-xs">
               <Terminal className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-sm font-bold tracking-tight truncate">FundHub Ghost Control</h1>
-                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                <h1 className="text-sm font-bold tracking-tight text-white truncate">
+                  FundHub Ghost Control
+                </h1>
+                <span className="text-[10px] font-mono font-semibold uppercase px-1.5 py-0.5 rounded-md bg-emerald-400/20 text-emerald-50 border border-emerald-200/35">
                   {adminRecord.role || 'SUPER_ADMIN'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 truncate">{actor.email || actor.uid}</p>
+              <p className="text-[11px] text-sky-100/90 truncate">{actor.email || actor.uid}</p>
             </div>
           </div>
 
@@ -447,7 +449,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
               type="button"
               onClick={() => void loadAll()}
               disabled={loading}
-              className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              className="h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Làm mới</span>
@@ -455,7 +457,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
             <button
               type="button"
               onClick={() => onExitGhost()}
-              className="h-9 px-3.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              className="h-9 px-3.5 rounded-xl bg-white text-brand-hover hover:bg-sky-50 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Về FundHub</span>
@@ -464,34 +466,38 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
         </div>
 
         {/* Tab Ribbon */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto pb-2.5 pt-1 scrollbar-none">
-          {navTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                  active
-                    ? 'bg-sky-500 text-white shadow-xs'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                }`}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                      active ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="border-t border-white/15">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto py-2 scrollbar-none">
+            {navTabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-white text-brand-hover shadow-xs'
+                      : 'text-sky-100/90 hover:text-white hover:bg-white/15'
+                  }`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                        active
+                          ? 'bg-sky-100 text-brand-hover'
+                          : 'bg-white/18 text-white'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </header>
 
@@ -567,26 +573,32 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
             </div>
 
             {/* Console Setup & Admin Registry */}
-            <div className="bg-slate-900 text-slate-100 rounded-2xl p-4 sm:p-5 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs font-bold text-sky-300 uppercase tracking-wider">
-                  <KeyRound className="w-3.5 h-3.5" />
+            <div className="bg-gradient-to-br from-white via-sky-50/60 to-sky-50 text-slate-900 rounded-2xl p-4 sm:p-5 border border-sky-200/90 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-brand-hover uppercase tracking-wider">
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
                   <span>Danh sách /system_admins cấu hình trên Firebase Console</span>
                 </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
+                <p className="text-xs text-slate-700 leading-relaxed">
                   Quyền quản trị chỉ sửa được bằng tay trong Firestore Console (collection{' '}
-                  <code className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">system_admins/{'{uid}'}</code> với{' '}
-                  <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">active: true</code>).
+                  <code className="px-1.5 py-0.5 rounded bg-sky-100/80 border border-sky-200/80 text-sky-900 font-mono">
+                    system_admins/{'{uid}'}
+                  </code>{' '}
+                  với{' '}
+                  <code className="px-1.5 py-0.5 rounded bg-emerald-100/80 border border-emerald-200/80 text-emerald-800 font-mono">
+                    active: true
+                  </code>
+                  ).
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {admins.map((a) => (
                   <span
                     key={a.uid}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-mono border ${
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium border ${
                       a.active
-                        ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-200'
-                        : 'bg-slate-800 border-slate-700 text-slate-400'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-slate-100 border-slate-200 text-slate-500'
                     }`}
                   >
                     {a.email || a.uid} ({a.active ? 'active' : 'off'})
@@ -661,7 +673,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
                   </div>
 
                   {fb.diagnostic_summary && (
-                    <pre className="p-2.5 rounded-xl bg-slate-950 text-slate-200 text-[11px] font-mono whitespace-pre-wrap break-words overflow-x-auto">
+                    <pre className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-mono whitespace-pre-wrap break-words overflow-x-auto">
                       {fb.diagnostic_summary}
                     </pre>
                   )}
@@ -822,7 +834,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
                               type="button"
                               disabled={savingWsEdit}
                               onClick={() => void handleSaveMigrationWs(ws.id)}
-                              className="h-8 px-3.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+                              className="h-8 px-3.5 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold shadow-xs disabled:opacity-50"
                             >
                               {savingWsEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
                             </button>
@@ -1032,7 +1044,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
                   <button
                     type="submit"
                     disabled={savingConfig}
-                    className="h-10 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
+                    className="h-10 px-5 rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>{savingConfig ? 'Đang lưu...' : 'Lưu cấu hình hệ thống'}</span>
@@ -1300,7 +1312,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
                 <div key={log.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-[10px] font-mono font-semibold">
+                      <span className="px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-brand-hover text-[10px] font-mono font-semibold">
                         {log.action}
                       </span>
                       <span className="text-xs font-semibold text-slate-800">{log.summary}</span>

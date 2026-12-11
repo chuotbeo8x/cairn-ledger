@@ -473,6 +473,13 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
     ((cycle?.status === 'OPEN' && openSkipToStep3) ||
       (cycle?.status === 'SETTLING' && (allSettlingPaid || earlyCloseExpanded)));
 
+  const needsCollectionStep =
+    cycle?.status === 'SETTLING' ||
+    (cycle?.status === 'CLOSED'
+      ? totalCycleItems > 0
+      : previewPlan.length > 0 && !openSkipToStep3);
+  const finishStepNum: 2 | 3 = needsCollectionStep ? 3 : 2;
+
   const step1State: StepState = cycle?.status === 'OPEN' && !openSkipToStep3 ? 'active' : 'done';
   const step2State: StepState =
     cycle?.status === 'CLOSED'
@@ -919,7 +926,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
           </div>
         </div>
 
-        {/* 3-Step Progressive Stepper */}
+        {/* Progressive Stepper (2 steps when no payments needed/skipped, 3 steps when collecting) */}
         {(() => {
           const stepItems: Array<{
             num: 1 | 2 | 3;
@@ -945,33 +952,33 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   ? () => setOpenSkipToStep3(false)
                   : undefined,
             },
-            {
-              num: 2,
-              title: lang === 'vi' ? 'Thu & xác nhận' : 'Collect',
-              sub:
-                cycle.status === 'SETTLING' && totalCycleItems > 0
-                  ? lang === 'vi'
-                    ? `${paidItemsCount}/${totalCycleItems} xong`
-                    : `${paidItemsCount}/${totalCycleItems} paid`
-                  : step2State === 'skipped'
-                    ? lang === 'vi'
-                      ? 'Bỏ qua'
-                      : 'Skipped'
-                    : step2State === 'done'
-                      ? totalCycleItems > 0
+            ...(needsCollectionStep
+              ? [
+                  {
+                    num: 2 as const,
+                    title: lang === 'vi' ? 'Thu & xác nhận' : 'Collect',
+                    sub:
+                      cycle.status === 'SETTLING' && totalCycleItems > 0
                         ? lang === 'vi'
-                          ? `Hoàn tất ${paidItemsCount}/${totalCycleItems}`
-                          : `Done ${paidItemsCount}/${totalCycleItems}`
-                        : lang === 'vi'
-                          ? 'Không cần thu'
-                          : 'None needed'
-                      : lang === 'vi'
-                        ? 'Chờ bắt đầu'
-                        : 'Pending',
-              state: step2State,
-            },
+                          ? `${paidItemsCount}/${totalCycleItems} xong`
+                          : `${paidItemsCount}/${totalCycleItems} paid`
+                        : step2State === 'done'
+                          ? totalCycleItems > 0
+                            ? lang === 'vi'
+                              ? `Hoàn tất ${paidItemsCount}/${totalCycleItems}`
+                              : `Done ${paidItemsCount}/${totalCycleItems}`
+                            : lang === 'vi'
+                              ? 'Không cần thu'
+                              : 'None needed'
+                          : lang === 'vi'
+                            ? 'Chờ bắt đầu'
+                            : 'Pending',
+                    state: step2State,
+                  },
+                ]
+              : []),
             {
-              num: 3,
+              num: finishStepNum,
               title: lang === 'vi' ? 'Chốt kỳ' : 'Finish',
               sub:
                 cycle.status === 'CLOSED'
@@ -993,12 +1000,26 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             },
           ];
 
+          const mobileFocusStepNum: 1 | 2 | 3 =
+            step3State === 'active'
+              ? finishStepNum
+              : needsCollectionStep && step2State === 'active'
+                ? 2
+                : step1State === 'active'
+                  ? 1
+                  : cycle.status === 'CLOSED' || (needsCollectionStep && step2State === 'done')
+                    ? finishStepNum
+                    : 1;
+
           return (
             <ol
               aria-label={lang === 'vi' ? 'Tiến trình quyết toán' : 'Settlement progress'}
-              className="grid grid-cols-3 gap-2 pt-1"
+              className={`flex items-stretch gap-2 sm:grid ${
+                needsCollectionStep ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+              } pt-1`}
             >
               {stepItems.map((step) => {
+                const isMobileFocus = step.num === mobileFocusStepNum;
                 const circleCls =
                   step.state === 'done'
                     ? 'bg-emerald-600 text-white'
@@ -1013,6 +1034,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     : step.state === 'done'
                       ? 'border-emerald-200/80 bg-emerald-50/40'
                       : 'border-slate-200/80 bg-slate-50/60';
+                const stepFullLabel = `${step.num}. ${step.title} — ${step.sub}`;
                 const content = (
                   <>
                     <span
@@ -1020,18 +1042,22 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                     >
                       {step.state === 'done' ? (
                         <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                      ) : step.state === 'skipped' ? (
-                        '–'
                       ) : (
                         step.num
                       )}
                     </span>
-                    <span className="min-w-0">
-                      <span className="block text-[11px] sm:text-xs font-bold text-slate-900 truncate">
+                    <span className={isMobileFocus ? 'min-w-0 flex-1' : 'min-w-0 hidden sm:block'}>
+                      <span
+                        className={`block text-[11px] sm:text-xs font-bold text-slate-900 ${
+                          isMobileFocus ? 'leading-snug sm:truncate' : 'truncate'
+                        }`}
+                      >
                         {step.num}. {step.title}
                       </span>
                       <span
-                        className={`block text-[10px] sm:text-[11px] truncate ${
+                        className={`block text-[10px] sm:text-[11px] ${
+                          isMobileFocus ? 'leading-snug sm:truncate' : 'truncate'
+                        } ${
                           step.state === 'active'
                             ? 'text-brand font-semibold'
                             : step.state === 'done'
@@ -1045,19 +1071,29 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   </>
                 );
                 return (
-                  <li key={step.num}>
+                  <li
+                    key={step.num}
+                    className={isMobileFocus ? 'flex-1 min-w-0' : 'shrink-0 sm:min-w-0'}
+                  >
                     {step.onClick ? (
                       <button
                         type="button"
                         onClick={step.onClick}
-                        className={`w-full h-full px-2.5 py-2 rounded-xl border flex items-center gap-2 text-left hover:border-brand/60 transition-colors ${cardCls}`}
+                        title={stepFullLabel}
+                        aria-label={stepFullLabel}
+                        className={`w-full h-full ${
+                          isMobileFocus ? 'px-3 justify-start' : 'min-w-[44px] px-2.5 justify-center sm:justify-start'
+                        } py-2 rounded-xl border flex items-center gap-2 text-left hover:border-brand/60 transition-colors ${cardCls}`}
                       >
                         {content}
                       </button>
                     ) : (
                       <div
                         aria-current={step.state === 'active' ? 'step' : undefined}
-                        className={`w-full h-full px-2.5 py-2 rounded-xl border flex items-center gap-2 ${cardCls}`}
+                        title={stepFullLabel}
+                        className={`w-full h-full ${
+                          isMobileFocus ? 'px-3 justify-start' : 'min-w-[44px] px-2.5 justify-center sm:justify-start'
+                        } py-2 rounded-xl border flex items-center gap-2 ${cardCls}`}
                       >
                         {content}
                       </div>
@@ -1148,11 +1184,11 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
             <span>
               {previewPlan.length > 0
                 ? lang === 'vi'
-                  ? 'Bước 1 & 2: Đã bỏ qua tạo lệnh thu — toàn bộ số dư hiện có sẽ xử lý ở Bước 3 bên dưới.'
-                  : 'Steps 1 & 2: Skipped payment collection — balances will carry forward in Step 3 below.'
+                  ? 'Bước 1: Đã bỏ qua tạo lệnh thu — toàn bộ số dư hiện có sẽ xử lý ở Bước 2 bên dưới.'
+                  : 'Step 1: Skipped payment collection — balances will carry forward in Step 2 below.'
                 : lang === 'vi'
-                  ? 'Bước 1 & 2: Không có khoản cần thu — chuyển thẳng sang Bước 3 bên dưới.'
-                  : 'Steps 1 & 2: No payments needed — proceed directly to Step 3 below.'}
+                  ? 'Bước 1: Không có khoản cần thu — chốt kỳ & mở kỳ mới ở Bước 2 bên dưới.'
+                  : 'Step 1: No payments needed — finish and start the next cycle in Step 2 below.'}
             </span>
           </div>
           <button
@@ -1483,8 +1519,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
               <div className="p-4 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
                 {collectDebtsOnly && carriedCreditsPreview.length > 0
                   ? lang === 'vi'
-                    ? 'Không có ai còn thiếu tiền — bạn có thể đi thẳng xuống Bước 3 để chốt & chuyển tiền dư sang kỳ mới.'
-                    : 'No members owe money — continue to Step 3 below to close and carry positive balances to the next cycle.'
+                    ? 'Không có ai còn thiếu tiền — bạn có thể đi thẳng xuống Bước 2 để chốt & chuyển tiền dư sang kỳ mới.'
+                    : 'No members owe money — continue to Step 2 below to close and carry positive balances to the next cycle.'
                   : lang === 'vi'
                     ? 'Mọi thành viên đều đã cân bằng 0 ₫.'
                     : 'All member balances are already settled at 0.'}
@@ -1555,8 +1591,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   >
                     <span>
                       {lang === 'vi'
-                        ? 'Tiếp tục sang Bước 3: Chốt & Mở kỳ mới'
-                        : 'Continue to Step 3: Finish Cycle'}
+                        ? 'Tiếp tục sang Bước 2: Chốt & Mở kỳ mới'
+                        : 'Continue to Step 2: Finish Cycle'}
                     </span>
                     <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                   </button>
@@ -1700,7 +1736,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0 flex-wrap">
               <span className="px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold uppercase tracking-wide shrink-0">
-                {lang === 'vi' ? 'Bước 3' : 'Step 3'}
+                {lang === 'vi' ? `Bước ${finishStepNum}` : `Step ${finishStepNum}`}
               </span>
               <h3 className="text-sm sm:text-base font-bold text-slate-900">
                 {lang === 'vi' ? 'Kết thúc kỳ hiện tại' : 'Finish This Cycle'}

@@ -47,6 +47,7 @@ import {
 } from '../services/systemAdminService.ts';
 import { DatabaseImportModal } from '../components/DatabaseImportModal.tsx';
 import { AiUsageTodayCard } from '../components/ghost/AiUsageTodayCard.tsx';
+import { UsageStatsCard } from '../components/ghost/UsageStatsCard.tsx';
 import { emitToast, ToastHost } from '../components/ToastHost.tsx';
 import { normalizeSearchText } from '../core/searchText.ts';
 import type {
@@ -460,6 +461,8 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
         {/* MODULE 1 OVERVIEW: SYSTEM HEALTH & ZERO-ACCESS PRIVACY */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
+            <UsageStatsCard lang={lang} />
+
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
                 <div className="text-xs font-medium text-slate-500 flex items-center gap-1.5">

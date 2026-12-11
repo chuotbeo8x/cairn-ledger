@@ -7,6 +7,15 @@ import {
 } from '../src/core/aiPrompt.ts';
 import { decideAiUsage, type AiUsageCounter, type AiUsageDecision } from '../src/core/aiUsageLimit.ts';
 import type { Lang } from '../src/types/ledger.ts';
+import { getRuntimeEnv, resolveFirebaseTarget, wrapFetch } from './_lib/firebaseEnv.ts';
+import { resetIdTokenCacheForTests, verifyFirebaseIdToken } from './_lib/firebaseIdToken.ts';
+import {
+  applyCorsHeaders,
+  headerValue,
+  readNodeRequestBody,
+  type NodeLikeReq,
+  type NodeLikeRes,
+} from './_lib/http.ts';
 
 export interface AiChatTurn {
   role: 'user' | 'assistant';
@@ -30,13 +39,6 @@ export interface HandleAiChatResult {
   body: Record<string, unknown>;
 }
 
-interface JwkCacheEntry {
-  keys: Record<string, JsonWebKey>;
-  expiresAtMs: number;
-}
-
-const FIREBASE_JWKS_URL =
-  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const DEFAULT_RPM_LIMIT = 6;
 const DEFAULT_DAILY_LIMIT = 25;
 const MAX_MESSAGES = 12;
@@ -58,18 +60,11 @@ interface RemoteConfigCacheEntry {
   expiresAtMs: number;
 }
 
-let jwksCache: JwkCacheEntry | null = null;
 let remoteConfigCache: RemoteConfigCacheEntry | null = null;
 const rateLimitMap = new Map<string, AiUsageCounter>();
 
-function getRuntimeEnv(explicit?: Record<string, string | undefined>): Record<string, string | undefined> {
-  if (explicit) return explicit;
-  const g = globalThis as { process?: { env?: Record<string, string | undefined> } };
-  return g.process?.env ?? {};
-}
-
 export function resetAiProxyCachesForTests(): void {
-  jwksCache = null;
+  resetIdTokenCacheForTests();
   remoteConfigCache = null;
   rateLimitMap.clear();
   resetGroqModelCacheForTests();
@@ -130,132 +125,7 @@ async function fetchRemoteAiConfig(params: {
   }
 }
 
-function decodeBase64UrlToBytes(input: string): Uint8Array {
-  const padded = input.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(input.length / 4) * 4, '=');
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function decodeBase64UrlJson<T>(input: string): T {
-  const bytes = decodeBase64UrlToBytes(input);
-  const text = new TextDecoder().decode(bytes);
-  return JSON.parse(text) as T;
-}
-
-async function fetchFirebasePublicKeys(
-  fetchImpl: typeof fetch,
-  forceRefresh = false,
-  nowMs = Date.now(),
-): Promise<Record<string, JsonWebKey>> {
-  if (!forceRefresh && jwksCache && jwksCache.expiresAtMs > nowMs) {
-    return jwksCache.keys;
-  }
-  const resp = await fetchImpl(FIREBASE_JWKS_URL, { method: 'GET' });
-  if (!resp.ok) {
-    throw new Error(`JWKS fetch failed (${resp.status})`);
-  }
-  const json = (await resp.json()) as {
-    keys?: Array<JsonWebKey & { kid?: string }>;
-  };
-  const map: Record<string, JsonWebKey> = {};
-  for (const jwk of json.keys ?? []) {
-    if (jwk.kid) {
-      map[jwk.kid] = jwk;
-    }
-  }
-  const cacheControl = resp.headers?.get?.('cache-control') ?? '';
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
-  jwksCache = {
-    keys: map,
-    expiresAtMs: nowMs + maxAgeSec * 1000,
-  };
-  return map;
-}
-
-export async function verifyFirebaseIdToken(
-  token: string,
-  projectId: string,
-  options?: { fetchImpl?: typeof fetch; nowMs?: number },
-): Promise<{ uid: string }> {
-  const cleanToken = token.trim();
-  const parts = cleanToken.split('.');
-  if (parts.length !== 3) {
-    throw new Error('Malformed Firebase ID token.');
-  }
-  const [headerB64, payloadB64, sigB64] = parts;
-  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
-  if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Unsupported Firebase token header.');
-  }
-
-  const customFetch = options?.fetchImpl;
-  const fetchImpl: typeof fetch = (input, init) =>
-    customFetch ? customFetch(input, init) : globalThis.fetch(input, init);
-  const nowMs = options?.nowMs ?? Date.now();
-  const nowSec = Math.floor(nowMs / 1000);
-
-  let keys = await fetchFirebasePublicKeys(fetchImpl, false, nowMs);
-  let jwk = keys[header.kid];
-  if (!jwk) {
-    keys = await fetchFirebasePublicKeys(fetchImpl, true, nowMs);
-    jwk = keys[header.kid];
-  }
-  if (!jwk) {
-    throw new Error('Unknown Firebase signing key.');
-  }
-
-  const cryptoKey = await crypto.subtle.importKey(
-    'jwk',
-    jwk,
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['verify'],
-  );
-  const dataBytes = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
-  const sigBytes = decodeBase64UrlToBytes(sigB64);
-  const verified = await crypto.subtle.verify(
-    'RSASSA-PKCS1-v1_5',
-    cryptoKey,
-    new Uint8Array(sigBytes).buffer,
-    new Uint8Array(dataBytes).buffer,
-  );
-  if (!verified) {
-    throw new Error('Invalid Firebase token signature.');
-  }
-
-  const payload = decodeBase64UrlJson<{
-    aud?: string;
-    iss?: string;
-    sub?: string;
-    exp?: number;
-    iat?: number;
-    auth_time?: number;
-  }>(payloadB64);
-
-  const expectedIssuer = `https://securetoken.google.com/${projectId}`;
-  if (payload.aud !== projectId || payload.iss !== expectedIssuer) {
-    throw new Error('Token project mismatch.');
-  }
-  if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) {
-    throw new Error('Invalid token subject.');
-  }
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
-    throw new Error('Firebase token expired.');
-  }
-  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 60) {
-    throw new Error('Firebase token issued in the future.');
-  }
-  if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 60) {
-    throw new Error('Firebase auth_time invalid.');
-  }
-
-  return { uid: payload.sub };
-}
+export { verifyFirebaseIdToken };
 
 type RateDecision = Omit<AiUsageDecision, 'next'>;
 
@@ -429,11 +299,9 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
     };
   }
 
-  const customFetch = params.fetchImpl;
-  const fetchImpl: typeof fetch = (input, init) =>
-    customFetch ? customFetch(input, init) : globalThis.fetch(input, init);
+  const fetchImpl = wrapFetch(params.fetchImpl);
   const nowMs = params.nowMs ?? Date.now();
-  const projectId = (env.FIREBASE_PROJECT_ID || env.VITE_FIREBASE_PROJECT_ID || 'battrace').trim();
+  const { projectId, databaseId } = resolveFirebaseTarget(env);
 
   let uid: string;
   try {
@@ -454,13 +322,6 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
   const lang: Lang = payload.lang === 'en' ? 'en' : 'vi';
 
   const shouldUseRemoteConfig = params.enableRemoteConfig ?? !params.fetchImpl;
-  const defaultDatabaseId =
-    projectId === 'fundhubcc' ? 'fundhubdb' : 'ai-studio-2f8a6eaa-5551-42d9-b63d-59c8fe30c218';
-  const databaseId = (
-    env.FIREBASE_DATABASE_ID ||
-    env.VITE_FIREBASE_DATABASE_ID ||
-    defaultDatabaseId
-  ).trim();
   const remoteConfig = shouldUseRemoteConfig
     ? await fetchRemoteAiConfig({
         projectId,
@@ -631,62 +492,9 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
   }
 }
 
-interface NodeLikeReq {
-  method?: string;
-  headers?: Record<string, string | string[] | undefined>;
-  body?: unknown;
-  [Symbol.asyncIterator]?: () => AsyncIterator<unknown>;
-}
-
-interface NodeLikeRes {
-  status: (code: number) => NodeLikeRes;
-  setHeader: (name: string, value: string) => void;
-  json: (payload: unknown) => void;
-  end: (chunk?: string) => void;
-}
-
-async function readNodeRequestBody(req: NodeLikeReq): Promise<unknown> {
-  if (req.body !== undefined) {
-    if (typeof req.body === 'string') {
-      try {
-        return JSON.parse(req.body);
-      } catch {
-        return {};
-      }
-    }
-    return req.body;
-  }
-  if (typeof req[Symbol.asyncIterator] !== 'function') return {};
-  const chunks: string[] = [];
-  for await (const chunk of req as AsyncIterable<unknown>) {
-    chunks.push(typeof chunk === 'string' ? chunk : String(chunk));
-  }
-  const raw = chunks.join('').trim();
-  if (!raw) return {};
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return {};
-  }
-}
-
 export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promise<void> {
-  const originHeader = req.headers?.origin;
-  const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
-  const allowedOrigin =
-    origin &&
-    (/^(https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?|capacitor:\/\/localhost)$/i.test(origin) ||
-      origin === getRuntimeEnv().APP_URL)
-      ? origin
-      : '*';
-
-  res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Cache-Control', 'no-store');
-
-  const rawAuth = req.headers?.authorization;
-  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+  applyCorsHeaders(req, res, 'POST, OPTIONS');
+  const authHeader = headerValue(req, 'authorization');
   const body = (req.method || '').toUpperCase() === 'POST' ? await readNodeRequestBody(req) : undefined;
 
   const result = await handleAiChatCore({

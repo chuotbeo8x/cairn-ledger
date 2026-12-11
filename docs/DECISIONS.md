@@ -2,6 +2,13 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-11 · Cổng quản trị một cửa trên Vercel cho /ghost
+
+- **Quyết định:** Các việc quản trị cần quyền cao (đếm số liệu, tra cứu người dùng, khoá tài khoản, gửi thông báo) đi qua một hàm Vercel duy nhất `api/admin.ts`, dùng khoá dịch vụ Firebase đặt trong biến môi trường `FIREBASE_SERVICE_ACCOUNT` trên Vercel. Ký mã bằng WebCrypto và gọi REST của Firestore / Firebase Auth, không cài `firebase-admin`. Phần dùng chung nằm trong `api/_lib/` (thư mục bắt đầu bằng `_` nên Vercel không tính là hàm).
+- **Lý do:** Gói Hobby của Vercel chỉ cho 12 hàm; Cloud Functions cần gói Blaze. Khoá dịch vụ không bao giờ nằm trong app hay repo.
+- **Kiểm tra quyền:** Cổng kiểm tra mã đăng nhập Firebase rồi kiểm tra quản trị viên giống luật `isAppAdmin()` (quyền `admin` trên tài khoản hoặc `/system_admins/{uid}.active == true`).
+- **Không chọn:** Cloud Functions (phải lên Blaze), mỗi việc một hàm Vercel (vượt giới hạn 12 hàm).
+
 ## 2026-12-10 · Bút toán hệ thống đánh dấu bằng trường dữ liệu, không bằng chữ
 
 - **Quyết định:** Mỗi giao dịch có thêm `system_kind` (loại bút toán hệ thống: kết chuyển kỳ, quyết toán, thu nợ quá hạn…; rỗng = giao dịch thường) và `parent_tx_type` (loại của giao dịch gốc). Mọi phép tính sổ quỹ đọc hai trường này. Chỉ Chủ quỹ / Quản trị viên được ghi giao dịch có `system_kind` hoặc nhãn kết chuyển; luật Firestore chặn thành viên.

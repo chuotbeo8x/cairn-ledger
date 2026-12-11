@@ -21,6 +21,7 @@ import {
   handleAiChatCore,
   resetAiProxyCachesForTests,
 } from '../api/chat.ts';
+import { makeSignedFirebaseToken } from './helpers/firebaseTestTokens.ts';
 import {
   buildSanitizedWorkspaceContext,
   classifyQuickVoiceUtterance,
@@ -168,50 +169,6 @@ const transactions: LedgerTransaction[] = [
     updated_at: NOW,
   },
 ];
-
-function toBase64Url(bytes: Uint8Array | string): string {
-  const raw = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes;
-  let binary = '';
-  for (let i = 0; i < raw.length; i++) {
-    binary += String.fromCharCode(raw[i]);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
-async function makeSignedFirebaseToken(params: {
-  projectId: string;
-  uid: string;
-  nowSec: number;
-}): Promise<{ token: string; jwk: JsonWebKey }> {
-  const keyPair = await crypto.subtle.generateKey(
-    {
-      name: 'RSASSA-PKCS1-v1_5',
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: 'SHA-256',
-    },
-    true,
-    ['sign', 'verify'],
-  );
-  const pubJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
-  const jwkWithKid = { ...pubJwk, kid: 'test-kid-1', use: 'sig', alg: 'RS256' };
-
-  const headerB64 = toBase64Url(JSON.stringify({ alg: 'RS256', kid: 'test-kid-1', typ: 'JWT' }));
-  const payloadB64 = toBase64Url(
-    JSON.stringify({
-      aud: params.projectId,
-      iss: `https://securetoken.google.com/${params.projectId}`,
-      sub: params.uid,
-      iat: params.nowSec - 10,
-      exp: params.nowSec + 3600,
-      auth_time: params.nowSec - 10,
-    }),
-  );
-  const signingInput = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
-  const sigBuf = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', keyPair.privateKey, signingInput);
-  const sigB64 = toBase64Url(new Uint8Array(sigBuf));
-  return { token: `${headerB64}.${payloadB64}.${sigB64}`, jwk: jwkWithKid };
-}
 
 beforeEach(() => {
   vi.clearAllMocks();

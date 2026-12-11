@@ -10,11 +10,13 @@ import {
   doc,
   getDoc,
   getDocs,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import fs from 'node:fs';
@@ -2293,6 +2295,71 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       await assertFails(setDoc(ref, validCode('uid_lan', { expires_at: inHours(26) })));
       await assertFails(setDoc(ref, validCode('uid_lan', { expires_at: inHours(-1) })));
       await assertFails(setDoc(ref, validCode('uid_lan', { created_at: inHours(-48) })));
+    });
+  });
+
+  describe('push_devices, push_sends, push_daily (thông báo chung)', () => {
+    const userCtx = (uid: string) =>
+      testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true }).firestore();
+    const HASH = 'a'.repeat(40);
+    const validDevice = (uid: string, overrides: Record<string, unknown> = {}) => ({
+      uid,
+      token: 'fcm-token-123',
+      platform: 'web',
+      lang: 'vi',
+      general_opt_in: true,
+      updated_at: serverTimestamp(),
+      ...overrides,
+    });
+
+    it('lets a person register, update, list and remove only their own devices', async () => {
+      const lan = userCtx('uid_lan');
+      const ref = doc(lan, `push_devices/uid_lan_${HASH}`);
+      await assertSucceeds(setDoc(ref, validDevice('uid_lan')));
+      await assertSucceeds(updateDoc(ref, { general_opt_in: false, updated_at: serverTimestamp() }));
+      await assertSucceeds(getDoc(ref));
+      await assertSucceeds(getDocs(query(collection(lan, 'push_devices'), where('uid', '==', 'uid_lan'))));
+      await assertSucceeds(deleteDoc(ref));
+    });
+
+    it('blocks other people, admins in the app, and bad device records', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), `push_devices/uid_lan_${HASH}`), {
+          ...validDevice('uid_lan'),
+          updated_at: Timestamp.now(),
+        });
+        await setDoc(doc(ctx.firestore(), 'system_admins/uid_ghost'), { active: true });
+      });
+      const other = userCtx('uid_other');
+      await assertFails(getDoc(doc(other, `push_devices/uid_lan_${HASH}`)));
+      await assertFails(deleteDoc(doc(other, `push_devices/uid_lan_${HASH}`)));
+      await assertFails(getDocs(collection(other, 'push_devices')));
+      await assertFails(getDocs(collection(userCtx('uid_ghost'), 'push_devices')));
+
+      const lan = userCtx('uid_lan');
+      const fresh = doc(lan, `push_devices/uid_lan_${'b'.repeat(40)}`);
+      await assertFails(setDoc(doc(lan, `push_devices/uid_other_${HASH}`), validDevice('uid_lan')));
+      await assertFails(setDoc(doc(lan, 'push_devices/uid_lan_short'), validDevice('uid_lan')));
+      await assertFails(setDoc(fresh, validDevice('uid_other')));
+      await assertFails(setDoc(fresh, validDevice('uid_lan', { platform: 'ios' })));
+      await assertFails(setDoc(fresh, validDevice('uid_lan', { lang: 'fr' })));
+      await assertFails(setDoc(fresh, validDevice('uid_lan', { token: '' })));
+      await assertFails(setDoc(fresh, validDevice('uid_lan', { email: 'lan@example.com' })));
+      await assertFails(setDoc(fresh, validDevice('uid_lan', { updated_at: Timestamp.fromMillis(0) })));
+    });
+
+    it('keeps send history admin-read-only and the daily marker closed', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'system_admins/uid_ghost'), { active: true });
+        await setDoc(doc(ctx.firestore(), 'push_sends/p1'), { title_vi: 'Bảo trì' });
+        await setDoc(doc(ctx.firestore(), 'push_daily/2026-12-11'), { sent_by_uid: 'uid_ghost' });
+      });
+      const ghost = userCtx('uid_ghost');
+      await assertSucceeds(getDoc(doc(ghost, 'push_sends/p1')));
+      await assertFails(setDoc(doc(ghost, 'push_sends/p2'), { title_vi: 'x' }));
+      await assertFails(getDoc(doc(ghost, 'push_daily/2026-12-11')));
+      await assertFails(deleteDoc(doc(ghost, 'push_daily/2026-12-11')));
+      await assertFails(getDoc(doc(userCtx('uid_lan'), 'push_sends/p1')));
     });
   });
 });

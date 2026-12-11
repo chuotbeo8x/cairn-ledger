@@ -2,6 +2,11 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-11 · Thông báo đẩy trên web dùng chung service worker của app
+- **Quyết định:** lấy mã Firebase Cloud Messaging với service worker do vite-plugin-pwa tạo, nạp thêm `public/push-sw.js` bằng `importScripts`. Máy chủ gửi phần `data` cho web (service worker tự hiện thông báo) và phần `notification` cho Android.
+- **Lý do:** một trang chỉ nên có một service worker; tạo thêm `firebase-messaging-sw.js` sẽ tranh quyền điều khiển với service worker lưu trang ngoại tuyến. Tự hiện thông báo trên web giúp tránh hiện hai lần.
+- **Không chọn:** service worker riêng của Firebase; cài `firebase-admin` để gửi (dùng REST FCM v1 với khóa dịch vụ sẵn có).
+
 ## 2026-12-11 · Lưu khóa chia sẻ tách khỏi lý do khóa
 - **Quyết định:** dấu khóa chia sẻ là `workspace_share_locks/{quỹ}` chỉ có mã quỹ và giờ khóa; lý do và ghi chú nằm trong `moderation_locks`, chỉ quản trị viên đọc.
 - **Lý do:** luật Firestore cần đọc dấu khóa khi chủ quỹ tạo link, và chủ quỹ cần đọc nó để thấy câu báo. Đặc tả coi lý do là nhạy cảm, nên không để chung chỗ chủ quỹ đọc được. Không đặt dấu trong chính tài liệu quỹ vì chủ quỹ sửa được tài liệu đó.

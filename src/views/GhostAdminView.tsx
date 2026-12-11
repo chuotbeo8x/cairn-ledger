@@ -48,6 +48,7 @@ import {
 } from '../services/systemAdminService.ts';
 import { DatabaseImportModal } from '../components/DatabaseImportModal.tsx';
 import { AiUsageTodayCard } from '../components/ghost/AiUsageTodayCard.tsx';
+import { PushSendPanel } from '../components/ghost/PushSendPanel.tsx';
 import { UsageStatsCard } from '../components/ghost/UsageStatsCard.tsx';
 import { SupportLookupPanel } from '../components/ghost/SupportLookupPanel.tsx';
 import { ModerationDialog } from '../components/ghost/ModerationDialog.tsx';
@@ -1045,6 +1046,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
               dailyLimit={savedConfig.ai_daily_limit}
               unlimitedUids={savedConfig.ai_vip_uids}
             />
+            <PushSendPanel lang={lang} onBannerChanged={() => void loadAll()} />
           </div>
         )}
 

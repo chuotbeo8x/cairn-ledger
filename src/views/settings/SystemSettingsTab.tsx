@@ -21,6 +21,7 @@ import type { SystemFeedbackCategory } from '../../services/systemAdminService.t
 import { PWAInstallButton } from '../../components/PWAInstallButton.tsx';
 import { ReceiptBackupSettingsCard } from '../../components/receiptBackup/ReceiptBackupSettingsCard.tsx';
 import { SupportCodeCard } from '../../components/settings/SupportCodeCard.tsx';
+import { PushSettingsCard } from '../../components/settings/PushSettingsCard.tsx';
 
 export interface SystemSettingsTabProps {
   lang: Lang;
@@ -655,6 +656,7 @@ export const SystemSettingsTab: React.FC<SystemSettingsTabProps> = ({
         )}
       </form>
 
+      <PushSettingsCard lang={lang} userUid={userUid} isLocalMode={isLocalMode} onToast={onToast} />
       <SupportCodeCard lang={lang} userUid={userUid} isLocalMode={isLocalMode} onToast={onToast} />
     </div>
   </div>

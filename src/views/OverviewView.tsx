@@ -45,9 +45,11 @@ import {
   isSettlementPayoutReversalTx,
   isSettlementPayoutTx,
   toLocalDateKey,
+  type MemberNetPosition,
 } from '../core/ledgerMath.ts';
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { splitPositionsByStanding } from '../core/departedMembers.ts';
 import { confirmPublicPrivacyChange } from '../core/publicPrivacy.ts';
 import { ActionOverflowMenu, OverflowMenuItem } from '../components/ActionOverflowMenu.tsx';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
@@ -294,6 +296,20 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     () => Math.max(1, ...metrics.member_positions.map((p) => Math.abs(p.net_position))),
     [metrics.member_positions],
   );
+
+  // Người còn trong quỹ trước; người đã rời chỉ hiện khi còn nợ hoặc còn được hoàn, gom ở cuối bảng.
+  const memberTableRows = useMemo(() => {
+    const { current, departed } = splitPositionsByStanding(metrics.member_positions, members);
+    const rows: Array<{ kind: 'member'; pos: MemberNetPosition } | { kind: 'departedHeader' }> = current.map(
+      (pos) => ({ kind: 'member' as const, pos }),
+    );
+    if (departed.length > 0) {
+      rows.push({ kind: 'departedHeader' });
+      for (const pos of departed) rows.push({ kind: 'member', pos });
+    }
+    return rows;
+  }, [metrics.member_positions, members]);
+  const departedGroupLabel = isOrg ? t.memberBalances.departedGroupOrg : t.memberBalances.departedGroup;
 
   const memberName = (id: string) =>
     id === SYSTEM_POOL_ID
@@ -1106,7 +1122,18 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
 
           {/* Mobile: stacked cards — balance is the headline, paid/share secondary */}
           <ul className="md:hidden divide-y divide-slate-200/80">
-            {metrics.member_positions.map((pos) => {
+            {memberTableRows.map((row) => {
+              if (row.kind === 'departedHeader') {
+                return (
+                  <li
+                    key="departed-header"
+                    className="px-4 py-2 bg-slate-100/70 text-[11px] font-semibold text-slate-600"
+                  >
+                    {departedGroupLabel}
+                  </li>
+                );
+              }
+              const pos = row.pos;
               const displayName = maskDisplayName(pos.display_name);
               const memberObj = members.find((m) => m.id === pos.member_id);
               const rawAvatarUrl = memberObj?.avatar_url;
@@ -1194,7 +1221,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 </li>
               );
             })}
-            {metrics.member_positions.length === 0 && (
+            {memberTableRows.length === 0 && (
               <li className="py-8 text-center text-xs text-slate-600">
                 {lang === 'vi' ? 'Chưa có thành viên nào.' : 'No members yet.'}
               </li>
@@ -1220,7 +1247,17 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-sm">
-                {metrics.member_positions.map((pos) => {
+                {memberTableRows.map((row) => {
+                  if (row.kind === 'departedHeader') {
+                    return (
+                      <tr key="departed-header" className="bg-slate-100/70">
+                        <td colSpan={4} className="py-2 px-4 text-[11px] font-semibold text-slate-600">
+                          {departedGroupLabel}
+                        </td>
+                      </tr>
+                    );
+                  }
+                  const pos = row.pos;
                   const displayName = maskDisplayName(pos.display_name);
                   const memberObj = members.find((m) => m.id === pos.member_id);
                   const rawAvatarUrl = memberObj?.avatar_url;
@@ -1296,7 +1333,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                     </tr>
                   );
                 })}
-                {metrics.member_positions.length === 0 && (
+                {memberTableRows.length === 0 && (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-xs text-slate-600">
                       {lang === 'vi' ? 'Chưa có thành viên nào.' : 'No members yet.'}

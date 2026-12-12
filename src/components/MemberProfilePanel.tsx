@@ -55,6 +55,7 @@ import {
   updateWorkspaceMember,
 } from '../services/ledger/memberAndSubGroupService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { confirmMemberExit } from '../core/departedMembers.ts';
 
 interface MemberProfilePanelProps {
   workspace: Workspace;
@@ -344,6 +345,19 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
 
   const handleToggleExit = async (nextStatus: 'ACTIVE' | 'EXITED') => {
     if (!actorMember) return;
+    if (
+      nextStatus === 'EXITED' &&
+      !(await confirmMemberExit({
+        member,
+        cycle,
+        members,
+        transactions,
+        currency: workspace.base_currency,
+        lang,
+      }))
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       await setMemberLifecycleStatus({

@@ -314,6 +314,28 @@ describe('OverviewView Hero Card layout and Fund VietQR', () => {
     });
   });
 
+  it('hides departed members at zero and groups departed members with money still open at the bottom', () => {
+    const departedMembers: WorkspaceMember[] = [
+      ...members,
+      { ...members[1], id: 'm3', user_id: '', display_name: 'Cường', status: 'EXITED' },
+      { ...members[1], id: 'm4', user_id: '', display_name: 'Dũng', status: 'EXITED' },
+    ];
+    const departedShare: LedgerTransaction = {
+      ...debtorTransactions[1],
+      id: 'tx_exp_2',
+      server_seq: 3,
+      title: 'Nước uống',
+      original_amount: 30_000,
+      base_amount: 30_000,
+      splits: [{ member_id: 'm3', weight: 1, amount: 30_000 }],
+    };
+    renderOverview({ members: departedMembers, transactions: [...debtorTransactions, departedShare] });
+
+    expect(screen.getAllByText('Đã rời nhóm, còn số dư').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Cường').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Dũng')).toBeNull();
+  });
+
   it('shows Trang chia sẻ as Button 2 and only Mời thành viên (QR) in overflow when there are 0 debtors', async () => {
     renderOverview({ transactions: [] });
 

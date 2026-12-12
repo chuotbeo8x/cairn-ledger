@@ -52,6 +52,7 @@ import {
   updateWorkspaceMember,
 } from '../services/ledger/memberAndSubGroupService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { confirmMemberExit } from '../core/departedMembers.ts';
 import { MemberProfilePanel } from '../components/MemberProfilePanel.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { JoinedSubGroupsBadge, SubGroupMultiSelect } from '../components/SubGroupDropdowns.tsx';
@@ -435,6 +436,19 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
   const handleToggleExit = async (m: WorkspaceMember, nextStatus: 'ACTIVE' | 'EXITED') => {
     if (!actorMember) return;
+    if (
+      nextStatus === 'EXITED' &&
+      !(await confirmMemberExit({
+        member: m,
+        cycle,
+        members,
+        transactions,
+        currency: workspace.base_currency,
+        lang,
+      }))
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       await setMemberLifecycleStatus({

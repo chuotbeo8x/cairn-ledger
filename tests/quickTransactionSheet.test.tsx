@@ -19,6 +19,7 @@ vi.mock('../src/hooks/usePWAInstall.ts', () => ({
 }));
 
 import { QuickTransactionSheet } from '../src/components/QuickTransactionSheet.tsx';
+import { ConfirmHost } from '../src/components/ConfirmHost.tsx';
 import { Cycle, Fund, PaymentAccount, Workspace, WorkspaceMember } from '../src/types/ledger.ts';
 
 afterEach(() => {
@@ -137,6 +138,8 @@ describe('QuickTransactionSheet end-to-end flow', () => {
     const onSuccess = vi.fn();
 
     render(
+      <>
+      <ConfirmHost />
       <QuickTransactionSheet
         open={false}
         onOpenChange={onOpenChange}
@@ -151,7 +154,8 @@ describe('QuickTransactionSheet end-to-end flow', () => {
         simulatedOffline={true}
         onSuccess={onSuccess}
         onOfflineQueued={onOfflineQueued}
-      />,
+      />
+      </>,
     );
 
     // Docked bar shows Options icon button with accessible label "Tùy chọn"
@@ -165,6 +169,12 @@ describe('QuickTransactionSheet end-to-end flow', () => {
 
     const form = input.closest('form')!;
     fireEvent.submit(form);
+
+    // The shared pool is empty, so paying 50k from it asks first; nothing is saved until confirmed.
+    const goAhead = await screen.findByRole('button', { name: 'Vẫn ghi' });
+    expect(screen.getByText(/sẽ làm quỹ âm/)).toBeTruthy();
+    expect(enqueueOfflineMock).not.toHaveBeenCalled();
+    fireEvent.click(goAhead);
 
     await waitFor(() => {
       expect(enqueueOfflineMock).toHaveBeenCalledTimes(1);

@@ -26,6 +26,7 @@ import {
   getMemberSubGroupIds,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
+import { confirmPoolOverdraft } from '../core/poolOverdraft.ts';
 import { computeSha256Hex, parseVietnameseEInvoiceXml } from '../core/exportEngine.ts';
 import { reportClientError } from '../core/errorTelemetry.ts';
 import { getActiveUid } from '../services/ledger/shared.ts';
@@ -63,6 +64,8 @@ interface TransactionComposerProps {
   cycle: Cycle | undefined;
   actorMember: WorkspaceMember | undefined;
   members: WorkspaceMember[];
+  /** Giao dịch của kỳ đang mở, để hỏi lại khi khoản chi làm Quỹ chung âm. */
+  transactions?: LedgerTransaction[];
   subGroups?: SubGroup[];
   funds: Fund[];
   fundPermissions?: FundPermission[];
@@ -87,6 +90,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   cycle,
   actorMember,
   members,
+  transactions = [],
   subGroups = [],
   funds,
   fundPermissions = [],
@@ -582,6 +586,20 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     };
 
     const effectivePayer = resolveEffectivePayer();
+    const poolCanCover = await confirmPoolOverdraft({
+      cycle,
+      members,
+      transactions,
+      txType,
+      payerMemberId: effectivePayer,
+      amount: baseAmount,
+      currency: workspace.base_currency,
+      lang,
+    });
+    if (!poolCanCover) {
+      setSubmitting(false);
+      return;
+    }
     const effectiveSplitMode: SplitMode = needsSplits
       ? isPersonal
         ? 'EQUAL'

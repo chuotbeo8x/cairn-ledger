@@ -3,12 +3,12 @@ import { Check, ChevronDown } from 'lucide-react';
 import {
   Lang,
   SplitMode,
-  SYSTEM_POOL_ID,
   TransactionSplit,
   TxType,
   WorkspaceMember,
 } from '../../types/ledger.ts';
 import { formatCurrency, getMemberSubGroupIds } from '../../core/ledgerMath.ts';
+import { formatText, useDict } from '../../i18n/translations.ts';
 
 export interface MemberSplitGridProps {
   txType: TxType;
@@ -62,6 +62,7 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
   splitPreview,
   memberName,
 }) => {
+  const dict = useDict(lang);
   const isAllSelected =
     activeMembers.length > 0 && selectedBeneficiaries.length === activeMembers.length;
   const shouldCollapseLargeEqual =
@@ -507,15 +508,12 @@ export const MemberSplitGrid: React.FC<MemberSplitGridProps> = ({
         </div>
       )}
 
-      {splitPreview.remainderAmount !== 0 && splitPreview.remainderAssignedTo && (
+      {splitPreview.remainderAmount > 0 && splitPreview.remainderAssignedTo && (
         <p className="text-[11px] text-emerald-700">
-          {splitPreview.remainderAssignedTo === SYSTEM_POOL_ID
-            ? lang === 'vi'
-              ? `Đã làm tròn lên đều cho mọi người; phần dư +${formatCurrency(splitPreview.remainderAmount, baseCurrency)} giữ vào Quỹ chung.`
-              : `Rounded up equally; +${formatCurrency(splitPreview.remainderAmount, baseCurrency)} surplus is kept in the Shared Pool.`
-            : lang === 'vi'
-              ? `Tiền lẻ +${formatCurrency(splitPreview.remainderAmount, baseCurrency)} đã tự cộng cho ${memberName(splitPreview.remainderAssignedTo)} để tổng chia vừa tròn.`
-              : `Rounding remainder +${formatCurrency(splitPreview.remainderAmount, baseCurrency)} added to ${memberName(splitPreview.remainderAssignedTo)} so the total matches evenly.`}
+          {formatText(dict.splitRounding.leftoverTo, {
+            amount: formatCurrency(splitPreview.remainderAmount, baseCurrency),
+            name: memberName(splitPreview.remainderAssignedTo),
+          })}
         </p>
       )}
       {splitPreview.error && (

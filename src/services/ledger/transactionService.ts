@@ -22,6 +22,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from "../../types/ledger.ts";
+import { findSplitShapeProblem } from "../../core/splitIntegrity.ts";
 import {
   generateId,
   getEffectiveWorkspaceRole,
@@ -52,8 +53,8 @@ export function buildEInvoiceLockKey(taxCode?: string, invoiceNumber?: string): 
 
 /**
  * Validates integer split allocation: EXACT_AMOUNT must match `baseAmt` to the cent,
- * while equal/weighted/percentage splits may ceil-round up by at most 1 unit per member
- * with the small surplus retained in the shared pool. Enforces <= 50 splits & finite non-negative amounts.
+ * while equal/weighted/percentage splits may exceed it by at most 1 unit per member (older entries were
+ * ceil-rounded; new ones sum exactly). Shape checks are shared with the balance math via splitIntegrity.
  */
 export function validateTransactionSplitSum(
   baseAmt: number,
@@ -61,18 +62,17 @@ export function validateTransactionSplitSum(
   splitMode: SplitMode,
   transferTag?: string,
 ): void {
-  if (splits.length > 50) {
+  const shapeProblem = findSplitShapeProblem(splits, transferTag);
+  if (shapeProblem === 'TOO_MANY') {
     throw new Error(
       'Mỗi giao dịch chỉ hỗ trợ chia tối đa 50 thành viên. Vui lòng tách thành nhiều phiếu hoặc chia theo nhóm.',
     );
   }
-  for (const s of splits) {
-    if (!Number.isFinite(s.amount)) {
-      throw new Error('Số tiền phân bổ của thành viên không hợp lệ.');
-    }
-    if (transferTag !== 'CARRY_OVER_IN' && Math.round(s.amount) < 0) {
-      throw new Error('Số tiền phân bổ của thành viên không được âm.');
-    }
+  if (shapeProblem === 'BAD_SHAPE') {
+    throw new Error('Số tiền phân bổ của thành viên không hợp lệ.');
+  }
+  if (shapeProblem === 'NEGATIVE') {
+    throw new Error('Số tiền phân bổ của thành viên không được âm.');
   }
   if (splits.length === 0 || transferTag === 'CARRY_OVER_IN') return;
   const splitSum = splits.reduce((acc, s) => acc + Math.round(s.amount), 0);

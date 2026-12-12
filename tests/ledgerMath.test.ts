@@ -21,6 +21,7 @@ import {
   SYSTEM_POOL_ID,
   WorkspaceMember,
 } from '../src/types/ledger.ts';
+import { poolShortfallAfter } from '../src/core/poolOverdraft.ts';
 
 function makeMember(id: string, name: string, overrides: Partial<WorkspaceMember> = {}): WorkspaceMember {
   return {
@@ -102,7 +103,7 @@ function makeTx(id: string, overrides: Partial<LedgerTransaction>): LedgerTransa
 }
 
 describe('calculateSplits', () => {
-  it('rounds EQUAL splits up so members stay equal and surplus stays in Shared Pool', () => {
+  it('splits EQUAL amounts so the parts add up exactly, giving the leftover dong to one person', () => {
     const res = calculateSplits({
       baseAmount: 100,
       mode: 'EQUAL',
@@ -110,9 +111,50 @@ describe('calculateSplits', () => {
       beneficiaries: [{ member_id: 'm1' }, { member_id: 'm2' }, { member_id: 'm3' }],
     });
     expect(res.error).toBeNull();
-    expect(res.splits.map((s) => s.amount)).toEqual([34, 34, 34]);
-    expect(res.remainderAssignedTo).toBe(SYSTEM_POOL_ID);
-    expect(res.remainderAmount).toBe(2);
+    expect(res.splits.map((s) => s.amount)).toEqual([34, 33, 33]);
+    expect(res.splits.reduce((sum, s) => sum + s.amount, 0)).toBe(100);
+    expect(res.remainderAssignedTo).toBe('m1');
+    expect(res.remainderAmount).toBe(1);
+  });
+
+  it('gives the leftover to the payer first when the payer shares the bill', () => {
+    const res = calculateSplits({
+      baseAmount: 100_000,
+      mode: 'EQUAL',
+      payerMemberId: 'm3',
+      beneficiaries: [{ member_id: 'm1' }, { member_id: 'm2' }, { member_id: 'm3' }],
+    });
+    expect(res.splits.map((s) => s.amount)).toEqual([33_333, 33_333, 33_334]);
+    expect(res.remainderAssignedTo).toBe('m3');
+    expect(res.remainderAmount).toBe(1);
+  });
+
+  it('spreads a larger leftover one dong at a time and reports no single receiver', () => {
+    const res = calculateSplits({
+      baseAmount: 10,
+      mode: 'EQUAL',
+      payerMemberId: SYSTEM_POOL_ID,
+      beneficiaries: [{ member_id: 'm1' }, { member_id: 'm2' }, { member_id: 'm3' }, { member_id: 'm4' }],
+    });
+    expect(res.splits.map((s) => s.amount)).toEqual([3, 3, 2, 2]);
+    expect(res.remainderAssignedTo).toBeNull();
+    expect(res.remainderAmount).toBe(0);
+  });
+
+  it('keeps exact totals for many amounts and group sizes', () => {
+    for (const total of [1, 7, 99, 100, 1_000, 99_999, 1_234_567, 10_000_000_001]) {
+      for (let n = 1; n <= 13; n += 1) {
+        const res = calculateSplits({
+          baseAmount: total,
+          mode: 'EQUAL',
+          payerMemberId: SYSTEM_POOL_ID,
+          beneficiaries: Array.from({ length: n }, (_, i) => ({ member_id: `m${i}` })),
+        });
+        const amounts = res.splits.map((s) => s.amount);
+        expect(amounts.reduce((sum, a) => sum + a, 0)).toBe(total);
+        expect(Math.max(...amounts) - Math.min(...amounts)).toBeLessThanOrEqual(1);
+      }
+    }
   });
 
   it('computes WEIGHTED splits and handles zero weight cleanly', () => {
@@ -540,5 +582,130 @@ describe('Wave 1 P0 accounting & helper regressions', () => {
     expect(maskAccountNumber('9988776655')).toBe('••••6655');
     expect(maskAccountNumber('123')).toBe('••••');
     expect(maskAccountNumber('')).toBe('');
+  });
+});
+
+describe('broken split lines (written outside the app)', () => {
+  const members = [makeMember('m1', 'An'), makeMember('m2', 'Bình'), makeMember('m3', 'Chi')];
+  const goodTxs = (): LedgerTransaction[] => [
+    makeTx('t1', {
+      tx_type: 'CONTRIBUTION',
+      payer_member_id: 'm1',
+      base_amount: 500_000,
+      original_amount: 500_000,
+      split_mode: 'NONE',
+    }),
+    makeTx('t2', {
+      tx_type: 'EXPENSE',
+      payer_member_id: SYSTEM_POOL_ID,
+      base_amount: 300_000,
+      original_amount: 300_000,
+      splits: [
+        { member_id: 'm1', weight: 1, amount: 150_000 },
+        { member_id: 'm2', weight: 1, amount: 150_000 },
+      ],
+    }),
+  ];
+
+  it('leaves them out of balances and lists them for the owner', () => {
+    const hiddenNegative = makeTx('bad_negative', {
+      server_seq: 7,
+      tx_type: 'EXPENSE',
+      payer_member_id: 'm1',
+      base_amount: 100_000,
+      original_amount: 100_000,
+      splits: [
+        { member_id: 'm1', weight: 1, amount: 100_000 },
+        { member_id: 'm2', weight: 1, amount: -900_000 },
+        { member_id: 'm3', weight: 1, amount: 900_000 },
+      ],
+    });
+    const overAllocated = makeTx('bad_over', {
+      tx_type: 'EXPENSE',
+      payer_member_id: 'm2',
+      base_amount: 100_000,
+      original_amount: 100_000,
+      splits: [
+        { member_id: 'm1', weight: 1, amount: 100_000 },
+        { member_id: 'm3', weight: 1, amount: 100_000 },
+      ],
+    });
+    const stringAmount = makeTx('bad_shape', {
+      tx_type: 'EXPENSE',
+      payer_member_id: 'm2',
+      base_amount: 100_000,
+      original_amount: 100_000,
+      splits: [
+        { member_id: 'm1', weight: 1, amount: 50_000 },
+        { member_id: 'm3', weight: 1, amount: '50000' as unknown as number },
+      ],
+    });
+
+    const clean = computeCycleMetrics(makeCycle(), members, goodTxs());
+    const withBad = computeCycleMetrics(makeCycle(), members, [
+      ...goodTxs(),
+      hiddenNegative,
+      overAllocated,
+      stringAmount,
+    ]);
+
+    expect(withBad.pool_balance).toBe(clean.pool_balance);
+    expect(withBad.invariant_diff).toBe(0);
+    expect(withBad.member_positions).toEqual(clean.member_positions);
+    expect(withBad.excluded_txs.map((t) => t.id)).toEqual(['bad_negative', 'bad_over', 'bad_shape']);
+    expect(clean.excluded_txs).toEqual([]);
+  });
+
+  it('still counts old transactions rounded up by a few dong', () => {
+    const legacyRoundedUp = makeTx('legacy', {
+      tx_type: 'EXPENSE',
+      payer_member_id: SYSTEM_POOL_ID,
+      base_amount: 100,
+      original_amount: 100,
+      splits: [
+        { member_id: 'm1', weight: 1, amount: 34 },
+        { member_id: 'm2', weight: 1, amount: 34 },
+        { member_id: 'm3', weight: 1, amount: 34 },
+      ],
+    });
+    const metrics = computeCycleMetrics(makeCycle(), members, [...goodTxs(), legacyRoundedUp]);
+    expect(metrics.excluded_txs).toEqual([]);
+  });
+});
+
+describe('poolShortfallAfter', () => {
+  const members = [makeMember('m1', 'An'), makeMember('m2', 'Bình')];
+  const txs: LedgerTransaction[] = [
+    makeTx('t1', {
+      tx_type: 'CONTRIBUTION',
+      payer_member_id: 'm1',
+      base_amount: 200_000,
+      original_amount: 200_000,
+      split_mode: 'NONE',
+    }),
+  ];
+
+  it('reports how far the shared pool would go below zero', () => {
+    const base = { cycle: makeCycle(), members, transactions: txs, payerMemberId: SYSTEM_POOL_ID };
+    expect(poolShortfallAfter({ ...base, txType: 'EXPENSE', amount: 150_000 })).toEqual({
+      balance: 200_000,
+      shortfall: 0,
+    });
+    expect(poolShortfallAfter({ ...base, txType: 'EXPENSE', amount: 250_000 })).toEqual({
+      balance: 200_000,
+      shortfall: 50_000,
+    });
+    expect(
+      poolShortfallAfter({ ...base, txType: 'ADVANCE', payerMemberId: 'm2', amount: 300_000 }).shortfall,
+    ).toBe(100_000);
+  });
+
+  it('does not ask when the money does not come from the shared pool', () => {
+    const base = { cycle: makeCycle(), members, transactions: txs, amount: 900_000 };
+    expect(poolShortfallAfter({ ...base, txType: 'EXPENSE', payerMemberId: 'm1' }).shortfall).toBe(0);
+    expect(poolShortfallAfter({ ...base, txType: 'CONTRIBUTION', payerMemberId: 'm1' }).shortfall).toBe(0);
+    expect(
+      poolShortfallAfter({ ...base, cycle: undefined, txType: 'EXPENSE', payerMemberId: SYSTEM_POOL_ID }).shortfall,
+    ).toBe(0);
   });
 });

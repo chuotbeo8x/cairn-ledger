@@ -203,6 +203,7 @@ describe('Wave 3 (P2) accounting, parser, and pre-flight regressions', () => {
         invariant_diff: 100,
         unsettled_advance_txs: [],
         pending_txs: [],
+        excluded_txs: [],
       },
       [],
       { offlineQueueCount: 2, quarantineCount: 1 },

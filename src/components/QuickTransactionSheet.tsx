@@ -51,6 +51,7 @@ import {
 import { useSpeechInput } from '../hooks/useSpeechInput.ts';
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import { postLedgerTransaction } from '../services/ledger/transactionService.ts';
+import { confirmPoolOverdraft } from '../core/poolOverdraft.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { isLocalStorageMode } from '../lib/localMode.ts';
 
@@ -533,6 +534,18 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     const todayIsoDate = getLocalTodayIso();
     const occurredAtIso =
       selectedDate === todayIsoDate ? new Date().toISOString() : `${selectedDate}T12:00:00.000Z`;
+
+    const poolCanCover = await confirmPoolOverdraft({
+      cycle,
+      members,
+      transactions: recentTransactions,
+      txType,
+      payerMemberId: effectivePayerId,
+      amount: numericAmount,
+      currency: workspace.base_currency,
+      lang,
+    });
+    if (!poolCanCover) return;
 
     setSubmitting(true);
     setError('');

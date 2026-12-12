@@ -827,8 +827,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Giới hạn bản ghi người dùng tự gửi: mã tài liệu phải là tiềnTố_uid_ngày_ô, với ngày là
+    // ngày UTC của máy chủ (cho lệch 1 ngày vì giờ máy khách) và ô trong giới hạn của từng loại.
+    // Ghi lại một ô đã có là sửa, mà sửa bị cấm, nên mỗi người chỉ ghi được bấy nhiêu ô mỗi ngày.
+    // Phía app: src/services/dailySlotIds.ts.
+    function isDailySlotId(docId, prefix, slotPattern) {
+      // int(): aiNowDay() trả về số thực, string() của nó có ".0" nên không khớp mã.
+      let today = int(aiNowDay());
+      return docId.matches('^' + prefix + '_' + request.auth.uid + '_(' +
+        string(today - 1) + '|' + string(today) + '|' + string(today + 1) +
+        ')_' + slotPattern + '$');
+    }
+
     match /system_error_logs/{logId} {
-      allow create: if isSignedIn() && isValidSystemErrorLog(incoming(), logId);
+      // Tối đa 20 bản ghi lỗi mỗi người mỗi ngày (ô 0..19).
+      allow create: if isSignedIn() && isValidSystemErrorLog(incoming(), logId) &&
+        isDailySlotId(logId, 'err', '([0-9]|1[0-9])');
       allow get, list, delete: if isAppAdmin();
       allow update: if false;
     }
@@ -840,8 +854,10 @@ service cloud.firestore {
     }
 
     match /system_feedback/{feedbackId} {
+      // Tối đa 5 góp ý mỗi người mỗi ngày (ô 0..4).
       allow create: if isSignedIn() &&
         isValidSystemFeedback(incoming(), feedbackId) &&
+        isDailySlotId(feedbackId, 'fb', '[0-4]') &&
         incoming().status == 'NEW' &&
         incoming().admin_note == '';
       allow get, list, delete: if isAppAdmin();
@@ -1661,9 +1677,11 @@ service cloud.firestore {
             // Admin / Owner: confirm payment, update paid_amount, close historical requests, or merge member_id
             (isWorkspaceAdmin(workspaceId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['paid_amount', 'status', 'member_id'])) ||
-            // Regular writer: self-report transfer sent (UNPAID/PARTIAL -> VERIFYING only)
+            // Regular writer: self-report transfer sent (UNPAID/PARTIAL -> VERIFYING only),
+            // and only on their own request: the request's member must be linked to the caller.
             (canWorkspaceWrite(workspaceId) &&
               existing().status in ['UNPAID', 'PARTIAL'] &&
+              get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(existing().member_id)).data.user_id == request.auth.uid &&
               incoming().status == 'VERIFYING' &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status']))
           );

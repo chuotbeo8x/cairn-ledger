@@ -22,3 +22,4 @@
 | Nhận thông báo đẩy trên máy (xin quyền, ghi thiết bị, bỏ khi đăng xuất) | `registerPushDevice`, `forgetPushDevice`, `setGeneralOptIn` | `src/services/push/pushService.ts` |
 | Gửi thông báo chung từ máy chủ | `sendPush` (giữ chỗ `push_daily` bằng `createDocument`, gửi FCM, bỏ thiết bị hết hạn) | `api/_lib/pushNotify.ts` |
 | Tạo tài liệu chỉ khi chưa có (chặn bấm hai lần) | `FirestoreRestClient.createDocument` trả `false` nếu đã có | `api/_lib/firestoreRest.ts` |
+| Người đã rời quỹ trong bảng số dư, hỏi lại khi cho rời nhóm, chọn sẵn khi đóng kỳ | `splitPositionsByStanding`, `departedWithBalanceIds`, `confirmMemberExit` | `src/core/departedMembers.ts` |

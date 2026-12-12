@@ -134,6 +134,17 @@ export const translations = {
       confirmShowNames:
         'Hiện tên thật trên trang công khai? Ai có link sẽ thấy tên từng người, số tiền và số tài khoản nhận tiền.',
     },
+    memberExit: {
+      confirmOwes:
+        '{name} còn cần đóng thêm {amount} trong kỳ này. Cho rời nhóm thì khoản này vẫn giữ trong sổ và hiện ở mục "Đã rời nhóm" trên trang Tổng quan cho đến khi thu đủ. Vẫn cho rời nhóm?',
+      confirmOwed:
+        '{name} còn được hoàn lại {amount} trong kỳ này, nên trả lại cho họ trước. Nếu vẫn cho rời nhóm, khoản này vẫn giữ trong sổ và hiện ở mục "Đã rời nhóm" trên trang Tổng quan. Vẫn cho rời nhóm?',
+      confirmAction: 'Vẫn cho rời nhóm',
+    },
+    memberBalances: {
+      departedGroup: 'Đã rời nhóm, còn số dư',
+      departedGroupOrg: 'Đã nghỉ, còn công nợ',
+    },
     vouchers: {
       receiptTitle: 'PHIẾU THU',
       paymentTitle: 'PHIẾU CHI',
@@ -493,6 +504,17 @@ export const translations = {
     publicShare: {
       confirmShowNames:
         "Show real names on the public page? Anyone with the link will see each person's name, amounts and the receiving account number.",
+    },
+    memberExit: {
+      confirmOwes:
+        '{name} still owes {amount} this cycle. If they leave, this stays on the books and shows under "Left the group" on the Overview until it is paid. Let them leave anyway?',
+      confirmOwed:
+        '{name} is still owed {amount} this cycle, so it is best to pay them back first. If they leave, this stays on the books and shows under "Left the group" on the Overview. Let them leave anyway?',
+      confirmAction: 'Let them leave',
+    },
+    memberBalances: {
+      departedGroup: 'Left the group, balance open',
+      departedGroupOrg: 'Left, balance open',
     },
     vouchers: {
       receiptTitle: 'RECEIPT VOUCHER (PHIẾU THU)',

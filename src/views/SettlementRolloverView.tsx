@@ -64,6 +64,7 @@ import {
   undoPaidSettlementSync,
 } from '../services/ledger/cycleAndSettlementService.ts';
 import { useDict } from '../i18n/translations.ts';
+import { departedWithBalanceIds } from '../core/departedMembers.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { findBankByBin } from '../core/vietqr.ts';
 import { describeRolloverBlocker, findRolloverBlockers, willCarryMemberBalance } from '../core/rolloverGuards.ts';
@@ -325,7 +326,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       cycles.map((c) => c.code),
     );
   }, [nextCycleName, initialNextCycle, cycles]);
-  const [exitingIds, setExitingIds] = useState<string[]>([]);
+  // null = người dùng chưa chỉnh: chọn sẵn những người đã rời mà còn số dư.
+  const [exitingOverride, setExitingOverride] = useState<string[] | null>(null);
   const [showExitingPicker, setShowExitingPicker] = useState(false);
   const [qrSettlement, setQrSettlement] = useState<SettlementItem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -356,6 +358,19 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   );
 
   const metrics = useMemo(() => computeCycleMetrics(cycle, members, transactions), [cycle, members, transactions]);
+  const departedExitingIds = useMemo(
+    () => departedWithBalanceIds(metrics.member_positions, members),
+    [metrics.member_positions, members],
+  );
+  const exitingIds = exitingOverride ?? departedExitingIds;
+  const setExitingIds = (update: string[] | ((prev: string[]) => string[])) =>
+    setExitingOverride((prev) => {
+      const base = prev ?? departedExitingIds;
+      return typeof update === 'function' ? update(base) : update;
+    });
+  useEffect(() => {
+    setExitingOverride(null);
+  }, [cycle?.id]);
   const guards = useMemo(
     () =>
       evaluateCyclePreFlightGuards(metrics, unmatchedIncoming, {

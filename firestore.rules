@@ -640,6 +640,18 @@ service cloud.firestore {
         data.created_at is string && data.created_at.size() <= 64;
     }
 
+    function isValidReversalLock(data, workspaceId) {
+      return data.keys().hasAll(['id', 'workspace_id', 'parent_transaction_id', 'transaction_id', 'tx_type', 'created_at']) &&
+        data.keys().hasOnly(['id', 'workspace_id', 'parent_transaction_id', 'transaction_id', 'tx_type', 'created_at']) &&
+        isValidId(data.id) &&
+        data.workspace_id == workspaceId &&
+        isValidId(data.parent_transaction_id) &&
+        data.id == data.parent_transaction_id &&
+        isValidId(data.transaction_id) &&
+        data.tx_type in ['REFUND', 'TRANSFER', 'SETTLE_ADVANCE'] &&
+        data.created_at is string && data.created_at.size() <= 64;
+    }
+
     function isValidReceiptBackup(data, workspaceId, txId) {
       return data.keys().hasAll([
           'id', 'workspace_id', 'transaction_id', 'drive_file_id', 'drive_web_url',
@@ -1793,6 +1805,23 @@ service cloud.firestore {
           canWorkspaceWrite(workspaceId);
         allow update: if false;
         allow delete: if isValidId(workspaceId) && isValidId(einvoiceKey) && (
+          isWorkspaceAdmin(workspaceId) ||
+          (canWorkspaceWrite(workspaceId) &&
+            isValidId(existing().transaction_id) &&
+            exists(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(existing().transaction_id)) &&
+            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(existing().transaction_id)).data.status in ['PENDING', 'REJECTED'])
+        );
+      }
+
+      // Atomic Full-Reversal / Full-Settlement Lock (prevents concurrent double-reversal race conditions)
+      match /reversal_locks/{parentTxId} {
+        allow get: if isValidId(workspaceId) && isValidId(parentTxId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(parentTxId) &&
+          isValidReversalLock(incoming(), workspaceId) && incoming().id == parentTxId &&
+          canWorkspaceWrite(workspaceId);
+        allow update: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(parentTxId) && (
           isWorkspaceAdmin(workspaceId) ||
           (canWorkspaceWrite(workspaceId) &&
             isValidId(existing().transaction_id) &&

@@ -85,13 +85,15 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
   const isOffline = !isLocalStorageMode() && (!browserOnline || simulatedOffline);
   const userPrefs = useMemo(() => loadUserPreferences(), []);
 
+  const counterTxType = parentTx.tx_type === 'TRANSFER' ? 'TRANSFER' : 'REFUND';
+
   const { alreadyRefundedOriginal, alreadyRefundedBase } = useMemo(() => {
     let orig = 0;
     let base = 0;
     for (const item of transactions) {
       if (
         item.status !== 'REJECTED' &&
-        item.tx_type === 'REFUND' &&
+        item.tx_type === counterTxType &&
         item.parent_transaction_id === parentTx.id
       ) {
         orig += item.original_amount;
@@ -99,7 +101,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
       }
     }
     return { alreadyRefundedOriginal: orig, alreadyRefundedBase: base };
-  }, [transactions, parentTx.id]);
+  }, [transactions, parentTx.id, counterTxType]);
 
   const remainingOriginalAmount = Math.max(0, parentTx.original_amount - alreadyRefundedOriginal);
   const remainingBaseAmount = Math.max(0, parentTx.base_amount - alreadyRefundedBase);
@@ -132,8 +134,6 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
     remainingOriginalAmount,
     remainingBaseAmount,
   ]);
-
-  const counterTxType = parentTx.tx_type === 'TRANSFER' ? 'TRANSFER' : 'REFUND';
 
   // Exact locked splits for full reversal; proportional auto-reallocated splits for partial refund
   const effectiveSplits: TransactionSplit[] = useMemo(() => {
@@ -612,7 +612,7 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
             </button>
             <button
               type="submit"
-              disabled={submitting || isOffline}
+              disabled={submitting || isOffline || remainingBaseAmount <= 0 || remainingOriginalAmount <= 0}
               className={`min-h-[44px] px-5 rounded-xl text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors disabled:opacity-50 ${
                 isPartialRefundFlow
                   ? 'bg-emerald-600 hover:bg-emerald-700'

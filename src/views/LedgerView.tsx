@@ -47,7 +47,7 @@ import {
 import { reviewPendingTransaction } from '../services/ledger/transactionService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
-import { LedgerCardView } from '../components/LedgerCardView.tsx';
+import { LedgerCardView, type ParentCounterStatus } from '../components/LedgerCardView.tsx';
 import { ReceiptBackupStatus } from '../components/receiptBackup/ReceiptBackupStatus.tsx';
 import { ActionIconButton } from '../components/ActionIconButton.tsx';
 import { normalizeSearchText } from '../core/searchText.ts';
@@ -207,34 +207,136 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     [transactions],
   );
 
-  const { reversedParentIds, refundedBaseByParentId } = useMemo(() => {
-    const set = new Set<string>();
-    const totals = new Map<string, number>();
+  const parentCounterSummaryById = useMemo(() => {
+    const summary = new Map<
+      string,
+      {
+        refundTotal: number;
+        refundPending: boolean;
+        transferTotal: number;
+        transferPending: boolean;
+        settleTotal: number;
+        settlePending: boolean;
+      }
+    >();
+    const ensure = (parentId: string) => {
+      let entry = summary.get(parentId);
+      if (!entry) {
+        entry = {
+          refundTotal: 0,
+          refundPending: false,
+          transferTotal: 0,
+          transferPending: false,
+          settleTotal: 0,
+          settlePending: false,
+        };
+        summary.set(parentId, entry);
+      }
+      return entry;
+    };
     for (const item of transactions) {
-      if (
-        item.status !== 'REJECTED' &&
-        item.parent_transaction_id &&
-        (item.tx_type === 'REFUND' || item.tx_type === 'TRANSFER')
-      ) {
-        set.add(item.parent_transaction_id);
-        if (item.tx_type === 'REFUND') {
-          totals.set(
-            item.parent_transaction_id,
-            (totals.get(item.parent_transaction_id) ?? 0) + item.base_amount,
-          );
-        }
+      if (item.status === 'REJECTED' || !item.parent_transaction_id) continue;
+      if (item.tx_type === 'REFUND') {
+        const entry = ensure(item.parent_transaction_id);
+        entry.refundTotal += item.base_amount;
+        if (item.status === 'PENDING') entry.refundPending = true;
+      } else if (item.tx_type === 'TRANSFER') {
+        const entry = ensure(item.parent_transaction_id);
+        entry.transferTotal += item.base_amount;
+        if (item.status === 'PENDING') entry.transferPending = true;
+      } else if (item.tx_type === 'SETTLE_ADVANCE') {
+        const entry = ensure(item.parent_transaction_id);
+        entry.settleTotal += item.base_amount;
+        if (item.status === 'PENDING') entry.settlePending = true;
       }
     }
-    return { reversedParentIds: set, refundedBaseByParentId: totals };
+    return summary;
   }, [transactions]);
 
-  const canReverseTx = (tx: LedgerTransaction) =>
-    tx.status === 'APPROVED' &&
-    cycle?.status === 'OPEN' &&
-    !tx.parent_transaction_id &&
-    ((tx.tx_type === 'EXPENSE' && (refundedBaseByParentId.get(tx.id) ?? 0) < tx.base_amount) ||
-      ((tx.tx_type === 'CONTRIBUTION' || (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'INTERNAL')) &&
-        !reversedParentIds.has(tx.id)));
+  const getParentCounterStatus = useCallback(
+    (tx: LedgerTransaction): ParentCounterStatus => {
+      if (tx.parent_transaction_id) return 'NONE';
+      const entry = parentCounterSummaryById.get(tx.id);
+      if (!entry) return 'NONE';
+      if (tx.tx_type === 'EXPENSE') {
+        if (entry.refundTotal <= 0) return 'NONE';
+        if (entry.refundTotal < tx.base_amount) return 'PARTIAL';
+        return entry.refundPending ? 'PENDING_FULL' : 'FULL';
+      }
+      if (tx.tx_type === 'CONTRIBUTION') {
+        if (entry.refundTotal <= 0) return 'NONE';
+        return entry.refundPending ? 'PENDING_FULL' : 'FULL';
+      }
+      if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'INTERNAL') {
+        if (entry.transferTotal <= 0) return 'NONE';
+        return entry.transferPending ? 'PENDING_FULL' : 'FULL';
+      }
+      if (tx.tx_type === 'ADVANCE') {
+        if (entry.settleTotal <= 0) return 'NONE';
+        if (entry.settleTotal < tx.base_amount) return 'PARTIAL';
+        return entry.settlePending ? 'PENDING_FULL' : 'FULL';
+      }
+      return 'NONE';
+    },
+    [parentCounterSummaryById],
+  );
+
+  const canActorCreateCounterTx = useCallback(
+    (tx: LedgerTransaction, counterTxType: TxType): boolean => {
+      if (!actorMember) return false;
+      const wsRole = getEffectiveWorkspaceRole(workspace, actorMember);
+      if (wsRole === 'OWNER' || wsRole === 'ADMIN') return true;
+      if (wsRole === 'VIEWER') return false;
+      const targetFundId = counterTxType === 'TRANSFER' ? tx.to_fund_id || tx.fund_id : tx.fund_id;
+      if (!targetFundId) return true;
+      const matched = fundPermissions.find(
+        (fp) => fp.fund_id === targetFundId && fp.member_id === actorMember.id,
+      );
+      if (!matched) return true;
+      if (matched.role === 'VIEWER') return false;
+      if (
+        matched.role === 'CONTRIBUTOR' &&
+        !['CONTRIBUTION', 'EXPENSE', 'REFUND'].includes(counterTxType)
+      ) {
+        return false;
+      }
+      return true;
+    },
+    [actorMember, workspace, fundPermissions],
+  );
+
+  const canReverseTx = useCallback(
+    (tx: LedgerTransaction): boolean => {
+      if (tx.status !== 'APPROVED' || cycle?.status !== 'OPEN' || Boolean(tx.parent_transaction_id)) {
+        return false;
+      }
+      const status = getParentCounterStatus(tx);
+      if (status === 'FULL' || status === 'PENDING_FULL') return false;
+      if (tx.tx_type === 'EXPENSE') {
+        return canActorCreateCounterTx(tx, 'REFUND');
+      }
+      if (tx.tx_type === 'CONTRIBUTION') {
+        return status === 'NONE' && canActorCreateCounterTx(tx, 'REFUND');
+      }
+      if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'INTERNAL') {
+        return status === 'NONE' && canActorCreateCounterTx(tx, 'TRANSFER');
+      }
+      return false;
+    },
+    [cycle?.status, getParentCounterStatus, canActorCreateCounterTx],
+  );
+
+  const canSettleAdvanceTx = useCallback(
+    (tx: LedgerTransaction): boolean => {
+      if (tx.status !== 'APPROVED' || cycle?.status !== 'OPEN' || tx.tx_type !== 'ADVANCE') {
+        return false;
+      }
+      const status = getParentCounterStatus(tx);
+      if (status === 'FULL' || status === 'PENDING_FULL') return false;
+      return canActorCreateCounterTx(tx, 'SETTLE_ADVANCE');
+    },
+    [cycle?.status, getParentCounterStatus, canActorCreateCounterTx],
+  );
 
   const isInflowTx = useCallback(
     (tx: LedgerTransaction) => {
@@ -1138,7 +1240,33 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                       group.transactions.map((tx) => {
                         const isExpanded = expandedId === tx.id;
                         const isInflow = isInflowTx(tx);
-                        const hasReversal = reversedParentIds.has(tx.id);
+                        const counterStatus = getParentCounterStatus(tx);
+                        const counterStatusLabel =
+                          counterStatus === 'NONE'
+                            ? ''
+                            : tx.tx_type === 'ADVANCE'
+                              ? counterStatus === 'FULL'
+                                ? lang === 'vi'
+                                  ? 'Đã hoàn ứng'
+                                  : 'Settled'
+                                : counterStatus === 'PENDING_FULL'
+                                  ? lang === 'vi'
+                                    ? 'Chờ duyệt hoàn ứng'
+                                    : 'Settlement pending'
+                                  : lang === 'vi'
+                                    ? 'Đã hoàn ứng một phần'
+                                    : 'Partially settled'
+                              : counterStatus === 'FULL'
+                                ? lang === 'vi'
+                                  ? 'Đã hoàn tác'
+                                  : 'Reversed'
+                                : counterStatus === 'PENDING_FULL'
+                                  ? lang === 'vi'
+                                    ? 'Chờ duyệt hoàn tác'
+                                    : 'Reversal pending'
+                                  : lang === 'vi'
+                                    ? 'Đã hoàn một phần'
+                                    : 'Partially refunded';
                         const isSelfMakerOrg =
                           workspace.mode === 'ORGANIZATION' &&
                           tx.status === 'PENDING' &&
@@ -1198,9 +1326,15 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                             · {formatDate(tx.occurred_at)}
                             {tx.transfer_tag && ` · ${transferTagLabel(tx.transfer_tag)}`}
                             {tx.e_invoice_number && ` · ${lang === 'vi' ? 'Hóa đơn' : 'Invoice'} ${tx.e_invoice_tax_code}/${tx.e_invoice_number}`}
-                            {hasReversal && (
-                              <span className="text-amber-800 font-semibold">
-                                {' '}· {lang === 'vi' ? 'Đã có hoàn tác' : 'Reversed'}
+                            {counterStatusLabel && (
+                              <span
+                                className={`font-semibold ${
+                                  tx.tx_type === 'ADVANCE' && counterStatus === 'FULL'
+                                    ? 'text-emerald-700'
+                                    : 'text-amber-800'
+                                }`}
+                              >
+                                {' '}· {counterStatusLabel}
                               </span>
                             )}
                           </div>
@@ -1290,9 +1424,13 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                             <ActionIconButton
                               icon={<RotateCcw className="w-3.5 h-3.5" />}
                               tooltip={
-                                lang === 'vi'
-                                  ? 'Hoàn tác giao dịch (hủy bút toán sai)'
-                                  : 'Reverse transaction'
+                                counterStatus === 'PARTIAL'
+                                  ? lang === 'vi'
+                                    ? 'Hoàn nốt phần còn lại'
+                                    : 'Reverse remaining balance'
+                                  : lang === 'vi'
+                                    ? 'Hoàn tác giao dịch (hủy bút toán sai)'
+                                    : 'Reverse transaction'
                               }
                               onClick={() => onCreateCounterTx(tx, 'reverse')}
                             />
@@ -1325,7 +1463,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                           />
                         )}
 
-                        {tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE' && (
+                        {canSettleAdvanceTx(tx) && (
                           <ActionIconButton
                             icon={<FileCheck2 className="w-3.5 h-3.5" />}
                             tooltip={t.common.settleAdvance}
@@ -1433,12 +1571,13 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
           lang={lang}
           expandedId={expandedId}
           reviewingId={reviewingId}
-          reversedParentIds={reversedParentIds}
+          getParentCounterStatus={getParentCounterStatus}
           memberName={memberName}
           fundName={fundName}
           accountName={accountName}
           isInflowTx={isInflowTx}
           canReverseTx={canReverseTx}
+          canSettleAdvanceTx={canSettleAdvanceTx}
           canApprovePendingTx={canApprovePendingTx}
           canEditPendingTx={canEditPendingTx}
           onToggleExpand={(id) => setExpandedId((prev) => (prev === id ? null : id))}

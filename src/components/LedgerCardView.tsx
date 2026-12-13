@@ -24,6 +24,8 @@ import { formatCurrency } from '../core/ledgerMath.ts';
 import { LedgerDateGroup } from '../core/ledgerDateGroups.ts';
 import { useDict } from '../i18n/translations.ts';
 
+export type ParentCounterStatus = 'NONE' | 'PARTIAL' | 'PENDING_FULL' | 'FULL';
+
 export interface LedgerCardViewProps {
   dateGroups: LedgerDateGroup[];
   collapsedDates: Set<string>;
@@ -34,12 +36,13 @@ export interface LedgerCardViewProps {
   lang: Lang;
   expandedId: string | null;
   reviewingId: string | null;
-  reversedParentIds: Set<string>;
+  getParentCounterStatus: (tx: LedgerTransaction) => ParentCounterStatus;
   memberName: (id: string) => string;
   fundName: (id: string) => string;
   accountName: (id: string) => string;
   isInflowTx: (tx: LedgerTransaction) => boolean;
   canReverseTx: (tx: LedgerTransaction) => boolean;
+  canSettleAdvanceTx: (tx: LedgerTransaction) => boolean;
   canApprovePendingTx: (tx: LedgerTransaction) => boolean;
   canEditPendingTx: (tx: LedgerTransaction) => boolean;
   onToggleExpand: (id: string) => void;
@@ -56,17 +59,18 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
   collapsedDates,
   onToggleDateGroup,
   workspace,
-  cycle,
+  cycle: _cycle,
   actorMember,
   lang,
   expandedId,
   reviewingId,
-  reversedParentIds,
+  getParentCounterStatus,
   memberName,
   fundName,
   accountName,
   isInflowTx,
   canReverseTx,
+  canSettleAdvanceTx,
   canApprovePendingTx,
   canEditPendingTx,
   onToggleExpand,
@@ -218,7 +222,33 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                   const isLast = idx === group.transactions.length - 1;
                   const isExpanded = expandedId === tx.id;
                   const isInflow = isInflowTx(tx);
-                  const hasReversal = reversedParentIds.has(tx.id);
+                  const counterStatus = getParentCounterStatus(tx);
+                  const counterStatusLabel =
+                    counterStatus === 'NONE'
+                      ? ''
+                      : tx.tx_type === 'ADVANCE'
+                        ? counterStatus === 'FULL'
+                          ? lang === 'vi'
+                            ? 'Đã hoàn ứng'
+                            : 'Settled'
+                          : counterStatus === 'PENDING_FULL'
+                            ? lang === 'vi'
+                              ? 'Chờ duyệt hoàn ứng'
+                              : 'Settlement pending'
+                            : lang === 'vi'
+                              ? 'Đã hoàn ứng một phần'
+                              : 'Partially settled'
+                        : counterStatus === 'FULL'
+                          ? lang === 'vi'
+                            ? 'Đã hoàn tác'
+                            : 'Reversed'
+                          : counterStatus === 'PENDING_FULL'
+                            ? lang === 'vi'
+                              ? 'Chờ duyệt hoàn tác'
+                              : 'Reversal pending'
+                            : lang === 'vi'
+                              ? 'Đã hoàn một phần'
+                              : 'Partially refunded';
                   const isSelfMakerOrg =
                     workspace.mode === 'ORGANIZATION' &&
                     tx.status === 'PENDING' &&
@@ -251,7 +281,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                   const showEditPending = Boolean(onEditPendingTx) && canEditPendingTx(tx);
                   const showPendingActions = showApproveActions || showEditPending;
                   const showReverseActions = canReverseTx(tx);
-                  const showSettleAdvance = tx.status === 'APPROVED' && cycle?.status === 'OPEN' && tx.tx_type === 'ADVANCE';
+                  const showSettleAdvance = canSettleAdvanceTx(tx);
                   const hasActions = showPendingActions || showReverseActions || showSettleAdvance;
 
                   return (
@@ -306,11 +336,17 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                                 <span className="font-mono font-medium text-slate-600">#{tx.server_seq}</span>
                                 <span aria-hidden="true" className="text-slate-300">·</span>
                                 <span className="text-slate-600 font-medium">{txTypeLabel(tx.tx_type)}</span>
-                                {hasReversal && (
+                                {counterStatusLabel && (
                                   <>
                                     <span aria-hidden="true" className="text-slate-300">·</span>
-                                    <span className="text-amber-700 font-semibold whitespace-nowrap">
-                                      {lang === 'vi' ? 'Đã hoàn tác' : 'Reversed'}
+                                    <span
+                                      className={`font-semibold whitespace-nowrap ${
+                                        tx.tx_type === 'ADVANCE' && counterStatus === 'FULL'
+                                          ? 'text-emerald-700'
+                                          : 'text-amber-700'
+                                      }`}
+                                    >
+                                      {counterStatusLabel}
                                     </span>
                                   </>
                                 )}
@@ -575,7 +611,15 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
                           className="min-h-[38px] px-3.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>{lang === 'vi' ? 'Hoàn tác' : 'Reverse'}</span>
+                          <span>
+                            {counterStatus === 'PARTIAL'
+                              ? lang === 'vi'
+                                ? 'Hoàn nốt phần còn lại'
+                                : 'Reverse Remainder'
+                              : lang === 'vi'
+                                ? 'Hoàn tác'
+                                : 'Reverse'}
+                          </span>
                         </button>
                       </>
                     )}

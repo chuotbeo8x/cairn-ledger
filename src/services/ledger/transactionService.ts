@@ -192,10 +192,12 @@ interface PreparedLedgerEntry {
   txRef: ReturnType<typeof doc>;
   parentRef: ReturnType<typeof doc> | null;
   einvoiceRef: ReturnType<typeof doc> | null;
+  reversalLockRef: ReturnType<typeof doc> | null;
 }
 
 const PASSTHROUGH_ERROR_PREFIXES = [
   'Hóa đơn điện tử trùng lặp:',
+  'Giao dịch này đã được hoàn tác',
   'Chỉ có thể ',
   'Không tìm thấy ',
   'Số tiền hoàn ',
@@ -276,14 +278,18 @@ function prepareLedgerEntry(params: PostLedgerTransactionParams): PreparedLedger
     einvoiceRef: einvoiceLockKey
       ? doc(db, 'workspaces', params.workspace.id, 'einvoice_index', einvoiceLockKey)
       : null,
+    reversalLockRef: isCappedParentChild(params.txType, params.parentTransactionId)
+      ? doc(db, 'workspaces', params.workspace.id, 'reversal_locks', params.parentTransactionId!)
+      : null,
   };
 }
 
 type LedgerTransactionHandle = Parameters<Parameters<typeof runTransaction>[1]>[0];
 
-/** Loại giao dịch con bị giới hạn tổng theo giao dịch gốc: hoàn tiền và hoàn ứng. */
-function isCappedChildType(txType: TxType): boolean {
-  return txType === "REFUND" || txType === "SETTLE_ADVANCE";
+/** Loại giao dịch con bị giới hạn tổng theo giao dịch gốc: hoàn tiền/hoàn tác, hoàn ứng và hoàn tác chuyển quỹ. */
+export function isCappedParentChild(txType: TxType, parentTransactionId?: string): boolean {
+  if (!parentTransactionId) return false;
+  return txType === "REFUND" || txType === "SETTLE_ADVANCE" || txType === "TRANSFER";
 }
 
 /**
@@ -322,11 +328,22 @@ export function assertWithinParentCap(params: {
   priorTotal: number;
   amount: number;
 }): void {
-  if (!isCappedChildType(params.txType)) return;
+  if (
+    params.txType !== "REFUND" &&
+    params.txType !== "SETTLE_ADVANCE" &&
+    params.txType !== "TRANSFER"
+  ) {
+    return;
+  }
   const total = params.priorTotal + params.amount;
   if (total <= params.parentAmount) return;
   const remaining = Math.max(0, params.parentAmount - params.priorTotal);
-  const label = params.txType === "SETTLE_ADVANCE" ? "Tổng số tiền hoàn ứng" : "Tổng số tiền hoàn";
+  const label =
+    params.txType === "SETTLE_ADVANCE"
+      ? "Tổng số tiền hoàn ứng"
+      : params.txType === "TRANSFER"
+        ? "Tổng số tiền hoàn tác chuyển quỹ"
+        : "Tổng số tiền hoàn";
   throw new Error(
     `${label} (${total}) vượt quá giao dịch gốc (${params.parentAmount}). Phần còn có thể hoàn: ${remaining}.`,
   );
@@ -356,11 +373,11 @@ export async function commitLedgerEntries(options: {
     ? `workspaces/${workspace.id}/transactions/${prepared[0].txId}`
     : `workspaces/${workspace.id}`;
 
-  // Tổng các khoản hoàn / hoàn ứng đã có cho từng giao dịch gốc, đọc từ máy chủ trước khi ghi.
+  // Tổng các khoản hoàn / hoàn ứng / hoàn tác chuyển quỹ đã có cho từng giao dịch gốc, đọc từ máy chủ trước khi ghi.
   const priorChildTotals = new Map<string, number>();
   for (const entry of prepared) {
     const parentId = entry.params.parentTransactionId;
-    if (!parentId || !isCappedChildType(entry.params.txType)) continue;
+    if (!parentId || !isCappedParentChild(entry.params.txType, parentId)) continue;
     const key = `${entry.params.txType}:${parentId}`;
     if (priorChildTotals.has(key)) continue;
     priorChildTotals.set(
@@ -386,24 +403,35 @@ export async function commitLedgerEntries(options: {
       if (options.guard) await options.guard(transaction);
 
       const parentTypes: Array<TxType | ''> = [];
+      const shouldWriteReversalLock: boolean[] = [];
+      const lockedParentIdsInBatch = new Set<string>();
       for (const entry of prepared) {
         let detectedParentType: TxType | '' = '';
+        let willWriteReversalLock = false;
         if (entry.parentRef) {
           const parentSnap = await transaction.get(entry.parentRef);
           if (!parentSnap.exists()) {
             throw new Error("Không tìm thấy giao dịch gốc để thực hiện hoàn tác / hoàn tiền / hoàn ứng.");
           }
           const parentData = parentSnap.data() as LedgerTransaction;
-          const parentMustBeApproved =
-            entry.params.txType === "REFUND" || entry.params.txType === "SETTLE_ADVANCE";
-          if (parentMustBeApproved && parentData.status !== "APPROVED") {
+          const cappedChild = isCappedParentChild(entry.params.txType, entry.params.parentTransactionId);
+          if (cappedChild && parentData.status !== "APPROVED") {
             throw new Error("Chỉ có thể hoàn tác, hoàn tiền hoặc hoàn ứng đối với giao dịch đã được duyệt.");
           }
           detectedParentType = parentData.tx_type;
-          if (entry.params.txType === "REFUND" && entry.baseAmt > parentData.base_amount) {
+          if (
+            (entry.params.txType === "REFUND" || (entry.params.txType === "TRANSFER" && cappedChild)) &&
+            entry.baseAmt > parentData.base_amount
+          ) {
             throw new Error("Số tiền hoàn không được vượt quá số tiền của giao dịch gốc.");
           }
-          if (isCappedChildType(entry.params.txType)) {
+          if (entry.reversalLockRef) {
+            const existingReversalLock = await transaction.get(entry.reversalLockRef);
+            if (existingReversalLock.exists() || lockedParentIdsInBatch.has(parentData.id)) {
+              throw new LedgerGuardError("Giao dịch này đã được hoàn tác / hoàn ứng đủ 100% trước đó.");
+            }
+          }
+          if (cappedChild) {
             const key = `${entry.params.txType}:${parentData.id}`;
             const prior = priorChildTotals.get(key) ?? 0;
             assertWithinParentCap({
@@ -413,10 +441,16 @@ export async function commitLedgerEntries(options: {
               amount: entry.baseAmt,
             });
             // Nhiều khoản con cho cùng một giao dịch gốc trong cùng lần ghi cũng được cộng dồn.
-            priorChildTotals.set(key, prior + entry.baseAmt);
+            const nextTotal = prior + entry.baseAmt;
+            priorChildTotals.set(key, nextTotal);
+            if (entry.reversalLockRef && nextTotal >= parentData.base_amount) {
+              willWriteReversalLock = true;
+              lockedParentIdsInBatch.add(parentData.id);
+            }
           }
         }
         parentTypes.push(detectedParentType);
+        shouldWriteReversalLock.push(willWriteReversalLock);
 
         if (entry.einvoiceRef) {
           const existingLock = await transaction.get(entry.einvoiceRef);
@@ -495,6 +529,16 @@ export async function commitLedgerEntries(options: {
             tax_code: entry.cleanTax,
             invoice_number: entry.cleanInv,
             transaction_id: entry.txId,
+            created_at: now,
+          });
+        }
+        if (shouldWriteReversalLock[idx] && entry.reversalLockRef && entry.params.parentTransactionId) {
+          transaction.set(entry.reversalLockRef, {
+            id: entry.params.parentTransactionId,
+            workspace_id: workspace.id,
+            parent_transaction_id: entry.params.parentTransactionId,
+            transaction_id: entry.txId,
+            tx_type: entry.params.txType,
             created_at: now,
           });
         }
@@ -585,7 +629,7 @@ export async function reviewPendingTransaction(params: {
   if (
     params.decision === 'APPROVED' &&
     params.tx.parent_transaction_id &&
-    isCappedChildType(params.tx.tx_type)
+    isCappedParentChild(params.tx.tx_type, params.tx.parent_transaction_id)
   ) {
     // Kiểm tra lại lúc duyệt: hai yêu cầu hoàn cùng chờ duyệt không được cộng vượt giao dịch gốc.
     const parentRef = doc(db, 'workspaces', params.workspaceId, 'transactions', params.tx.parent_transaction_id);
@@ -617,6 +661,11 @@ export async function reviewPendingTransaction(params: {
     params.decision === 'REJECTED'
       ? buildEInvoiceLockKey(params.tx.e_invoice_tax_code, params.tx.e_invoice_number)
       : '';
+  const reversalLockParentId =
+    params.decision === 'REJECTED' &&
+    isCappedParentChild(params.tx.tx_type, params.tx.parent_transaction_id)
+      ? params.tx.parent_transaction_id
+      : '';
   const statusPatch = {
     status: params.decision,
     approved_by_member_id: params.approver.id,
@@ -645,19 +694,28 @@ export async function reviewPendingTransaction(params: {
     await batch.commit();
   };
   try {
-    if (oldLockKey) {
-      const lockRef = doc(db, 'workspaces', params.workspaceId, 'einvoice_index', oldLockKey);
+    if (oldLockKey || reversalLockParentId) {
+      const einvoiceLockRef = oldLockKey
+        ? doc(db, 'workspaces', params.workspaceId, 'einvoice_index', oldLockKey)
+        : null;
+      const reversalLockRef = reversalLockParentId
+        ? doc(db, 'workspaces', params.workspaceId, 'reversal_locks', reversalLockParentId)
+        : null;
       try {
         await runTransaction(db, async (transaction) => {
-          const lockSnap = await transaction.get(lockRef);
+          const einvoiceSnap = einvoiceLockRef ? await transaction.get(einvoiceLockRef) : null;
+          const reversalSnap = reversalLockRef ? await transaction.get(reversalLockRef) : null;
           transaction.update(txRef, statusPatch);
           transaction.set(auditDocRef, auditLog);
-          if (lockSnap.exists() && lockSnap.data()?.transaction_id === params.tx.id) {
-            transaction.delete(lockRef);
+          if (einvoiceLockRef && einvoiceSnap?.exists() && einvoiceSnap.data()?.transaction_id === params.tx.id) {
+            transaction.delete(einvoiceLockRef);
+          }
+          if (reversalLockRef && reversalSnap?.exists() && reversalSnap.data()?.transaction_id === params.tx.id) {
+            transaction.delete(reversalLockRef);
           }
         });
       } catch {
-        // Fallback if deployed Firestore rules still disallow deleting einvoice_index
+        // Fallback if deployed Firestore rules still disallow deleting lock docs
         await commitStatusWithAudit();
       }
     } else {

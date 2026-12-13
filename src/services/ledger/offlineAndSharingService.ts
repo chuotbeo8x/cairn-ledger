@@ -65,102 +65,118 @@ import { relinkQueuedReceipt } from "../receiptBackup/receiptBackupService.ts";
 // OFFLINE INDEXEDDB SYNC & QUARANTINE
 // ==========================================
 
+export interface OfflineQueueFailure {
+  client_tx_id: string;
+  title: string;
+  error: string;
+}
+
 export async function flushOfflineQueueToServer(params: {
   workspace: Workspace;
   cycles: Cycle[];
   queue: OfflineQueuedTx[];
   actor: WorkspaceMember;
-}): Promise<{ synced: number; quarantined: number }> {
+}): Promise<{ synced: number; quarantined: number; failed: OfflineQueueFailure[] }> {
   let synced = 0;
   let quarantined = 0;
+  const failed: OfflineQueueFailure[] = [];
 
   for (const item of params.queue) {
     if (item.workspace_id !== params.workspace.id) continue;
     const targetCycle = params.cycles.find((c) => c.id === item.cycle_id);
 
-    if (!targetCycle || targetCycle.status !== 'OPEN') {
-      // SYNC_CONFLICT -> Quarantine!
-      const qId = generateId('qnt');
-      const rawPayload = JSON.stringify({
-        splits: item.splits,
-        split_mode: item.split_mode,
-        to_fund_id: item.to_fund_id,
-        to_payment_account_id: item.to_payment_account_id,
-        original_amount: item.original_amount,
-        original_currency: item.original_currency,
-        exchange_rate: item.exchange_rate,
-        e_invoice_tax_code: item.e_invoice_tax_code,
-        e_invoice_number: item.e_invoice_number,
-        receipt_filename: item.receipt_filename,
-        occurred_at: item.occurred_at,
-        notes: item.notes,
-      });
-      const qDoc: SyncQuarantine = {
-        id: qId,
-        workspace_id: params.workspace.id,
-        target_cycle_id: item.cycle_id,
-        client_tx_id: item.client_tx_id,
-        title: item.title.slice(0, 200),
-        tx_type: item.tx_type,
-        base_amount: Math.round(item.base_amount),
-        payer_member_id: item.payer_member_id,
-        fund_id: item.fund_id,
-        payment_account_id: item.payment_account_id,
-        reason: targetCycle
-          ? `Kỳ quỹ đã ${targetCycle.status === 'CLOSED' ? 'khóa sổ' : 'chuyển sang quyết toán'} trong lúc thiết bị mất mạng.`
-          : 'Kỳ quỹ không còn tồn tại trong lúc thiết bị mất mạng.',
-        status: 'QUARANTINED',
-        ...(rawPayload.length <= 4000 ? { payload_json: rawPayload } : {}),
-        created_at: nowIso(),
-      };
-      try {
-        await setDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', qId), qDoc);
-      } catch {
-        // Fallback if deployed Firestore rules omit optional payload_json
-        const { payload_json: _ignored, ...legacyQDoc } = qDoc;
-        await setDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', qId), legacyQDoc);
+    try {
+      if (!targetCycle || targetCycle.status !== 'OPEN') {
+        // SYNC_CONFLICT -> Quarantine!
+        const qId = generateId('qnt');
+        const rawPayload = JSON.stringify({
+          splits: item.splits,
+          split_mode: item.split_mode,
+          to_fund_id: item.to_fund_id,
+          to_payment_account_id: item.to_payment_account_id,
+          original_amount: item.original_amount,
+          original_currency: item.original_currency,
+          exchange_rate: item.exchange_rate,
+          e_invoice_tax_code: item.e_invoice_tax_code,
+          e_invoice_number: item.e_invoice_number,
+          receipt_filename: item.receipt_filename,
+          occurred_at: item.occurred_at,
+          notes: item.notes,
+        });
+        const qDoc: SyncQuarantine = {
+          id: qId,
+          workspace_id: params.workspace.id,
+          target_cycle_id: item.cycle_id,
+          client_tx_id: item.client_tx_id,
+          title: item.title.slice(0, 200),
+          tx_type: item.tx_type,
+          base_amount: Math.round(item.base_amount),
+          payer_member_id: item.payer_member_id,
+          fund_id: item.fund_id,
+          payment_account_id: item.payment_account_id,
+          reason: targetCycle
+            ? `Kỳ quỹ đã ${targetCycle.status === 'CLOSED' ? 'khóa sổ' : 'chuyển sang quyết toán'} trong lúc thiết bị mất mạng.`
+            : 'Kỳ quỹ không còn tồn tại trong lúc thiết bị mất mạng.',
+          status: 'QUARANTINED',
+          ...(rawPayload.length <= 4000 ? { payload_json: rawPayload } : {}),
+          created_at: nowIso(),
+        };
+        try {
+          await setDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', qId), qDoc);
+        } catch {
+          // Fallback if deployed Firestore rules omit optional payload_json
+          const { payload_json: _ignored, ...legacyQDoc } = qDoc;
+          await setDoc(doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', qId), legacyQDoc);
+        }
+        await appendAuditLog({
+          workspaceId: params.workspace.id,
+          actorMemberId: params.actor.id,
+          actorName: params.actor.display_name,
+          action: 'SYNC_CONFLICT_QUARANTINED',
+          entityType: 'SYNC_QUARANTINE',
+          entityId: qId,
+          newSummary: `${item.title} (${item.base_amount}) -> cách ly do kỳ đã khóa`,
+        });
+        await removeOfflineTx(item.client_tx_id);
+        quarantined++;
+      } else {
+        const created = await postLedgerTransaction({
+          txId: item.client_tx_id,
+          workspace: params.workspace,
+          cycle: targetCycle,
+          actorMember: params.actor,
+          txType: item.tx_type,
+          title: item.title,
+          notes: `${item.notes ? item.notes + ' · ' : ''}Đồng bộ từ giao dịch lưu tạm khi mất mạng`,
+          payerMemberId: item.payer_member_id,
+          fundId: item.fund_id,
+          toFundId: item.to_fund_id,
+          paymentAccountId: item.payment_account_id,
+          toPaymentAccountId: item.to_payment_account_id,
+          originalAmount: item.original_amount,
+          originalCurrency: item.original_currency,
+          exchangeRate: item.exchange_rate,
+          baseAmount: item.base_amount,
+          splitMode: item.split_mode,
+          splits: item.splits,
+          eInvoiceTaxCode: item.e_invoice_tax_code,
+          eInvoiceNumber: item.e_invoice_number,
+          receiptFilename: item.receipt_filename,
+          occurredAt: item.occurred_at,
+        });
+        await removeOfflineTx(item.client_tx_id);
+        await relinkQueuedReceipt(item.client_tx_id, created.id);
+        synced++;
       }
-      await appendAuditLog({
-        workspaceId: params.workspace.id,
-        actorMemberId: params.actor.id,
-        actorName: params.actor.display_name,
-        action: 'SYNC_CONFLICT_QUARANTINED',
-        entityType: 'SYNC_QUARANTINE',
-        entityId: qId,
-        newSummary: `${item.title} (${item.base_amount}) -> cách ly do kỳ đã khóa`,
-      });
-      await removeOfflineTx(item.client_tx_id);
-      quarantined++;
-    } else {
-      const created = await postLedgerTransaction({
-        workspace: params.workspace,
-        cycle: targetCycle,
-        actorMember: params.actor,
-        txType: item.tx_type,
+    } catch (err) {
+      failed.push({
+        client_tx_id: item.client_tx_id,
         title: item.title,
-        notes: `${item.notes ? item.notes + ' · ' : ''}Đồng bộ từ giao dịch lưu tạm khi mất mạng`,
-        payerMemberId: item.payer_member_id,
-        fundId: item.fund_id,
-        toFundId: item.to_fund_id,
-        paymentAccountId: item.payment_account_id,
-        toPaymentAccountId: item.to_payment_account_id,
-        originalAmount: item.original_amount,
-        originalCurrency: item.original_currency,
-        exchangeRate: item.exchange_rate,
-        baseAmount: item.base_amount,
-        splitMode: item.split_mode,
-        splits: item.splits,
-        eInvoiceTaxCode: item.e_invoice_tax_code,
-        eInvoiceNumber: item.e_invoice_number,
-        receiptFilename: item.receipt_filename,
-        occurredAt: item.occurred_at,
+        error: err instanceof Error ? err.message : String(err),
       });
-      await removeOfflineTx(item.client_tx_id);
-      await relinkQueuedReceipt(item.client_tx_id, created.id);
-      synced++;
     }
   }
-  return { synced, quarantined };
+  return { synced, quarantined, failed };
 }
 
 export async function resolveQuarantinedItem(params: {

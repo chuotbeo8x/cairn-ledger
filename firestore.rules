@@ -96,6 +96,15 @@ service cloud.firestore {
       return ws != null && isWorkspaceAdminDoc(ws.data);
     }
 
+    function isRestoringWorkspaceOwner(workspaceId) {
+      let wsPath = /databases/$(database)/documents/workspaces/$(workspaceId);
+      return isSignedIn() &&
+        exists(wsPath) &&
+        get(wsPath).data.owner_uid == request.auth.uid &&
+        'restoring' in get(wsPath).data &&
+        get(wsPath).data.restoring == true;
+    }
+
     // Quản trị viên khóa chia sẻ của quỹ (tính năng G): không tạo link công khai, không bật lời mời.
     function isSharingUnlocked(workspaceId) {
       return !exists(/databases/$(database)/documents/workspace_share_locks/$(workspaceId));
@@ -145,7 +154,7 @@ service cloud.firestore {
           'id', 'name', 'mode', 'base_currency', 'approval_required',
           'default_settlement_mode', 'default_rollover_mode', 'owner_uid',
           'member_uids', 'member_emails', 'member_roles', 'next_server_seq',
-          'last_claimed_member_id', 'join_token', 'migrated_pending_claim', 'archived', 'created_at', 'updated_at'
+          'last_claimed_member_id', 'join_token', 'migrated_pending_claim', 'restoring', 'archived', 'created_at', 'updated_at'
         ]) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -161,6 +170,7 @@ service cloud.firestore {
         (!('member_emails' in data) || (data.member_emails is list && data.member_emails.size() <= 50)) &&
         (!('member_roles' in data) || (data.member_roles is map && data.member_roles.size() <= 50)) &&
         (!('migrated_pending_claim' in data) || data.migrated_pending_claim is bool) &&
+        (!('restoring' in data) || data.restoring is bool) &&
         (!('join_token' in data) || (data.join_token is string && (data.join_token == '' || (data.join_token.size() >= 12 && data.join_token.size() <= 64 && data.join_token.matches('^[a-zA-Z0-9_\\-]+$'))))) &&
         data.next_server_seq is int && data.next_server_seq >= 0 &&
         data.last_claimed_member_id is string && data.last_claimed_member_id.size() <= 128 &&
@@ -1082,7 +1092,7 @@ service cloud.firestore {
                 incomingData.member_roles[uid] != 'OWNER') &&
               diffKeys.hasOnly([
                 'name', 'approval_required', 'default_settlement_mode', 'default_rollover_mode',
-                'member_uids', 'member_emails', 'member_roles', 'join_token', 'archived', 'updated_at'
+                'member_uids', 'member_emails', 'member_roles', 'join_token', 'restoring', 'archived', 'updated_at'
               ])) ||
             // Action 2: Owner transferring ownership
             (existingData.owner_uid == uid &&
@@ -1225,7 +1235,11 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'member_emails', 'migrated_pending_claim', 'updated_at']) &&
         incoming().owner_uid == existing().owner_uid &&
         isValidWorkspaceBaseUpdate(existing(), incoming());
-      allow delete: if false;
+      allow delete: if isValidId(workspaceId) &&
+        isSignedIn() &&
+        existing().owner_uid == request.auth.uid &&
+        'restoring' in existing() &&
+        existing().restoring == true;
 
       match /sub_groups/{subGroupId} {
         allow get: if isValidId(workspaceId) && isValidId(subGroupId) && isWorkspaceMember(workspaceId);
@@ -1394,9 +1408,10 @@ service cloud.firestore {
         allow update: if isSignedIn() && existing().status == 'ACTIVE' && 'email' in existing() && canEmailAutoLinkMember(existing(), incoming());
         allow update: if isSignedIn() && existing().status == 'ACTIVE' && existing().member_kind != 'REAL' && existing().user_id == '' && canSecretClaimMember(existing(), incoming());
         allow update: if isSignedIn() && memberId == 'mem_join_' + request.auth.uid && existing().status in ['EXITED', 'ANONYMIZED'] && canReactivateQuickJoinMember(existing(), incoming());
-        allow delete: if isValidId(workspaceId) && isValidId(memberId) &&
-          existing().base_role != 'OWNER' &&
-          isWorkspaceAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(memberId) && (
+          isRestoringWorkspaceOwner(workspaceId) ||
+          (existing().base_role != 'OWNER' && isWorkspaceAdmin(workspaceId))
+        );
       }
 
       // Admin-Only Virtual Member Claim Secrets (strictly unreadable by MEMBER/APPROVER/VIEWER)
@@ -1494,11 +1509,11 @@ service cloud.firestore {
                   incoming().closed_summary.pending_tx_count == existing().closed_summary.pending_tx_count)
               ))
           );
-        allow delete: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(cycleId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
       // DATABASE-LAYER IMMUTABILITY & RBAC: Ledger Transactions
-      // - Hard DELETE is strictly forbidden (allow delete: if false)
+      // - Hard DELETE is strictly forbidden on active funds (allowed only on restoring drafts)
       // - CLOSED cycles strictly reject any new transactions
       // - APPROVED and REJECTED transactions are 100% immutable forever
       // - VIEWER role is strictly read-only
@@ -1658,7 +1673,7 @@ service cloud.firestore {
         allow update: if existing().status == 'PENDING' &&
           incoming().status == 'PENDING' &&
           canEditPendingTransaction(workspaceId, txId, existing(), incoming());
-        allow delete: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(txId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
       match /recurring_rules/{ruleId} {
@@ -1697,7 +1712,7 @@ service cloud.firestore {
               incoming().status == 'VERIFYING' &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status']))
           );
-        allow delete: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(reqId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
       match /unmatched_incoming/{itemId} {
@@ -1712,7 +1727,7 @@ service cloud.firestore {
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'allocated_at']) &&
           canWorkspaceWrite(workspaceId);
-        allow delete: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
       match /settlement_items/{itemId} {
@@ -1740,7 +1755,7 @@ service cloud.firestore {
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'settled_at']) &&
           isWorkspaceAdmin(workspaceId);
-        allow delete: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(debtId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
       match /sync_quarantine/{qId} {
@@ -1773,7 +1788,8 @@ service cloud.firestore {
               'aud_' + incoming().entity_id + '_reject'
             ]) &&
           canWorkspaceWrite(workspaceId);
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(logId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
       match /export_bundles/{bundleId} {

@@ -10,12 +10,15 @@ import {
   FileJson,
   FolderOpen,
   Loader2,
+  RotateCcw,
   Sparkles,
+  Trash2,
   UploadCloud,
   UserCheck,
   X,
 } from 'lucide-react';
 import {
+  deleteIncompleteRestoringWorkspace,
   ImportFundResult,
   ImportProgress,
   importFundToWorkspace,
@@ -25,11 +28,12 @@ import {
   OldDatabaseInspection,
   parseFundHubBackup,
   parseOldDatabase,
+  ResumeableRestoreError,
   syncLegacyGoogleMembersToWorkspace,
 } from '../services/importService.ts';
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { Lang, UserProfile, Workspace, WorkspaceMember } from '../types/ledger.ts';
-import { useDict } from '../i18n/translations.ts';
+import { formatText, useDict } from '../i18n/translations.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
@@ -45,6 +49,8 @@ interface DatabaseImportModalProps {
   lang: Lang;
   /** A backup already read elsewhere (e.g. downloaded from Google Drive): skips the file picker. */
   initialBackupData?: Record<string, unknown> | null;
+  /** Interrupted restoring workspace selected from the directory banner. */
+  resumeWorkspace?: Workspace | null;
   onClose: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onToast: (msg: string) => void;
@@ -61,6 +67,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
   allowLegacyImport = false,
   lang,
   initialBackupData = null,
+  resumeWorkspace = null,
   onClose,
   onSelectWorkspace,
   onToast,
@@ -92,6 +99,20 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
     itemsProcessed: 0,
     totalItems: 0,
   });
+  const [interruptedRestore, setInterruptedRestore] = useState<{
+    kind: 'single' | 'bulk';
+    workspaceId: string;
+    workspaceName: string;
+    entryIndex: number;
+    bulkTotals?: {
+      totalTx: number;
+      totalMembers: number;
+      totalCycles: number;
+      totalExpense: number;
+      lastResult: ImportFundResult | null;
+    };
+  } | null>(null);
+  const [deletingDraft, setDeletingDraft] = useState(false);
 
   // Success result
   const [importResult, setImportResult] = useState<ImportFundResult | null>(null);
@@ -323,12 +344,24 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
     }
   };
 
-  const handleStartNativeImport = async () => {
-    if (step === 'IMPORTING') return;
+  const handleStartNativeImport = async (resumeWsIdOverride?: string) => {
+    if (step === 'IMPORTING' && progress.phase !== 'ERROR') return;
     if (!nativeInspection || !selectedFundId) return;
     const entry = nativeInspection.workspaces.find((w) => w.id === selectedFundId);
     if (!entry) return;
+    const resumeId =
+      resumeWsIdOverride ||
+      (interruptedRestore?.kind === 'single' ? interruptedRestore.workspaceId : undefined) ||
+      resumeWorkspace?.id ||
+      undefined;
     setStep('IMPORTING');
+    setProgress({
+      phase: 'PREPARING',
+      message: '',
+      percent: 8,
+      itemsProcessed: 0,
+      totalItems: 100,
+    });
     try {
       const result = await importNativeWorkspaceBundle({
         entry,
@@ -337,8 +370,10 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
         ownerDisplayName: userProfile?.display_name || 'Chủ quỹ',
         targetWorkspaceName: customWsName.trim() || entry.name,
         preserveArchived,
+        resumeWorkspaceId: resumeId,
         onProgress: (p) => setProgress(p),
       });
+      setInterruptedRestore(null);
       setImportResult(result);
       setStep('SUCCESS');
       onToast(
@@ -347,6 +382,14 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
           : `Restored "${result.workspaceName}" (${result.transactionsImported} transactions)!`,
       );
     } catch (err) {
+      if (err instanceof ResumeableRestoreError) {
+        setInterruptedRestore({
+          kind: 'single',
+          workspaceId: err.workspaceId,
+          workspaceName: err.workspaceName,
+          entryIndex: 0,
+        });
+      }
       setProgress({
         phase: 'ERROR',
         message: (err as Error).message,
@@ -358,17 +401,34 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
     }
   };
 
-  const handleBulkNativeImportAll = async () => {
+  const handleBulkNativeImportAll = async (resumeState?: {
+    startIndex: number;
+    resumeWorkspaceId: string;
+    totalTx: number;
+    totalMembers: number;
+    totalCycles: number;
+    totalExpense: number;
+    lastResult: ImportFundResult | null;
+  }) => {
+    if (step === 'IMPORTING' && progress.phase !== 'ERROR') return;
     if (!nativeInspection || nativeInspection.workspaces.length === 0) return;
     setStep('IMPORTING');
-    let totalTx = 0;
-    let totalMembers = 0;
-    let totalCycles = 0;
-    let totalExpense = 0;
-    let lastResult: ImportFundResult | null = null;
+    setProgress({
+      phase: 'PREPARING',
+      message: '',
+      percent: 8,
+      itemsProcessed: 0,
+      totalItems: 100,
+    });
+    const startIndex = resumeState?.startIndex ?? 0;
+    let totalTx = resumeState?.totalTx ?? 0;
+    let totalMembers = resumeState?.totalMembers ?? 0;
+    let totalCycles = resumeState?.totalCycles ?? 0;
+    let totalExpense = resumeState?.totalExpense ?? 0;
+    let lastResult: ImportFundResult | null = resumeState?.lastResult ?? null;
 
     try {
-      for (let i = 0; i < nativeInspection.workspaces.length; i++) {
+      for (let i = startIndex; i < nativeInspection.workspaces.length; i++) {
         const entry = nativeInspection.workspaces[i];
         const res = await importNativeWorkspaceBundle({
           entry,
@@ -377,6 +437,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
           ownerDisplayName: userProfile?.display_name || 'Chủ quỹ',
           targetWorkspaceName: entry.name,
           preserveArchived,
+          resumeWorkspaceId: i === startIndex ? resumeState?.resumeWorkspaceId : undefined,
           onProgress: (p) =>
             setProgress({
               ...p,
@@ -401,6 +462,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
           totalExpenseAmount: totalExpense,
         });
       }
+      setInterruptedRestore(null);
       setStep('SUCCESS');
       onToast(
         lang === 'vi'
@@ -408,6 +470,19 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
           : `Restored all ${nativeInspection.workspaces.length} workspaces (${totalTx} transactions)!`,
       );
     } catch (err) {
+      if (err instanceof ResumeableRestoreError) {
+        const failedIdx = Math.max(
+          startIndex,
+          nativeInspection.workspaces.findIndex((w) => w.name === err.workspaceName),
+        );
+        setInterruptedRestore({
+          kind: 'bulk',
+          workspaceId: err.workspaceId,
+          workspaceName: err.workspaceName,
+          entryIndex: failedIdx,
+          bulkTotals: { totalTx, totalMembers, totalCycles, totalExpense, lastResult },
+        });
+      }
       setProgress({
         phase: 'ERROR',
         message: (err as Error).message,
@@ -416,6 +491,46 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
         totalItems: 0,
       });
       onToast(`Lỗi khi khôi phục hàng loạt: ${(err as Error).message}`);
+    }
+  };
+
+  const handleResumeInterruptedRestore = async () => {
+    if (!interruptedRestore) return;
+    if (interruptedRestore.kind === 'bulk') {
+      await handleBulkNativeImportAll({
+        startIndex: interruptedRestore.entryIndex,
+        resumeWorkspaceId: interruptedRestore.workspaceId,
+        totalTx: interruptedRestore.bulkTotals?.totalTx ?? 0,
+        totalMembers: interruptedRestore.bulkTotals?.totalMembers ?? 0,
+        totalCycles: interruptedRestore.bulkTotals?.totalCycles ?? 0,
+        totalExpense: interruptedRestore.bulkTotals?.totalExpense ?? 0,
+        lastResult: interruptedRestore.bulkTotals?.lastResult ?? null,
+      });
+      return;
+    }
+    await handleStartNativeImport(interruptedRestore.workspaceId);
+  };
+
+  const handleDeleteInterruptedRestore = async () => {
+    if (!interruptedRestore || deletingDraft) return;
+    setDeletingDraft(true);
+    const target = interruptedRestore;
+    try {
+      await deleteIncompleteRestoringWorkspace(target.workspaceId);
+      setInterruptedRestore(null);
+      setProgress({
+        phase: 'PREPARING',
+        message: '',
+        percent: 0,
+        itemsProcessed: 0,
+        totalItems: 0,
+      });
+      setStep(nativeInspection || inspection ? 'SELECT' : 'SOURCE');
+      onToast(formatText(t.restore.deletedToast, { name: target.workspaceName }));
+    } catch (err) {
+      onToast(formatText(t.restore.deleteFailed, { msg: (err as Error).message }));
+    } finally {
+      setDeletingDraft(false);
     }
   };
 
@@ -474,6 +589,11 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
           {/* STEP 1: CHỌN NGUỒN DỮ LIỆU */}
           {step === 'SOURCE' && (
             <div className="space-y-6">
+              {resumeWorkspace && (
+                <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-950 text-left max-w-xl mx-auto">
+                  {formatText(t.restore.resumeFromFileHint, { name: resumeWorkspace.name })}
+                </div>
+              )}
               <div className="text-center max-w-lg mx-auto py-2">
                 <FileJson className="w-12 h-12 text-blue-500 mx-auto mb-3" />
                 <h3 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -571,6 +691,12 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                 </span>
               </div>
 
+              {resumeWorkspace && (
+                <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-950 text-left">
+                  {formatText(t.restore.resumingLabel, { name: resumeWorkspace.name })}
+                </div>
+              )}
+
               <div className="space-y-2.5">
                 <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   {lang === 'vi' ? 'Chọn quỹ muốn khôi phục (hoặc khôi phục tất cả):' : 'Select a workspace to restore (or restore all):'}
@@ -663,7 +789,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                 {nativeInspection.workspaces.length > 1 && (
                   <button
                     type="button"
-                    onClick={handleBulkNativeImportAll}
+                    onClick={() => void handleBulkNativeImportAll()}
                     className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-all"
                   >
                     <Database className="w-4 h-4" />
@@ -676,7 +802,7 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={handleStartNativeImport}
+                  onClick={() => void handleStartNativeImport()}
                   disabled={!selectedFundId || !customWsName.trim()}
                   className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm transition-all"
                 >
@@ -935,9 +1061,47 @@ export const DatabaseImportModal: React.FC<DatabaseImportModalProps> = ({
               </div>
 
               {progress.phase === 'ERROR' && (
-                <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg text-xs text-red-600 dark:text-red-400 flex items-center gap-2 text-left">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  <span>{progress.message}</span>
+                <div className="space-y-3 text-left">
+                  <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg text-xs text-red-600 dark:text-red-400 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{progress.message}</span>
+                  </div>
+                  {interruptedRestore ? (
+                    <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 space-y-3">
+                      <p className="text-xs text-amber-950 leading-relaxed">
+                        {t.restore.interruptedHint}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={deletingDraft}
+                          onClick={() => void handleResumeInterruptedRestore()}
+                          className="min-h-[38px] px-3.5 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>{t.restore.continueBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingDraft}
+                          onClick={() => void handleDeleteInterruptedRestore()}
+                          className="min-h-[38px] px-3.5 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{deletingDraft ? t.restore.deletingBtn : t.restore.deleteBtn}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setStep(nativeInspection || inspection ? 'SELECT' : 'SOURCE')}
+                      className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>{t.restore.backBtn}</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

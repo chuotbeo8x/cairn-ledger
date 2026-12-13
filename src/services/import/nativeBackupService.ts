@@ -1,4 +1,5 @@
-import { doc, setDoc, writeBatch } from "../../lib/dataStore.ts";
+import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, writeBatch } from "../../lib/dataStore.ts";
+import { deleteWorkspaceSnapshotCache } from "../../core/offlineDb.ts";
 import { auth, db } from "../../lib/firebase.ts";
 import { isLocalStorageMode, LOCAL_USER_UID } from "../../lib/localMode.ts";
 import { getActiveUid } from "../ledger/shared.ts";
@@ -137,7 +138,105 @@ export interface ImportNativeWorkspaceOptions {
   ownerDisplayName?: string;
   targetWorkspaceName?: string;
   preserveArchived?: boolean;
+  resumeWorkspaceId?: string;
   onProgress?: (progress: ImportProgress) => void;
+}
+
+export class ResumeableRestoreError extends Error {
+  workspaceId: string;
+  workspaceName: string;
+  causeError: unknown;
+
+  constructor(causeError: unknown, workspaceId: string, workspaceName: string) {
+    const msg =
+      causeError instanceof Error
+        ? causeError.message
+        : String(causeError || 'Lỗi không xác định khi khôi phục.');
+    super(msg);
+    this.name = 'ResumeableRestoreError';
+    this.workspaceId = workspaceId;
+    this.workspaceName = workspaceName;
+    this.causeError = causeError;
+  }
+}
+
+const RESTORE_SUBCOLLECTIONS = [
+  'sub_groups',
+  'members',
+  'member_secrets',
+  'funds',
+  'fund_permissions',
+  'payment_accounts',
+  'cycles',
+  'transactions',
+  'recurring_rules',
+  'contribution_requests',
+  'unmatched_incoming',
+  'settlement_items',
+  'overdue_debts',
+  'audit_logs',
+] as const;
+
+function fnv1aPair(seed: string): string {
+  let h1 = 0x811c9dc5 >>> 0;
+  let h2 = 0x9e3779b9 >>> 0;
+  for (let i = 0; i < seed.length; i++) {
+    const ch = seed.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(36)}_${h2.toString(36)}`;
+}
+
+export function deterministicRestoreDocId(prefix: string, wsId: string, sourceKey: string): string {
+  return `${prefix}_${fnv1aPair(`${wsId}:${prefix}:${sourceKey}`)}`.slice(0, 64);
+}
+
+/**
+ * Deletes an incomplete restoring:true draft workspace and all partial subcollections cleanly.
+ * Never deletes active workspaces (requires ws.restoring === true).
+ */
+export async function deleteIncompleteRestoringWorkspace(workspaceId: string): Promise<void> {
+  if (!workspaceId) {
+    throw new Error('Thiếu mã quỹ cần xóa.');
+  }
+  const currentUid = getActiveUid();
+  if (!currentUid) {
+    throw new Error('Vui lòng đăng nhập tài khoản trước khi xóa quỹ dở.');
+  }
+
+  const wsRef = doc(db, 'workspaces', workspaceId);
+  const wsSnap = await getDoc(wsRef);
+  if (!wsSnap.exists()) {
+    await deleteWorkspaceSnapshotCache(workspaceId).catch(() => {});
+    return;
+  }
+  const wsData = wsSnap.data() as Workspace;
+  if (!wsData.restoring) {
+    throw new Error('Không thể xóa quỹ đang hoạt động bằng thao tác dọn quỹ dở.');
+  }
+  if (wsData.owner_uid !== currentUid) {
+    throw new Error('Chỉ chủ quỹ mới có quyền xóa quỹ đang khôi phục dở.');
+  }
+
+  for (const subcol of RESTORE_SUBCOLLECTIONS) {
+    const snap = await getDocs(collection(db, 'workspaces', workspaceId, subcol));
+    if (snap.empty) continue;
+    const CHUNK = 400;
+    for (let i = 0; i < snap.docs.length; i += CHUNK) {
+      const slice = snap.docs.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (const d of slice) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
+    }
+  }
+
+  await deleteDoc(wsRef);
+  await deleteWorkspaceSnapshotCache(workspaceId).catch(() => {});
 }
 
 export async function importNativeWorkspaceBundle(
@@ -182,7 +281,10 @@ export async function importNativeWorkspaceBundle(
   const srcOverdue = asArr<OverdueDebt>(rawData.overdue_debts ?? rawData.overdueDebts);
   const srcAuditLogs = asArr<AuditLog>(rawData.audit_logs ?? rawData.auditLogs);
 
-  const newWsId = generateId('ws');
+  const resumeWorkspaceId =
+    typeof options.resumeWorkspaceId === 'string' ? options.resumeWorkspaceId.trim() : '';
+  const isResume = Boolean(resumeWorkspaceId);
+  const newWsId = resumeWorkspaceId || generateId('ws');
   const wsName = (options.targetWorkspaceName || srcWs.name || 'Quỹ khôi phục').trim().slice(0, 120);
   const wsMode: Workspace['mode'] =
     srcWs.mode === 'PERSONAL' || srcWs.mode === 'GROUP' || srcWs.mode === 'ORGANIZATION'
@@ -190,7 +292,8 @@ export async function importNativeWorkspaceBundle(
       : 'GROUP';
   const baseCurrency = String(srcWs.base_currency || 'VND').slice(0, 8);
 
-  // Build deterministic ID remapping tables so restored workspace is 100% isolated from existing docs
+  // Build deterministic ID remapping tables derived from (newWsId, sourceId, index)
+  // so resumed restores never duplicate documents already committed before failure.
   const memberIdMap = new Map<string, string>();
   const subGroupIdMap = new Map<string, string>();
   const fundIdMap = new Map<string, string>();
@@ -198,12 +301,27 @@ export async function importNativeWorkspaceBundle(
   const cycleIdMap = new Map<string, string>();
   const txIdMap = new Map<string, string>();
 
-  for (const m of srcMembers) memberIdMap.set(m.id, generateId('mem'));
-  for (const sg of srcSubGroups) subGroupIdMap.set(sg.id, generateId('sg'));
-  for (const f of srcFunds) fundIdMap.set(f.id, generateId('fnd'));
-  for (const a of srcAccounts) accIdMap.set(a.id, generateId('acc'));
-  for (const c of srcCycles) cycleIdMap.set(c.id, generateId('cyc'));
-  for (const tx of srcTxs) txIdMap.set(tx.id, generateId('tx'));
+  const buildDetIds = <T extends { id?: string }>(
+    items: T[],
+    prefix: string,
+    map: Map<string, string>,
+  ): string[] =>
+    items.map((item, idx) => {
+      const rawId = String(item.id || '').trim();
+      const detId = deterministicRestoreDocId(prefix, newWsId, `${rawId || 'item'}:${idx}`);
+      if (rawId && !map.has(rawId)) {
+        map.set(rawId, detId);
+      }
+      return detId;
+    });
+
+  const detMemberIds = buildDetIds(srcMembers, 'mem', memberIdMap);
+  const detSubGroupIds = buildDetIds(srcSubGroups, 'sg', subGroupIdMap);
+  const detFundIds = buildDetIds(srcFunds, 'fnd', fundIdMap);
+  const detAccIds = buildDetIds(srcAccounts, 'acc', accIdMap);
+  const detCycleIds = buildDetIds(srcCycles, 'cyc', cycleIdMap);
+  const sortedTxs = [...srcTxs].sort((a, b) => (a.server_seq || 0) - (b.server_seq || 0));
+  const detTxIds = buildDetIds(sortedTxs, 'tx', txIdMap);
 
   const mapMember = (id?: string) => {
     if (!id) return '';
@@ -221,11 +339,27 @@ export async function importNativeWorkspaceBundle(
     srcMembers[0]?.id ||
     '';
 
-  const maxSeq = srcTxs.reduce((mx, tx) => Math.max(mx, Math.floor(Number(tx.server_seq) || 0)), 0);
+  const maxSeq = sortedTxs.reduce((mx, tx) => Math.max(mx, Math.floor(Number(tx.server_seq) || 0)), 0);
   const nextServerSeq = Math.max(1, Math.floor(Number(srcWs.next_server_seq) || 0), maxSeq + 1);
 
-  // Phase 1: Create workspace initially single-user (member_uids=[currentUid], archived=false)
-  // with ORGANIZATION approval_required=true enforced by rules so historical cycles/txs can be restored cleanly.
+  // Phase 1: Create workspace initially single-user with restoring:true so it stays hidden
+  // from active fund lists until every subcollection batch and final update completes.
+  let existingWsCreatedAt = '';
+  if (isResume) {
+    const existingWsSnap = await getDoc(doc(db, 'workspaces', newWsId));
+    if (!existingWsSnap.exists()) {
+      throw new Error('Không tìm thấy quỹ đang khôi phục dở để ghi tiếp.');
+    }
+    const existingWs = existingWsSnap.data() as Workspace;
+    if (existingWs.owner_uid !== currentUid) {
+      throw new Error('Chỉ chủ quỹ mới có quyền tiếp tục khôi phục quỹ này.');
+    }
+    if (!existingWs.restoring) {
+      throw new Error('Quỹ này đã hoàn tất khôi phục trước đó.');
+    }
+    existingWsCreatedAt = existingWs.created_at || '';
+  }
+
   const initialWsDoc: Workspace = {
     id: newWsId,
     name: wsName,
@@ -250,59 +384,106 @@ export async function importNativeWorkspaceBundle(
     member_roles: { [currentUid]: 'OWNER' },
     next_server_seq: nextServerSeq,
     last_claimed_member_id: '',
+    restoring: true,
     archived: false,
-    created_at: parseIso(srcWs.created_at, now),
+    created_at: existingWsCreatedAt || parseIso(srcWs.created_at, now),
     updated_at: now,
   };
 
-  onProgress({
-    phase: 'WORKSPACE',
-    message: `Đang tạo không gian quỹ "${wsName}"...`,
-    percent: 16,
-    itemsProcessed: 1,
-    totalItems: 100,
-  });
+  if (!isResume) {
+    onProgress({
+      phase: 'WORKSPACE',
+      message: `Đang tạo không gian quỹ "${wsName}"...`,
+      percent: 16,
+      itemsProcessed: 1,
+      totalItems: 100,
+    });
 
-  await setDoc(doc(db, 'workspaces', newWsId), initialWsDoc);
+    await setDoc(doc(db, 'workspaces', newWsId), initialWsDoc);
+  } else {
+    onProgress({
+      phase: 'WORKSPACE',
+      message: `Đang kiểm tra phần đã ghi của "${wsName}"...`,
+      percent: 16,
+      itemsProcessed: 1,
+      totalItems: 100,
+    });
+  }
 
-  // Helper to commit writes in chunks <= 400
-  const queuedWrites: Array<{ path: [string, ...string[]]; data: Record<string, unknown> }> = [];
-  const flushWrites = async (
-    writes: Array<{ path: [string, ...string[]]; data: Record<string, unknown> }>,
-    phase: ImportProgress['phase'],
-    label: string,
-    startPct: number,
-    endPct: number,
-  ) => {
-    const CHUNK = 400;
-    for (let i = 0; i < writes.length; i += CHUNK) {
-      const slice = writes.slice(i, i + CHUNK);
-      const batch = writeBatch(db);
-      for (const item of slice) {
-        const [first, ...rest] = item.path;
-        batch.set(doc(db, first, ...rest), item.data);
+  try {
+    const existingKeys = new Set<string>();
+    const existingCycleStatuses = new Map<string, string>();
+    const existingTxStatuses = new Map<string, string>();
+
+    if (isResume) {
+      for (const subcol of RESTORE_SUBCOLLECTIONS) {
+        const snap = await getDocs(collection(db, 'workspaces', newWsId, subcol));
+        for (const d of snap.docs) {
+          existingKeys.add(`${subcol}/${d.id}`);
+          if (subcol === 'cycles') {
+            const cData = d.data() as Partial<Cycle>;
+            if (cData.status) existingCycleStatuses.set(d.id, cData.status);
+          } else if (subcol === 'transactions') {
+            const tData = d.data() as Partial<LedgerTransaction>;
+            if (tData.status) existingTxStatuses.set(d.id, tData.status);
+          }
+        }
       }
-      await batch.commit();
-      const frac = Math.min(1, (i + slice.length) / Math.max(1, writes.length));
-      onProgress({
-        phase,
-        message: `${label} (${Math.min(writes.length, i + slice.length)}/${writes.length})...`,
-        percent: Math.round(startPct + (endPct - startPct) * frac),
-        itemsProcessed: Math.min(writes.length, i + slice.length),
-        totalItems: writes.length,
-      });
     }
-  };
 
-  // Phase 2: Prepare members, sub_groups, funds, accounts, and OPEN cycles
-  const finalMemberUids = new Set<string>([currentUid]);
-  const finalMemberEmails = new Set<string>(cleanEmail ? [cleanEmail] : []);
-  const finalMemberRoles: Record<string, WorkspaceMember['base_role']> = { [currentUid]: 'OWNER' };
+    // Helper to commit writes in chunks <= 400 (skipping docs already written before interruption)
+    const queuedWrites: Array<{ path: [string, ...string[]]; data: Record<string, unknown> }> = [];
+    const flushWrites = async (
+      writes: Array<{ path: [string, ...string[]]; data: Record<string, unknown> }>,
+      phase: ImportProgress['phase'],
+      label: string,
+      startPct: number,
+      endPct: number,
+    ) => {
+      const pendingWrites = isResume
+        ? writes.filter((w) => !existingKeys.has(`${w.path[2]}/${w.path[3]}`))
+        : writes;
+      const skipped = writes.length - pendingWrites.length;
+      if (pendingWrites.length === 0) {
+        onProgress({
+          phase,
+          message: `${label} (${writes.length}/${writes.length})...`,
+          percent: endPct,
+          itemsProcessed: writes.length,
+          totalItems: Math.max(1, writes.length),
+        });
+        return;
+      }
+      const CHUNK = 400;
+      for (let i = 0; i < pendingWrites.length; i += CHUNK) {
+        const slice = pendingWrites.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const item of slice) {
+          const [first, ...rest] = item.path;
+          batch.set(doc(db, first, ...rest), item.data);
+        }
+        await batch.commit();
+        const doneTotal = skipped + i + slice.length;
+        const frac = Math.min(1, doneTotal / Math.max(1, writes.length));
+        onProgress({
+          phase,
+          message: `${label} (${Math.min(writes.length, doneTotal)}/${writes.length})...`,
+          percent: Math.round(startPct + (endPct - startPct) * frac),
+          itemsProcessed: Math.min(writes.length, doneTotal),
+          totalItems: Math.max(1, writes.length),
+        });
+      }
+    };
 
-  if (srcMembers.length === 0) {
-    const fallbackOwnerId = generateId('mem');
-    ownerMemberOldId = '__FALLBACK__';
-    memberIdMap.set('__FALLBACK__', fallbackOwnerId);
+    // Phase 2: Prepare members, sub_groups, funds, accounts, and OPEN cycles
+    const finalMemberUids = new Set<string>([currentUid]);
+    const finalMemberEmails = new Set<string>(cleanEmail ? [cleanEmail] : []);
+    const finalMemberRoles: Record<string, WorkspaceMember['base_role']> = { [currentUid]: 'OWNER' };
+
+    if (srcMembers.length === 0) {
+      const fallbackOwnerId = deterministicRestoreDocId('mem', newWsId, '__fallback__');
+      ownerMemberOldId = '__FALLBACK__';
+      memberIdMap.set('__FALLBACK__', fallbackOwnerId);
     const ownerMem: WorkspaceMember = {
       id: fallbackOwnerId,
       workspace_id: newWsId,
@@ -327,8 +508,9 @@ export async function importNativeWorkspaceBundle(
       data: ownerMem as unknown as Record<string, unknown>,
     });
   } else {
-    for (const m of srcMembers) {
-      const newMid = memberIdMap.get(m.id)!;
+    for (let idx = 0; idx < srcMembers.length; idx++) {
+      const m = srcMembers[idx];
+      const newMid = detMemberIds[idx];
       const isImportingOwner = m.id === ownerMemberOldId;
       const nextRole: WorkspaceMember['base_role'] = isImportingOwner
         ? 'OWNER'
@@ -412,8 +594,9 @@ export async function importNativeWorkspaceBundle(
     }
   }
 
-  for (const sg of srcSubGroups) {
-    const newSgId = subGroupIdMap.get(sg.id)!;
+  for (let idx = 0; idx < srcSubGroups.length; idx++) {
+    const sg = srcSubGroups[idx];
+    const newSgId = detSubGroupIds[idx];
     queuedWrites.push({
       path: ['workspaces', newWsId, 'sub_groups', newSgId],
       data: {
@@ -428,8 +611,9 @@ export async function importNativeWorkspaceBundle(
     });
   }
 
-  for (const f of srcFunds) {
-    const newFid = fundIdMap.get(f.id)!;
+  for (let idx = 0; idx < srcFunds.length; idx++) {
+    const f = srcFunds[idx];
+    const newFid = detFundIds[idx];
     queuedWrites.push({
       path: ['workspaces', newWsId, 'funds', newFid],
       data: {
@@ -445,8 +629,9 @@ export async function importNativeWorkspaceBundle(
     });
   }
 
-  for (const fp of srcFundPerms) {
-    const newFpId = generateId('fp');
+  for (let idx = 0; idx < srcFundPerms.length; idx++) {
+    const fp = srcFundPerms[idx];
+    const newFpId = deterministicRestoreDocId('fp', newWsId, `${fp.fund_id || ''}:${fp.member_id || ''}:${idx}`);
     queuedWrites.push({
       path: ['workspaces', newWsId, 'fund_permissions', newFpId],
       data: {
@@ -463,8 +648,9 @@ export async function importNativeWorkspaceBundle(
     });
   }
 
-  for (const a of srcAccounts) {
-    const newAccId = accIdMap.get(a.id)!;
+  for (let idx = 0; idx < srcAccounts.length; idx++) {
+    const a = srcAccounts[idx];
+    const newAccId = detAccIds[idx];
     queuedWrites.push({
       path: ['workspaces', newWsId, 'payment_accounts', newAccId],
       data: {
@@ -487,7 +673,7 @@ export async function importNativeWorkspaceBundle(
   let fallbackCycleId = '';
 
   if (srcCycles.length === 0) {
-    fallbackCycleId = generateId('cyc');
+    fallbackCycleId = deterministicRestoreDocId('cyc', newWsId, '__fallback__');
     queuedWrites.push({
       path: ['workspaces', newWsId, 'cycles', fallbackCycleId],
       data: {
@@ -509,8 +695,9 @@ export async function importNativeWorkspaceBundle(
       },
     });
   } else {
-    for (const c of srcCycles) {
-      const newCid = cycleIdMap.get(c.id)!;
+    for (let idx = 0; idx < srcCycles.length; idx++) {
+      const c = srcCycles[idx];
+      const newCid = detCycleIds[idx];
       if (!fallbackCycleId) fallbackCycleId = newCid;
       const origStatus: Cycle['status'] =
         c.status === 'OPEN' || c.status === 'SETTLING' || c.status === 'CLOSED' ? c.status : 'OPEN';
@@ -562,9 +749,8 @@ export async function importNativeWorkspaceBundle(
   let totalContributionAmount = 0;
 
   const srcTxById = new Map(srcTxs.map((t) => [t.id, t]));
-  const sortedTxs = [...srcTxs].sort((a, b) => (a.server_seq || 0) - (b.server_seq || 0));
   sortedTxs.forEach((tx, idx) => {
-    const newTxId = txIdMap.get(tx.id) || generateId('tx');
+    const newTxId = detTxIds[idx];
     const mappedCycleId = cycleIdMap.get(tx.cycle_id) || fallbackCycleId;
     const txType = normalizeRestoredTxType(tx.tx_type);
     const baseAmount = Math.max(0, Math.round(Number(tx.base_amount) || 0));
@@ -654,10 +840,11 @@ export async function importNativeWorkspaceBundle(
   // Phase 4: Secondary collections (recurring rules, collections, unmatched, settlements, overdue, audit logs)
   const secondaryWrites: Array<{ path: [string, ...string[]]; data: Record<string, unknown> }> = [];
 
-  for (const r of srcRecurring) {
+  for (let idx = 0; idx < srcRecurring.length; idx++) {
+    const r = srcRecurring[idx];
     const amt = Math.round(Number(r.amount) || 0);
     if (amt <= 0) continue;
-    const id = generateId('rr');
+    const id = deterministicRestoreDocId('rr', newWsId, `${r.id || ''}:${idx}`);
     secondaryWrites.push({
       path: ['workspaces', newWsId, 'recurring_rules', id],
       data: {
@@ -686,8 +873,9 @@ export async function importNativeWorkspaceBundle(
     });
   }
 
-  for (const cr of srcContribReqs) {
-    const id = generateId('cr');
+  for (let idx = 0; idx < srcContribReqs.length; idx++) {
+    const cr = srcContribReqs[idx];
+    const id = deterministicRestoreDocId('cr', newWsId, `${cr.id || ''}:${idx}`);
     secondaryWrites.push({
       path: ['workspaces', newWsId, 'contribution_requests', id],
       data: {
@@ -713,10 +901,11 @@ export async function importNativeWorkspaceBundle(
     });
   }
 
-  for (const ui of srcUnmatched) {
+  for (let idx = 0; idx < srcUnmatched.length; idx++) {
+    const ui = srcUnmatched[idx];
     const amt = Math.round(Number(ui.amount) || 0);
     if (amt <= 0) continue;
-    const id = generateId('ui');
+    const id = deterministicRestoreDocId('ui', newWsId, `${ui.id || ''}:${idx}`);
     secondaryWrites.push({
       path: ['workspaces', newWsId, 'unmatched_incoming', id],
       data: {
@@ -738,10 +927,11 @@ export async function importNativeWorkspaceBundle(
     });
   }
 
-  for (const st of srcSettlements) {
+  for (let idx = 0; idx < srcSettlements.length; idx++) {
+    const st = srcSettlements[idx];
     const amt = Math.round(Number(st.amount) || 0);
     if (amt <= 0) continue;
-    const id = generateId('set');
+    const id = deterministicRestoreDocId('set', newWsId, `${st.id || ''}:${idx}`);
     secondaryWrites.push({
       path: ['workspaces', newWsId, 'settlement_items', id],
       data: {
@@ -761,10 +951,11 @@ export async function importNativeWorkspaceBundle(
     });
   }
 
-  for (const od of srcOverdue) {
+  for (let idx = 0; idx < srcOverdue.length; idx++) {
+    const od = srcOverdue[idx];
     const amt = Math.round(Number(od.amount) || 0);
     if (amt <= 0) continue;
-    const id = generateId('od');
+    const id = deterministicRestoreDocId('od', newWsId, `${od.id || ''}:${idx}`);
     secondaryWrites.push({
       path: ['workspaces', newWsId, 'overdue_debts', id],
       data: {
@@ -782,8 +973,10 @@ export async function importNativeWorkspaceBundle(
   }
 
   // Restore up to 250 latest audit logs + append a restore audit event
-  for (const log of srcAuditLogs.slice(0, 250)) {
-    const id = generateId('aud');
+  const logsToRestore = srcAuditLogs.slice(0, 250);
+  for (let idx = 0; idx < logsToRestore.length; idx++) {
+    const log = logsToRestore[idx];
+    const id = deterministicRestoreDocId('aud', newWsId, `${log.id || ''}:${idx}`);
     secondaryWrites.push({
       path: ['workspaces', newWsId, 'audit_logs', id],
       data: {
@@ -802,7 +995,7 @@ export async function importNativeWorkspaceBundle(
     });
   }
 
-  const restoreAuditId = generateId('aud');
+  const restoreAuditId = deterministicRestoreDocId('aud', newWsId, '__restore_summary__');
   secondaryWrites.push({
     path: ['workspaces', newWsId, 'audit_logs', restoreAuditId],
     data: {
@@ -833,8 +1026,11 @@ export async function importNativeWorkspaceBundle(
   });
 
   const PHASE5_CHUNK = 400;
-  for (let i = 0; i < rejectedTxRestores.length; i += PHASE5_CHUNK) {
-    const slice = rejectedTxRestores.slice(i, i + PHASE5_CHUNK);
+  const pendingRejectedRestores = isResume
+    ? rejectedTxRestores.filter((item) => existingTxStatuses.get(item.newTxId) !== 'REJECTED')
+    : rejectedTxRestores;
+  for (let i = 0; i < pendingRejectedRestores.length; i += PHASE5_CHUNK) {
+    const slice = pendingRejectedRestores.slice(i, i + PHASE5_CHUNK);
     const rejBatch = writeBatch(db);
     const ts = nowIso();
     for (const item of slice) {
@@ -847,8 +1043,11 @@ export async function importNativeWorkspaceBundle(
     await rejBatch.commit();
   }
 
-  for (let i = 0; i < cyclesToFinalize.length; i += PHASE5_CHUNK) {
-    const slice = cyclesToFinalize.slice(i, i + PHASE5_CHUNK);
+  const pendingCyclesToFinalize = isResume
+    ? cyclesToFinalize.filter((cyc) => existingCycleStatuses.get(cyc.newCycleId) !== cyc.status)
+    : cyclesToFinalize;
+  for (let i = 0; i < pendingCyclesToFinalize.length; i += PHASE5_CHUNK) {
+    const slice = pendingCyclesToFinalize.slice(i, i + PHASE5_CHUNK);
     const cycBatch = writeBatch(db);
     for (const cyc of slice) {
       cycBatch.update(doc(db, 'workspaces', newWsId, 'cycles', cyc.newCycleId), {
@@ -862,6 +1061,7 @@ export async function importNativeWorkspaceBundle(
   const finalWsBatch = writeBatch(db);
   finalWsBatch.update(doc(db, 'workspaces', newWsId), {
     approval_required: wsMode === 'ORGANIZATION' ? true : Boolean(srcWs.approval_required),
+    restoring: false,
     archived: options.preserveArchived ? Boolean(srcWs.archived) : false,
     member_uids: Array.from(finalMemberUids).slice(0, 50),
     member_emails: Array.from(finalMemberEmails).slice(0, 50),
@@ -889,5 +1089,9 @@ export async function importNativeWorkspaceBundle(
     settlementsImported: srcSettlements.length,
     contributionRequestsImported: srcContribReqs.length,
   };
+  } catch (err) {
+    if (err instanceof ResumeableRestoreError) throw err;
+    throw new ResumeableRestoreError(err, newWsId, wsName);
+  }
 }
 

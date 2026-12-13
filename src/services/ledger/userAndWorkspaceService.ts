@@ -224,6 +224,7 @@ export function subscribeUserWorkspaces(
   onData: (workspaces: Workspace[]) => void,
   onError: (err: Error) => void,
   email?: string,
+  onRestoring?: (restoringWorkspaces: Workspace[]) => void,
 ) {
   const byUid = new Map<string, Workspace>();
   const byEmail = new Map<string, Workspace>();
@@ -238,8 +239,15 @@ export function subscribeUserWorkspaces(
     if (disposed) return;
     hasEmitted = true;
     const merged = new Map<string, Workspace>([...byEmail, ...byUid]);
+    const restoringList: Workspace[] = [];
     const list = Array.from(merged.values())
       .filter((w) => {
+        if (w.restoring) {
+          if (w.owner_uid === uid) {
+            restoringList.push(w);
+          }
+          return false;
+        }
         // Hide funds migrated on behalf of others from the migrator's own dashboard
         if (
           w.migrated_pending_claim &&
@@ -251,6 +259,9 @@ export function subscribeUserWorkspaces(
         return true;
       })
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    if (onRestoring) {
+      onRestoring(restoringList.sort((a, b) => b.created_at.localeCompare(a.created_at)));
+    }
     onData(list);
   };
 

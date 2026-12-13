@@ -97,6 +97,7 @@ export interface Workspace {
   last_claimed_member_id: string;
   join_token?: string;
   migrated_pending_claim?: boolean;
+  restoring?: boolean;
   archived: boolean;
   created_at: string;
   updated_at: string;

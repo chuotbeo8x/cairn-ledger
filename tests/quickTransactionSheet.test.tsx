@@ -19,6 +19,7 @@ vi.mock('../src/hooks/usePWAInstall.ts', () => ({
 }));
 
 import { QuickTransactionSheet } from '../src/components/QuickTransactionSheet.tsx';
+import { ConfirmHost } from '../src/components/ConfirmHost.tsx';
 import { Cycle, Fund, PaymentAccount, Workspace, WorkspaceMember } from '../src/types/ledger.ts';
 
 afterEach(() => {
@@ -137,6 +138,8 @@ describe('QuickTransactionSheet end-to-end flow', () => {
     const onSuccess = vi.fn();
 
     render(
+      <>
+      <ConfirmHost />
       <QuickTransactionSheet
         open={false}
         onOpenChange={onOpenChange}
@@ -151,7 +154,8 @@ describe('QuickTransactionSheet end-to-end flow', () => {
         simulatedOffline={true}
         onSuccess={onSuccess}
         onOfflineQueued={onOfflineQueued}
-      />,
+      />
+      </>,
     );
 
     // Docked bar shows Options icon button with accessible label "Tùy chọn"
@@ -165,6 +169,12 @@ describe('QuickTransactionSheet end-to-end flow', () => {
 
     const form = input.closest('form')!;
     fireEvent.submit(form);
+
+    // The shared pool is empty, so paying 50k from it asks first; nothing is saved until confirmed.
+    const goAhead = await screen.findByRole('button', { name: 'Vẫn ghi' });
+    expect(screen.getByText(/sẽ làm quỹ âm/)).toBeTruthy();
+    expect(enqueueOfflineMock).not.toHaveBeenCalled();
+    fireEvent.click(goAhead);
 
     await waitFor(() => {
       expect(enqueueOfflineMock).toHaveBeenCalledTimes(1);
@@ -248,6 +258,48 @@ describe('QuickTransactionSheet end-to-end flow', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Ăn uống' })).toBeTruthy();
     });
+  });
+
+  it('in a P2P fund with an empty pool, defaults the payer to the recorder and hides the shared pool', async () => {
+    const p2pCycle: Cycle = { ...cycle, settlement_mode: 'P2P_ONLY' };
+    render(
+      <>
+      <ConfirmHost />
+      <QuickTransactionSheet
+        open={true}
+        onOpenChange={vi.fn()}
+        onExpandToFull={vi.fn()}
+        workspace={workspace}
+        cycle={p2pCycle}
+        actorMember={members[0]}
+        members={members}
+        funds={funds}
+        accounts={accounts}
+        lang="vi"
+        simulatedOffline={true}
+        onSuccess={vi.fn()}
+        onOfflineQueued={vi.fn()}
+      />
+      </>,
+    );
+
+    expect(screen.queryByRole('button', { name: /Quỹ trả/i })).toBeNull();
+    const payerBtn = screen.getByRole('button', { name: /An \(Tôi\)/ });
+    fireEvent.click(payerBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Bình' })).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: 'Quỹ chung' })).toBeNull();
+
+    // A member pays, so the empty pool is not touched and no overdraft question appears.
+    const input = screen.getAllByPlaceholderText(/Gõ nhanh/i)[0];
+    fireEvent.change(input, { target: { value: '50k cafe sáng' } });
+    fireEvent.submit(input.closest('form')!);
+    await waitFor(() => {
+      expect(enqueueOfflineMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByRole('button', { name: 'Vẫn ghi' })).toBeNull();
+    expect(enqueueOfflineMock.mock.calls[0][0]).toMatchObject({ payer_member_id: 'm1' });
   });
 
   it('renders Hôm nay and Danh mục in a 2-column row without Quỹ trả in PERSONAL mode', () => {

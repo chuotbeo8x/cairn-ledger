@@ -2,6 +2,27 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-13 · Nguồn chi theo cơ chế quyết toán của quỹ
+- **Quyết định:** khi ghi khoản chi ở quỹ Nhóm, nguồn chi hiện ra và nguồn mặc định đi theo cơ chế quyết toán của kỳ. Qua Quỹ chung: mặc định Quỹ chung, thành viên trả thì ghi là chi hộ, quỹ hoàn lại. P2P: mặc định người đang ghi, Quỹ chung chỉ hiện khi quỹ còn tiền. Kết hợp: hiện cả hai, mặc định Quỹ chung nếu quỹ còn tiền, không thì người đang ghi. Chi cố định định kỳ ở quỹ P2P do người tạo quy tắc trả. Một hàm dùng chung `src/core/expenseSource.ts` cho form đầy đủ, Ghi nhanh, chi định kỳ và bản nháp trợ lý.
+- **Lý do:** form cũ luôn mặc định Quỹ chung. Ở quỹ P2P thường không ai đóng tiền vào quỹ, nên một khoản chi để nguyên mặc định làm quỹ âm, kẹt lúc kết chuyển và bảng chuyển khoản bắt thành viên trả cho "Quỹ chung".
+- **Dữ liệu cũ:** không đổi. Sửa khoản cũ vẫn giữ nguồn chi đang có. Đổi kỳ sang P2P khi quỹ đang âm thì Cài đặt hiện câu nhắc đổi nguồn chi các khoản đó.
+- **Không chọn:** kiểm tra nguồn chi trong luật Firestore (phải đọc thêm tài liệu kỳ, luật giao dịch thành viên đã sát giới hạn 1000 biểu thức; đây là chỗ giúp ghi đúng, không phải chỗ bảo mật); ẩn hẳn Quỹ chung ở P2P (quỹ có thể còn tiền từ trước khi đổi cơ chế).
+
+## 2026-12-13 · Chia đều cộng tiền lẻ cho một người, tổng khớp từng đồng
+- **Quyết định:** chia đều, theo trọng số hay theo phần trăm thì mỗi người nhận phần làm tròn xuống, rồi phần lẻ còn lại cộng từng đồng cho người có phần lẻ lớn nhất (người trả tiền được ưu tiên khi bằng nhau). Tổng các phần chia luôn đúng bằng số tiền.
+- **Lý do:** cách cũ làm tròn lên cho mọi người, nên tổng chia lớn hơn số tiền vài đồng và phần dư "nằm" trong Quỹ chung, khó giải thích khi đối chiếu. Giao dịch cũ không sửa lại; khi tính số dư vẫn chấp nhận tổng vượt tối đa một đồng mỗi dòng.
+- **Không chọn:** giữ làm tròn lên; cộng phần lẻ cho Quỹ chung.
+
+## 2026-12-13 · Giao dịch có dòng chia tiền sai bị bỏ khỏi số dư, không chặn bằng luật
+- **Quyết định:** khi tính số dư (`computeCycleMetrics`, `computeFundAndAccountBalances`), giao dịch có dòng chia âm, sai dạng, quá 50 dòng hoặc tổng chia vượt số tiền bị bỏ qua; chủ quỹ thấy khung cảnh báo ở Tổng quan. Lúc ghi trong app vẫn chặn như cũ, dùng chung một hàm kiểm tra.
+- **Lý do:** luật Firestore chỉ kiểm được dòng đầu, dòng thứ hai và dòng cuối, và luật của giao dịch nặng nhất đã sát giới hạn 1000 biểu thức, nên không thêm kiểm tra từng dòng vào luật được. Giao dịch sai chỉ có thể đến từ việc ghi thẳng lên ngoài app.
+- **Không chọn:** kiểm tra từng dòng trong luật (vượt giới hạn); chuyển việc ghi giao dịch sang máy chủ (thay đổi lớn).
+
+## 2026-12-13 · Giới hạn nhật ký lỗi và góp ý bằng mã tài liệu theo ngày
+- **Quyết định:** mã tài liệu nhật ký lỗi và góp ý phải là `err_` / `fb_` + mã người dùng + ngày + số ô. Mỗi người 20 ô lỗi và 5 ô góp ý mỗi ngày; luật cấm sửa nên một ô chỉ ghi được một lần.
+- **Lý do:** chặn được người cố ghi thật nhiều từ ngoài app mà không cần thêm bộ đếm hay máy chủ.
+- **Không chọn:** bộ đếm theo ngày giống `/ai_usage` (phải ghi hai tài liệu mỗi lần); không giới hạn.
+
 ## 2026-12-11 · File index Firestore khớp với database Enterprise
 - **Quyết định:** database `fundhubdb` là bản Enterprise, nên bỏ phần cấu hình index cho từng trường (`transactions.created_at`) khỏi `firestore.indexes.json`. Ghi lại 7 index cũ và chính sách tự xoá (TTL) của `notifications.expiresAt` đang có trên dự án, để lệnh deploy không đòi xoá chúng nữa. Deploy index bằng `--non-interactive` để không bao giờ tự xoá.
 - **Lý do:** bản Enterprise từ chối cập nhật cấu hình index của trường (lỗi 400), và truy vấn ở bản này không bắt buộc có index. Lần deploy ngày 11/12 đã lỡ xoá 7 index không có trong file.

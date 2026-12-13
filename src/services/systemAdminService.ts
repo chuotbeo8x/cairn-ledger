@@ -20,6 +20,15 @@ import type {
   Workspace,
   WorkspaceInvite,
 } from '../types/ledger.ts';
+import {
+  ERROR_LOG_SLOTS_PER_DAY,
+  FEEDBACK_SLOTS_PER_DAY,
+  makeDailySlotId,
+  markDailySlotUsed,
+  nextDailySlot,
+  resetDailySlotCounters,
+  utcDayIndex,
+} from './dailySlotIds.ts';
 
 export interface SystemAdminRecord {
   uid: string;
@@ -127,6 +136,7 @@ export function resetSystemAdminCachesForTests(): void {
   pushedErrorFingerprints.clear();
   pushedErrorCount = 0;
   lastFeedbackSentAt = 0;
+  resetDailySlotCounters();
 }
 
 /** Checks `/system_admins/{uid}` directly; returns record only when `active === true`. */
@@ -305,10 +315,16 @@ export async function pushClientErrorToFirestore(
   const fingerprint = `${record.source}:${record.code || ''}:${record.message.slice(0, 120)}`;
   if (pushedErrorFingerprints.has(fingerprint)) return;
 
+  // Luật Firestore chỉ nhận mỗi người ERROR_LOG_SLOTS_PER_DAY bản ghi lỗi mỗi ngày (xem dailySlotIds.ts).
+  const day = utcDayIndex();
+  const slot = nextDailySlot('err', cleanUid, day, ERROR_LOG_SLOTS_PER_DAY);
+  if (slot === null) return;
+
   pushedErrorFingerprints.add(fingerprint);
   pushedErrorCount += 1;
+  markDailySlotUsed('err', cleanUid, day, slot);
 
-  const id = makeLogId('err');
+  const id = makeDailySlotId('err', cleanUid, day, slot);
   const payload: SystemErrorLogRecord = {
     id,
     uid: cleanUid.slice(0, 128),
@@ -535,9 +551,7 @@ export async function submitUserFeedback(params: {
   }
 
   const now = nowIso();
-  const id = makeLogId('fb');
-  const record: SystemFeedbackRecord = {
-    id,
+  const baseRecord: Omit<SystemFeedbackRecord, 'id'> = {
     uid: cleanUid.slice(0, 128),
     category:
       params.category === 'BUG' ||
@@ -554,9 +568,29 @@ export async function submitUserFeedback(params: {
     updated_at: now,
   };
 
-  await setDoc(doc(db, 'system_feedback', id), record);
-  lastFeedbackSentAt = nowMs;
-  return record;
+  // Luật Firestore chỉ nhận mỗi người FEEDBACK_SLOTS_PER_DAY góp ý mỗi ngày (xem dailySlotIds.ts).
+  // Ô bị từ chối thường là ô thiết bị khác đã dùng, nên thử ô kế tiếp.
+  const day = utcDayIndex(nowMs);
+  for (;;) {
+    const slot = nextDailySlot('fb', cleanUid, day, FEEDBACK_SLOTS_PER_DAY);
+    if (slot === null) {
+      throw new Error(
+        `Hôm nay bạn đã gửi đủ ${FEEDBACK_SLOTS_PER_DAY} góp ý. Ngày mai bạn gửi tiếp được.`,
+      );
+    }
+    const id = makeDailySlotId('fb', cleanUid, day, slot);
+    const record: SystemFeedbackRecord = { id, ...baseRecord };
+    try {
+      await setDoc(doc(db, 'system_feedback', id), record);
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code !== 'permission-denied') throw err;
+      markDailySlotUsed('fb', cleanUid, day, slot);
+      continue;
+    }
+    markDailySlotUsed('fb', cleanUid, day, slot);
+    lastFeedbackSentAt = nowMs;
+    return record;
+  }
 }
 
 export async function fetchSystemFeedbacks(maxItems = 100): Promise<SystemFeedbackRecord[]> {

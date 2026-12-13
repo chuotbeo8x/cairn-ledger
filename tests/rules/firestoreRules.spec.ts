@@ -959,6 +959,9 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_approver'), baseMemberDoc('m_approver', 'uid_approver', 'APPROVER'));
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
       await setDoc(doc(db, 'workspaces/ws_1/contribution_requests/req_1'), {
         id: 'req_1',
         workspace_id: 'ws_1',
@@ -1013,7 +1016,18 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       }),
     );
 
-    // MEMBER can self-report transfer sent: UNPAID -> VERIFYING only
+    const approverDb = testEnv
+      .authenticatedContext('uid_approver', { email: 'appr@example.com', email_verified: true })
+      .firestore();
+
+    // Another writer cannot report "transfer sent" on someone else's request
+    await assertFails(
+      updateDoc(doc(approverDb, 'workspaces/ws_1/contribution_requests/req_1'), {
+        status: 'VERIFYING',
+      }),
+    );
+
+    // MEMBER can self-report transfer sent on their own request: UNPAID -> VERIFYING only
     await assertSucceeds(
       updateDoc(doc(memberDb, 'workspaces/ws_1/contribution_requests/req_1'), {
         status: 'VERIFYING',
@@ -2360,6 +2374,62 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       await assertFails(getDoc(doc(ghost, 'push_daily/2026-12-11')));
       await assertFails(deleteDoc(doc(ghost, 'push_daily/2026-12-11')));
       await assertFails(getDoc(doc(userCtx('uid_lan'), 'push_sends/p1')));
+    });
+  });
+
+  describe('daily limits on user-sent error logs and feedback', () => {
+    const day = Math.floor(Date.now() / 86_400_000);
+    const errorLog = (id: string, uid: string) => ({
+      id,
+      uid,
+      source: 'Runtime',
+      code: '',
+      message: 'Boom',
+      route: '/',
+      created_at: NOW,
+    });
+    const feedback = (id: string, uid: string) => ({
+      id,
+      uid,
+      category: 'BUG',
+      message: 'Nút bị lỗi',
+      contact: '',
+      diagnostic_summary: '',
+      status: 'NEW',
+      admin_note: '',
+      created_at: NOW,
+      updated_at: NOW,
+    });
+
+    it('accepts only the caller own slot ids for today and never a slot twice', async () => {
+      const db = testEnv
+        .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+        .firestore();
+      const errId = (slot: number, d = day, uid = 'uid_member') => `err_${uid}_${d}_${slot}`;
+
+      await assertSucceeds(setDoc(doc(db, `system_error_logs/${errId(0)}`), errorLog(errId(0), 'uid_member')));
+      await assertSucceeds(setDoc(doc(db, `system_error_logs/${errId(19)}`), errorLog(errId(19), 'uid_member')));
+      // Writing the same slot again is an update, which is never allowed.
+      await assertFails(setDoc(doc(db, `system_error_logs/${errId(0)}`), errorLog(errId(0), 'uid_member')));
+      await assertFails(setDoc(doc(db, `system_error_logs/${errId(20)}`), errorLog(errId(20), 'uid_member')));
+      await assertFails(setDoc(doc(db, `system_error_logs/${errId(1, day - 5)}`), errorLog(errId(1, day - 5), 'uid_member')));
+      await assertFails(
+        setDoc(doc(db, `system_error_logs/${errId(1, day, 'uid_other')}`), errorLog(errId(1, day, 'uid_other'), 'uid_member')),
+      );
+      await assertFails(setDoc(doc(db, 'system_error_logs/err_free_id'), errorLog('err_free_id', 'uid_member')));
+    });
+
+    it('allows at most five feedback posts per person per day', async () => {
+      const db = testEnv
+        .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+        .firestore();
+      const fbId = (slot: number) => `fb_uid_member_${day}_${slot}`;
+      for (let slot = 0; slot < 5; slot += 1) {
+        await assertSucceeds(setDoc(doc(db, `system_feedback/${fbId(slot)}`), feedback(fbId(slot), 'uid_member')));
+      }
+      await assertFails(setDoc(doc(db, `system_feedback/${fbId(5)}`), feedback(fbId(5), 'uid_member')));
+      await assertFails(setDoc(doc(db, `system_feedback/${fbId(0)}`), feedback(fbId(0), 'uid_member')));
+      await assertFails(setDoc(doc(db, 'system_feedback/fb_random'), feedback('fb_random', 'uid_member')));
     });
   });
 });

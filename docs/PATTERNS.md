@@ -23,3 +23,7 @@
 | Gửi thông báo chung từ máy chủ | `sendPush` (giữ chỗ `push_daily` bằng `createDocument`, gửi FCM, bỏ thiết bị hết hạn) | `api/_lib/pushNotify.ts` |
 | Tạo tài liệu chỉ khi chưa có (chặn bấm hai lần) | `FirestoreRestClient.createDocument` trả `false` nếu đã có | `api/_lib/firestoreRest.ts` |
 | Người đã rời quỹ trong bảng số dư, hỏi lại khi cho rời nhóm, chọn sẵn khi đóng kỳ | `splitPositionsByStanding`, `departedWithBalanceIds`, `confirmMemberExit` | `src/core/departedMembers.ts` |
+| Kiểm tra dòng chia tiền của giao dịch (lúc ghi và lúc tính số dư) | `findSplitShapeProblem`, `isCountableTransaction`, `partitionCountableTransactions`; `computeCycleMetrics` trả `excluded_txs` cho khung `ExcludedTransactionsNotice` | `src/core/splitIntegrity.ts`, `src/components/ExcludedTransactionsNotice.tsx` |
+| Nguồn chi được hiện và mặc định theo cơ chế quyết toán (form chi, Ghi nhanh, chi định kỳ) | `getEffectiveSettlementMode`, `getExpenseSourcePolicy`, `coerceExpensePayer`, `getRecurringExpensePayerId`; tên cơ chế cho ô chọn: `getSettlementModeOptions(t.settlementModes)` | `src/core/expenseSource.ts` |
+| Hỏi lại khi khoản chi làm Quỹ chung âm | `await confirmPoolOverdraft({ ... })` trước khi ghi; `poolShortfallAfter` để tính | `src/core/poolOverdraft.ts` |
+| Giới hạn số bản ghi mỗi người gửi lên mỗi ngày (nhật ký lỗi, góp ý) | Mã tài liệu `tiềnTố_uid_ngày_ô`: `nextDailySlot`, `markDailySlotUsed`, `makeDailySlotId`; luật `isDailySlotId` | `src/services/dailySlotIds.ts`, `firestore.rules` |

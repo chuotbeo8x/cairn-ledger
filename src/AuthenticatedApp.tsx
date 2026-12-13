@@ -3036,6 +3036,7 @@ export function AuthenticatedApp({
             cycle={activeCycle}
             actorMember={actorMember}
             members={wsData.members}
+            transactions={wsData.transactions}
             subGroups={wsData.subGroups}
             funds={wsData.funds}
             fundPermissions={wsData.fundPermissions}

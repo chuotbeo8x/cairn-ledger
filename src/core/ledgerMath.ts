@@ -17,6 +17,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
+import { partitionCountableTransactions } from './splitIntegrity.ts';
 
 /**
  * Resolves a member's authoritative RBAC role from the workspace document first
@@ -345,10 +346,9 @@ export function resolveMemberId(memberId: string, members: WorkspaceMember[]): s
 }
 
 /**
- * Canonical integer split calculation with fair ceiling rounding.
- * Equal/weighted/percentage shares round UP (`Math.ceil`) so identical weights
- * always pay the exact same amount, and any small positive surplus (`allocatedSum - total`)
- * stays in `SYSTEM_POOL_ID` (the shared fund) rather than penalizing one member.
+ * Canonical integer split calculation. Equal/weighted/percentage shares always sum exactly to the
+ * amount: whole parts first, then leftover units one by one (largest fraction first, payer wins ties).
+ * remainderAssignedTo names the member who got the leftover when exactly one member got it all.
  */
 export function calculateSplits(params: {
   baseAmount: number;
@@ -413,32 +413,36 @@ export function calculateSplits(params: {
     return { splits: [], remainderAssignedTo: null, remainderAmount: 0, error: 'Tổng số suất chia phải lớn hơn 0' };
   }
 
-  const count = sorted.length;
-  const rawSplits: TransactionSplit[] = sorted.map((b, idx) => {
-    let amount = 0;
-    if (total > 0 && weights[idx] > 0) {
-      if (params.mode === 'EQUAL') {
-        amount = Math.floor((total + count - 1) / count);
-      } else {
-        const exact = (total * weights[idx]) / totalWeight;
-        const eps = Math.max(1e-9, exact * 1e-12);
-        amount = Math.ceil(exact - eps);
-      }
-    }
-    return {
-      member_id: b.member_id,
-      weight: weights[idx],
-      amount,
-    };
-  });
+  // Mỗi người nhận phần nguyên, phần lẻ còn lại chia từng đồng cho người có phần lẻ lớn nhất,
+  // nên tổng các dòng chia luôn đúng bằng số tiền. Hòa nhau thì người trả tiền nhận trước, rồi theo mã.
+  const exactShares = weights.map((w) => (total * w) / totalWeight);
+  const amounts = exactShares.map((x) => Math.floor(x + Math.max(1e-9, x * 1e-12)));
+  const wholeParts = [...amounts];
+  const leftover = total - amounts.reduce((acc, a) => acc + a, 0);
+  const order = sorted
+    .map((b, idx) => ({ idx, isPayer: b.member_id === params.payerMemberId, fraction: exactShares[idx] - amounts[idx] }))
+    .filter((o) => weights[o.idx] > 0)
+    .sort((a, b) => b.fraction - a.fraction || Number(b.isPayer) - Number(a.isPayer) || a.idx - b.idx);
+  for (let k = 0; k < leftover && order.length > 0; k++) {
+    amounts[order[k % order.length].idx] += 1;
+  }
+  // Sai số dấu phẩy động hiếm khi làm phần nguyên vượt tổng: trả lại từ người có phần lẻ nhỏ nhất.
+  for (let k = 0; k < -leftover && order.length > 0; k++) {
+    amounts[order[order.length - 1 - (k % order.length)].idx] -= 1;
+  }
 
-  const allocatedSum = rawSplits.reduce((acc, s) => acc + s.amount, 0);
-  const poolSurplus = Math.max(0, allocatedSum - total);
+  const splits: TransactionSplit[] = sorted.map((b, idx) => ({
+    member_id: b.member_id,
+    weight: weights[idx],
+    amount: amounts[idx],
+  }));
+  const extraReceivers = splits.filter((s, idx) => s.amount > wholeParts[idx]);
+  const singleReceiver = leftover > 0 && extraReceivers.length === 1 ? extraReceivers[0].member_id : null;
 
   return {
-    splits: rawSplits,
-    remainderAssignedTo: poolSurplus > 0 ? SYSTEM_POOL_ID : null,
-    remainderAmount: poolSurplus,
+    splits,
+    remainderAssignedTo: singleReceiver,
+    remainderAmount: singleReceiver ? leftover : 0,
     error: null,
   };
 }
@@ -469,6 +473,8 @@ export interface CycleLedgerMetrics {
   invariant_diff: number; // Must be 0: (SUM(Net_i) - CarryOverNet) + (UnallocatedIn - UnallocatedOut) === PoolBalance - OpeningPool
   unsettled_advance_txs: LedgerTransaction[];
   pending_txs: LedgerTransaction[];
+  /** Giao dịch có dòng chia tiền sai nên không được tính (chỉ có thể do ai đó ghi thẳng ngoài app). */
+  excluded_txs: LedgerTransaction[];
 }
 
 const REFUND_PARENT_TYPES: readonly TxType[] = ['CONTRIBUTION', 'ADVANCE', 'SETTLE_ADVANCE', 'EXPENSE'];
@@ -637,8 +643,9 @@ export function classifyCashBookEntry(
 export function computeCycleMetrics(
   cycle: Cycle | undefined,
   members: WorkspaceMember[],
-  transactions: LedgerTransaction[],
+  allTransactions: LedgerTransaction[],
 ): CycleLedgerMetrics {
+  const { countable: transactions, excluded } = partitionCountableTransactions(allTransactions);
   const activeMembers = members.filter((m) => m.status !== 'MERGED');
   const posMap = new Map<string, MemberNetPosition>();
 
@@ -892,6 +899,7 @@ export function computeCycleMetrics(
     invariant_diff: invariantDiff,
     unsettled_advance_txs: unsettledAdvanceTxs,
     pending_txs: pendingTxs,
+    excluded_txs: cycle ? excluded.filter((t) => t.cycle_id === cycle.id) : excluded,
   };
 }
 
@@ -1169,12 +1177,15 @@ export function evaluateCyclePreFlightGuards(
 export function computeFundAndAccountBalances(
   funds: Fund[],
   accounts: PaymentAccount[],
-  transactions: LedgerTransaction[],
-  allTransactions?: LedgerTransaction[],
+  transactionsInput: LedgerTransaction[],
+  allTransactionsInput?: LedgerTransaction[],
 ): {
   fundBalances: Map<string, { inflow: number; outflow: number; balance: number }>;
   accountBalances: Map<string, number>;
 } {
+  // Bỏ qua giao dịch có dòng chia sai giống hệt computeCycleMetrics, để số quỹ và số tài khoản luôn khớp nhau.
+  const transactions = partitionCountableTransactions(transactionsInput).countable;
+  const allTransactions = allTransactionsInput && partitionCountableTransactions(allTransactionsInput).countable;
   const totalOpeningBalance = accounts.reduce((sum, a) => sum + a.opening_balance, 0);
   const fundBalances = new Map<string, { inflow: number; outflow: number; balance: number }>();
   const primaryFundIndex = funds.length > 0 ? Math.max(0, funds.findIndex((f) => f.is_active)) : -1;

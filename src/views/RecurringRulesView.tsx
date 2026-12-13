@@ -22,6 +22,7 @@ import {
 } from '../services/ledger/recurringAndCollectionService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
+import { getEffectiveSettlementMode, getRecurringExpensePayerId } from '../core/expenseSource.ts';
 
 interface RecurringRulesViewProps {
   workspace: Workspace;
@@ -135,7 +136,12 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
         currency: workspace.base_currency,
         fundId: fundId || funds[0]?.id || '',
         paymentAccountId: accountId || accounts[0]?.id || '',
-        payerMemberId: isPersonal && ruleKind === 'CONTRIBUTION_CALL' ? actorMember.id : SYSTEM_POOL_ID,
+        payerMemberId:
+          isPersonal && ruleKind === 'CONTRIBUTION_CALL'
+            ? actorMember.id
+            : ruleKind === 'FIXED_EXPENSE'
+              ? getRecurringExpensePayerId(getEffectiveSettlementMode(workspace, cycle), actorMember.id)
+              : SYSTEM_POOL_ID,
         splitMode: isGroup ? splitMode : 'NONE',
         cadence,
         dayOfPeriod,

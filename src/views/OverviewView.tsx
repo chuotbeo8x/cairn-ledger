@@ -50,6 +50,7 @@ import {
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { splitPositionsByStanding } from '../core/departedMembers.ts';
+import { ExcludedTransactionsNotice } from '../components/ExcludedTransactionsNotice.tsx';
 import { confirmPublicPrivacyChange } from '../core/publicPrivacy.ts';
 import { ActionOverflowMenu, OverflowMenuItem } from '../components/ActionOverflowMenu.tsx';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
@@ -400,6 +401,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
 
   return (
     <div className="space-y-5">
+      {isAdmin && (
+        <ExcludedTransactionsNotice
+          transactions={metrics.excluded_txs}
+          currency={workspace.base_currency}
+          lang={lang}
+        />
+      )}
       {/* HERO 2-COLUMN SPLIT: Obsidian Balance Anchor + Cashflow Pulse & Fund Health */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Contextual Mode Focal Balance Card */}

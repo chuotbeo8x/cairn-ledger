@@ -16,6 +16,7 @@ import { reviewPendingTransaction } from '../services/ledger/transactionService.
 import { updateWorkspaceSettings } from '../services/ledger/userAndWorkspaceService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
+import { getSettlementModeOptions } from '../core/expenseSource.ts';
 
 interface GovernanceAdvancesViewProps {
   workspace: Workspace;
@@ -365,11 +366,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                     }
                   }}
                   className="w-full"
-                  options={[
-                    { value: 'POOL_ONLY', label: lang === 'vi' ? 'Tập trung qua Quỹ chung' : 'Shared Pool Only' },
-                    { value: 'P2P_ONLY', label: lang === 'vi' ? 'Chuyển trực tiếp giữa thành viên' : 'Direct Member Transfers' },
-                    { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ chung & Chi hộ' : 'Pool & Direct Combined' },
-                  ]}
+                  options={getSettlementModeOptions(t.settlementModes)}
                 />
               )}
             </div>

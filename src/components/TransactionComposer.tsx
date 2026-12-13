@@ -20,12 +20,15 @@ import {
 import {
   calculateSplits,
   computeBaseAmount,
+  computeCycleMetrics,
   formatCurrency,
   generateId,
   getLocalTodayIso,
   getMemberSubGroupIds,
   toLocalDateKey,
 } from '../core/ledgerMath.ts';
+import { confirmPoolOverdraft } from '../core/poolOverdraft.ts';
+import { coerceExpensePayer, getEffectiveSettlementMode, getExpenseSourcePolicy } from '../core/expenseSource.ts';
 import { computeSha256Hex, parseVietnameseEInvoiceXml } from '../core/exportEngine.ts';
 import { reportClientError } from '../core/errorTelemetry.ts';
 import { getActiveUid } from '../services/ledger/shared.ts';
@@ -40,7 +43,7 @@ import {
   postLedgerTransaction,
   updatePendingTransaction,
 } from '../services/ledger/transactionService.ts';
-import { useDict } from '../i18n/translations.ts';
+import { formatText, useDict } from '../i18n/translations.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { loadUserPreferences } from '../core/userPreferences.ts';
@@ -63,6 +66,8 @@ interface TransactionComposerProps {
   cycle: Cycle | undefined;
   actorMember: WorkspaceMember | undefined;
   members: WorkspaceMember[];
+  /** Giao dịch của kỳ đang mở, để hỏi lại khi khoản chi làm Quỹ chung âm. */
+  transactions?: LedgerTransaction[];
   subGroups?: SubGroup[];
   funds: Fund[];
   fundPermissions?: FundPermission[];
@@ -87,6 +92,7 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
   cycle,
   actorMember,
   members,
+  transactions = [],
   subGroups = [],
   funds,
   fundPermissions = [],
@@ -114,6 +120,22 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
 
   const isPersonal = workspace.mode === 'PERSONAL';
   const isOrg = workspace.mode === 'ORGANIZATION';
+
+  // Nguồn chi theo cơ chế quyết toán của quỹ (dùng chung với Ghi nhanh qua core/expenseSource).
+  const poolBalance = useMemo(
+    () => (cycle ? computeCycleMetrics(cycle, members, transactions).pool_balance : 0),
+    [cycle, members, transactions],
+  );
+  const expenseSourcePolicy = useMemo(
+    () =>
+      getExpenseSourcePolicy({
+        settlementMode: getEffectiveSettlementMode(workspace, cycle),
+        poolBalance,
+        recorderId: actorMember?.id || activeMembers[0]?.id || '',
+        keepPayerId: editingTx?.tx_type === 'EXPENSE' ? editingTx.payer_member_id : undefined,
+      }),
+    [workspace, cycle, poolBalance, actorMember?.id, activeMembers, editingTx],
+  );
   const hasMultipleBuckets = funds.length > 1 || accounts.length > 1;
 
   const getTxTypeLabel = (type: TxType): string => {
@@ -194,10 +216,16 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
       return parentTx.splits[0]?.member_id || actorMember?.id || SYSTEM_POOL_ID;
     }
     if (parentTx?.payer_member_id) return parentTx.payer_member_id;
-    if (initialDraft?.payerMemberId) return initialDraft.payerMemberId;
+    const startsAsExpense = (initialDraft?.txType || initialTxType || 'EXPENSE') === 'EXPENSE' && !isPersonal;
+    if (initialDraft?.payerMemberId) {
+      return startsAsExpense
+        ? coerceExpensePayer(initialDraft.payerMemberId, expenseSourcePolicy)
+        : initialDraft.payerMemberId;
+    }
     if (initialDraft?.txType === 'CONTRIBUTION' && !isOrg) {
       return actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID;
     }
+    if (startsAsExpense) return expenseSourcePolicy.defaultPayerId;
     return SYSTEM_POOL_ID;
   });
   const [fundId, setFundId] = useState<string>(() => {
@@ -582,6 +610,20 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     };
 
     const effectivePayer = resolveEffectivePayer();
+    const poolCanCover = await confirmPoolOverdraft({
+      cycle,
+      members,
+      transactions,
+      txType,
+      payerMemberId: effectivePayer,
+      amount: baseAmount,
+      currency: workspace.base_currency,
+      lang,
+    });
+    if (!poolCanCover) {
+      setSubmitting(false);
+      return;
+    }
     const effectiveSplitMode: SplitMode = needsSplits
       ? isPersonal
         ? 'EQUAL'
@@ -875,6 +917,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                 setPayerMemberId(actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID);
               } else if (isOrg && type === 'SETTLE_ADVANCE' && payerMemberId === SYSTEM_POOL_ID) {
                 setPayerMemberId(actorMember?.id || activeMembers[0]?.id || SYSTEM_POOL_ID);
+              } else if (type === 'EXPENSE' && !isOrg && !isPersonal) {
+                setPayerMemberId(coerceExpensePayer(payerMemberId, expenseSourcePolicy));
               }
             };
 
@@ -1091,7 +1135,9 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                 onChange={setPayerMemberId}
                 className="w-full h-11 text-sm"
                 options={[
-                  ...(txType !== 'CONTRIBUTION' && txType !== 'SETTLE_ADVANCE'
+                  ...(txType !== 'CONTRIBUTION' &&
+                  txType !== 'SETTLE_ADVANCE' &&
+                  (txType !== 'EXPENSE' || expenseSourcePolicy.showPool)
                     ? [
                         {
                           value: SYSTEM_POOL_ID,
@@ -1117,8 +1163,8 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
                   ...activeMembers.map((m) => ({
                     value: m.id,
                     label:
-                      isOrg && txType === 'EXPENSE'
-                        ? `${m.display_name} (${lang === 'vi' ? 'Chi hộ — cần hoàn lại' : 'Out-of-pocket — reimburse'})`
+                      txType === 'EXPENSE' && expenseSourcePolicy.memberIsReimbursed
+                        ? formatText(t.expenseSource.memberReimbursed, { name: m.display_name })
                         : m.display_name,
                   })),
                 ]}

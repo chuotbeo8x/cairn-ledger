@@ -159,6 +159,16 @@ export const translations = {
       confirm: 'Quỹ chung hiện còn {balance}. Khoản {amount} này sẽ làm quỹ âm {shortfall}. Vẫn ghi?',
       confirmAction: 'Vẫn ghi',
     },
+    settlementModes: {
+      POOL_ONLY: 'Qua Quỹ chung',
+      P2P_ONLY: 'P2P giữa thành viên',
+      HYBRID: 'Kết hợp Quỹ & P2P',
+    },
+    expenseSource: {
+      memberReimbursed: '{name} (chi hộ, quỹ hoàn lại)',
+      p2pPoolDeficit:
+        'Quỹ chung của kỳ này đang âm {amount}, vì có khoản chi ghi từ Quỹ chung nhiều hơn số tiền quỹ có. Với cơ chế P2P, bạn nên đổi nguồn chi các khoản đó sang người đã trả.',
+    },
     vouchers: {
       receiptTitle: 'PHIẾU THU',
       paymentTitle: 'PHIẾU CHI',
@@ -543,6 +553,16 @@ export const translations = {
     poolOverdraft: {
       confirm: 'The shared pool has {balance} left. This {amount} would take it {shortfall} below zero. Record it anyway?',
       confirmAction: 'Record anyway',
+    },
+    settlementModes: {
+      POOL_ONLY: 'Via shared pool',
+      P2P_ONLY: 'Direct between members',
+      HYBRID: 'Pool and direct combined',
+    },
+    expenseSource: {
+      memberReimbursed: '{name} (paid for the pool, gets paid back)',
+      p2pPoolDeficit:
+        'The shared pool for this cycle is {amount} below zero, because some expenses were recorded from the pool for more than it holds. With direct settlement, change those expenses to the person who actually paid.',
     },
     vouchers: {
       receiptTitle: 'RECEIPT VOUCHER (PHIẾU THU)',

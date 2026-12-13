@@ -2,6 +2,12 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-13 · Nguồn chi theo cơ chế quyết toán của quỹ
+- **Quyết định:** khi ghi khoản chi ở quỹ Nhóm, nguồn chi hiện ra và nguồn mặc định đi theo cơ chế quyết toán của kỳ. Qua Quỹ chung: mặc định Quỹ chung, thành viên trả thì ghi là chi hộ, quỹ hoàn lại. P2P: mặc định người đang ghi, Quỹ chung chỉ hiện khi quỹ còn tiền. Kết hợp: hiện cả hai, mặc định Quỹ chung nếu quỹ còn tiền, không thì người đang ghi. Chi cố định định kỳ ở quỹ P2P do người tạo quy tắc trả. Một hàm dùng chung `src/core/expenseSource.ts` cho form đầy đủ, Ghi nhanh, chi định kỳ và bản nháp trợ lý.
+- **Lý do:** form cũ luôn mặc định Quỹ chung. Ở quỹ P2P thường không ai đóng tiền vào quỹ, nên một khoản chi để nguyên mặc định làm quỹ âm, kẹt lúc kết chuyển và bảng chuyển khoản bắt thành viên trả cho "Quỹ chung".
+- **Dữ liệu cũ:** không đổi. Sửa khoản cũ vẫn giữ nguồn chi đang có. Đổi kỳ sang P2P khi quỹ đang âm thì Cài đặt hiện câu nhắc đổi nguồn chi các khoản đó.
+- **Không chọn:** kiểm tra nguồn chi trong luật Firestore (phải đọc thêm tài liệu kỳ, luật giao dịch thành viên đã sát giới hạn 1000 biểu thức; đây là chỗ giúp ghi đúng, không phải chỗ bảo mật); ẩn hẳn Quỹ chung ở P2P (quỹ có thể còn tiền từ trước khi đổi cơ chế).
+
 ## 2026-12-13 · Chia đều cộng tiền lẻ cho một người, tổng khớp từng đồng
 - **Quyết định:** chia đều, theo trọng số hay theo phần trăm thì mỗi người nhận phần làm tròn xuống, rồi phần lẻ còn lại cộng từng đồng cho người có phần lẻ lớn nhất (người trả tiền được ưu tiên khi bằng nhau). Tổng các phần chia luôn đúng bằng số tiền.
 - **Lý do:** cách cũ làm tròn lên cho mọi người, nên tổng chia lớn hơn số tiền vài đồng và phần dư "nằm" trong Quỹ chung, khó giải thích khi đối chiếu. Giao dịch cũ không sửa lại; khi tính số dư vẫn chấp nhận tổng vượt tối đa một đồng mỗi dòng.

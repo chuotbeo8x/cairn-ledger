@@ -34,6 +34,8 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import {
+  computeCycleMetrics,
+  formatCurrency,
   formatDate,
   isGlobalPrivacyDisplayMaskEnabled,
   maskBankAccount,
@@ -65,7 +67,8 @@ import {
   updateUserProfileDetails,
   updateWorkspaceSettings,
 } from '../services/ledger/userAndWorkspaceService.ts';
-import { useDict } from '../i18n/translations.ts';
+import { formatText, useDict } from '../i18n/translations.ts';
+import { getSettlementModeOptions, p2pPoolDeficit } from '../core/expenseSource.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
@@ -280,6 +283,11 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
     cycle?.rollover_mode || 'FULL_ROLLOVER',
   );
   const [savingCycle, setSavingCycle] = useState(false);
+  const cyclePoolBalance = useMemo(
+    () => (cycle && workspace?.mode === 'GROUP' ? computeCycleMetrics(cycle, members, transactions).pool_balance : 0),
+    [cycle, workspace?.mode, members, transactions],
+  );
+  const cycleP2pDeficit = p2pPoolDeficit(cycleSettlementMode, cyclePoolBalance);
 
   useEffect(() => {
     setWsName(workspace?.name || '');
@@ -1643,16 +1651,17 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                           value={isOrgWorkspace ? 'POOL_ONLY' : cycleSettlementMode}
                           onChange={(val) => setCycleSettlementMode(val as SettlementMode)}
                           className="w-full h-9 text-xs"
-                          options={[
-                            { value: 'POOL_ONLY', label: lang === 'vi' ? 'Qua Quỹ chung' : 'Pool Only' },
-                            ...(!isOrgWorkspace
-                              ? [
-                                  { value: 'P2P_ONLY', label: lang === 'vi' ? 'P2P giữa thành viên' : 'Direct P2P' },
-                                  { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ & P2P' : 'Hybrid' },
-                                ]
-                              : []),
-                          ]}
+                          options={getSettlementModeOptions(t.settlementModes, isOrgWorkspace)}
                         />
+                        {!isOrgWorkspace && cycleP2pDeficit > 0 && (
+                          <p className="text-[11px] leading-snug text-amber-700">
+                            {formatText(t.expenseSource.p2pPoolDeficit, {
+                              amount: formatCurrency(cycleP2pDeficit, workspace?.base_currency || 'VND', false, {
+                                bypassPrivacy: true,
+                              }),
+                            })}
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium text-slate-500">
@@ -1759,15 +1768,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                       disabled={isOrgWorkspace || !canEditWorkspace}
                       onChange={(val) => setSettlementMode(val as SettlementMode)}
                       className="w-full h-9 text-xs"
-                      options={[
-                        { value: 'POOL_ONLY', label: lang === 'vi' ? 'Qua Quỹ chung' : 'Pool Only' },
-                        ...(!isOrgWorkspace
-                          ? [
-                              { value: 'P2P_ONLY', label: lang === 'vi' ? 'Trực tiếp P2P' : 'Direct P2P' },
-                              { value: 'HYBRID', label: lang === 'vi' ? 'Kết hợp Quỹ & P2P' : 'Hybrid' },
-                            ]
-                          : []),
-                      ]}
+                      options={getSettlementModeOptions(t.settlementModes, isOrgWorkspace)}
                     />
                   </div>
                   <div className="space-y-1">

@@ -36,6 +36,7 @@ import {
 } from '../types/ledger.ts';
 import {
   calculateSplits,
+  computeCycleMetrics,
   formatCurrency,
   formatDate,
   generateId,
@@ -52,6 +53,7 @@ import { useSpeechInput } from '../hooks/useSpeechInput.ts';
 import { enqueueOfflineTx } from '../core/offlineDb.ts';
 import { postLedgerTransaction } from '../services/ledger/transactionService.ts';
 import { confirmPoolOverdraft } from '../core/poolOverdraft.ts';
+import { coerceExpensePayer, getEffectiveSettlementMode, getExpenseSourcePolicy } from '../core/expenseSource.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { isLocalStorageMode } from '../lib/localMode.ts';
 
@@ -120,11 +122,30 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const isOrg = workspace.mode === 'ORGANIZATION';
   const isGroup = workspace.mode === 'GROUP';
 
+  // Nguồn chi theo cơ chế quyết toán của quỹ (dùng chung với form đầy đủ qua core/expenseSource).
+  const poolBalance = useMemo(
+    () => (cycle ? computeCycleMetrics(cycle, members, recentTransactions).pool_balance : 0),
+    [cycle, members, recentTransactions],
+  );
+  const expenseSourcePolicy = useMemo(
+    () =>
+      getExpenseSourcePolicy({
+        settlementMode: getEffectiveSettlementMode(workspace, cycle),
+        poolBalance,
+        recorderId: actorMember?.id || activeMembers[0]?.id || '',
+      }),
+    [workspace, cycle, poolBalance, actorMember?.id, activeMembers],
+  );
+  const expenseSourcePolicyRef = useRef(expenseSourcePolicy);
+  useEffect(() => {
+    expenseSourcePolicyRef.current = expenseSourcePolicy;
+  });
+
   const [txType, setTxType] = useState<'EXPENSE' | 'CONTRIBUTION'>('EXPENSE');
   const [smartInput, setSmartInput] = useState<string>('');
   const [amountInput, setAmountInput] = useState<string>('');
   const [title, setTitle] = useState<string>('');
-  const [payerId, setPayerId] = useState<string>(SYSTEM_POOL_ID);
+  const [payerId, setPayerId] = useState<string>(() => expenseSourcePolicy.defaultPayerId);
   const [contribMemberId, setContribMemberId] = useState<string>(
     isOrg ? SYSTEM_POOL_ID : actorMember?.id || activeMembers[0]?.id || '',
   );
@@ -132,6 +153,11 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     activeMembers.map((m) => m.id),
   );
   const [showPayerPicker, setShowPayerPicker] = useState(false);
+
+  // Quỹ P2P hết tiền thì Quỹ chung không còn là nguồn chi: đổi về người đang ghi.
+  useEffect(() => {
+    setPayerId((current) => coerceExpensePayer(current, expenseSourcePolicy));
+  }, [expenseSourcePolicy]);
   const [showSplitPicker, setShowSplitPicker] = useState(false);
 
   const activeMembersRef = useRef(activeMembers);
@@ -141,7 +167,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
 
   useEffect(() => {
     const currentMembers = activeMembersRef.current;
-    setPayerId(SYSTEM_POOL_ID);
+    setPayerId(expenseSourcePolicyRef.current.defaultPayerId);
     setContribMemberId(
       workspace.mode === 'ORGANIZATION'
         ? SYSTEM_POOL_ID
@@ -218,7 +244,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
       if (draft.txType === 'CONTRIBUTION') {
         setContribMemberId(draft.payerMemberId);
       } else {
-        setPayerId(draft.payerMemberId);
+        setPayerId(coerceExpensePayer(draft.payerMemberId, expenseSourcePolicyRef.current));
       }
     }
     if (draft.selectedSplitMemberIds && draft.selectedSplitMemberIds.length > 0) {
@@ -406,7 +432,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
         setContribMemberId(tx.payer_member_id);
       }
     } else {
-      setPayerId(tx.payer_member_id || SYSTEM_POOL_ID);
+      setPayerId(coerceExpensePayer(tx.payer_member_id, expenseSourcePolicy));
       if (tx.splits.length > 0) {
         const validIds = tx.splits
           .map((s) => s.member_id)
@@ -1129,20 +1155,22 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
                         className="overflow-hidden"
                       >
                         <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPayerId(SYSTEM_POOL_ID);
-                              setShowPayerPicker(false);
-                            }}
-                            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
-                              payerId === SYSTEM_POOL_ID
-                                ? 'border-brand bg-white text-brand shadow-xs'
-                                : 'border-slate-200 bg-white text-slate-600'
-                            }`}
-                          >
-                            {lang === 'vi' ? 'Quỹ chung' : 'Shared Pool'}
-                          </button>
+                          {expenseSourcePolicy.showPool && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPayerId(SYSTEM_POOL_ID);
+                                setShowPayerPicker(false);
+                              }}
+                              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+                                payerId === SYSTEM_POOL_ID
+                                  ? 'border-brand bg-white text-brand shadow-xs'
+                                  : 'border-slate-200 bg-white text-slate-600'
+                              }`}
+                            >
+                              {lang === 'vi' ? 'Quỹ chung' : 'Shared Pool'}
+                            </button>
+                          )}
                           {activeMembers.map((m) => (
                             <button
                               key={m.id}

@@ -55,7 +55,7 @@ import {
   updateWorkspaceMember,
 } from '../services/ledger/memberAndSubGroupService.ts';
 import { useDict } from '../i18n/translations.ts';
-import { confirmMemberExit } from '../core/departedMembers.ts';
+import { confirmMemberExit, maybeRotateQrAfterMemberExit } from '../core/departedMembers.ts';
 
 interface MemberProfilePanelProps {
   workspace: Workspace;
@@ -375,6 +375,16 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
             ? `Đã kích hoạt lại thành viên "${member.display_name}".`
             : `Reactivated "${member.display_name}".`,
       );
+      if (nextStatus === 'EXITED') {
+        await maybeRotateQrAfterMemberExit({
+          workspace,
+          exitedMember: member,
+          actorMember,
+          members,
+          lang,
+          onToast,
+        });
+      }
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -397,6 +407,14 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
           ? `Đã ẩn danh thành "${codeLabel}" (lịch sử sổ quỹ vẫn bảo toàn).`
           : `Anonymized as "${codeLabel}".`,
       );
+      await maybeRotateQrAfterMemberExit({
+        workspace,
+        exitedMember: member,
+        actorMember,
+        members,
+        lang,
+        onToast,
+      });
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -423,6 +441,14 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
         actor: actorMember,
       });
       onToast(lang === 'vi' ? `Đã xóa thành viên "${member.display_name}".` : `Deleted "${member.display_name}".`);
+      await maybeRotateQrAfterMemberExit({
+        workspace,
+        exitedMember: member,
+        actorMember,
+        members,
+        lang,
+        onToast,
+      });
       onBack();
     } catch (err) {
       onToast((err as Error).message);

@@ -52,7 +52,7 @@ import {
   updateWorkspaceMember,
 } from '../services/ledger/memberAndSubGroupService.ts';
 import { useDict } from '../i18n/translations.ts';
-import { confirmMemberExit } from '../core/departedMembers.ts';
+import { confirmMemberExit, maybeRotateQrAfterMemberExit } from '../core/departedMembers.ts';
 import { MemberProfilePanel } from '../components/MemberProfilePanel.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { JoinedSubGroupsBadge, SubGroupMultiSelect } from '../components/SubGroupDropdowns.tsx';
@@ -299,6 +299,14 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
       await deleteWorkspaceMember({ workspaceId: workspace.id, member: m, actor: actorMember });
       setConfirmDeleteMemberId(null);
       onToast(lang === 'vi' ? `Đã xóa thành viên "${m.display_name}".` : `Deleted "${m.display_name}".`);
+      await maybeRotateQrAfterMemberExit({
+        workspace,
+        exitedMember: m,
+        actorMember,
+        members,
+        lang,
+        onToast,
+      });
     } catch (err) {
       onToast((err as Error).message);
     } finally {
@@ -466,6 +474,16 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             ? `Đã kích hoạt lại thành viên "${m.display_name}".`
             : `Reactivated "${m.display_name}".`,
       );
+      if (nextStatus === 'EXITED') {
+        await maybeRotateQrAfterMemberExit({
+          workspace,
+          exitedMember: m,
+          actorMember,
+          members,
+          lang,
+          onToast,
+        });
+      }
     } catch (err) {
       onToast((err as Error).message);
     } finally {

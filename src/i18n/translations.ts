@@ -140,6 +140,11 @@ export const translations = {
       confirmOwed:
         '{name} còn được hoàn lại {amount} trong kỳ này, nên trả lại cho họ trước. Nếu vẫn cho rời nhóm, khoản này vẫn giữ trong sổ và hiện ở mục "Đã rời nhóm" trên trang Tổng quan. Vẫn cho rời nhóm?',
       confirmAction: 'Vẫn cho rời nhóm',
+      rotateQrConfirm:
+        '{name} đã tham gia bằng mã QR. Bạn có muốn đổi mã QR mời tham gia của quỹ ngay không? Nếu đổi, mã cũ sẽ hết hiệu lực để người này không quét vào lại được.',
+      rotateQrAction: 'Đổi mã QR mới',
+      rotateQrDone: 'Đã tạo mã QR mới. Mã QR cũ đã hết hiệu lực.',
+      rotateQrFailed: 'Đã cho rời nhóm, nhưng chưa đổi được mã QR: {msg}',
     },
     memberBalances: {
       departedGroup: 'Đã rời nhóm, còn số dư',
@@ -580,6 +585,11 @@ export const translations = {
       confirmOwed:
         '{name} is still owed {amount} this cycle, so it is best to pay them back first. If they leave, this stays on the books and shows under "Left the group" on the Overview. Let them leave anyway?',
       confirmAction: 'Let them leave',
+      rotateQrConfirm:
+        '{name} joined via QR code. Do you want to replace the fund QR code now? The old QR code will stop working immediately.',
+      rotateQrAction: 'Replace QR code',
+      rotateQrDone: 'Created a new QR code. The previous QR code is now invalid.',
+      rotateQrFailed: 'Member left, but could not replace the QR code: {msg}',
     },
     memberBalances: {
       departedGroup: 'Left the group, balance open',

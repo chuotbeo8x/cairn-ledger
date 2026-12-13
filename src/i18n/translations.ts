@@ -395,6 +395,15 @@ export const translations = {
       aiBlocked: 'Trợ lý AI đang tắt với tài khoản của bạn. Nếu bạn nghĩ có nhầm lẫn, hãy liên hệ {email}.',
       backHome: 'Về trang đầu',
     },
+    inAppBrowser: {
+      title: 'Hãy mở bằng Chrome hoặc Safari',
+      body: 'Bạn đang mở trong {app} nên đăng nhập Google có thể bị chặn. Hãy bấm Chép link rồi mở bằng Chrome hoặc Safari.',
+      copyBtn: 'Chép link',
+      copiedBtn: 'Đã chép link',
+      appZalo: 'Zalo',
+      appMessenger: 'Messenger',
+      appFacebook: 'Facebook',
+    },
   },
   en: {
     brand: 'FundHub',
@@ -789,6 +798,15 @@ export const translations = {
       sharingLocked: 'Sharing for this fund is locked for now.',
       aiBlocked: 'The AI assistant is off for your account. If you think this is a mistake, contact {email}.',
       backHome: 'Back to start',
+    },
+    inAppBrowser: {
+      title: 'Open in Chrome or Safari',
+      body: 'You are viewing this inside {app}, so Google sign-in may be blocked. Copy the link and open it in Chrome or Safari.',
+      copyBtn: 'Copy link',
+      copiedBtn: 'Link copied',
+      appZalo: 'Zalo',
+      appMessenger: 'Messenger',
+      appFacebook: 'Facebook',
     },
   },
 };

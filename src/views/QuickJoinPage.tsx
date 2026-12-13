@@ -20,6 +20,7 @@ import { accountLockedMessage } from '../services/supportContact.ts';
 import { useDict } from '../i18n/translations.ts';
 import { LangFlag } from '../components/LangFlag.tsx';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
+import { InAppBrowserNotice } from '../components/InAppBrowserNotice.tsx';
 
 interface QuickJoinPageProps {
   joinToken: string;
@@ -300,6 +301,7 @@ export const QuickJoinPage: React.FC<QuickJoinPageProps> = ({
                         ? 'Đăng nhập bằng tài khoản Google để xác nhận danh tính và tham gia ngay vào sổ quỹ này.'
                         : 'Sign in with Google to verify your identity and join this workspace immediately.'}
                     </p>
+                    <InAppBrowserNotice lang={lang} />
                     <GoogleSignInButton
                       lang={lang}
                       variant="continue"

@@ -437,6 +437,9 @@ export const translations = {
       failedBannerTitle: 'Có {count} giao dịch bị từ chối khi đồng bộ',
       failedBannerBody: 'Các giao dịch hợp lệ khác vẫn đã được đồng bộ. Kiểm tra hoặc xóa các giao dịch lỗi bên dưới:',
     },
+    aiProxy: {
+      serviceUnavailable: 'Trợ lý AI hiện không kiểm tra được cấu hình hoặc lượt hỏi. Bạn vui lòng thử lại sau nhé.',
+    },
   },
   en: {
     brand: 'FundHub',
@@ -873,6 +876,9 @@ export const translations = {
       syncPartialFailed: 'Sync complete: {synced} saved, {quarantined} need review, {failed} rejected.',
       failedBannerTitle: '{count} queued transaction(s) rejected during sync',
       failedBannerBody: 'Other valid entries were still synced. Review or remove the failed entries below:',
+    },
+    aiProxy: {
+      serviceUnavailable: 'The AI assistant is temporarily unavailable. Please try again later.',
     },
   },
 };

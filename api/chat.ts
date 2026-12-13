@@ -31,9 +31,6 @@ export interface HandleAiChatParams {
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
   nowMs?: number;
-  enableRemoteConfig?: boolean;
-  /** Đếm lượt hỏi ở Firestore (dùng chung mọi máy chủ). Mặc định bật cùng lúc với cấu hình từ xa. */
-  enableSharedRateLimit?: boolean;
 }
 
 export interface HandleAiChatResult {
@@ -66,12 +63,10 @@ interface RemoteConfigCacheEntry {
 }
 
 let remoteConfigCache: RemoteConfigCacheEntry | null = null;
-const rateLimitMap = new Map<string, AiUsageCounter>();
 
 export function resetAiProxyCachesForTests(): void {
   resetIdTokenCacheForTests();
   remoteConfigCache = null;
-  rateLimitMap.clear();
   resetGroqModelCacheForTests();
 }
 
@@ -88,8 +83,10 @@ async function fetchRemoteAiConfig(params: {
   idToken: string;
   fetchImpl: typeof fetch;
   nowMs: number;
+  defaultDailyLimit: number;
+  defaultRpmLimit: number;
 }): Promise<RemoteAiConfig | null> {
-  if (remoteConfigCache && remoteConfigCache.expiresAtMs > params.nowMs) {
+  if (remoteConfigCache && remoteConfigCache.value && remoteConfigCache.expiresAtMs > params.nowMs) {
     return remoteConfigCache.value;
   }
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -101,13 +98,13 @@ async function fetchRemoteAiConfig(params: {
       headers: { Authorization: `Bearer ${params.idToken}` },
     });
     if (!resp.ok) {
-      remoteConfigCache = { value: null, expiresAtMs: params.nowMs + 30_000 };
+      remoteConfigCache = null;
       return null;
     }
     const docJson = (await resp.json()) as { fields?: Record<string, FirestoreFieldValue> };
     const fields = docJson.fields;
     if (!fields) {
-      remoteConfigCache = { value: null, expiresAtMs: params.nowMs + 30_000 };
+      remoteConfigCache = null;
       return null;
     }
     const parsedDaily = Number(fields.ai_daily_limit?.integerValue);
@@ -116,8 +113,14 @@ async function fetchRemoteAiConfig(params: {
     const blockedValues = fields.ai_blocked_uids?.arrayValue?.values ?? [];
     const value: RemoteAiConfig = {
       aiEnabled: fields.ai_enabled?.booleanValue !== false,
-      dailyLimit: Number.isFinite(parsedDaily) && parsedDaily > 0 ? Math.floor(parsedDaily) : DEFAULT_DAILY_LIMIT,
-      rpmLimit: Number.isFinite(parsedRpm) && parsedRpm > 0 ? Math.floor(parsedRpm) : DEFAULT_RPM_LIMIT,
+      dailyLimit:
+        Number.isFinite(parsedDaily) && parsedDaily > 0
+          ? Math.floor(parsedDaily)
+          : params.defaultDailyLimit,
+      rpmLimit:
+        Number.isFinite(parsedRpm) && parsedRpm > 0
+          ? Math.floor(parsedRpm)
+          : params.defaultRpmLimit,
       primaryModel: (fields.ai_primary_model?.stringValue || '').trim(),
       vipUids: vipValues
         .map((v) => (v.stringValue || '').trim())
@@ -128,7 +131,7 @@ async function fetchRemoteAiConfig(params: {
     remoteConfigCache = { value, expiresAtMs: params.nowMs + 60_000 };
     return value;
   } catch {
-    remoteConfigCache = { value: null, expiresAtMs: params.nowMs + 30_000 };
+    remoteConfigCache = null;
     return null;
   }
 }
@@ -140,22 +143,6 @@ type RateDecision = Omit<AiUsageDecision, 'next'>;
 function stripNext(decision: AiUsageDecision): RateDecision {
   const { next: _next, ...rest } = decision;
   return rest;
-}
-
-// Bộ đếm dự phòng trong bộ nhớ của một máy chủ. Chỉ dùng khi không đọc/ghi được bộ đếm ở Firestore.
-export function checkAndConsumeRateLimit(
-  uid: string,
-  nowMs = Date.now(),
-  limits?: { rpm?: number; daily?: number },
-): RateDecision {
-  const decision = decideAiUsage(rateLimitMap.get(uid) ?? null, nowMs, {
-    rpm: limits?.rpm ?? DEFAULT_RPM_LIMIT,
-    daily: limits?.daily ?? DEFAULT_DAILY_LIMIT,
-  });
-  if (decision.next) {
-    rateLimitMap.set(uid, decision.next);
-  }
-  return stripNext(decision);
 }
 
 const AI_USAGE_COLLECTION = 'ai_usage';
@@ -329,22 +316,33 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
   };
   const lang: Lang = payload.lang === 'en' ? 'en' : 'vi';
 
-  const shouldUseRemoteConfig = params.enableRemoteConfig ?? !params.fetchImpl;
-  const remoteConfig = shouldUseRemoteConfig
-    ? await fetchRemoteAiConfig({
-        projectId,
-        databaseId,
-        idToken: bearerMatch[1],
-        fetchImpl,
-        nowMs,
-      })
-    : null;
+  const envRpmLimit = parsePositiveIntEnv(env.AI_RPM_LIMIT, DEFAULT_RPM_LIMIT);
+  const envDailyLimit = parsePositiveIntEnv(env.AI_DAILY_LIMIT, DEFAULT_DAILY_LIMIT);
 
-  const rpmLimit = remoteConfig?.rpmLimit ?? parsePositiveIntEnv(env.AI_RPM_LIMIT, DEFAULT_RPM_LIMIT);
-  const dailyLimit =
-    remoteConfig?.dailyLimit ?? parsePositiveIntEnv(env.AI_DAILY_LIMIT, DEFAULT_DAILY_LIMIT);
+  const remoteConfig = await fetchRemoteAiConfig({
+    projectId,
+    databaseId,
+    idToken: bearerMatch[1],
+    fetchImpl,
+    nowMs,
+    defaultDailyLimit: envDailyLimit,
+    defaultRpmLimit: envRpmLimit,
+  });
 
-  if (remoteConfig?.aiEnabled === false) {
+  if (!remoteConfig) {
+    return {
+      status: 503,
+      body: {
+        error: translations[lang].aiProxy.serviceUnavailable,
+        code: 'AI_SERVICE_UNAVAILABLE',
+      },
+    };
+  }
+
+  const rpmLimit = remoteConfig.rpmLimit;
+  const dailyLimit = remoteConfig.dailyLimit;
+
+  if (!remoteConfig.aiEnabled) {
     return {
       status: 429,
       body: {
@@ -359,7 +357,7 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
     };
   }
 
-  if (remoteConfig?.blockedUids.includes(uid)) {
+  if (remoteConfig.blockedUids.includes(uid)) {
     return {
       status: 403,
       body: {
@@ -371,37 +369,30 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
     };
   }
 
-  const isVip = Boolean(remoteConfig?.vipUids.includes(uid));
-  const shouldUseSharedRateLimit = params.enableSharedRateLimit ?? shouldUseRemoteConfig;
-  let rate: RateDecision;
-  if (isVip) {
-    // Người không giới hạn vẫn được đếm (trần rất cao) để /ghost thấy ai hỏi nhiều; kết quả đếm không chặn họ.
-    if (shouldUseSharedRateLimit) {
-      await checkAndConsumeSharedRateLimit({
-        uid,
-        idToken: bearerMatch[1],
-        projectId,
-        databaseId,
-        fetchImpl,
-        nowMs,
-        limits: { rpm: VIP_COUNT_LIMIT, daily: VIP_COUNT_LIMIT },
-      });
-    }
-    rate = { allowed: true, remainingToday: 999, dailyLimit: 999, retryAfterSeconds: 0 };
-  } else {
-    const shared = shouldUseSharedRateLimit
-      ? await checkAndConsumeSharedRateLimit({
-          uid,
-          idToken: bearerMatch[1],
-          projectId,
-          databaseId,
-          fetchImpl,
-          nowMs,
-          limits: { rpm: rpmLimit, daily: dailyLimit },
-        })
-      : null;
-    rate = shared ?? checkAndConsumeRateLimit(uid, nowMs, { rpm: rpmLimit, daily: dailyLimit });
+  const isVip = remoteConfig.vipUids.includes(uid);
+  const shared = await checkAndConsumeSharedRateLimit({
+    uid,
+    idToken: bearerMatch[1],
+    projectId,
+    databaseId,
+    fetchImpl,
+    nowMs,
+    limits: isVip
+      ? { rpm: VIP_COUNT_LIMIT, daily: VIP_COUNT_LIMIT }
+      : { rpm: rpmLimit, daily: dailyLimit },
+  });
+  if (!shared) {
+    return {
+      status: 503,
+      body: {
+        error: translations[lang].aiProxy.serviceUnavailable,
+        code: 'AI_SERVICE_UNAVAILABLE',
+      },
+    };
   }
+  const rate: RateDecision = isVip
+    ? { allowed: true, remainingToday: 999, dailyLimit: 999, retryAfterSeconds: 0 }
+    : shared;
   if (!rate.allowed) {
     const dailyQuipsVi = [
       `Hôm nay tôi gõ máy tính sổ quỹ đủ ${rate.dailyLimit} lượt rồi, xin phép cất bàn phím đi pha ly cà phê nghỉ tay chút nha. Mai mình tính tiếp nhé!`,

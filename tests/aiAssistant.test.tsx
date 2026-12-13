@@ -271,6 +271,7 @@ describe('AI Assistant service & Groq serverless proxy', () => {
       nowSec: Math.floor(nowMs / 1000),
     });
 
+    let usageDoc: { fields: Record<string, { integerValue: string }>; updateTime: string } | null = null;
     const calledModels: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -279,6 +280,29 @@ describe('AI Assistant service & Groq serverless proxy', () => {
           status: 200,
           headers: { 'content-type': 'application/json', 'cache-control': 'max-age=3600' },
         });
+      }
+      if (url.includes('/documents/system_config/global')) {
+        return new Response(
+          JSON.stringify({
+            fields: {
+              ai_enabled: { booleanValue: true },
+              ai_rpm_limit: { integerValue: '1' },
+              ai_daily_limit: { integerValue: '5' },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('firestore.googleapis.com')) {
+        if (url.endsWith(':commit')) {
+          const body = JSON.parse(String(init?.body)) as {
+            writes: Array<{ update: { fields: Record<string, { integerValue: string }> } }>;
+          };
+          usageDoc = { fields: body.writes[0].update.fields, updateTime: 'v1' };
+          return new Response('{}', { status: 200 });
+        }
+        if (!usageDoc) return new Response('{"error":{"status":"NOT_FOUND"}}', { status: 404 });
+        return new Response(JSON.stringify(usageDoc), { status: 200 });
       }
       const reqBody = JSON.parse(String(init?.body || '{}')) as { model?: string };
       calledModels.push(reqBody.model || '');
@@ -337,7 +361,7 @@ describe('AI Assistant service & Groq serverless proxy', () => {
     expect(String(rateLimited.body.error)).not.toMatch(/API Key/i);
   });
 
-  it('counts AI questions in Firestore so the daily limit survives a server restart, retries on a write race, and falls back when Firestore refuses', async () => {
+  it('counts AI questions in Firestore across restarts and fails closed (503) when config or counter is unavailable', async () => {
     const nowMs = Date.UTC(2026, 11, 11, 2, 0, 0);
     const { token, jwk } = await makeSignedFirebaseToken({
       projectId: 'fundhubcc',
@@ -351,6 +375,7 @@ describe('AI Assistant service & Groq serverless proxy', () => {
     let groqCalls = 0;
     let forceConflictOnce = false;
     let refuseFirestore = false;
+    let failConfig = false;
     const fakeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('googleapis.com/service_accounts')) {
@@ -358,6 +383,21 @@ describe('AI Assistant service & Groq serverless proxy', () => {
           status: 200,
           headers: { 'content-type': 'application/json', 'cache-control': 'max-age=3600' },
         });
+      }
+      if (url.includes('/documents/system_config/global')) {
+        if (failConfig) {
+          return new Response('{"error":{"status":"UNAVAILABLE"}}', { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            fields: {
+              ai_enabled: { booleanValue: true },
+              ai_rpm_limit: { integerValue: '5' },
+              ai_daily_limit: { integerValue: '3' },
+            },
+          }),
+          { status: 200 },
+        );
       }
       if (url.includes('firestore.googleapis.com')) {
         expect(url).toContain('/databases/fundhubdb/');
@@ -409,7 +449,6 @@ describe('AI Assistant service & Groq serverless proxy', () => {
         env: { GROQ_API_KEY: 'gsk_server_test', FIREBASE_PROJECT_ID: 'fundhubcc', AI_RPM_LIMIT: '5', AI_DAILY_LIMIT: '3' },
         fetchImpl: fakeFetch,
         nowMs: atMs,
-        enableSharedRateLimit: true,
       });
 
     const first = await ask(nowMs);
@@ -433,14 +472,31 @@ describe('AI Assistant service & Groq serverless proxy', () => {
     expect(blocked.body.remainingToday).toBe(0);
     expect(groqCalls).toBe(2);
 
-    // Firestore từ chối (ví dụ luật chưa triển khai): vẫn giới hạn bằng bộ đếm dự phòng trong bộ nhớ.
+    // Firestore từ chối đọc/ghi bộ đếm lượt hỏi -> từ chối 503 & báo thử lại sau (không dùng bộ đếm trên từng máy chủ).
     refuseFirestore = true;
     resetAiProxyCachesForTests();
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fallback = await ask(nowMs + 360_000);
-    expect(fallback.status).toBe(200);
-    expect(fallback.body.remainingToday).toBe(2);
-    expect(warnSpy).toHaveBeenCalled();
+    const counterUnavailable = await ask(nowMs + 360_000);
+    expect(counterUnavailable.status).toBe(503);
+    expect(counterUnavailable.body.code).toBe('AI_SERVICE_UNAVAILABLE');
+    expect(String(counterUnavailable.body.error)).toMatch(/thử lại sau/i);
+    expect(groqCalls).toBe(2);
+
+    // Không đọc được /system_config/global -> cũng từ chối 503, không gọi Groq, và phục hồi ngay ở lượt kế tiếp khi đọc lại được.
+    refuseFirestore = false;
+    failConfig = true;
+    usageDoc = null;
+    resetAiProxyCachesForTests();
+    const configUnavailable = await ask(nowMs + 420_000);
+    expect(configUnavailable.status).toBe(503);
+    expect(configUnavailable.body.code).toBe('AI_SERVICE_UNAVAILABLE');
+    expect(String(configUnavailable.body.error)).toMatch(/thử lại sau/i);
+    expect(groqCalls).toBe(2);
+
+    failConfig = false;
+    const recovered = await ask(nowMs + 421_000);
+    expect(recovered.status).toBe(200);
+    expect(groqCalls).toBe(3);
     warnSpy.mockRestore();
   });
 
@@ -492,7 +548,6 @@ describe('AI Assistant service & Groq serverless proxy', () => {
         env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'fundhubcc' },
         fetchImpl: fakeFetch,
         nowMs: nowMs + i * 1000,
-        enableRemoteConfig: true,
       });
       // Giới hạn chung là 1 lượt/ngày, nhưng người không giới hạn vẫn được hỏi.
       expect(res.status).toBe(200);

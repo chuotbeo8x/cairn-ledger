@@ -349,6 +349,8 @@ export const translations = {
         typeWorkspace: 'Chia sẻ của quỹ',
         typeAi: 'Trợ lý AI',
         lockedAtBy: 'Khóa lúc {time}, bởi {email}',
+        accountLockDelayNote:
+          'Lưu ý: Khóa tài khoản chặn đăng nhập mới ngay, và có hiệu lực hoàn toàn với phiên đang mở trong tối đa khoảng 1 giờ.',
         supportEmailLabel: 'Email liên hệ cho người bị khóa',
         supportEmailHint: 'Người bị khóa tài khoản hoặc bị tắt trợ lý AI sẽ thấy email này.',
         supportEmailInvalid: 'Email liên hệ chưa đúng dạng.',
@@ -784,6 +786,8 @@ export const translations = {
         typeWorkspace: 'Fund sharing',
         typeAi: 'AI assistant',
         lockedAtBy: 'Locked at {time} by {email}',
+        accountLockDelayNote:
+          'Note: Account lock blocks new sign-ins right away and takes full effect on active sessions within about 1 hour.',
         supportEmailLabel: 'Contact email for locked people',
         supportEmailHint: 'People whose account is locked or whose AI assistant is off will see this email.',
         supportEmailInvalid: 'The contact email doesn’t look right.',

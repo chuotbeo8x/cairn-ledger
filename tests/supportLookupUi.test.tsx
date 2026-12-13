@@ -126,6 +126,9 @@ describe('/ghost user support lookup', () => {
     expect(screen.getByText(t.errorsEmpty)).toBeTruthy();
     expect(screen.getByText(t.feedbackEmpty)).toBeTruthy();
     expect(screen.getByText(t.statusActive)).toBeTruthy();
+    expect(screen.getByTestId('account-lock-delay-note').textContent).toBe(
+      translations.vi.ghost.moderation.accountLockDelayNote,
+    );
   });
 
   it('shows the plain error for a wrong code, and locks the box after too many tries', async () => {

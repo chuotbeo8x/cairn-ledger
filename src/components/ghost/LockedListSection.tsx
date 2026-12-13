@@ -44,9 +44,14 @@ export const LockedListSection: React.FC<LockedListSectionProps> = ({ lang, acti
 
   return (
     <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3" data-testid="locked-list">
-      <div className="flex items-center gap-2">
-        <Lock className="w-4 h-4 text-rose-600" />
-        <h3 className="text-sm font-bold text-slate-900">{t.lockedListTitle}</h3>
+      <div className="space-y-1">
+        <div className="flex items-center gap-2">
+          <Lock className="w-4 h-4 text-rose-600" />
+          <h3 className="text-sm font-bold text-slate-900">{t.lockedListTitle}</h3>
+        </div>
+        <p className="text-[11px] text-slate-500" data-testid="locked-list-delay-note">
+          {t.accountLockDelayNote}
+        </p>
       </div>
       {errorText && (
         <p role="alert" className="text-xs text-rose-800">

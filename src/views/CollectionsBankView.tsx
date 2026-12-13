@@ -38,10 +38,12 @@ import {
   ingestBankWebhook,
   issueContributionCall,
   markContributionRequestStatus,
+  resolveCsvRowExternalId,
   resolveHistoricalContributionRequests,
 } from '../services/ledger/recurringAndCollectionService.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
+import { useDict } from '../i18n/translations.ts';
 
 interface CollectionsBankViewProps {
   workspace: Workspace;
@@ -83,6 +85,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   onOpenShareSheet,
   onRequestAllHistory,
 }) => {
+  const t = useDict(lang);
   const [subTab, setSubTab] = useState<'calls' | 'reconcile' | 'webhook'>('calls');
   const [busy, setBusy] = useState(false);
   const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
@@ -132,6 +135,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
     }
   }, []);
   const [colRef, setColRef] = useState(savedMapping.colRef || '');
+  const [colDate, setColDate] = useState(savedMapping.colDate || '');
   const [colAmount, setColAmount] = useState(savedMapping.colAmount || '');
   const [colDesc, setColDesc] = useState(savedMapping.colDesc || '');
   const [colSender, setColSender] = useState(savedMapping.colSender || '');
@@ -322,10 +326,11 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
       setCsvHeaders(parsed.headers);
       setCsvRows(parsed.rows);
       if (parsed.headers.length > 0) {
-        setColRef(parsed.headers.find((h) => /ref|id|ma|ft/i.test(h)) || parsed.headers[0]);
-        setColAmount(parsed.headers.find((h) => /amount|tien|credit|so_tien/i.test(h)) || parsed.headers[1] || parsed.headers[0]);
-        setColDesc(parsed.headers.find((h) => /desc|content|noi_dung|dien_giai/i.test(h)) || parsed.headers[2] || parsed.headers[0]);
-        setColSender(parsed.headers.find((h) => /sender|nguoi|name/i.test(h)) || '');
+        setColRef(parsed.headers.find((h) => /ref|trace|ma.?gd|mã.?gd|ft|so.?gd|code|\bid\b/i.test(h)) || '');
+        setColDate(parsed.headers.find((h) => /date|ngay|ngày|time|posted/i.test(h)) || '');
+        setColAmount(parsed.headers.find((h) => /amount|tien|tiền|credit|so_tien/i.test(h)) || parsed.headers[1] || parsed.headers[0]);
+        setColDesc(parsed.headers.find((h) => /desc|content|noi_dung|nội dung|dien_giai|diễn giải/i.test(h)) || parsed.headers[2] || parsed.headers[0]);
+        setColSender(parsed.headers.find((h) => /sender|nguoi|người|name|ten|tên/i.test(h)) || '');
       }
       onToast(lang === 'vi' ? `Đã đọc ${parsed.rows.length} dòng sao kê.` : `Parsed ${parsed.rows.length} rows.`);
     } catch (err) {
@@ -333,9 +338,27 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
     }
   };
 
+  const resolvedCsvExternalIds = useMemo(() => {
+    const occMap = new Map<string, number>();
+    return csvRows.map((r) => {
+      const rawAmt = parseLocalizedAmount(String(r[colAmount] ?? '')) || 0;
+      const desc = colDesc ? String(r[colDesc] || '') : '';
+      const sender = colSender ? String(r[colSender] || '') : '';
+      const dateStr = colDate ? String(r[colDate] || '') : '';
+      return resolveCsvRowExternalId({
+        rawRef: colRef ? String(r[colRef] || '') : '',
+        date: dateStr,
+        amount: Math.round(rawAmt),
+        content: desc,
+        sender,
+        occurrenceMap: occMap,
+      });
+    });
+  }, [csvRows, colRef, colDate, colAmount, colDesc, colSender]);
+
   const handleImportCsvRows = async () => {
     if (busy || !actorMember || !cycle || csvRows.length === 0) return;
-    localStorage.setItem(MAPPING_STORAGE_KEY, JSON.stringify({ colRef, colAmount, colDesc, colSender }));
+    localStorage.setItem(MAPPING_STORAGE_KEY, JSON.stringify({ colRef, colDate, colAmount, colDesc, colSender }));
     setBusy(true);
     let matchedCount = 0;
     let unmatchedCount = 0;
@@ -348,8 +371,8 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         const r = csvRows[i];
         const rawAmt = parseLocalizedAmount(String(r[colAmount] ?? ''));
         if (!rawAmt || rawAmt <= 0) continue;
-        const extId = String(r[colRef] || `CSV_${crypto.randomUUID().slice(0, 8)}_${i}`).trim();
-        const desc = String(r[colDesc] || '');
+        const extId = resolvedCsvExternalIds[i] || '';
+        const desc = colDesc ? String(r[colDesc] || '') : '';
         const sender = colSender ? String(r[colSender] || '') : 'Sao kê CSV';
         const res = await ingestBankWebhook({
           workspace,
@@ -1188,12 +1211,13 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
           {csvHeaders.length > 0 && (
             <div className="space-y-3">
               {showCsvMapping && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
                   {[
-                    { label: lang === 'vi' ? 'Mã GD' : 'Ref ID', val: colRef, set: setColRef },
-                    { label: lang === 'vi' ? 'Số tiền' : 'Amount', val: colAmount, set: setColAmount },
-                    { label: lang === 'vi' ? 'Nội dung' : 'Description', val: colDesc, set: setColDesc },
-                    { label: lang === 'vi' ? 'Người gửi' : 'Sender', val: colSender, set: setColSender },
+                    { label: t.collectionsCsv.refCol, val: colRef, set: setColRef },
+                    { label: t.collectionsCsv.dateCol, val: colDate, set: setColDate },
+                    { label: t.collectionsCsv.amountCol, val: colAmount, set: setColAmount },
+                    { label: t.collectionsCsv.descCol, val: colDesc, set: setColDesc },
+                    { label: t.collectionsCsv.senderCol, val: colSender, set: setColSender },
                   ].map((m) => (
                     <div key={m.label} className="space-y-1">
                       <label className="text-[11px] font-medium text-slate-600">{m.label}</label>
@@ -1226,9 +1250,14 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {csvRows.slice(0, 6).map((r, i) => {
-                      const extId = r[colRef] || '';
+                      const extId = resolvedCsvExternalIds[i] || '';
                       const desc = (r[colDesc] || '').toUpperCase();
-                      const isDup = unmatchedIncoming.some((u) => u.external_tx_id === extId);
+                      const isDup =
+                        Boolean(extId) &&
+                        (unmatchedIncoming.some((u) => u.external_tx_id === extId) ||
+                          transactions.some(
+                            (tx) => tx.status !== 'REJECTED' && tx.notes.includes(`[BANK_EXT:${extId}]`),
+                          ));
                       const willMatch = cycleRequests.some(
                         (req) => req.status !== 'PAID' && req.reference_code && desc.includes(req.reference_code.toUpperCase()),
                       );

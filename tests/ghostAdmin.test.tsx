@@ -251,6 +251,12 @@ describe('/ghost Admin System', () => {
           { status: 200 },
         );
       }
+      if (url.includes('/ai_usage/')) {
+        return new Response('{"error":{"status":"NOT_FOUND"}}', { status: 404 });
+      }
+      if (url.endsWith(':commit')) {
+        return new Response('{}', { status: 200 });
+      }
       return new Response(
         JSON.stringify({
           model: 'llama-3.1-8b-instant',
@@ -267,7 +273,6 @@ describe('/ghost Admin System', () => {
       env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'battrace' },
       fetchImpl: mockFetch,
       nowMs,
-      enableRemoteConfig: true,
     });
     expect(disabledRes.status).toBe(429);
     expect(disabledRes.body.code).toBe('AI_DISABLED');
@@ -280,7 +285,6 @@ describe('/ghost Admin System', () => {
       env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'battrace' },
       fetchImpl: mockFetch,
       nowMs: nowMs + 65_000,
-      enableRemoteConfig: true,
     });
     expect(vipRes1.status).toBe(200);
     expect(vipRes1.body.remainingToday).toBe(999);
@@ -292,7 +296,6 @@ describe('/ghost Admin System', () => {
       env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'battrace' },
       fetchImpl: mockFetch,
       nowMs: nowMs + 65_500,
-      enableRemoteConfig: true,
     });
     expect(vipRes2.status).toBe(200);
     expect(vipRes2.body.reply).toBe('VIP OK');
@@ -330,7 +333,6 @@ describe('/ghost Admin System', () => {
       env: { GROQ_API_KEY: 'gsk_test', FIREBASE_PROJECT_ID: 'battrace' },
       fetchImpl: mockFetch,
       nowMs,
-      enableRemoteConfig: true,
     });
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('AI_BLOCKED');

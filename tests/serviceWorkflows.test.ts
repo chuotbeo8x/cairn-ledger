@@ -814,7 +814,7 @@ describe('Service workflows integration tests', () => {
       queue,
       actor: owner,
     });
-    expect(flushRes).toEqual({ synced: 1, quarantined: 1 });
+    expect(flushRes).toEqual({ synced: 1, quarantined: 1, failed: [] });
     expect(await listOfflineQueue(ws.id, 'uid_owner')).toHaveLength(0);
 
     const quarantineList = listDocsIn(`workspaces/${ws.id}/sync_quarantine`) as unknown as SyncQuarantine[];

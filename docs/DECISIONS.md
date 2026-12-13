@@ -2,6 +2,11 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-13 · Giữ nguyên kiểm tra giới hạn 50 người vào bằng QR trong luật Firestore
+- **Quyết định:** giữ nguyên kiểm tra `member_uids.size() <= 50` sẵn có trong `isValidWorkspace` của `firestore.rules` và kiểm tra `invite.member_count >= 50` ở ứng dụng; chưa thêm biểu thức kiểm tra mới cho luồng vào bằng QR.
+- **Lý do:** máy làm việc hiện tại chưa cài JDK và Firestore Emulator (`node scripts/runFirestoreRulesTests.mjs` báo thiếu `cloud-firestore-emulator-*.jar`), nên chưa đo được `ruleCoverage` để kiểm chứng khoảng trống dưới trần 1000 biểu thức trên luật giao dịch nặng nhất.
+- **Hướng đi khi chạy CI / môi trường có emulator:** chạy `npm run test:rules` trên CI, kiểm tra `ruleCoverage`, và chỉ bổ sung ràng buộc nếu còn đủ hạn mức biểu thức.
+
 ## 2026-12-13 · Nguồn chi theo cơ chế quyết toán của quỹ
 - **Quyết định:** khi ghi khoản chi ở quỹ Nhóm, nguồn chi hiện ra và nguồn mặc định đi theo cơ chế quyết toán của kỳ. Qua Quỹ chung: mặc định Quỹ chung, thành viên trả thì ghi là chi hộ, quỹ hoàn lại. P2P: mặc định người đang ghi, Quỹ chung chỉ hiện khi quỹ còn tiền. Kết hợp: hiện cả hai, mặc định Quỹ chung nếu quỹ còn tiền, không thì người đang ghi. Chi cố định định kỳ ở quỹ P2P do người tạo quy tắc trả. Một hàm dùng chung `src/core/expenseSource.ts` cho form đầy đủ, Ghi nhanh, chi định kỳ và bản nháp trợ lý.
 - **Lý do:** form cũ luôn mặc định Quỹ chung. Ở quỹ P2P thường không ai đóng tiền vào quỹ, nên một khoản chi để nguyên mặc định làm quỹ âm, kẹt lúc kết chuyển và bảng chuyển khoản bắt thành viên trả cho "Quỹ chung".

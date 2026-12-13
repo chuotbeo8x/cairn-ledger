@@ -23,9 +23,10 @@ import { PlatformBridge } from '../core/platformBridge.ts';
 import { transitionCycleState } from '../services/ledger/cycleAndSettlementService.ts';
 import {
   flushOfflineQueueToServer,
+  type OfflineQueueFailure,
   resolveQuarantinedItem,
 } from '../services/ledger/offlineAndSharingService.ts';
-import { useDict } from '../i18n/translations.ts';
+import { formatText, useDict } from '../i18n/translations.ts';
 
 interface OfflineSyncViewProps {
   workspace: Workspace;
@@ -61,6 +62,7 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
   const t = useDict(lang);
   const [syncing, setSyncing] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [failedItems, setFailedItems] = useState<OfflineQueueFailure[]>([]);
   const platform = PlatformBridge.getPlatformInfo();
   const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
   const isAdminRole = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
@@ -87,10 +89,19 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
         queue: workspaceQueue,
         actor: actorMember,
       });
+      const failedList = Array.isArray(res.failed) ? res.failed : [];
+      setFailedItems(failedList);
       onToast(
-        lang === 'vi'
-          ? `Đồng bộ xong: ${res.synced} đã lưu · ${res.quarantined} cần xử lý vì kỳ đã khóa.`
-          : `Sync complete: ${res.synced} saved, ${res.quarantined} need review.`,
+        failedList.length > 0
+          ? formatText(t.offlineSync.syncPartialFailed, {
+              synced: res.synced,
+              quarantined: res.quarantined,
+              failed: failedList.length,
+            })
+          : formatText(t.offlineSync.syncDone, {
+              synced: res.synced,
+              quarantined: res.quarantined,
+            }),
       );
     } catch (err) {
       onToast((err as Error).message);
@@ -176,6 +187,26 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
       </section>
 
       {/* IndexedDB Queued Items */}
+      {failedItems.length > 0 && (
+        <section
+          data-testid="offline-sync-failures"
+          className="bg-rose-50 border border-rose-200 rounded-2xl p-4 space-y-2"
+        >
+          <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{formatText(t.offlineSync.failedBannerTitle, { count: failedItems.length })}</span>
+          </div>
+          <p className="text-xs text-rose-800">{t.offlineSync.failedBannerBody}</p>
+          <ul className="space-y-1 text-xs text-rose-900 list-disc pl-5">
+            {failedItems.map((f) => (
+              <li key={f.client_tx_id}>
+                <strong>{f.title}:</strong> {f.error}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <h4 className="text-sm font-bold text-slate-900">
@@ -214,6 +245,7 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                     type="button"
                     onClick={async () => {
                       await removeOfflineTx(item.client_tx_id);
+                      setFailedItems((prev) => prev.filter((f) => f.client_tx_id !== item.client_tx_id));
                       onRefreshQueue();
                       onToast(lang === 'vi' ? 'Đã xóa khỏi danh sách chờ trên máy.' : 'Removed from offline queue.');
                     }}

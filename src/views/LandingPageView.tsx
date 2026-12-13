@@ -21,6 +21,7 @@ import { Lang, WorkspaceMode } from '../types/ledger.ts';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { LangFlag } from '../components/LangFlag.tsx';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
+import { InAppBrowserNotice } from '../components/InAppBrowserNotice.tsx';
 
 interface LandingPageViewProps {
   lang: Lang;
@@ -319,6 +320,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 </p>
 
                 {/* Primary CTA + Local-First CTA */}
+                <InAppBrowserNotice lang={lang} />
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-1">
                   <GoogleSignInButton
                     lang={lang}
@@ -1010,35 +1012,38 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                   </p>
                 </div>
 
-                <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-3 shrink-0">
-                  <GoogleSignInButton
-                    lang={lang}
-                    variant="signin"
-                    size="lg"
-                    loading={signingIn}
-                    onClick={onSignIn}
-                    className="shadow-md shadow-black/20 border-white/90"
-                  />
-                  {onUseLocalMode && (
-                    <button
-                      type="button"
-                      disabled={signingIn}
-                      onClick={onUseLocalMode}
-                      className="min-h-[52px] px-5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/15 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-                    >
-                      <HardDrive className="w-4 h-4 shrink-0" />
-                      <span>
-                        {localFundCount > 0
-                          ? lang === 'vi'
-                            ? `Mở sổ quỹ trên máy (${localFundCount})`
-                            : `Open Local Funds (${localFundCount})`
-                          : lang === 'vi'
-                            ? 'Dùng ngay trên máy'
-                            : 'Use Locally'}
-                      </span>
-                    </button>
-                  )}
-                  <PWAInstallButton lang={lang} className="min-h-[52px] px-5 text-sm" />
+                <div className="flex flex-col gap-3 shrink-0">
+                  <InAppBrowserNotice lang={lang} tone="dark" className="lg:max-w-md" />
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-3">
+                    <GoogleSignInButton
+                      lang={lang}
+                      variant="signin"
+                      size="lg"
+                      loading={signingIn}
+                      onClick={onSignIn}
+                      className="shadow-md shadow-black/20 border-white/90"
+                    />
+                    {onUseLocalMode && (
+                      <button
+                        type="button"
+                        disabled={signingIn}
+                        onClick={onUseLocalMode}
+                        className="min-h-[52px] px-5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/15 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                      >
+                        <HardDrive className="w-4 h-4 shrink-0" />
+                        <span>
+                          {localFundCount > 0
+                            ? lang === 'vi'
+                              ? `Mở sổ quỹ trên máy (${localFundCount})`
+                              : `Open Local Funds (${localFundCount})`
+                            : lang === 'vi'
+                              ? 'Dùng ngay trên máy'
+                              : 'Use Locally'}
+                        </span>
+                      </button>
+                    )}
+                    <PWAInstallButton lang={lang} className="min-h-[52px] px-5 text-sm" />
+                  </div>
                 </div>
               </div>
             </div>

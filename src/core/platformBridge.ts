@@ -48,6 +48,25 @@ export interface PlatformInfo {
   labelEn: string;
 }
 
+export type InAppBrowserKind = 'zalo' | 'messenger' | 'facebook';
+
+/**
+ * Detects restricted social/chat in-app WebViews (Zalo, Messenger, Facebook)
+ * where Google OAuth sign-in is commonly blocked or fails.
+ */
+export function detectInAppBrowser(userAgent?: string): InAppBrowserKind | null {
+  const ua =
+    userAgent ??
+    (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string'
+      ? navigator.userAgent
+      : '');
+  if (!ua) return null;
+  if (/Zalo/i.test(ua)) return 'zalo';
+  if (/Messenger|FBAN\/Messenger|Orca-Android/i.test(ua)) return 'messenger';
+  if (/FBAN|FBAV|FB_IAB|FBIOS|FB4A/i.test(ua)) return 'facebook';
+  return null;
+}
+
 export function getPlatformInfo(): PlatformInfo {
   const win = window as CapacitorWindow;
   const cap = win.Capacitor;
@@ -292,6 +311,7 @@ export async function tryNativeQrScan(): Promise<string | null> {
 
 export const PlatformBridge = {
   getPlatformInfo,
+  detectInAppBrowser,
   triggerHaptic,
   copyText,
   triggerBlobDownload,

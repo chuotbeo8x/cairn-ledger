@@ -19,6 +19,7 @@ import {
   Search,
   Share2,
   Star,
+  Trash2,
   Users,
   Wallet,
   X,
@@ -26,7 +27,7 @@ import {
 import { Lang, Workspace, WorkspaceMode } from '../types/ledger.ts';
 import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
 import { normalizeSearchText } from '../core/searchText.ts';
-import { useDict } from '../i18n/translations.ts';
+import { formatText, useDict } from '../i18n/translations.ts';
 import { WorkspaceDirectorySkeleton } from '../components/LoadingSkeletons.tsx';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { WorkspaceHydratedData } from '../services/ledger/shared.ts';
@@ -59,7 +60,10 @@ interface WorkspaceDirectoryViewProps {
   onRequestGoogleSignIn?: () => void;
   onExitLocalMode?: () => void;
   pendingLocalSyncCount?: number;
+  restoringWorkspaces?: Workspace[];
   onOpenLocalSyncModal?: () => void;
+  onResumeRestoringWorkspace?: (ws: Workspace) => void;
+  onDeleteRestoringWorkspace?: (ws: Workspace) => Promise<void> | void;
   getMemoryCachedData?: (workspaceId: string) => WorkspaceHydratedData | undefined;
   onSelectWorkspace: (workspaceId: string) => void;
   onQuickAddTransaction?: (workspaceId: string) => void;
@@ -118,7 +122,10 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
   onRequestGoogleSignIn,
   onExitLocalMode,
   pendingLocalSyncCount = 0,
+  restoringWorkspaces = [],
   onOpenLocalSyncModal,
+  onResumeRestoringWorkspace,
+  onDeleteRestoringWorkspace,
   getMemoryCachedData,
   onSelectWorkspace,
   onQuickAddTransaction,
@@ -419,6 +426,66 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
     [visibleWorkspaces, pinnedSet],
   );
 
+  const renderRestoringBanner = () => {
+    if (restoringWorkspaces.length === 0) return null;
+    return (
+      <div
+        data-testid="restoring-workspaces-banner"
+        className="rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-left space-y-2.5 shadow-2xs"
+      >
+        <div className="space-y-0.5">
+          <div className="text-xs sm:text-sm font-bold text-amber-950">
+            {formatText(t.restore.bannerTitle, { count: restoringWorkspaces.length })}
+          </div>
+          <p className="text-[11px] sm:text-xs text-amber-900/90 leading-relaxed">
+            {t.restore.bannerSubtitle}
+          </p>
+        </div>
+        <div className="space-y-2">
+          {restoringWorkspaces.map((ws) => (
+            <div
+              key={ws.id}
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl bg-white/85 border border-amber-200/80 px-3 py-2"
+            >
+              <span className="text-xs font-semibold text-slate-900 truncate">{ws.name}</span>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onResumeRestoringWorkspace && (
+                  <button
+                    type="button"
+                    disabled={restoringId === ws.id}
+                    onClick={() => onResumeRestoringWorkspace(ws)}
+                    className="min-h-[34px] px-3 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{t.restore.continueBtn}</span>
+                  </button>
+                )}
+                {onDeleteRestoringWorkspace && (
+                  <button
+                    type="button"
+                    disabled={restoringId === ws.id}
+                    onClick={async () => {
+                      setRestoringId(ws.id);
+                      try {
+                        await onDeleteRestoringWorkspace(ws);
+                      } finally {
+                        setRestoringId(null);
+                      }
+                    }}
+                    className="min-h-[34px] px-3 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{restoringId === ws.id ? t.restore.deletingBtn : t.restore.deleteBtn}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   if (loading && workspaces.length === 0) {
     return <WorkspaceDirectorySkeleton />;
   }
@@ -522,6 +589,8 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
               )}
             </p>
           </div>
+
+          {renderRestoringBanner()}
 
           {!isLocalMode && pendingLocalSyncCount > 0 && onOpenLocalSyncModal && (
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1127,6 +1196,8 @@ export const WorkspaceDirectoryView: React.FC<WorkspaceDirectoryViewProps> = ({
           </div>
         </div>
       )}
+
+      {renderRestoringBanner()}
 
       {!isLocalMode && pendingLocalSyncCount > 0 && onOpenLocalSyncModal && (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">

@@ -2432,4 +2432,77 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       await assertFails(setDoc(doc(db, 'system_feedback/fb_random'), feedback('fb_random', 'uid_member')));
     });
   });
+
+  describe('atomic backup restoring lifecycle', () => {
+    it('allows owner to clean up restoring:true draft & subcollections while denying active workspace deletes and non-owners', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'workspaces/ws_draft'), {
+          ...baseWorkspaceDoc({
+            id: 'ws_draft',
+            owner_uid: 'uid_owner',
+            member_uids: ['uid_owner'],
+            member_roles: { uid_owner: 'OWNER' },
+            restoring: true,
+          }),
+        });
+        await setDoc(doc(db, 'workspaces/ws_draft/members/mem_1'), {
+          id: 'mem_1',
+          workspace_id: 'ws_draft',
+          user_id: 'uid_owner',
+          display_name: 'Owner',
+          member_kind: 'REAL',
+          base_role: 'OWNER',
+          default_weight: 1,
+          sponsored_by_member_id: '',
+          sub_group_id: '',
+          claim_token: '',
+          status: 'ACTIVE',
+          merged_into_member_id: '',
+          created_at: NOW,
+        });
+        await setDoc(doc(db, 'workspaces/ws_draft/audit_logs/aud_1'), {
+          id: 'aud_1',
+          workspace_id: 'ws_draft',
+          actor_uid: 'uid_owner',
+          actor_member_id: 'mem_1',
+          actor_name: 'Owner',
+          action: 'LEGACY_IMPORT',
+          entity_type: 'WORKSPACE',
+          entity_id: 'ws_draft',
+          old_summary: '',
+          new_summary: 'test',
+          created_at: NOW,
+        });
+        await setDoc(doc(db, 'workspaces/ws_live'), {
+          ...baseWorkspaceDoc({
+            id: 'ws_live',
+            owner_uid: 'uid_owner',
+            member_uids: ['uid_owner'],
+            member_roles: { uid_owner: 'OWNER' },
+            restoring: false,
+          }),
+        });
+      });
+
+      const ownerDb = testEnv
+        .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+        .firestore();
+      const strangerDb = testEnv
+        .authenticatedContext('uid_other', { email: 'other@example.com', email_verified: true })
+        .firestore();
+
+      // Non-owner cannot delete restoring draft or its logs
+      await assertFails(deleteDoc(doc(strangerDb, 'workspaces/ws_draft/audit_logs/aud_1')));
+      await assertFails(deleteDoc(doc(strangerDb, 'workspaces/ws_draft')));
+
+      // Owner cannot delete an active (restoring:false) workspace
+      await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_live')));
+
+      // Owner CAN delete subcollections (including owner member & audit log) then restoring:true draft
+      await assertSucceeds(deleteDoc(doc(ownerDb, 'workspaces/ws_draft/audit_logs/aud_1')));
+      await assertSucceeds(deleteDoc(doc(ownerDb, 'workspaces/ws_draft/members/mem_1')));
+      await assertSucceeds(deleteDoc(doc(ownerDb, 'workspaces/ws_draft')));
+    });
+  });
 });

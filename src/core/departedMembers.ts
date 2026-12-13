@@ -1,7 +1,8 @@
 import { formatText, translations } from '../i18n/translations.ts';
-import type { Cycle, Lang, LedgerTransaction, MemberStatus, WorkspaceMember } from '../types/ledger.ts';
+import type { Cycle, Lang, LedgerTransaction, MemberStatus, Workspace, WorkspaceMember } from '../types/ledger.ts';
 import { askConfirm } from '../components/ConfirmHost.tsx';
-import { computeCycleMetrics, formatCurrency, type MemberNetPosition } from './ledgerMath.ts';
+import { fetchWorkspaceInvite, rotateWorkspaceJoinToken } from '../services/ledger/offlineAndSharingService.ts';
+import { computeCycleMetrics, formatCurrency, getEffectiveWorkspaceRole, type MemberNetPosition } from './ledgerMath.ts';
 
 /** Người đã rời quỹ: tự rời hoặc đã ẩn danh. Người đã gộp thì số được tính vào người nhận gộp. */
 export function isDepartedStatus(status: MemberStatus | undefined): boolean {
@@ -59,4 +60,57 @@ export async function confirmMemberExit(params: {
     amount: formatCurrency(Math.abs(net), params.currency, false, { bypassPrivacy: true }),
   });
   return askConfirm({ message, lang: params.lang, confirmLabel: dict.confirmAction });
+}
+
+export function isQrJoinedMember(member: Pick<WorkspaceMember, 'id'>): boolean {
+  return member.id.startsWith('mem_join_');
+}
+
+/**
+ * When a member who joined via QR leaves or is removed, asks the fund Owner/Admin
+ * if they want to rotate the invite QR code so the old code immediately stops working.
+ */
+export async function maybeRotateQrAfterMemberExit(params: {
+  workspace: Workspace;
+  exitedMember: WorkspaceMember;
+  actorMember: WorkspaceMember;
+  members: WorkspaceMember[];
+  lang: Lang;
+  onToast?: (msg: string) => void;
+}): Promise<boolean> {
+  const { workspace, exitedMember, actorMember, members, lang, onToast } = params;
+  if (!isQrJoinedMember(exitedMember)) return false;
+  if (!workspace.join_token || workspace.archived || workspace.mode === 'PERSONAL') return false;
+  if (exitedMember.id === actorMember.id) return false;
+  const actorRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  if (actorRole !== 'OWNER' && actorRole !== 'ADMIN') return false;
+
+  const dict = translations[lang].memberExit;
+  const confirmed = await askConfirm({
+    message: formatText(dict.rotateQrConfirm, { name: exitedMember.display_name }),
+    lang,
+    confirmLabel: dict.rotateQrAction,
+  });
+  if (!confirmed) return false;
+
+  try {
+    const oldInvite = await fetchWorkspaceInvite(workspace.join_token).catch(() => null);
+    const defaultRole = oldInvite?.default_role === 'VIEWER' ? 'VIEWER' : 'MEMBER';
+    const remainingCount = Math.max(
+      1,
+      members.filter((m) => m.id !== exitedMember.id && m.status !== 'MERGED' && m.status !== 'EXITED').length,
+    );
+    await rotateWorkspaceJoinToken({
+      workspace,
+      oldToken: workspace.join_token,
+      defaultRole,
+      activeMemberCount: remainingCount,
+      actor: actorMember,
+    });
+    onToast?.(dict.rotateQrDone);
+    return true;
+  } catch (err) {
+    onToast?.(formatText(dict.rotateQrFailed, { msg: (err as Error).message }));
+    return false;
+  }
 }

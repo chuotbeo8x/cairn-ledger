@@ -2,6 +2,7 @@ import type { UserProfile, Workspace } from '../types/ledger.ts';
 import type { ImportProgress } from './import/shared.ts';
 import {
   importNativeWorkspaceBundle,
+  ResumeableRestoreError,
   type NativeBackupWorkspaceEntry,
 } from './import/nativeBackupService.ts';
 import { updateUserProfileDetails } from './ledger/userAndWorkspaceService.ts';
@@ -37,6 +38,8 @@ export interface SyncLocalWorkspacesParams {
   cloudProfile?: UserProfile | null;
   workspaceIds: string[];
   removeLocalAfterSync: boolean;
+  /** Optional map of localWorkspaceId -> cloudWorkspaceId for resuming interrupted syncs without creating duplicates. */
+  resumeWorkspaceIds?: Record<string, string>;
   onProgress?: (progress: {
     currentIndex: number;
     totalCount: number;
@@ -56,8 +59,43 @@ export interface SyncLocalWorkspacesResult {
     localWorkspaceId: string;
     name: string;
     error: string;
+    partialCloudWorkspaceId?: string;
   }>;
   profileBankCarriedOver: boolean;
+}
+
+const PENDING_LOCAL_RESTORE_KEY = 'cairn_pending_local_restore_v1';
+
+export function getPendingLocalRestoreLinks(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(PENDING_LOCAL_RESTORE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function savePendingLocalRestoreLink(cloudWorkspaceId: string, localWorkspaceId: string): void {
+  try {
+    const next = getPendingLocalRestoreLinks();
+    next[cloudWorkspaceId] = localWorkspaceId;
+    localStorage.setItem(PENDING_LOCAL_RESTORE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearPendingLocalRestoreLink(cloudWorkspaceId: string): void {
+  try {
+    const next = getPendingLocalRestoreLinks();
+    if (!(cloudWorkspaceId in next)) return;
+    delete next[cloudWorkspaceId];
+    localStorage.setItem(PENDING_LOCAL_RESTORE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export async function inspectLocalWorkspacesForSync(
@@ -152,12 +190,14 @@ export async function syncLocalWorkspacesToCloud(
     };
 
     try {
+      const resumeCloudWsId = params.resumeWorkspaceIds?.[localWsId];
       const res = await importNativeWorkspaceBundle({
         entry,
         ownerUid: params.cloudUid,
         ownerEmail: params.cloudEmail,
         ownerDisplayName: params.cloudDisplayName,
         preserveArchived: true,
+        resumeWorkspaceId: resumeCloudWsId,
         onProgress: (phaseProgress) => {
           params.onProgress?.({
             currentIndex: i + 1,
@@ -167,6 +207,8 @@ export async function syncLocalWorkspacesToCloud(
           });
         },
       });
+
+      clearPendingLocalRestoreLink(res.workspaceId);
 
       markLocalWorkspaceSynced(params.cloudUid, localWsId, {
         cloudWorkspaceId: res.workspaceId,
@@ -186,10 +228,18 @@ export async function syncLocalWorkspacesToCloud(
         transactionCount: res.transactionsImported,
       });
     } catch (err) {
+      const partialCloudWorkspaceId =
+        err instanceof ResumeableRestoreError
+          ? err.workspaceId
+          : params.resumeWorkspaceIds?.[localWsId];
+      if (partialCloudWorkspaceId) {
+        savePendingLocalRestoreLink(partialCloudWorkspaceId, localWsId);
+      }
       failed.push({
         localWorkspaceId: localWsId,
         name: snapshot.workspace.name,
         error: err instanceof Error ? err.message : String(err),
+        ...(partialCloudWorkspaceId ? { partialCloudWorkspaceId } : {}),
       });
     }
   }

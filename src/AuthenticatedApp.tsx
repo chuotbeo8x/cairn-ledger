@@ -100,7 +100,7 @@ import {
   saveUserPreferences,
   USER_PREFS_EVENT,
 } from './core/userPreferences.ts';
-import { useDict } from './i18n/translations.ts';
+import { formatText, useDict } from './i18n/translations.ts';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { WorkspaceCycleSwitcher } from './components/WorkspaceCycleSwitcher.tsx';
 import type { TransactionDraft } from './components/QuickTransactionSheet.tsx';
@@ -112,7 +112,7 @@ import {
 import { MobileNavAndMenu } from './components/MobileNavAndMenu.tsx';
 import { LangFlag } from './components/LangFlag.tsx';
 import { emitToast, ToastHost } from './components/ToastHost.tsx';
-import { ConfirmHost } from './components/ConfirmHost.tsx';
+import { askConfirm, ConfirmHost } from './components/ConfirmHost.tsx';
 import { PushPermissionPrompt } from './components/PushPermissionPrompt.tsx';
 import { forgetPushDevice } from './services/push/pushService.ts';
 import type { SettingsSubTab } from './views/SettingsProfileView.tsx';
@@ -266,6 +266,8 @@ export function AuthenticatedApp({
     [user.uid],
   );
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [restoringWorkspaces, setRestoringWorkspaces] = useState<Workspace[]>([]);
+  const [resumeRestoreWs, setResumeRestoreWs] = useState<Workspace | null>(null);
   const [workspacesLoading, setWorkspacesLoading] = useState<boolean>(true);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => initialSavedWsId);
   // Holds workspace skeleton until the remembered last-viewed fund resolves so All Funds never flashes
@@ -719,6 +721,9 @@ export function AuthenticatedApp({
         showToast(err.message);
       },
       isLocalMode ? undefined : user.email || undefined,
+      (restoring) => {
+        if (!cancelled) setRestoringWorkspaces(restoring);
+      },
     );
     wsListUnsubRef.current = unsub;
     return () => {
@@ -2561,9 +2566,45 @@ export function AuthenticatedApp({
               onRequestGoogleSignIn={onRequestGoogleSignIn ? handleRequestGoogleSignIn : undefined}
               onExitLocalMode={isLocalMode ? onExitLocalMode : undefined}
               pendingLocalSyncCount={pendingLocalSyncCount}
+              restoringWorkspaces={restoringWorkspaces}
               onOpenLocalSyncModal={() => {
                 void loadLocalSyncMigrationModal();
                 setLocalSyncModalOpen(true);
+              }}
+              onResumeRestoringWorkspace={(ws) => {
+                void (async () => {
+                  if (!isLocalMode) {
+                    const { getPendingLocalRestoreLinks } = await import('./services/localSyncService.ts');
+                    const links = getPendingLocalRestoreLinks();
+                    if (links[ws.id]) {
+                      void loadLocalSyncMigrationModal();
+                      setLocalSyncModalOpen(true);
+                      return;
+                    }
+                  }
+                  setResumeRestoreWs(ws);
+                  void loadDatabaseImportModal();
+                  setImportDbModalOpen(true);
+                })();
+              }}
+              onDeleteRestoringWorkspace={async (ws) => {
+                const confirmed = await askConfirm({
+                  message: formatText(t.restore.deleteConfirm, { name: ws.name }),
+                  lang,
+                  confirmLabel: t.restore.deleteBtn,
+                });
+                if (!confirmed) return;
+                try {
+                  const { deleteIncompleteRestoringWorkspace } = await import('./services/importService.ts');
+                  await deleteIncompleteRestoringWorkspace(ws.id);
+                  if (!isLocalMode) {
+                    const { clearPendingLocalRestoreLink } = await import('./services/localSyncService.ts');
+                    clearPendingLocalRestoreLink(ws.id);
+                  }
+                  showToast(formatText(t.restore.deletedToast, { name: ws.name }));
+                } catch (err) {
+                  showToast(formatText(t.restore.deleteFailed, { msg: (err as Error).message }));
+                }
               }}
               getMemoryCachedData={getMemoryCachedData}
               onSelectWorkspace={(wsId) => selectWorkspaceSmooth(wsId, true)}
@@ -3115,11 +3156,14 @@ export function AuthenticatedApp({
             allowLegacyImport={false}
             lang={lang}
             initialBackupData={importInitialData}
+            resumeWorkspace={resumeRestoreWs}
             onClose={() => {
               setImportDbModalOpen(false);
               setImportInitialData(null);
+              setResumeRestoreWs(null);
             }}
             onSelectWorkspace={(newWsId) => {
+              setResumeRestoreWs(null);
               confirmedWorkspaceIdsRef.current.add(newWsId);
               setConfirmedWorkspaceSet(new Set(confirmedWorkspaceIdsRef.current));
               setWorkspacesConfirmedTick((n) => n + 1);

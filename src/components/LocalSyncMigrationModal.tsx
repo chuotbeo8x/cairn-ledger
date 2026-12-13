@@ -9,19 +9,24 @@ import {
   CloudUpload,
   HardDrive,
   Loader2,
+  RotateCcw,
+  Trash2,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
 import type { Lang, UserProfile, WorkspaceMode } from '../types/ledger.ts';
 import type { ImportProgress } from '../services/import/shared.ts';
+import { deleteIncompleteRestoringWorkspace } from '../services/import/nativeBackupService.ts';
 import {
+  clearPendingLocalRestoreLink,
+  getPendingLocalRestoreLinks,
   type LocalWorkspaceSyncCandidate,
   syncLocalWorkspacesToCloud,
   type SyncLocalWorkspacesResult,
 } from '../services/localSyncService.ts';
 import { formatCurrency } from '../core/ledgerMath.ts';
-import { useDict } from '../i18n/translations.ts';
+import { formatText, useDict } from '../i18n/translations.ts';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
 
@@ -60,6 +65,8 @@ export const LocalSyncMigrationModal: React.FC<LocalSyncMigrationModalProps> = (
 }) => {
   const t = useDict(lang);
   const [syncing, setSyncing] = useState(false);
+  const [deletingDraftId, setDeletingDraftId] = useState<string>('');
+  const [partialCloudByLocalId, setPartialCloudByLocalId] = useState<Record<string, string>>({});
   const [result, setResult] = useState<SyncLocalWorkspacesResult | null>(null);
   const [removeLocalAfterSync, setRemoveLocalAfterSync] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -76,8 +83,15 @@ export const LocalSyncMigrationModal: React.FC<LocalSyncMigrationModalProps> = (
   useEffect(() => {
     if (!open) return;
     setSyncing(false);
+    setDeletingDraftId('');
     setResult(null);
     setProgressInfo(null);
+    const links = getPendingLocalRestoreLinks();
+    const reversed: Record<string, string> = {};
+    for (const [cloudId, localId] of Object.entries(links)) {
+      if (localId && cloudId) reversed[localId] = cloudId;
+    }
+    setPartialCloudByLocalId(reversed);
     const unsyncedIds = candidates
       .filter((c) => !c.alreadySyncedRecord)
       .map((c) => c.localWorkspaceId);
@@ -98,8 +112,9 @@ export const LocalSyncMigrationModal: React.FC<LocalSyncMigrationModalProps> = (
     );
   };
 
-  const handleStartSync = async () => {
-    if (syncing || selectedIds.length === 0) return;
+  const handleStartSync = async (overrideIds?: string[]) => {
+    const idsToSync = overrideIds || selectedIds;
+    if (syncing || idsToSync.length === 0) return;
     setSyncing(true);
     setResult(null);
     try {
@@ -108,9 +123,18 @@ export const LocalSyncMigrationModal: React.FC<LocalSyncMigrationModalProps> = (
         cloudEmail,
         cloudDisplayName,
         cloudProfile,
-        workspaceIds: selectedIds,
+        workspaceIds: idsToSync,
         removeLocalAfterSync,
+        resumeWorkspaceIds: partialCloudByLocalId,
         onProgress: (info) => setProgressInfo(info),
+      });
+      setPartialCloudByLocalId((prev) => {
+        const next = { ...prev };
+        for (const s of res.synced) delete next[s.localWorkspaceId];
+        for (const f of res.failed) {
+          if (f.partialCloudWorkspaceId) next[f.localWorkspaceId] = f.partialCloudWorkspaceId;
+        }
+        return next;
       });
       setResult(res);
       onSynced(res);
@@ -131,6 +155,38 @@ export const LocalSyncMigrationModal: React.FC<LocalSyncMigrationModalProps> = (
       onToast((err as Error).message);
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleDeletePartialDraft = async (failedItem: SyncLocalWorkspacesResult['failed'][number]) => {
+    const cloudId = failedItem.partialCloudWorkspaceId;
+    if (!cloudId || deletingDraftId) return;
+    setDeletingDraftId(cloudId);
+    try {
+      await deleteIncompleteRestoringWorkspace(cloudId);
+      clearPendingLocalRestoreLink(cloudId);
+      setPartialCloudByLocalId((prev) => {
+        const next = { ...prev };
+        delete next[failedItem.localWorkspaceId];
+        return next;
+      });
+      setResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              failed: prev.failed.map((f) =>
+                f.localWorkspaceId === failedItem.localWorkspaceId
+                  ? { ...f, partialCloudWorkspaceId: undefined }
+                  : f,
+              ),
+            }
+          : prev,
+      );
+      onToast(formatText(t.restore.deletedToast, { name: failedItem.name }));
+    } catch (err) {
+      onToast(formatText(t.restore.deleteFailed, { msg: (err as Error).message }));
+    } finally {
+      setDeletingDraftId('');
     }
   };
 
@@ -368,7 +424,7 @@ export const LocalSyncMigrationModal: React.FC<LocalSyncMigrationModalProps> = (
               )}
 
               {result.failed.length > 0 && (
-                <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4 space-y-2">
+                <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4 space-y-3">
                   <div className="flex items-center gap-2 text-sm font-bold text-rose-900">
                     <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                     <span>
@@ -377,10 +433,43 @@ export const LocalSyncMigrationModal: React.FC<LocalSyncMigrationModalProps> = (
                         : `${result.failed.length} fund(s) failed (still safely stored locally)`}
                     </span>
                   </div>
-                  <ul className="space-y-1 text-xs text-rose-800">
+                  {result.failed.some((f) => Boolean(f.partialCloudWorkspaceId)) && (
+                    <p className="text-xs text-rose-900/90 leading-relaxed">
+                      {t.restore.localSyncFailedHint}
+                    </p>
+                  )}
+                  <ul className="space-y-2 text-xs text-rose-800">
                     {result.failed.map((f) => (
-                      <li key={f.localWorkspaceId}>
-                        <strong>{f.name}:</strong> {f.error}
+                      <li key={f.localWorkspaceId} className="space-y-1.5">
+                        <div>
+                          <strong>{f.name}:</strong> {f.error}
+                        </div>
+                        {f.partialCloudWorkspaceId && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={Boolean(deletingDraftId)}
+                              onClick={() => void handleStartSync([f.localWorkspaceId])}
+                              className="min-h-[34px] px-3 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>{t.restore.continueBtn}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(deletingDraftId)}
+                              onClick={() => void handleDeletePartialDraft(f)}
+                              className="min-h-[34px] px-3 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>
+                                {deletingDraftId === f.partialCloudWorkspaceId
+                                  ? t.restore.deletingBtn
+                                  : t.restore.deleteBtn}
+                              </span>
+                            </button>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>

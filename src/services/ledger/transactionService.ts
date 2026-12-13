@@ -400,6 +400,18 @@ export async function commitLedgerEntries(options: {
       const currentSeq =
         typeof rawSeq === "number" && Number.isInteger(rawSeq) && rawSeq >= 0 ? rawSeq : 1;
 
+      const existingByTxId = new Map<string, LedgerTransaction>();
+      for (const entry of prepared) {
+        if (!entry.params.txId) continue;
+        const existingTxSnap = await transaction.get(entry.txRef);
+        if (existingTxSnap.exists()) {
+          existingByTxId.set(entry.txId, existingTxSnap.data() as LedgerTransaction);
+        }
+      }
+      if (existingByTxId.size === prepared.length && prepared.length > 0 && !options.extraWrites) {
+        return prepared.map((e) => existingByTxId.get(e.txId)!);
+      }
+
       if (options.guard) await options.guard(transaction);
 
       const parentTypes: Array<TxType | ''> = [];
@@ -464,7 +476,11 @@ export async function commitLedgerEntries(options: {
 
       // Cả lô dùng chung một số thứ tự: luật Firestore chỉ cho tăng next_server_seq thêm 1 mỗi lần ghi.
       const seq = Math.max(1, currentSeq);
+      let wroteAnyNewTx = false;
       const txs = prepared.map((entry, idx) => {
+        const preExisting = existingByTxId.get(entry.txId);
+        if (preExisting) return preExisting;
+        wroteAnyNewTx = true;
         const params = entry.params;
         const tx: LedgerTransaction = {
           id: entry.txId,
@@ -544,7 +560,7 @@ export async function commitLedgerEntries(options: {
         }
         return tx;
       });
-      if (txs.length > 0) {
+      if (wroteAnyNewTx) {
         transaction.update(wsRef, {
           next_server_seq: currentSeq + 1,
           updated_at: now,

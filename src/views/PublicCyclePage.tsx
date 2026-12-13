@@ -38,6 +38,7 @@ import { AccountLockedError } from '../core/moderation.ts';
 import { accountLockedMessage } from '../services/supportContact.ts';
 import { VietQrCard } from '../components/VietQrCard.tsx';
 import { GoogleSignInButton } from '../components/GoogleSignInButton.tsx';
+import { InAppBrowserNotice } from '../components/InAppBrowserNotice.tsx';
 import { useDict } from '../i18n/translations.ts';
 
 interface PublicCyclePageProps {
@@ -1041,6 +1042,16 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                       ? 'Liên kết tài khoản để tự theo dõi phần của bạn trong quỹ:'
                       : 'Link your account to track your profile in this fund:'}
                   </p>
+                  {!auth.currentUser && (
+                    <InAppBrowserNotice
+                      lang={lang}
+                      copyUrl={
+                        claimToken && typeof window !== 'undefined'
+                          ? `${window.location.origin}/p/${publicToken}#m=${encodeURIComponent(claimToken)}`
+                          : undefined
+                      }
+                    />
+                  )}
                   <GoogleSignInButton
                     lang={lang}
                     variant="continue"

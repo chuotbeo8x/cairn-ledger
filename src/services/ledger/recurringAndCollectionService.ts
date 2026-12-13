@@ -1,7 +1,7 @@
 import {
   deleteDoc,
   doc,
-  getDoc,
+  runTransaction,
   setDoc,
   updateDoc,
   writeBatch,
@@ -499,8 +499,65 @@ function toSafeExtTxKey(extId: string): string {
 }
 
 /**
+ * Generates a stable deterministic transaction ID for CSV/XLSX bank rows
+ * missing a bank reference ID, derived from date, amount, content, sender, and
+ * within-file occurrence index (zero randomness).
+ */
+export function buildDeterministicBankRowId(params: {
+  date: string;
+  amount: number;
+  content: string;
+  sender: string;
+  occurrence?: number;
+}): string {
+  const normDate = String(params.date || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const normAmt = Math.round(Number(params.amount) || 0);
+  const normContent = String(params.content || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const normSender = String(params.sender || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const payload = `${normDate}|${normAmt}|${normContent}|${normSender}`;
+  let h1 = 0x811c9dc5 >>> 0;
+  let h2 = 0x9e3779b9 >>> 0;
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  const occ = Math.max(1, Math.floor(params.occurrence ?? 1));
+  return `CSV_DET_${h1.toString(36)}_${h2.toString(36)}_${occ}`;
+}
+
+export function resolveCsvRowExternalId(params: {
+  rawRef?: string;
+  date?: string;
+  amount: number;
+  content?: string;
+  sender?: string;
+  occurrenceMap: Map<string, number>;
+}): string {
+  const explicit = String(params.rawRef || '').trim();
+  if (explicit) return explicit;
+  const normDate = String(params.date || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const normAmt = Math.round(Number(params.amount) || 0);
+  const normContent = String(params.content || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const normSender = String(params.sender || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const baseKey = `${normDate}|${normAmt}|${normContent}|${normSender}`;
+  const occ = (params.occurrenceMap.get(baseKey) || 0) + 1;
+  params.occurrenceMap.set(baseKey, occ);
+  return buildDeterministicBankRowId({
+    date: params.date || '',
+    amount: params.amount,
+    content: params.content || '',
+    sender: params.sender || '',
+    occurrence: occ,
+  });
+}
+
+/**
  * Bank Webhook Ingestion Simulator (SePay / Casso / payOS / CSV):
  * - Enforces 3-layer external_tx_id idempotency (in-memory, unmatched_incoming/txs, Firestore processed_bank_txs)
+ * - Atomically claims processed_bank_txs marker FIRST via runTransaction (aborts if marker write fails)
  * - Auto-matches reference code (e.g. "DN26 M02") with word boundaries against unpaid ContributionRequests
  * - Unrecognized transfers go to UNMATCHED_INCOMING for 1-to-Many manual allocation
  */
@@ -536,25 +593,39 @@ export async function ingestBankWebhook(params: {
     return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
   }
 
-  const extKey = toSafeExtTxKey(cleanExtId);
-  const processedRef = doc(db, 'workspaces', params.workspace.id, 'processed_bank_txs', extKey);
-  try {
-    const existingProcessed = await getDoc(processedRef);
-    if (existingProcessed.exists()) {
-      return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
-    }
-  } catch {
-    // Graceful fallback if deployed Firestore rules do not yet include processed_bank_txs
-  }
-
   const candidates = params.contributionRequests
     .filter((r) => r.cycle_id === params.cycle.id && r.status !== 'PAID' && Boolean(r.reference_code))
     .sort((a, b) => b.reference_code.length - a.reference_code.length);
   const matchedReq = candidates.find((r) =>
     matchesReferenceCodeToken(params.transferContent, r.reference_code),
   );
+  const willMatchContribution = Boolean(matchedReq && params.cycle.status === 'OPEN');
 
-  if (matchedReq && params.cycle.status === 'OPEN') {
+  // Claim processed_bank_txs marker atomically BEFORE writing contribution or unmatched_incoming.
+  // Any write failure aborts immediately without posting duplicate income.
+  const extKey = toSafeExtTxKey(cleanExtId);
+  const processedRef = doc(db, 'workspaces', params.workspace.id, 'processed_bank_txs', extKey);
+  const claimResult = await runTransaction(db, async (tx) => {
+    const existingProcessed = await tx.get(processedRef);
+    if (existingProcessed.exists()) {
+      return 'DUPLICATE' as const;
+    }
+    tx.set(processedRef, {
+      id: extKey,
+      workspace_id: params.workspace.id,
+      external_tx_id: cleanExtId,
+      provider: params.provider,
+      matched_request_id: willMatchContribution && matchedReq ? matchedReq.id : '',
+      created_at: nowIso(),
+    });
+    return 'CLAIMED' as const;
+  });
+
+  if (claimResult === 'DUPLICATE') {
+    return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
+  }
+
+  if (willMatchContribution && matchedReq) {
     const updatedRequest = await markContributionRequestStatus({
       workspace: params.workspace,
       cycle: params.cycle,
@@ -565,18 +636,6 @@ export async function ingestBankWebhook(params: {
       actor: params.actor,
       extraNote: extTag,
     });
-    try {
-      await setDoc(processedRef, {
-        id: extKey,
-        workspace_id: params.workspace.id,
-        external_tx_id: cleanExtId,
-        provider: params.provider,
-        matched_request_id: matchedReq.id,
-        created_at: nowIso(),
-      });
-    } catch {
-      // Ignore if rules are pending deploy; BANK_EXT note still deduplicates in transactions
-    }
     return {
       matched: true,
       updatedRequest,
@@ -600,18 +659,6 @@ export async function ingestBankWebhook(params: {
     created_at: nowIso(),
   };
   await setDoc(doc(db, 'workspaces', params.workspace.id, 'unmatched_incoming', id), item);
-  try {
-    await setDoc(processedRef, {
-      id: extKey,
-      workspace_id: params.workspace.id,
-      external_tx_id: cleanExtId,
-      provider: params.provider,
-      matched_request_id: '',
-      created_at: nowIso(),
-    });
-  } catch {
-    // Ignore if rules are pending deploy
-  }
   await appendAuditLog({
     workspaceId: params.workspace.id,
     actorMemberId: params.actor.id,

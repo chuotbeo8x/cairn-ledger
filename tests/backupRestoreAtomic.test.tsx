@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -46,8 +47,18 @@ vi.mock('../src/lib/dataStore.ts', () => ({
     __type: 'collection',
     path: segments.join('/'),
   }),
-  query: (col: { path: string }) => ({ __type: 'query', path: col.path }),
-  where: () => ({ __type: 'where' }),
+  query: (
+    col: { path: string; __constraints?: Array<{ field: string; op: string; value: unknown }> },
+    ...constraints: Array<{ field?: string; op?: string; value?: unknown }>
+  ) => ({
+    __type: 'query',
+    path: col.path,
+    __constraints: [
+      ...(col.__constraints || []),
+      ...constraints.filter((c): c is { field: string; op: string; value: unknown } => Boolean(c && c.field)),
+    ],
+  }),
+  where: (field: string, op: string, value: unknown) => ({ __type: 'where', field, op, value }),
   onSnapshot: (_q: unknown, onNext: (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void) => {
     const notify = () => {
       const wsDocs = Array.from(mockDocs.entries())
@@ -75,10 +86,33 @@ vi.mock('../src/lib/dataStore.ts', () => ({
       data: () => (val ? cloneVal(val) : undefined),
     };
   },
-  getDocs: async (col: { path: string }) => {
-    const prefix = `${col.path}/`;
+  getDocs: async (target: { path: string; __constraints?: Array<{ field: string; op: string; value: unknown }> }) => {
+    const constraints = target.__constraints || [];
+    const subcolMatch = /^workspaces\/([^/]+)\/[^/]+$/.exec(target.path);
+    if (subcolMatch) {
+      const wsId = subcolMatch[1];
+      const hasWorkspaceFilter = constraints.some(
+        (c) => c.field === 'workspace_id' && c.op === '==' && c.value === wsId,
+      );
+      if (!hasWorkspaceFilter) {
+        const err = new Error(`Missing or mismatched workspace_id filter for ${target.path}`);
+        (err as Error & { code?: string }).code = 'permission-denied';
+        throw err;
+      }
+    }
+    const prefix = `${target.path}/`;
     const docs = Array.from(mockDocs.entries())
-      .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+      .filter(([k, val]) => {
+        if (!k.startsWith(prefix) || k.slice(prefix.length).includes('/')) return false;
+        return constraints.every((c) => {
+          if (c.op === '==') return val[c.field] === c.value;
+          if (c.op === 'array-contains') {
+            const arr = val[c.field];
+            return Array.isArray(arr) && arr.includes(c.value);
+          }
+          return true;
+        });
+      })
       .map(([k, val]) => ({
         id: k.slice(prefix.length),
         ref: { __type: 'doc', id: k.slice(prefix.length), path: k },
@@ -452,5 +486,133 @@ describe('Atomic backup restore & incomplete workspace recovery', () => {
     expect(onResume).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /Xóa quỹ dở/i }));
     expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it('deleteIncompleteRestoringWorkspace works with real localDocumentDb for restoring=true and rejects restoring=false', async () => {
+    vi.resetModules();
+    vi.doUnmock('../src/lib/dataStore.ts');
+    const localMode = await import('../src/lib/localMode.ts');
+    localMode.setActiveStorageMode('local');
+    try {
+      const dataStore = await import('../src/lib/dataStore.ts');
+      const localDb = await import('../src/lib/localDocumentDb.ts');
+      const { deleteIncompleteRestoringWorkspace } = await import(
+        '../src/services/import/nativeBackupService.ts'
+      );
+
+      await dataStore.setDoc(dataStore.doc(null, 'workspaces', 'ws_local_restoring'), {
+        id: 'ws_local_restoring',
+        name: 'Draft',
+        owner_uid: localMode.LOCAL_USER_UID,
+        member_uids: [localMode.LOCAL_USER_UID],
+        restoring: true,
+      });
+      await dataStore.setDoc(
+        dataStore.doc(null, 'workspaces', 'ws_local_restoring', 'transactions', 'tx_draft'),
+        {
+          id: 'tx_draft',
+          workspace_id: 'ws_local_restoring',
+          status: 'APPROVED',
+          amount: 1000,
+        },
+      );
+      await dataStore.setDoc(
+        dataStore.doc(null, 'workspaces', 'ws_local_restoring', 'audit_logs', 'log_draft'),
+        {
+          id: 'log_draft',
+          workspace_id: 'ws_local_restoring',
+          action: 'CREATE',
+        },
+      );
+
+      await deleteIncompleteRestoringWorkspace('ws_local_restoring');
+
+      expect(
+        (await dataStore.getDoc(dataStore.doc(null, 'workspaces', 'ws_local_restoring'))).exists(),
+      ).toBe(false);
+      expect(
+        (
+          await dataStore.getDoc(
+            dataStore.doc(null, 'workspaces', 'ws_local_restoring', 'transactions', 'tx_draft'),
+          )
+        ).exists(),
+      ).toBe(false);
+      expect(
+        (
+          await dataStore.getDoc(
+            dataStore.doc(null, 'workspaces', 'ws_local_restoring', 'audit_logs', 'log_draft'),
+          )
+        ).exists(),
+      ).toBe(false);
+
+      await dataStore.setDoc(dataStore.doc(null, 'workspaces', 'ws_local_active'), {
+        id: 'ws_local_active',
+        name: 'Active',
+        owner_uid: localMode.LOCAL_USER_UID,
+        member_uids: [localMode.LOCAL_USER_UID],
+        restoring: false,
+      });
+      await dataStore.setDoc(
+        dataStore.doc(null, 'workspaces', 'ws_local_active', 'transactions', 'tx_active'),
+        {
+          id: 'tx_active',
+          workspace_id: 'ws_local_active',
+          status: 'APPROVED',
+          amount: 2000,
+        },
+      );
+      await dataStore.setDoc(
+        dataStore.doc(null, 'workspaces', 'ws_local_active', 'audit_logs', 'log_active'),
+        {
+          id: 'log_active',
+          workspace_id: 'ws_local_active',
+          action: 'CREATE',
+        },
+      );
+
+      await expect(deleteIncompleteRestoringWorkspace('ws_local_active')).rejects.toThrow();
+      await expect(
+        localDb.localUpdateDoc(localDb.localDoc(null, 'workspaces', 'ws_local_active'), {
+          restoring: true,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        localDb.localSetDoc(
+          localDb.localDoc(null, 'workspaces', 'ws_local_active'),
+          { restoring: true },
+          { merge: true },
+        ),
+      ).rejects.toThrow();
+      await expect(
+        localDb.localDeleteDoc(localDb.localDoc(null, 'workspaces', 'ws_local_active')),
+      ).rejects.toThrow();
+      await expect(
+        localDb.localDeleteDoc(
+          localDb.localDoc(null, 'workspaces', 'ws_local_active', 'transactions', 'tx_active'),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        localDb.localDeleteDoc(
+          localDb.localDoc(null, 'workspaces', 'ws_local_active', 'audit_logs', 'log_active'),
+        ),
+      ).rejects.toThrow();
+      expect(
+        (
+          await dataStore.getDoc(
+            dataStore.doc(null, 'workspaces', 'ws_local_active', 'transactions', 'tx_active'),
+          )
+        ).exists(),
+      ).toBe(true);
+      expect(
+        (
+          await dataStore.getDoc(
+            dataStore.doc(null, 'workspaces', 'ws_local_active', 'audit_logs', 'log_active'),
+          )
+        ).exists(),
+      ).toBe(true);
+    } finally {
+      localMode.setActiveStorageMode('cloud');
+      setActiveStorageMode('cloud');
+    }
   });
 });

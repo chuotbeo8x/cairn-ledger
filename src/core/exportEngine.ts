@@ -15,9 +15,10 @@ import {
   CycleLedgerMetrics,
   formatCurrency,
   getLocalTodayIso,
-  isContributionRefundTx,
+  getRefundParentType,
   parseLocalizedAmount,
 } from './ledgerMath.ts';
+import { isCountableTransaction } from './splitIntegrity.ts';
 import { buildVietQrPayload, renderQrDataUrl } from './vietqr.ts';
 
 /**
@@ -71,7 +72,9 @@ export async function buildLedgerWorkbook(params: {
   const accName = (id: string) => s(accounts.find((a) => a.id === id)?.name ?? '');
 
   const approvedById = new Map(
-    transactions.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
+    transactions
+      .filter((t) => t.status === 'APPROVED' && isCountableTransaction(t))
+      .map((t) => [t.id, t]),
   );
 
   const cycleTxs = transactions
@@ -143,12 +146,18 @@ export async function buildLedgerWorkbook(params: {
     'Nhóm hạch toán',
   ]);
   for (const t of cycleTxs) {
-    const ledgerGroup =
-      t.tx_type === 'REFUND'
-        ? isContributionRefundTx(t, approvedById)
+    let ledgerGroup: string = t.tx_type;
+    if (!isCountableTransaction(t)) {
+      ledgerGroup = 'EXCLUDED';
+    } else if (t.tx_type === 'REFUND') {
+      const parentType = getRefundParentType(t, approvedById);
+      ledgerGroup =
+        parentType === 'CONTRIBUTION'
           ? 'CONTRIBUTION_REFUND'
-          : 'EXPENSE_REFUND'
-        : t.tx_type;
+          : parentType === 'ADVANCE'
+            ? 'ADVANCE_REFUND'
+            : 'EXPENSE_REFUND';
+    }
     ws2.addRow([
       t.server_seq,
       s(t.occurred_at.slice(0, 10)),

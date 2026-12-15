@@ -832,13 +832,27 @@ export async function syncCycleOpeningBalance(params: {
  * closes Cycle N, creates Cycle N+1 with Opening Pool Balance & carry-forward credits/debts,
  * and logs unpaid exiting debtors in Overdue Debt Registry.
  */
+function rolloverFnv1aPair(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 /** Mã cố định theo kỳ nguồn: thử lại sau khi rớt mạng sẽ ghi đè đúng chỗ, không sinh bản trùng. */
 export function getRolloverDocIds(sourceCycleId: string) {
+  const cycleHash = rolloverFnv1aPair(sourceCycleId);
   return {
-    nextCycleId: `${sourceCycleId}_next`.slice(0, 128),
-    carryOutTxId: `tx_${sourceCycleId}_rollout`.slice(0, 128),
-    carryInTxId: `tx_${sourceCycleId}_rollin`.slice(0, 128),
-    debtId: (memberId: string) => `dbt_${sourceCycleId}_${memberId}`.slice(0, 128),
+    nextCycleId: `cyc_r_${cycleHash}`,
+    carryOutTxId: `tx_ro_${cycleHash}`,
+    carryInTxId: `tx_ri_${cycleHash}`,
+    debtId: (memberId: string) => `dbt_${rolloverFnv1aPair(`${sourceCycleId}\u0000${memberId}`)}`,
   };
 }
 

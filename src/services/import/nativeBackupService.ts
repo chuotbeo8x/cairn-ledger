@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, writeBatch } from "../../lib/dataStore.ts";
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where, writeBatch } from "../../lib/dataStore.ts";
 import { deleteWorkspaceSnapshotCache } from "../../core/offlineDb.ts";
 import { auth, db } from "../../lib/firebase.ts";
 import { isLocalStorageMode, LOCAL_USER_UID } from "../../lib/localMode.ts";
@@ -222,7 +222,12 @@ export async function deleteIncompleteRestoringWorkspace(workspaceId: string): P
   }
 
   for (const subcol of RESTORE_SUBCOLLECTIONS) {
-    const snap = await getDocs(collection(db, 'workspaces', workspaceId, subcol));
+    const snap = await getDocs(
+      query(
+        collection(db, 'workspaces', workspaceId, subcol),
+        where('workspace_id', '==', workspaceId),
+      ),
+    );
     if (snap.empty) continue;
     const CHUNK = 400;
     for (let i = 0; i < snap.docs.length; i += CHUNK) {
@@ -417,7 +422,12 @@ export async function importNativeWorkspaceBundle(
 
     if (isResume) {
       for (const subcol of RESTORE_SUBCOLLECTIONS) {
-        const snap = await getDocs(collection(db, 'workspaces', newWsId, subcol));
+        const snap = await getDocs(
+          query(
+            collection(db, 'workspaces', newWsId, subcol),
+            where('workspace_id', '==', newWsId),
+          ),
+        );
         for (const d of snap.docs) {
           existingKeys.add(`${subcol}/${d.id}`);
           if (subcol === 'cycles') {
@@ -518,7 +528,7 @@ export async function importNativeWorkspaceBundle(
           ? 'ADMIN'
           : m.base_role || 'MEMBER';
       const rawUid = String(m.user_id || '').slice(0, 128);
-      const nextUid = isImportingOwner
+      const nextUid: string = isImportingOwner
         ? currentUid
         : rawUid === LOCAL_USER_UID
           ? ''
@@ -538,7 +548,9 @@ export async function importNativeWorkspaceBundle(
         finalMemberUids.size < 50
       ) {
         finalMemberUids.add(nextUid);
-        finalMemberRoles[nextUid] = nextRole;
+        if (nextUid !== currentUid) {
+          finalMemberRoles[nextUid] = nextRole;
+        }
       }
       if (nextEmail && nextEmail.includes('@') && finalMemberEmails.size < 50) {
         finalMemberEmails.add(nextEmail);
@@ -1058,14 +1070,29 @@ export async function importNativeWorkspaceBundle(
     await cycBatch.commit();
   }
 
+  const boundedMemberUids = Array.from(finalMemberUids).slice(0, 50);
+  if (!boundedMemberUids.includes(currentUid)) {
+    boundedMemberUids.unshift(currentUid);
+    if (boundedMemberUids.length > 50) {
+      boundedMemberUids.length = 50;
+    }
+  }
+  const boundedMemberRoles: typeof finalMemberRoles = {};
+  for (const uid of boundedMemberUids) {
+    if (finalMemberRoles[uid]) {
+      boundedMemberRoles[uid] = finalMemberRoles[uid];
+    }
+  }
+  boundedMemberRoles[currentUid] = 'OWNER';
+
   const finalWsBatch = writeBatch(db);
   finalWsBatch.update(doc(db, 'workspaces', newWsId), {
     approval_required: wsMode === 'ORGANIZATION' ? true : Boolean(srcWs.approval_required),
     restoring: false,
     archived: options.preserveArchived ? Boolean(srcWs.archived) : false,
-    member_uids: Array.from(finalMemberUids).slice(0, 50),
+    member_uids: boundedMemberUids,
     member_emails: Array.from(finalMemberEmails).slice(0, 50),
-    member_roles: finalMemberRoles,
+    member_roles: boundedMemberRoles,
     updated_at: nowIso(),
   });
   await finalWsBatch.commit();

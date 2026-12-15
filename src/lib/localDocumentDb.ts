@@ -347,12 +347,39 @@ function broadcastMutation(affectedCollections: Set<string>, affectedDocPaths: S
   }
 }
 
-function assertWritable(path: string, mode: 'update' | 'delete', existing?: Record<string, unknown>): void {
+function isParentWorkspaceRestoring(path: string): boolean {
+  const match = path.match(/^workspaces\/([^/]+)\//);
+  if (!match) return false;
+  const parentWs = memoryStore.get(`workspaces/${match[1]}`);
+  return parentWs?.restoring === true;
+}
+
+function assertWritable(
+  path: string,
+  mode: 'update' | 'delete',
+  existing?: Record<string, unknown>,
+  patch?: Record<string, unknown>,
+): void {
+  if (/^workspaces\/[^/]+$/.test(path)) {
+    if (mode === 'delete' && existing?.restoring !== true) {
+      throw new Error('Không được phép xóa trực tiếp workspace đang hoạt động.');
+    }
+    if (mode === 'update' && existing?.restoring !== true && patch?.restoring === true) {
+      throw new Error('Không được phép bật cờ restoring trên workspace đã tồn tại.');
+    }
+    return;
+  }
   if (/^workspaces\/[^/]+\/audit_logs\/[^/]+$/.test(path)) {
+    if (mode === 'delete' && isParentWorkspaceRestoring(path)) {
+      return;
+    }
     throw new Error('Không được phép chỉnh sửa hoặc xóa nhật ký kiểm toán (audit_logs).');
   }
   if (/^workspaces\/[^/]+\/transactions\/[^/]+$/.test(path)) {
     if (mode === 'delete') {
+      if (isParentWorkspaceRestoring(path)) {
+        return;
+      }
       throw new Error('Không được phép xóa giao dịch đã ghi sổ.');
     }
     if (existing?.status === 'APPROVED' || existing?.status === 'REJECTED') {
@@ -689,6 +716,9 @@ async function applyCommittedOps(ops: BufferedOp[]): Promise<void> {
       if (op.type === 'set') {
         const cleanData = stripUndefinedDeep(op.data) as Record<string, unknown>;
         const existing = memoryStore.get(op.path);
+        if (existing) {
+          assertWritable(op.path, 'update', existing, cleanData);
+        }
         const nextDoc =
           op.merge && existing
             ? applyPatch(existing, cleanData)
@@ -700,7 +730,7 @@ async function applyCommittedOps(ops: BufferedOp[]): Promise<void> {
         if (!existing) {
           throw new Error(`Không tìm thấy tài liệu để cập nhật: ${op.path}`);
         }
-        assertWritable(op.path, 'update', existing);
+        assertWritable(op.path, 'update', existing, op.patch);
         const nextDoc = applyPatch(existing, op.patch);
         memoryStore.set(op.path, nextDoc);
         upserts.push([op.path, nextDoc]);

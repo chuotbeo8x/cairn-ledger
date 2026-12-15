@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildAuditZipBundle,
+  buildLedgerWorkbook,
   buildSystemFullJsonExport,
   buildWorkspaceCsvExport,
   buildWorkspaceJsonExport,
@@ -386,5 +387,76 @@ describe('exportEngine ZIP, SHA-256, JSON/CSV backups, and statement parsing', (
       type: 'text/csv',
     } as unknown as File;
     await expect(parseStatementFile(oversized)).rejects.toThrow(/10 MB/);
+  });
+
+  it('labels ADVANCE refunds as ADVANCE_REFUND and invalid-split transactions as EXCLUDED in Sheet 2', async () => {
+    const txs: LedgerTransaction[] = [
+      {
+        ...transactions[1],
+        id: 'tx_adv',
+        server_seq: 1,
+        tx_type: 'ADVANCE',
+        title: 'Tam ung di cho',
+        payer_member_id: 'm1',
+        original_amount: 200_000,
+        base_amount: 200_000,
+        split_mode: 'NONE',
+        splits: [],
+      },
+      {
+        ...transactions[1],
+        id: 'tx_adv_refund',
+        server_seq: 2,
+        tx_type: 'REFUND',
+        title: 'Hoan tam ung du',
+        payer_member_id: 'm1',
+        parent_transaction_id: 'tx_adv',
+        original_amount: 50_000,
+        base_amount: 50_000,
+        split_mode: 'NONE',
+        splits: [],
+      },
+      {
+        ...transactions[1],
+        id: 'tx_bad_split',
+        server_seq: 3,
+        tx_type: 'EXPENSE',
+        title: 'Chi sai tong split',
+        payer_member_id: SYSTEM_POOL_ID,
+        original_amount: 100_000,
+        base_amount: 100_000,
+        split_mode: 'EXACT_AMOUNT',
+        splits: [{ member_id: 'm1', weight: 1, amount: 500_000 }],
+      },
+    ];
+
+    const metrics = computeCycleMetrics(cycle, members, txs);
+    const transfers = computeSettlementPlan({
+      positions: metrics.member_positions,
+      poolBalance: metrics.pool_balance,
+      algorithm: 'POOL_SETTLEMENT',
+      billingMode: 'SEPARATE',
+      members,
+    });
+    const { blob } = await buildLedgerWorkbook({
+      workspace: baseWs,
+      cycle,
+      members,
+      funds,
+      accounts,
+      transactions: txs,
+      metrics,
+      transfers,
+      lang: 'vi',
+    });
+
+    const { default: ExcelJS } = await import('exceljs');
+    const loadedWb = new ExcelJS.Workbook();
+    await loadedWb.xlsx.load(await blob.arrayBuffer());
+    const sheet2 = loadedWb.getWorksheet('2_SoCaiGiaoDich');
+    expect(sheet2).toBeDefined();
+    expect(sheet2!.getRow(2).getCell('N').value).toBe('ADVANCE');
+    expect(sheet2!.getRow(3).getCell('N').value).toBe('ADVANCE_REFUND');
+    expect(sheet2!.getRow(4).getCell('N').value).toBe('EXCLUDED');
   });
 });

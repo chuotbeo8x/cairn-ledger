@@ -356,6 +356,20 @@ describe('receipt backup queue', () => {
     expect(await listQueuedReceipts(UID)).toHaveLength(0);
   });
 
+  it('preserves queued receipt when relinkQueuedReceipt is called with identical clientTxId and transactionId', async () => {
+    await connect();
+    setAccessTokenForTests('tok');
+    await enqueueReceipt(receiptParams({ transactionId: 'off_same', awaitingTransaction: true }));
+    await settle();
+    expect(client.uploadFile).not.toHaveBeenCalled();
+
+    await relinkQueuedReceipt('off_same', 'off_same');
+    await settle();
+    expect(client.uploadFile).toHaveBeenCalledTimes(1);
+    expect(records[0]).toMatchObject({ transaction_id: 'off_same' });
+    expect(await listQueuedReceipts(UID)).toHaveLength(0);
+  });
+
   it('labels records uploaded by someone else', () => {
     const state = {
       ...getReceiptBackupState(),

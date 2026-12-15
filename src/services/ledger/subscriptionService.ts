@@ -33,6 +33,7 @@ import {
   computeCycleFundAndAccountDeltas,
   computeCycleMetrics,
 } from "../../core/ledgerMath.ts";
+import { partitionCountableTransactions } from "../../core/splitIntegrity.ts";
 import { diffCycleSummary, type SummaryDiff } from "../../core/summaryReconcile.ts";
 import { reportClientError } from "../../core/errorTelemetry.ts";
 import {
@@ -643,14 +644,15 @@ export function buildCycleSummarySnapshot(
   transactions: LedgerTransaction[],
 ): CycleSummarySnapshot {
   const cycleTxs = transactions.filter((tx) => tx.cycle_id === cycle.id);
-  const metrics = computeCycleMetrics(cycle, members, cycleTxs);
-  const { fundDeltas, accountDeltas } = computeCycleFundAndAccountDeltas(cycleTxs);
+  const { countable: countableCycleTxs } = partitionCountableTransactions(cycleTxs);
+  const metrics = computeCycleMetrics(cycle, members, transactions);
+  const { fundDeltas, accountDeltas } = computeCycleFundAndAccountDeltas(cycleTxs, transactions);
   return {
     total_contributions: Math.max(0, Math.round(metrics.total_contributions)),
     total_expenses: Math.max(0, Math.round(metrics.total_expenses)),
     pool_balance: Math.round(metrics.pool_balance),
-    approved_tx_count: cycleTxs.filter((tx) => tx.status === 'APPROVED').length,
-    pending_tx_count: cycleTxs.filter((tx) => tx.status === 'PENDING').length,
+    approved_tx_count: countableCycleTxs.filter((tx) => tx.status === 'APPROVED').length,
+    pending_tx_count: countableCycleTxs.filter((tx) => tx.status === 'PENDING').length,
     fund_deltas: fundDeltas,
     account_deltas: accountDeltas,
     computed_at: nowIso(),

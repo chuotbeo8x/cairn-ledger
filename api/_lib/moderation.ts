@@ -19,13 +19,14 @@ import {
   type AdminResult,
 } from './adminGate.ts';
 import { toFirestoreFields, type FirestoreFilter, type QueriedDocument } from './firestoreRest.ts';
-import { lookupAuthUser, setAuthUserDisabled } from './identityToolkit.ts';
+import { lookupAuthUser, lookupAuthUsers, setAuthUserDisabled } from './identityToolkit.ts';
 
 export const SYSTEM_CONFIG_PATH = 'system_config/global';
 export const AI_ACCESS_CONFIG_PATH = 'system_config/ai_access';
 const MAX_SHARE_ITEMS = 200;
 const MAX_LIST_ITEMS = 200;
 export const MAX_AI_BLOCKED = 500;
+export const MAX_LOCKED_ACCOUNTS = 1000;
 
 type ActorContext = Pick<AdminActionContext, 'firestore' | 'caller' | 'nowMs'>;
 
@@ -122,6 +123,36 @@ async function closeLocks(
   }
 }
 
+async function syncLockedAccountUid(
+  ctx: Pick<AdminActionContext, 'firestore' | 'caller' | 'nowMs'>,
+  uid: string,
+  locked: boolean,
+): Promise<void> {
+  const aiAccess = await ctx.firestore.getDocument(AI_ACCESS_CONFIG_PATH);
+  const current = filterUidStrings(aiAccess?.locked_account_uids);
+  const next = (
+    locked
+      ? current.includes(uid)
+        ? current
+        : [...current, uid]
+      : current.filter((id) => id !== uid)
+  ).slice(-MAX_LOCKED_ACCOUNTS);
+  const now = new Date(ctx.nowMs).toISOString();
+  if (aiAccess !== null) {
+    await ctx.firestore.updateFields(AI_ACCESS_CONFIG_PATH, {
+      locked_account_uids: next,
+      updated_at: now,
+      updated_by_uid: ctx.caller.uid,
+    });
+    return;
+  }
+  await ctx.firestore.setDocument(AI_ACCESS_CONFIG_PATH, {
+    locked_account_uids: next,
+    updated_at: now,
+    updated_by_uid: ctx.caller.uid,
+  });
+}
+
 // ---- Khóa tài khoản ----
 
 export const lockAccount: AdminAction = async (ctx) => {
@@ -131,7 +162,8 @@ export const lockAccount: AdminAction = async (ctx) => {
   const blocked = await checkLockableUser(ctx, uid);
   if (blocked) return blocked;
 
-  await setAuthUserDisabled(ctx.target, ctx.accessToken, ctx.fetchImpl, uid, true);
+  await setAuthUserDisabled(ctx.target, ctx.accessToken, ctx.fetchImpl, uid, true, ctx.nowMs);
+  await syncLockedAccountUid(ctx, uid, true);
   await recordLock(ctx, { type: 'user', id: uid }, parsed.reason, parsed.note);
   await appendAdminLog(ctx, {
     action: 'LOCK_ACCOUNT',
@@ -148,7 +180,8 @@ export const unlockAccount: AdminAction = async (ctx) => {
   const note = readUnlockNote(ctx.body);
   if (isResult(note)) return note;
 
-  await setAuthUserDisabled(ctx.target, ctx.accessToken, ctx.fetchImpl, uid, false);
+  await setAuthUserDisabled(ctx.target, ctx.accessToken, ctx.fetchImpl, uid, false, ctx.nowMs);
+  await syncLockedAccountUid(ctx, uid, false);
   await closeLocks(ctx, { type: 'user', id: uid }, note);
   await appendAdminLog(ctx, {
     action: 'UNLOCK_ACCOUNT',
@@ -325,34 +358,43 @@ export const unlockSharing: AdminAction = async (ctx) => {
 
 // ---- Danh sách Đang khóa ----
 
-async function describeTarget(ctx: AdminActionContext, type: unknown, id: string): Promise<string> {
-  if (type === 'workspace') {
-    const ws = await ctx.firestore.getDocument(`workspaces/${id}`);
-    return typeof ws?.name === 'string' ? ws.name : '';
-  }
-  const account = await lookupAuthUser(ctx.target, ctx.accessToken, ctx.fetchImpl, { uid: id });
-  return account?.email ?? '';
-}
-
 export const listLocks: AdminAction = async (ctx) => {
   const [locks, ai] = await Promise.all([activeLocks(ctx), readAiBlockedUids(ctx)]);
-  const items = await Promise.all(
-    locks.map(async ({ data }) => {
-      const targetId = typeof data.target_id === 'string' ? data.target_id : '';
-      return {
-        targetType: data.target_type === 'workspace' ? 'workspace' : 'user',
-        targetId,
-        label: await describeTarget(ctx, data.target_type, targetId),
-        reason: data.reason,
-        note: data.note,
-        lockedAt: data.locked_at,
-        lockedByEmail: data.locked_by_email,
-      };
-    }),
-  );
-  const aiBlocked = await Promise.all(
-    ai.uids.map(async (uid) => ({ uid, label: await describeTarget(ctx, 'user', uid) })),
-  );
+  const userUids = new Set<string>(ai.uids);
+  const workspaceIds = new Set<string>();
+  for (const { data } of locks) {
+    const targetId = typeof data.target_id === 'string' ? data.target_id : '';
+    if (!targetId) continue;
+    if (data.target_type === 'workspace') workspaceIds.add(targetId);
+    else userUids.add(targetId);
+  }
+  const [usersMap, wsEntries] = await Promise.all([
+    lookupAuthUsers(ctx.target, ctx.accessToken, ctx.fetchImpl, Array.from(userUids)),
+    Promise.all(
+      Array.from(workspaceIds).map(async (id) => {
+        const ws = await ctx.firestore.getDocument(`workspaces/${id}`);
+        return [id, typeof ws?.name === 'string' ? ws.name : ''] as const;
+      }),
+    ),
+  ]);
+  const wsLabels = new Map<string, string>(wsEntries);
+  const labelFor = (type: unknown, id: string): string =>
+    type === 'workspace' ? (wsLabels.get(id) ?? '') : (usersMap.get(id)?.email ?? '');
+
+  const items = locks.map(({ data }) => {
+    const targetId = typeof data.target_id === 'string' ? data.target_id : '';
+    const targetType = data.target_type === 'workspace' ? 'workspace' : 'user';
+    return {
+      targetType,
+      targetId,
+      label: labelFor(targetType, targetId),
+      reason: data.reason,
+      note: data.note,
+      lockedAt: data.locked_at,
+      lockedByEmail: data.locked_by_email,
+    };
+  });
+  const aiBlocked = ai.uids.map((uid) => ({ uid, label: usersMap.get(uid)?.email ?? '' }));
   items.sort((a, b) => String(b.lockedAt).localeCompare(String(a.lockedAt)));
   return { status: 200, body: { ok: true, items, aiBlocked } };
 };

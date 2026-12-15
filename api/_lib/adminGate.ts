@@ -3,6 +3,8 @@ import type { FirebaseTarget, RuntimeEnv } from './firebaseEnv.ts';
 import type { FirestoreRestClient } from './firestoreRest.ts';
 import type { VerifiedFirebaseUser } from './firebaseIdToken.ts';
 
+export type AdminRole = 'SUPER_ADMIN' | 'SUPPORT';
+
 export interface AdminResult {
   status: number;
   body: Record<string, unknown>;
@@ -10,6 +12,7 @@ export interface AdminResult {
 
 export interface AdminActionContext {
   caller: VerifiedFirebaseUser;
+  adminRole?: AdminRole;
   firestore: FirestoreRestClient;
   target: FirebaseTarget;
   accessToken: string;
@@ -21,14 +24,27 @@ export interface AdminActionContext {
 
 export type AdminAction = (ctx: AdminActionContext) => Promise<AdminResult>;
 
+/** Xác định vai trò quản trị (SUPER_ADMIN hoặc SUPPORT), hoặc null nếu không phải quản trị viên đang hoạt động. */
+export async function resolveAdminRole(
+  firestore: FirestoreRestClient,
+  caller: VerifiedFirebaseUser,
+): Promise<AdminRole | null> {
+  if (caller.adminClaim) return 'SUPER_ADMIN';
+  const record = await firestore.getDocument(`system_admins/${caller.uid}`);
+  if (record?.active !== true) return null;
+  if (record.role === 'SUPPORT') return 'SUPPORT';
+  if (record.role === undefined || record.role === null || record.role === '' || record.role === 'SUPER_ADMIN') {
+    return 'SUPER_ADMIN';
+  }
+  return null;
+}
+
 /** Giống luật isAppAdmin(): có quyền admin gắn vào tài khoản, hoặc /system_admins/{uid}.active == true. */
 export async function isCallerAdmin(
   firestore: FirestoreRestClient,
   caller: VerifiedFirebaseUser,
 ): Promise<boolean> {
-  if (caller.adminClaim) return true;
-  const record = await firestore.getDocument(`system_admins/${caller.uid}`);
-  return record?.active === true;
+  return (await resolveAdminRole(firestore, caller)) !== null;
 }
 
 export function isSafeDocId(id: string): boolean {

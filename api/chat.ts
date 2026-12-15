@@ -57,9 +57,12 @@ interface RemoteAiConfig {
   dailyLimit: number;
   rpmLimit: number;
   primaryModel: string;
+  fallbackModel: string;
   vipUids: string[];
   /** Người bị quản trị viên tắt trợ lý AI. */
   blockedUids: string[];
+  /** Tài khoản bị khóa hoàn toàn — chặn gọi AI ngay cả trước khi ID token hết hạn. */
+  lockedAccountUids: string[];
   supportEmail: string;
 }
 
@@ -169,6 +172,10 @@ async function fetchRemoteAiConfig(params: {
     aiAccessFields && 'ai_blocked_uids' in aiAccessFields
       ? (aiAccessFields.ai_blocked_uids?.arrayValue?.values ?? [])
       : (fields.ai_blocked_uids?.arrayValue?.values ?? []);
+  const lockedAccountValues =
+    aiAccessFields && 'locked_account_uids' in aiAccessFields
+      ? (aiAccessFields.locked_account_uids?.arrayValue?.values ?? [])
+      : [];
   const value: RemoteAiConfig = {
     aiEnabled: fields.ai_enabled?.booleanValue !== false,
     dailyLimit:
@@ -180,10 +187,12 @@ async function fetchRemoteAiConfig(params: {
         ? Math.floor(parsedRpm)
         : params.defaultRpmLimit,
     primaryModel: (fields.ai_primary_model?.stringValue || '').trim(),
+    fallbackModel: (fields.ai_fallback_model?.stringValue || '').trim(),
     vipUids: vipValues
       .map((v) => (v.stringValue || '').trim())
       .filter(Boolean),
     blockedUids: blockedValues.map((v) => (v.stringValue || '').trim()).filter(Boolean),
+    lockedAccountUids: lockedAccountValues.map((v) => (v.stringValue || '').trim()).filter(Boolean),
     supportEmail: normalizeSupportEmail(fields.support_email?.stringValue),
   };
   remoteConfigCache = { value, expiresAtMs: params.nowMs + 60_000 };
@@ -397,6 +406,18 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
   const rpmLimit = remoteConfig.rpmLimit;
   const dailyLimit = remoteConfig.dailyLimit;
 
+  if (remoteConfig.lockedAccountUids.includes(uid)) {
+    return {
+      status: 403,
+      body: {
+        error: formatText(translations[lang].moderation.accountLocked, { email: remoteConfig.supportEmail }),
+        code: 'ACCOUNT_LOCKED',
+        remainingToday: 0,
+        dailyLimit,
+      },
+    };
+  }
+
   if (!remoteConfig.aiEnabled) {
     return {
       status: 429,
@@ -501,7 +522,7 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
   }
 
   const primaryModel = (remoteConfig?.primaryModel || env.GROQ_MODEL || GROQ_DEFAULT_MODEL).trim();
-  const fallbackModel = (env.GROQ_FALLBACK_MODEL || GROQ_FALLBACK_MODEL_DEFAULT).trim();
+  const fallbackModel = (remoteConfig?.fallbackModel || env.GROQ_FALLBACK_MODEL || GROQ_FALLBACK_MODEL_DEFAULT).trim();
   const systemPrompt = buildAiSystemPrompt(lang, contextSummary);
   const fullMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: systemPrompt },

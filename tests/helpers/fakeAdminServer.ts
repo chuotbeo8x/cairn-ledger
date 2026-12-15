@@ -17,6 +17,7 @@ export interface AuthAccount {
   createdAt: string;
   lastLoginAt: string;
   disabled?: boolean;
+  validSince?: string;
   customAttributes?: string;
 }
 
@@ -38,6 +39,21 @@ export function runFakeQuery(docs: Docs, parent: string, query: any): Array<[str
       const actual = data[field.fieldPath];
       if (op === 'EQUAL') return actual === expected;
       if (op === 'ARRAY_CONTAINS') return Array.isArray(actual) && actual.includes(expected);
+      if (actual === undefined || actual === null || expected === undefined || expected === null) {
+        return false;
+      }
+      const isIso = (v: unknown): v is string =>
+        typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) && Number.isFinite(Date.parse(v));
+      const cmp =
+        typeof actual === 'number' && typeof expected === 'number'
+          ? actual - expected
+          : isIso(actual) && isIso(expected)
+            ? Date.parse(actual) - Date.parse(expected)
+            : String(actual).localeCompare(String(expected));
+      if (op === 'LESS_THAN') return cmp < 0;
+      if (op === 'LESS_THAN_OR_EQUAL') return cmp <= 0;
+      if (op === 'GREATER_THAN') return cmp > 0;
+      if (op === 'GREATER_THAN_OR_EQUAL') return cmp >= 0;
       throw new Error(`unsupported op ${op}`);
     });
   }
@@ -68,6 +84,7 @@ export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: Aut
   const docsPrefix = `projects/${projectId}/databases/fundhubdb/documents/`;
   const docs: Docs = new Map();
   const fcmCalls: FcmCall[] = [];
+  const lookupCalls: Array<{ localId?: string[]; email?: string[] }> = [];
   let fcmReply: (token: string) => Response = () => jsonResponse({ name: 'projects/x/messages/1' });
   const applyWrite = (write: FakeWrite) => {
     if (write.delete) {
@@ -93,7 +110,8 @@ export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: Aut
       return fcmReply(String(body.message.token));
     }
     if (url.endsWith('accounts:lookup')) {
-      const body = JSON.parse(String(init?.body));
+      const body = JSON.parse(String(init?.body)) as { localId?: string[]; email?: string[] };
+      lookupCalls.push(body);
       const found = accounts.filter(
         (a) => body.localId?.includes(a.localId) || body.email?.includes(a.email.toLowerCase()),
       );
@@ -104,6 +122,7 @@ export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: Aut
       const account = accounts.find((a) => a.localId === body.localId);
       if (!account) return jsonResponse({ error: 'USER_NOT_FOUND' }, 400);
       account.disabled = body.disableUser === true;
+      if (typeof body.validSince === 'string') account.validSince = body.validSince;
       return jsonResponse({ localId: account.localId });
     }
     const [, afterDocs = ''] = url.split('/documents');
@@ -140,6 +159,7 @@ export function makeFakeServer(projectId: string, jwk: JsonWebKey, accounts: Aut
     docs,
     fetchImpl,
     fcmCalls,
+    lookupCalls,
     setFcmReply(reply: (token: string) => Response) {
       fcmReply = reply;
     },

@@ -146,63 +146,126 @@ export default defineConfig(({ mode }) => {
         name: 'groq-ai-chat-dev-proxy',
         apply: 'serve',
         configureServer(server: ViteDevServer): void {
-          server.middlewares.use('/api/chat', (req, res, next) => {
-            if (req.url && req.url !== '/' && req.url !== '') {
+          const readDevBody = (
+            req: NodeJS.ReadableStream & { readableEnded?: boolean },
+            maxBytes: number,
+          ): Promise<{ tooLarge: boolean; rawBody: string }> => {
+            if (req.readableEnded) {
+              return Promise.resolve({ tooLarge: false, rawBody: '' });
+            }
+            return new Promise((resolve, reject) => {
+              let totalBytes = 0;
+              let tooLarge = false;
+              const chunks: Buffer[] = [];
+              req.on('data', (chunk: Buffer) => {
+                totalBytes += chunk.byteLength;
+                if (totalBytes > maxBytes) {
+                  tooLarge = true;
+                  return;
+                }
+                chunks.push(chunk);
+              });
+              req.on('end', () => {
+                resolve({ tooLarge, rawBody: tooLarge ? '' : Buffer.concat(chunks).toString('utf8').trim() });
+              });
+              req.on('error', reject);
+            });
+          };
+
+          const MAX_DEV_BODY_BYTES = 256 * 1024;
+
+          server.middlewares.use('/api/chat', async (req, res, next) => {
+            const parsedUrl = new URL(req.url || '/', 'http://localhost');
+            if (parsedUrl.pathname !== '/') {
               next();
               return;
             }
-            const MAX_DEV_BODY_BYTES = 256 * 1024;
-            let totalBytes = 0;
-            let tooLarge = false;
-            const chunks: Buffer[] = [];
-            req.on('data', (chunk: Buffer) => {
-              totalBytes += chunk.byteLength;
-              if (totalBytes > MAX_DEV_BODY_BYTES) {
-                tooLarge = true;
-                return;
-              }
-              chunks.push(chunk);
-            });
-            req.on('end', async () => {
+            try {
+              const { tooLarge, rawBody } = await readDevBody(req, MAX_DEV_BODY_BYTES);
               if (tooLarge) {
                 res.statusCode = 413;
                 res.setHeader('Content-Type', 'application/json; charset=utf-8');
                 res.end(JSON.stringify({ error: 'Payload too large.', code: 'PAYLOAD_TOO_LARGE' }));
                 return;
               }
-              try {
-                const rawBody = Buffer.concat(chunks).toString('utf8').trim();
-                const parsedBody = rawBody ? (JSON.parse(rawBody) as unknown) : undefined;
-                const mod = (await server.ssrLoadModule('/api/chat.ts')) as {
-                  handleAiChatCore: (params: {
-                    method?: string;
-                    authHeader?: string;
-                    body?: unknown;
-                    env?: Record<string, string | undefined>;
-                  }) => Promise<{ status: number; body: Record<string, unknown> }>;
-                };
-                const result = await mod.handleAiChatCore({
-                  method: req.method,
-                  authHeader:
-                    typeof req.headers.authorization === 'string'
-                      ? req.headers.authorization
-                      : undefined,
-                  body: parsedBody,
-                  env: { ...process.env, ...loadedEnv },
-                });
-                res.statusCode = result.status;
-                if (result.status === 204) {
-                  res.end();
-                  return;
-                }
-                res.setHeader('Content-Type', 'application/json; charset=utf-8');
-                res.end(JSON.stringify(result.body));
-              } catch (err) {
-                res.statusCode = 500;
-                res.setHeader('Content-Type', 'application/json; charset=utf-8');
-                res.end(JSON.stringify({ error: (err as Error).message }));
+              const parsedBody = rawBody ? (JSON.parse(rawBody) as unknown) : undefined;
+              const mod = (await server.ssrLoadModule('/api/chat.ts')) as {
+                handleAiChatCore: (params: {
+                  method?: string;
+                  authHeader?: string;
+                  body?: unknown;
+                  env?: Record<string, string | undefined>;
+                }) => Promise<{ status: number; body: Record<string, unknown> }>;
+              };
+              const result = await mod.handleAiChatCore({
+                method: req.method,
+                authHeader:
+                  typeof req.headers.authorization === 'string'
+                    ? req.headers.authorization
+                    : undefined,
+                body: parsedBody,
+                env: { ...process.env, ...loadedEnv },
+              });
+              res.statusCode = result.status;
+              if (result.status === 204) {
+                res.end();
+                return;
               }
-            });
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify(result.body));
+            } catch (err) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ error: (err as Error).message }));
+            }
+          });
+
+          server.middlewares.use('/api/admin', async (req, res, next) => {
+            const parsedUrl = new URL(req.url || '/', 'http://localhost');
+            if (parsedUrl.pathname !== '/') {
+              next();
+              return;
+            }
+            try {
+              const { tooLarge, rawBody } = await readDevBody(req, MAX_DEV_BODY_BYTES);
+              if (tooLarge) {
+                res.statusCode = 413;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: 'Payload too large.', code: 'PAYLOAD_TOO_LARGE' }));
+                return;
+              }
+              const parsedBody = rawBody ? (JSON.parse(rawBody) as unknown) : undefined;
+              const mod = (await server.ssrLoadModule('/api/admin.ts')) as {
+                handleAdminCore: (params: {
+                  method?: string;
+                  authHeader?: string;
+                  task?: string;
+                  body?: unknown;
+                  env?: Record<string, string | undefined>;
+                }) => Promise<{ status: number; body: Record<string, unknown> }>;
+              };
+              const result = await mod.handleAdminCore({
+                method: req.method,
+                authHeader:
+                  typeof req.headers.authorization === 'string'
+                    ? req.headers.authorization
+                    : undefined,
+                task: parsedUrl.searchParams.get('task') ?? undefined,
+                body: parsedBody,
+                env: { ...process.env, ...loadedEnv },
+              });
+              res.statusCode = result.status;
+              if (result.status === 204) {
+                res.end();
+                return;
+              }
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify(result.body));
+            } catch (err) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ error: (err as Error).message }));
+            }
           });
         },
       },

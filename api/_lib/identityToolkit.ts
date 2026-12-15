@@ -81,6 +81,28 @@ function hasAdminClaim(customAttributes: string | undefined): boolean {
   }
 }
 
+export const LOOKUP_BATCH_SIZE = 100;
+
+interface RawLookupUser extends RawAuthUser {
+  localId?: string;
+  email?: string;
+  displayName?: string;
+  disabled?: boolean;
+  customAttributes?: string;
+}
+
+function toAuthUserProfile(raw: RawLookupUser): AuthUserProfile | null {
+  if (!raw.localId) return null;
+  return {
+    uid: raw.localId,
+    email: raw.email ?? null,
+    displayName: raw.displayName ?? null,
+    ...toAuthUserActivity(raw),
+    disabled: raw.disabled === true,
+    adminClaim: hasAdminClaim(raw.customAttributes),
+  };
+}
+
 /** Tìm một tài khoản theo mã người dùng hoặc email. Trả null khi không có (đã xoá hoặc chưa từng có). */
 export async function lookupAuthUser(
   target: FirebaseTarget,
@@ -97,44 +119,61 @@ export async function lookupAuthUser(
     body: JSON.stringify('uid' in by ? { localId: [by.uid] } : { email: [by.email] }),
   });
   if (!resp.ok) throw new Error(`Identity Toolkit lookup failed (${resp.status})`);
-  const json = (await resp.json()) as {
-    users?: Array<
-      RawAuthUser & {
-        localId?: string;
-        email?: string;
-        displayName?: string;
-        disabled?: boolean;
-        customAttributes?: string;
-      }
-    >;
-  };
+  const json = (await resp.json()) as { users?: RawLookupUser[] };
   const raw = json.users?.[0];
-  if (!raw?.localId) return null;
-  return {
-    uid: raw.localId,
-    email: raw.email ?? null,
-    displayName: raw.displayName ?? null,
-    ...toAuthUserActivity(raw),
-    disabled: raw.disabled === true,
-    adminClaim: hasAdminClaim(raw.customAttributes),
-  };
+  return raw ? toAuthUserProfile(raw) : null;
 }
 
-/** Khóa hoặc mở khóa đăng nhập của một tài khoản. Phiên đang mở hết hạn trong vòng khoảng 1 giờ. */
+/** Tra cứu nhiều tài khoản cùng lúc (tối đa 100 UID mỗi lượt gọi Identity Toolkit). */
+export async function lookupAuthUsers(
+  target: FirebaseTarget,
+  accessToken: string,
+  fetchImpl: typeof fetch,
+  uids: string[],
+): Promise<Map<string, AuthUserProfile>> {
+  const result = new Map<string, AuthUserProfile>();
+  const unique = Array.from(new Set(uids.map((id) => id.trim()).filter(Boolean)));
+  if (unique.length === 0) return result;
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(
+    target.projectId,
+  )}/accounts:lookup`;
+  for (let i = 0; i < unique.length; i += LOOKUP_BATCH_SIZE) {
+    const chunk = unique.slice(i, i + LOOKUP_BATCH_SIZE);
+    const resp = await fetchImpl(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ localId: chunk }),
+    });
+    if (!resp.ok) throw new Error(`Identity Toolkit lookup failed (${resp.status})`);
+    const json = (await resp.json()) as { users?: RawLookupUser[] };
+    for (const raw of json.users ?? []) {
+      const profile = toAuthUserProfile(raw);
+      if (profile) result.set(profile.uid, profile);
+    }
+  }
+  return result;
+}
+
+/** Khóa hoặc mở khóa đăng nhập của một tài khoản; đặt validSince khi khóa để thu hồi refresh token ngay. */
 export async function setAuthUserDisabled(
   target: FirebaseTarget,
   accessToken: string,
   fetchImpl: typeof fetch,
   uid: string,
   disabled: boolean,
+  nowMs = Date.now(),
 ): Promise<void> {
   const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(
     target.projectId,
   )}/accounts:update`;
+  const payload: Record<string, unknown> = { localId: uid, disableUser: disabled };
+  if (disabled) {
+    payload.validSince = String(Math.max(1, Math.floor(nowMs / 1000)));
+  }
   const resp = await fetchImpl(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ localId: uid, disableUser: disabled }),
+    body: JSON.stringify(payload),
   });
   if (!resp.ok) throw new Error(`Identity Toolkit update failed (${resp.status})`);
 }

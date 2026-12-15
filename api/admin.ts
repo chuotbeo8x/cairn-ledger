@@ -12,11 +12,13 @@
 import { DEFAULT_SUPPORT_EMAIL, normalizeSupportEmail } from '../src/core/moderation.ts';
 import {
   adminError,
-  isCallerAdmin,
+  resolveAdminRole,
   secretsMatch,
   type AdminAction,
   type AdminResult,
+  type AdminRole,
 } from './_lib/adminGate.ts';
+import { pruneExpiredAdminData, sendDailyAdminAlert } from './_lib/cronMaintenance.ts';
 import { getRuntimeEnv, resolveFirebaseTarget, wrapFetch, type RuntimeEnv } from './_lib/firebaseEnv.ts';
 import { readBearerToken, verifyFirebaseIdToken, type VerifiedFirebaseUser } from './_lib/firebaseIdToken.ts';
 import { FirestoreRestClient } from './_lib/firestoreRest.ts';
@@ -42,6 +44,7 @@ import {
 } from './_lib/moderation.ts';
 import { listPushHistory, previewPush, sendPush } from './_lib/pushNotify.ts';
 import { supportLookup } from './_lib/supportLookup.ts';
+import { getSystemHealth } from './_lib/systemHealth.ts';
 import {
   computeUsageStats,
   previousVnDay,
@@ -103,19 +106,25 @@ const recountStats: AdminAction = async (ctx) => {
   return { status: 200, body: { ok: true, stats } };
 };
 
-const ACTIONS: Record<string, AdminAction> = {
-  'stats.recount': recountStats,
-  'support.lookup': supportLookup,
-  'account.lock': lockAccount,
-  'account.unlock': unlockAccount,
-  'ai.block': blockAi,
-  'ai.unblock': unblockAi,
-  'sharing.lock': lockSharing,
-  'sharing.unlock': unlockSharing,
-  'locks.list': listLocks,
-  'push.preview': previewPush,
-  'push.send': sendPush,
-  'push.history': listPushHistory,
+interface ActionEntry {
+  handler: AdminAction;
+  minRole: AdminRole;
+}
+
+const ACTIONS: Record<string, ActionEntry> = {
+  'stats.recount': { handler: recountStats, minRole: 'SUPER_ADMIN' },
+  'system.health': { handler: getSystemHealth, minRole: 'SUPPORT' },
+  'support.lookup': { handler: supportLookup, minRole: 'SUPPORT' },
+  'account.lock': { handler: lockAccount, minRole: 'SUPER_ADMIN' },
+  'account.unlock': { handler: unlockAccount, minRole: 'SUPER_ADMIN' },
+  'ai.block': { handler: blockAi, minRole: 'SUPER_ADMIN' },
+  'ai.unblock': { handler: unblockAi, minRole: 'SUPER_ADMIN' },
+  'sharing.lock': { handler: lockSharing, minRole: 'SUPER_ADMIN' },
+  'sharing.unlock': { handler: unlockSharing, minRole: 'SUPER_ADMIN' },
+  'locks.list': { handler: listLocks, minRole: 'SUPPORT' },
+  'push.preview': { handler: previewPush, minRole: 'SUPPORT' },
+  'push.send': { handler: sendPush, minRole: 'SUPER_ADMIN' },
+  'push.history': { handler: listPushHistory, minRole: 'SUPPORT' },
 };
 
 /** Không cần đăng nhập. Lỗi gì cũng trả email mặc định, để màn hình tạm khóa luôn có cách liên hệ. */
@@ -139,6 +148,10 @@ async function runDailyCron(params: HandleAdminParams, env: RuntimeEnv): Promise
   }
   const server = await connectServer(env, fetchImpl, nowMs);
   const stats = await countAndSave(server, fetchImpl, nowMs, 'cron');
+  await Promise.all([
+    pruneExpiredAdminData(server.firestore, nowMs).catch(() => undefined),
+    sendDailyAdminAlert({ stats, env, fetchImpl, nowMs }),
+  ]);
   return { status: 200, body: { ok: true, date: stats.date } };
 }
 
@@ -156,14 +169,18 @@ async function runAdminAction(params: HandleAdminParams, env: RuntimeEnv): Promi
   }
 
   const body = (params.body && typeof params.body === 'object' ? params.body : {}) as Record<string, unknown>;
-  const action = typeof body.action === 'string' ? ACTIONS[body.action] : undefined;
-  if (!action) return adminError(400, 'UNKNOWN_ACTION');
+  const entry = typeof body.action === 'string' ? ACTIONS[body.action] : undefined;
+  if (!entry) return adminError(400, 'UNKNOWN_ACTION');
 
   const server = await connectServer(env, fetchImpl, nowMs);
-  if (!(await isCallerAdmin(server.firestore, caller))) {
+  const adminRole = await resolveAdminRole(server.firestore, caller);
+  if (!adminRole) {
     return adminError(403, 'FORBIDDEN');
   }
-  return action({ ...server, caller, fetchImpl, nowMs, env, body });
+  if (entry.minRole === 'SUPER_ADMIN' && adminRole !== 'SUPER_ADMIN') {
+    return adminError(403, 'FORBIDDEN');
+  }
+  return entry.handler({ ...server, caller, adminRole, fetchImpl, nowMs, env, body });
 }
 
 export async function handleAdminCore(params: HandleAdminParams): Promise<AdminResult> {

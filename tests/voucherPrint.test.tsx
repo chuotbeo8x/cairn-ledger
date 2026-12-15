@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import fs from 'node:fs';
 import path from 'node:path';
-import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

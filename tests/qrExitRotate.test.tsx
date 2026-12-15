@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Cycle, Workspace, WorkspaceMember } from '../src/types/ledger';

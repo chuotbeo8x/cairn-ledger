@@ -20,14 +20,14 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     return { hasError: true, message: readable };
   }
 
-  componentDidCatch(error: Error) {
+  override componentDidCatch(error: Error) {
     reportClientError('ErrorBoundary', error);
     if (import.meta.env.DEV) {
       console.error('ErrorBoundary caught:', error);
     }
   }
 
-  render() {
+  override render() {
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">

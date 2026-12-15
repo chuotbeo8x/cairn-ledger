@@ -108,6 +108,8 @@ export function maskDisplayName(name: string, force?: boolean): string {
   return `${first}••• ${last}••`;
 }
 
+const VI_NUMBER_FORMATTER = new Intl.NumberFormat('vi-VN');
+
 /**
  * Format integer minor-unit currency cleanly with tabular precision.
  * VND has 0 decimals; USD/EUR/SGD use integer minor or exact display.
@@ -126,7 +128,7 @@ export function formatCurrency(
   const safeInt = Math.round(amount);
   const absVal = Math.abs(safeInt);
   const sign = safeInt < 0 ? '-' : showSign && safeInt > 0 ? '+' : '';
-  const formatted = new Intl.NumberFormat('vi-VN').format(absVal);
+  const formatted = VI_NUMBER_FORMATTER.format(absVal);
   if (currency === 'VND') {
     return `${sign}${formatted} ₫`;
   }
@@ -325,6 +327,33 @@ export function generateToken(length = 16): string {
 
 export function generateId(prefix: string): string {
   return `${prefix}_${generateToken(10)}`;
+}
+
+/**
+ * Builds a fast memoized resolver for merged member chains so repeated lookups
+ * in a pass only index `members` once.
+ */
+export function createMemberIdResolver(members: WorkspaceMember[]): (memberId: string) => string {
+  const byId = new Map<string, WorkspaceMember>();
+  for (const m of members) {
+    byId.set(m.id, m);
+  }
+  const cache = new Map<string, string>();
+  return (memberId: string): string => {
+    if (!memberId || memberId === SYSTEM_POOL_ID) return memberId;
+    const hit = cache.get(memberId);
+    if (hit !== undefined) return hit;
+    let current = memberId;
+    let hops = 0;
+    while (hops < 8) {
+      const rec = byId.get(current);
+      if (!rec || rec.status !== 'MERGED' || !rec.merged_into_member_id) break;
+      current = rec.merged_into_member_id;
+      hops++;
+    }
+    cache.set(memberId, current);
+    return current;
+  };
 }
 
 /**
@@ -664,12 +693,21 @@ export function computeCycleMetrics(
     });
   }
 
-  const cycleTxs = cycle
-    ? transactions.filter((t) => t.cycle_id === cycle.id)
-    : transactions;
+  const resolveMember = createMemberIdResolver(members);
+  const pendingTxs: LedgerTransaction[] = [];
+  const approvedTxs: LedgerTransaction[] = [];
+  const approvedById = new Map<string, LedgerTransaction>();
 
-  const pendingTxs = cycleTxs.filter((t) => t.status === 'PENDING');
-  const approvedTxs = cycleTxs.filter((t) => t.status === 'APPROVED');
+  for (const t of transactions) {
+    if (t.status === 'APPROVED') {
+      approvedById.set(t.id, t);
+      if (!cycle || t.cycle_id === cycle.id) {
+        approvedTxs.push(t);
+      }
+    } else if (t.status === 'PENDING' && (!cycle || t.cycle_id === cycle.id)) {
+      pendingTxs.push(t);
+    }
+  }
 
   const openingPool = cycle ? cycle.opening_pool_balance : 0;
   let poolBalance = openingPool;
@@ -679,10 +717,6 @@ export function computeCycleMetrics(
   let carryOverOutPool = 0;
   let unallocatedInflow = 0;
   let unallocatedOutflow = 0;
-
-  const approvedById = new Map(
-    transactions.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
-  );
 
   // Track advance settlements and advance refunds linked by parent_transaction_id
   const settledByAdvanceId = new Map<string, number>();
@@ -701,7 +735,7 @@ export function computeCycleMetrics(
   const unsettledAdvanceTxs: LedgerTransaction[] = [];
 
   for (const tx of approvedTxs) {
-    const payerId = resolveMemberId(tx.payer_member_id, members);
+    const payerId = resolveMember(tx.payer_member_id);
 
     if (tx.tx_type === 'CONTRIBUTION') {
       poolBalance += tx.base_amount;
@@ -724,7 +758,7 @@ export function computeCycleMetrics(
       }
       let allocatedSplits = 0;
       for (const sp of tx.splits) {
-        const sid = resolveMemberId(sp.member_id, members);
+        const sid = resolveMember(sp.member_id);
         const rec = posMap.get(sid);
         if (rec) {
           rec.expense_shares += sp.amount;
@@ -740,7 +774,7 @@ export function computeCycleMetrics(
       if (remaining > 0) {
         unsettledAdvanceTxs.push(tx);
       }
-      const beneficiaryId = tx.splits[0] ? resolveMemberId(tx.splits[0].member_id, members) : payerId;
+      const beneficiaryId = tx.splits[0] ? resolveMember(tx.splits[0].member_id) : payerId;
       const rec = posMap.get(beneficiaryId);
       if (rec) {
         rec.unsettled_advances += tx.base_amount;
@@ -748,7 +782,7 @@ export function computeCycleMetrics(
     } else if (tx.tx_type === 'SETTLE_ADVANCE') {
       // Converts advance liability into actual expense
       totalExpenses += tx.base_amount;
-      const empId = resolveMemberId(tx.payer_member_id, members);
+      const empId = resolveMember(tx.payer_member_id);
       const emp = posMap.get(empId);
       if (emp) {
         // Reduce employee unsettled advance liability by cleared receipted amount
@@ -756,7 +790,7 @@ export function computeCycleMetrics(
       }
       let allocatedSplits = 0;
       for (const sp of tx.splits) {
-        const sid = resolveMemberId(sp.member_id, members);
+        const sid = resolveMember(sp.member_id);
         const rec = posMap.get(sid);
         if (rec) {
           rec.expense_shares += sp.amount;
@@ -779,9 +813,9 @@ export function computeCycleMetrics(
         poolBalance += tx.base_amount;
         const parentAdv = tx.parent_transaction_id ? approvedById.get(tx.parent_transaction_id) : undefined;
         const beneficiaryId = tx.splits[0]
-          ? resolveMemberId(tx.splits[0].member_id, members)
+          ? resolveMember(tx.splits[0].member_id)
           : parentAdv?.splits[0]
-            ? resolveMemberId(parentAdv.splits[0].member_id, members)
+            ? resolveMember(parentAdv.splits[0].member_id)
             : payerId;
         const emp = posMap.get(beneficiaryId);
         if (emp) {
@@ -789,14 +823,14 @@ export function computeCycleMetrics(
         }
       } else if (parentType === 'SETTLE_ADVANCE') {
         totalExpenses -= tx.base_amount;
-        const empId = resolveMemberId(tx.payer_member_id, members);
+        const empId = resolveMember(tx.payer_member_id);
         const emp = posMap.get(empId);
         if (emp) {
           emp.unsettled_advances += tx.base_amount;
         }
         let allocatedSplits = 0;
         for (const sp of tx.splits) {
-          const sid = resolveMemberId(sp.member_id, members);
+          const sid = resolveMember(sp.member_id);
           const rec = posMap.get(sid);
           if (rec) {
             rec.expense_shares -= sp.amount;
@@ -816,7 +850,7 @@ export function computeCycleMetrics(
         }
         let allocatedSplits = 0;
         for (const sp of tx.splits) {
-          const sid = resolveMemberId(sp.member_id, members);
+          const sid = resolveMember(sp.member_id);
           const rec = posMap.get(sid);
           if (rec) {
             rec.expense_shares -= sp.amount;
@@ -848,7 +882,7 @@ export function computeCycleMetrics(
         // rollover entries so previous cycles' balances are not double-counted.
         if (cycle || !isInterCycleRollover) {
           for (const sp of tx.splits) {
-            const sid = resolveMemberId(sp.member_id, members);
+            const sid = resolveMember(sp.member_id);
             const rec = posMap.get(sid);
             if (rec) {
               if (isInterCycleRollover) {
@@ -927,6 +961,7 @@ export function computeCarriedCredits(params: {
   members?: WorkspaceMember[];
 }): CarriedCreditSummary[] {
   const effectiveMap = new Map<string, number>();
+  const resolveMember = params.members ? createMemberIdResolver(params.members) : null;
 
   for (const p of params.positions) {
     let targetId = p.member_id;
@@ -935,8 +970,8 @@ export function computeCarriedCredits(params: {
       p.member_kind !== 'REAL' &&
       p.sponsored_by_member_id
     ) {
-      targetId = params.members
-        ? resolveMemberId(p.sponsored_by_member_id, params.members)
+      targetId = resolveMember
+        ? resolveMember(p.sponsored_by_member_id)
         : p.sponsored_by_member_id;
     }
     effectiveMap.set(targetId, (effectiveMap.get(targetId) ?? 0) + p.net_position);
@@ -967,6 +1002,7 @@ export function computeSettlementPlan(params: {
   collectDebtsOnly?: boolean;
 }): ComputedTransfer[] {
   const effectiveMap = new Map<string, number>();
+  const resolveMember = params.members ? createMemberIdResolver(params.members) : null;
 
   for (const p of params.positions) {
     let targetId = p.member_id;
@@ -975,8 +1011,8 @@ export function computeSettlementPlan(params: {
       p.member_kind !== 'REAL' &&
       p.sponsored_by_member_id
     ) {
-      targetId = params.members
-        ? resolveMemberId(p.sponsored_by_member_id, params.members)
+      targetId = resolveMember
+        ? resolveMember(p.sponsored_by_member_id)
         : p.sponsored_by_member_id;
     }
     effectiveMap.set(targetId, (effectiveMap.get(targetId) ?? 0) + p.net_position);
@@ -1185,7 +1221,11 @@ export function computeFundAndAccountBalances(
 } {
   // Bỏ qua giao dịch có dòng chia sai giống hệt computeCycleMetrics, để số quỹ và số tài khoản luôn khớp nhau.
   const transactions = partitionCountableTransactions(transactionsInput).countable;
-  const allTransactions = allTransactionsInput && partitionCountableTransactions(allTransactionsInput).countable;
+  const allTransactions = allTransactionsInput
+    ? allTransactionsInput === transactionsInput
+      ? transactions
+      : partitionCountableTransactions(allTransactionsInput).countable
+    : undefined;
   const totalOpeningBalance = accounts.reduce((sum, a) => sum + a.opening_balance, 0);
   const fundBalances = new Map<string, { inflow: number; outflow: number; balance: number }>();
   const primaryFundIndex = funds.length > 0 ? Math.max(0, funds.findIndex((f) => f.is_active)) : -1;

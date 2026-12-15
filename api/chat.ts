@@ -19,6 +19,7 @@ import {
 import {
   applyCorsHeaders,
   headerValue,
+  PayloadTooLargeError,
   readNodeRequestBody,
   type NodeLikeReq,
   type NodeLikeRes,
@@ -423,6 +424,27 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
     };
   }
 
+  const contextSummary =
+    typeof payload.contextSummary === 'string' ? payload.contextSummary.slice(0, MAX_CONTEXT_CHARS) : '';
+
+  const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
+  const sanitizedTurns: AiChatTurn[] = rawMessages
+    .slice(-MAX_MESSAGES)
+    .filter((m): m is { role: unknown; content: unknown } => Boolean(m && typeof m === 'object'))
+    .map((m): AiChatTurn | null => {
+      const role = m.role === 'assistant' ? 'assistant' : m.role === 'user' ? 'user' : null;
+      const content = typeof m.content === 'string' ? m.content.trim().slice(0, MAX_MESSAGE_CHARS) : '';
+      return role && content ? { role, content } : null;
+    })
+    .filter((m): m is AiChatTurn => m !== null);
+
+  if (!sanitizedTurns.some((m) => m.role === 'user')) {
+    return {
+      status: 400,
+      body: { error: 'Nội dung câu hỏi không hợp lệ.', code: 'BAD_REQUEST' },
+    };
+  }
+
   const isVip = remoteConfig.vipUids.includes(uid);
   const shared = await checkAndConsumeSharedRateLimit({
     uid,
@@ -475,26 +497,6 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
         dailyLimit: rate.dailyLimit,
         retryAfterSeconds: rate.retryAfterSeconds,
       },
-    };
-  }
-  const contextSummary =
-    typeof payload.contextSummary === 'string' ? payload.contextSummary.slice(0, MAX_CONTEXT_CHARS) : '';
-
-  const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
-  const sanitizedTurns: AiChatTurn[] = rawMessages
-    .slice(-MAX_MESSAGES)
-    .filter((m): m is { role: unknown; content: unknown } => Boolean(m && typeof m === 'object'))
-    .map((m): AiChatTurn | null => {
-      const role = m.role === 'assistant' ? 'assistant' : m.role === 'user' ? 'user' : null;
-      const content = typeof m.content === 'string' ? m.content.trim().slice(0, MAX_MESSAGE_CHARS) : '';
-      return role && content ? { role, content } : null;
-    })
-    .filter((m): m is AiChatTurn => m !== null);
-
-  if (!sanitizedTurns.some((m) => m.role === 'user')) {
-    return {
-      status: 400,
-      body: { error: 'Nội dung câu hỏi không hợp lệ.', code: 'BAD_REQUEST' },
     };
   }
 
@@ -560,7 +562,18 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
 export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promise<void> {
   applyCorsHeaders(req, res, 'POST, OPTIONS');
   const authHeader = headerValue(req, 'authorization');
-  const body = (req.method || '').toUpperCase() === 'POST' ? await readNodeRequestBody(req) : undefined;
+  let body: unknown;
+  if ((req.method || '').toUpperCase() === 'POST') {
+    try {
+      body = await readNodeRequestBody(req);
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        res.status(413).json({ error: 'Payload too large.', code: 'PAYLOAD_TOO_LARGE' });
+        return;
+      }
+      throw err;
+    }
+  }
 
   const result = await handleAiChatCore({
     method: req.method,

@@ -177,6 +177,11 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     [transactions, cycle],
   );
   const recentTxs = useMemo(() => cycleTxs.slice(0, 6), [cycleTxs]);
+  const currentYearSuffix = `/${new Date().getFullYear()}`;
+  const fundNameById = useMemo(
+    () => (funds.length > 1 ? new Map(funds.map((f) => [f.id, f.name])) : null),
+    [funds],
+  );
 
   // Daily Cashflow Pulse bars across the cycle (aligned with pool inflows/outflows)
   const cashflowSeries = useMemo(() => {
@@ -1380,9 +1385,8 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 tx.tx_type === 'SETTLE_ADVANCE' ||
                 tx.tx_type === 'REFUND' ||
                 tx.tx_type === 'TRANSFER';
-              const fundLabel = funds.length > 1 ? funds.find((f) => f.id === tx.fund_id)?.name : undefined;
+              const fundLabel = fundNameById?.get(tx.fund_id);
               const fullDate = formatDate(tx.occurred_at);
-              const currentYearSuffix = `/${new Date().getFullYear()}`;
               const compactDate = fullDate.endsWith(currentYearSuffix)
                 ? fullDate.slice(0, -currentYearSuffix.length)
                 : fullDate;

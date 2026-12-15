@@ -6,6 +6,7 @@ import {
   computeCycleMetrics,
   computeFundAndAccountBalances,
   computeSettlementPlan,
+  createMemberIdResolver,
   evaluateCyclePreFlightGuards,
   generateCycleCodeFromName,
   maskAccountNumber,
@@ -707,5 +708,84 @@ describe('poolShortfallAfter', () => {
     expect(
       poolShortfallAfter({ ...base, cycle: undefined, txType: 'EXPENSE', payerMemberId: SYSTEM_POOL_ID }).shortfall,
     ).toBe(0);
+  });
+});
+
+describe('createMemberIdResolver', () => {
+  it('resolves multi-hop merges, guards against cycles, and passes through SYSTEM_POOL', () => {
+    const members: WorkspaceMember[] = [
+      makeMember('m1', 'M1', { status: 'MERGED', merged_into_member_id: 'm2' }),
+      makeMember('m2', 'M2', { status: 'MERGED', merged_into_member_id: 'm3' }),
+      makeMember('m3', 'M3', { status: 'ACTIVE', merged_into_member_id: '' }),
+      makeMember('c1', 'C1', { status: 'MERGED', merged_into_member_id: 'c2' }),
+      makeMember('c2', 'C2', { status: 'MERGED', merged_into_member_id: 'c1' }),
+    ];
+
+    const resolve = createMemberIdResolver(members);
+    expect(resolve('m1')).toBe('m3');
+    expect(resolve('m2')).toBe('m3');
+    expect(resolve('m3')).toBe('m3');
+    expect(resolve(SYSTEM_POOL_ID)).toBe(SYSTEM_POOL_ID);
+    expect(resolve('')).toBe('');
+    expect(resolve('missing_id')).toBe('missing_id');
+    expect(['c1', 'c2']).toContain(resolve('c1'));
+    expect(['c1', 'c2']).toContain(resolve('c2'));
+  });
+
+  it('produces identical computeCycleMetrics output for multi-hop merged member IDs vs canonical IDs', () => {
+    const mergedMembers: WorkspaceMember[] = [
+      makeMember('m1', 'Old A', { status: 'MERGED', merged_into_member_id: 'm2' }),
+      makeMember('m2', 'Old B', { status: 'MERGED', merged_into_member_id: 'm3' }),
+      makeMember('m3', 'Canonical', { status: 'ACTIVE' }),
+      makeMember('m4', 'Peer', { status: 'ACTIVE' }),
+    ];
+    const canonicalMembers: WorkspaceMember[] = [
+      makeMember('m3', 'Canonical', { status: 'ACTIVE' }),
+      makeMember('m4', 'Peer', { status: 'ACTIVE' }),
+    ];
+
+    const cycle = makeCycle('cyc_merge');
+    const mergedTxs: LedgerTransaction[] = [
+      makeTx('tx_contrib', {
+        tx_type: 'CONTRIBUTION',
+        payer_member_id: 'm1',
+        base_amount: 300_000,
+        original_amount: 300_000,
+        split_mode: 'NONE',
+      }),
+      makeTx('tx_exp', {
+        tx_type: 'EXPENSE',
+        payer_member_id: SYSTEM_POOL_ID,
+        base_amount: 200_000,
+        original_amount: 200_000,
+        splits: [
+          { member_id: 'm2', weight: 1, amount: 100_000 },
+          { member_id: 'm4', weight: 1, amount: 100_000 },
+        ],
+      }),
+    ];
+    const canonicalTxs: LedgerTransaction[] = [
+      makeTx('tx_contrib', {
+        tx_type: 'CONTRIBUTION',
+        payer_member_id: 'm3',
+        base_amount: 300_000,
+        original_amount: 300_000,
+        split_mode: 'NONE',
+      }),
+      makeTx('tx_exp', {
+        tx_type: 'EXPENSE',
+        payer_member_id: SYSTEM_POOL_ID,
+        base_amount: 200_000,
+        original_amount: 200_000,
+        splits: [
+          { member_id: 'm3', weight: 1, amount: 100_000 },
+          { member_id: 'm4', weight: 1, amount: 100_000 },
+        ],
+      }),
+    ];
+
+    const withMerge = computeCycleMetrics(cycle, mergedMembers, mergedTxs);
+    const direct = computeCycleMetrics(cycle, canonicalMembers, canonicalTxs);
+    expect(withMerge).toEqual(direct);
   });
 });

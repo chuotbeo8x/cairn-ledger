@@ -31,6 +31,10 @@ export async function isCallerAdmin(
   return record?.active === true;
 }
 
+export function isSafeDocId(id: string): boolean {
+  return id.length >= 1 && id.length <= 128 && id !== '.' && id !== '..' && /^[a-zA-Z0-9_.:-]+$/.test(id);
+}
+
 export function adminError(status: number, code: string, extra?: Record<string, unknown>): AdminResult {
   return { status, body: { code, ...extra } };
 }
@@ -50,7 +54,7 @@ export async function appendAdminLog(
   ctx: Pick<AdminActionContext, 'firestore' | 'caller' | 'nowMs'>,
   entry: { action: string; targetType: string; targetId: string; summary: string },
 ): Promise<void> {
-  const rand = Math.random().toString(36).slice(2, 8);
+  const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
   const id = `adm_${ctx.nowMs.toString(36)}_${rand}`;
   await ctx.firestore.setDocument(`system_admin_logs/${id}`, {
     id,

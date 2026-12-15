@@ -46,6 +46,8 @@ import {
 } from '../src/services/ledger/shared.ts';
 import {
   clearCycleTransactionsCache,
+  fetchCycleTransactionsOnce,
+  MAX_CACHED_CYCLES,
   subscribeCycleTransactions,
   subscribeWorkspaceData,
 } from '../src/services/ledger/subscriptionService.ts';
@@ -195,5 +197,25 @@ describe('Firestore read-cost & performance optimizations', () => {
     expect(received).toHaveLength(1);
     expect(received[0]).toHaveLength(1);
     unsub();
+  });
+
+  it('evicts the oldest closed cycle once cache exceeds MAX_CACHED_CYCLES', async () => {
+    clearCycleTransactionsCache();
+    getDocsMock.mockClear();
+    getDocsMock.mockResolvedValue({ docs: [] });
+
+    for (let i = 1; i <= MAX_CACHED_CYCLES + 1; i += 1) {
+      await fetchCycleTransactionsOnce('ws_evict', `cyc_${i}`, true);
+    }
+    expect(getDocsMock).toHaveBeenCalledTimes(MAX_CACHED_CYCLES + 1);
+
+    // Cycle 2..MAX_CACHED_CYCLES+1 are still cached in immutable cache (0 additional reads)
+    await fetchCycleTransactionsOnce('ws_evict', 'cyc_2', true);
+    await fetchCycleTransactionsOnce('ws_evict', `cyc_${MAX_CACHED_CYCLES + 1}`, true);
+    expect(getDocsMock).toHaveBeenCalledTimes(MAX_CACHED_CYCLES + 1);
+
+    // Cycle 1 was evicted, so re-fetching it performs a fresh Firestore read
+    await fetchCycleTransactionsOnce('ws_evict', 'cyc_1', true);
+    expect(getDocsMock).toHaveBeenCalledTimes(MAX_CACHED_CYCLES + 2);
   });
 });

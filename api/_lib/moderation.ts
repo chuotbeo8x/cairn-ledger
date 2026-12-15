@@ -10,8 +10,15 @@ import {
   type ModerationTargetType,
 } from '../../src/core/moderation.ts';
 import { translations } from '../../src/i18n/translations.ts';
-import { adminError, appendAdminLog, type AdminAction, type AdminActionContext, type AdminResult } from './adminGate.ts';
-import type { FirestoreFilter, QueriedDocument } from './firestoreRest.ts';
+import {
+  adminError,
+  appendAdminLog,
+  isSafeDocId,
+  type AdminAction,
+  type AdminActionContext,
+  type AdminResult,
+} from './adminGate.ts';
+import { toFirestoreFields, type FirestoreFilter, type QueriedDocument } from './firestoreRest.ts';
 import { lookupAuthUser, setAuthUserDisabled } from './identityToolkit.ts';
 
 export const SYSTEM_CONFIG_PATH = 'system_config/global';
@@ -53,7 +60,7 @@ function lockSummary(reason: ModerationReason, note: string): string {
 
 /** Không cho khóa chính mình hay quản trị viên khác. */
 async function checkLockableUser(ctx: AdminActionContext, uid: string): Promise<AdminResult | null> {
-  if (!uid) return adminError(400, 'MISSING_TARGET');
+  if (!uid || !isSafeDocId(uid)) return adminError(400, 'MISSING_TARGET');
   if (uid === ctx.caller.uid) return adminError(400, 'CANNOT_TARGET_SELF');
   const account = await lookupAuthUser(ctx.target, ctx.accessToken, ctx.fetchImpl, { uid });
   if (!account) return adminError(404, 'USER_NOT_FOUND');
@@ -83,7 +90,7 @@ async function recordLock(
   note: string,
 ): Promise<void> {
   if ((await activeLocks(ctx, target)).length > 0) return;
-  const id = `lock_${ctx.nowMs.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const id = `lock_${ctx.nowMs.toString(36)}_${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`;
   await ctx.firestore.setDocument(`${MODERATION_LOCKS_COLLECTION}/${id}`, {
     target_type: target.type,
     target_id: target.id,
@@ -137,7 +144,7 @@ export const lockAccount: AdminAction = async (ctx) => {
 
 export const unlockAccount: AdminAction = async (ctx) => {
   const uid = text(ctx.body.uid);
-  if (!uid) return adminError(400, 'MISSING_TARGET');
+  if (!uid || !isSafeDocId(uid)) return adminError(400, 'MISSING_TARGET');
   const note = readUnlockNote(ctx.body);
   if (isResult(note)) return note;
 
@@ -224,7 +231,7 @@ export const blockAi: AdminAction = async (ctx) => {
 
 export const unblockAi: AdminAction = async (ctx) => {
   const uid = text(ctx.body.uid);
-  if (!uid) return adminError(400, 'MISSING_TARGET');
+  if (!uid || !isSafeDocId(uid)) return adminError(400, 'MISSING_TARGET');
   const note = readUnlockNote(ctx.body);
   if (isResult(note)) return note;
 
@@ -250,7 +257,7 @@ export const unblockAi: AdminAction = async (ctx) => {
 
 export const lockSharing: AdminAction = async (ctx) => {
   const workspaceId = text(ctx.body.workspaceId);
-  if (!workspaceId) return adminError(400, 'MISSING_TARGET');
+  if (!workspaceId || !isSafeDocId(workspaceId)) return adminError(400, 'MISSING_TARGET');
   const parsed = readLockReason(ctx.body);
   if (isResult(parsed)) return parsed;
   const workspace = await ctx.firestore.getDocument(`workspaces/${workspaceId}`);
@@ -277,8 +284,18 @@ export const lockSharing: AdminAction = async (ctx) => {
     },
     MAX_SHARE_ITEMS,
   );
-  for (const inviteId of invites) {
-    await ctx.firestore.updateFields(`workspace_invites/${inviteId}`, { is_active: false });
+  if (invites.length > 0) {
+    const disabledFields = toFirestoreFields({ is_active: false });
+    await ctx.firestore.commit(
+      invites.map((inviteId) => ({
+        update: {
+          name: ctx.firestore.documentName(`workspace_invites/${inviteId}`),
+          fields: disabledFields,
+        },
+        updateMask: { fieldPaths: ['is_active'] },
+        currentDocument: { exists: true },
+      })),
+    );
   }
 
   await appendAdminLog(ctx, {
@@ -292,7 +309,7 @@ export const lockSharing: AdminAction = async (ctx) => {
 
 export const unlockSharing: AdminAction = async (ctx) => {
   const workspaceId = text(ctx.body.workspaceId);
-  if (!workspaceId) return adminError(400, 'MISSING_TARGET');
+  if (!workspaceId || !isSafeDocId(workspaceId)) return adminError(400, 'MISSING_TARGET');
   const note = readUnlockNote(ctx.body);
   if (isResult(note)) return note;
   await ctx.firestore.deleteDocuments([`${SHARE_LOCKS_COLLECTION}/${workspaceId}`]);

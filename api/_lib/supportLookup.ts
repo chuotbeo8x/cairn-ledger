@@ -2,7 +2,7 @@
 // Không đọc số tiền, giao dịch hay sổ quỹ. Kết quả không được lưu lại; nhật ký chỉ ghi ai đã tra ai, lúc nào, vì sao.
 import { aiDayIndex } from '../../src/core/aiUsageLimit.ts';
 import { normalizeSupportCode, SUPPORT_CODE_TTL_MS, SUPPORT_CODES_COLLECTION } from '../../src/core/supportCode.ts';
-import { adminError, appendAdminLog, type AdminActionContext, type AdminResult } from './adminGate.ts';
+import { adminError, appendAdminLog, isSafeDocId, type AdminActionContext, type AdminResult } from './adminGate.ts';
 import type { PlainValue } from './firestoreRest.ts';
 import { lookupAuthUser, type AuthUserProfile } from './identityToolkit.ts';
 import { readModerationState } from './moderation.ts';
@@ -92,9 +92,11 @@ async function resolveLookupTarget(ctx: AdminActionContext): Promise<LookupTarge
   }
 
   if (typeof body.feedbackId === 'string' && body.feedbackId.trim()) {
-    const feedback = await ctx.firestore.getDocument(`system_feedback/${body.feedbackId.trim()}`);
+    const feedbackId = body.feedbackId.trim();
+    if (!isSafeDocId(feedbackId)) return adminError(404, 'USER_NOT_FOUND');
+    const feedback = await ctx.firestore.getDocument(`system_feedback/${feedbackId}`);
     const uid = asString(feedback?.uid);
-    if (!uid) return adminError(404, 'USER_NOT_FOUND');
+    if (!uid || !isSafeDocId(uid)) return adminError(404, 'USER_NOT_FOUND');
     return { by: { uid }, method: 'feedback', reason: '' };
   }
 
@@ -104,7 +106,9 @@ async function resolveLookupTarget(ctx: AdminActionContext): Promise<LookupTarge
     return { by: { email: body.email.trim().toLowerCase() }, method: 'no_code', reason };
   }
   if (typeof body.uid === 'string' && body.uid.trim()) {
-    return { by: { uid: body.uid.trim() }, method: 'no_code', reason };
+    const cleanUid = body.uid.trim();
+    if (!isSafeDocId(cleanUid)) return adminError(400, 'MISSING_TARGET');
+    return { by: { uid: cleanUid }, method: 'no_code', reason };
   }
   return adminError(400, 'MISSING_TARGET');
 }

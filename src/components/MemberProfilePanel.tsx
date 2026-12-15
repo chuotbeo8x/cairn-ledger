@@ -32,6 +32,7 @@ import {
 } from '../types/ledger.ts';
 import {
   computeCycleMetrics,
+  createMemberIdResolver,
   formatCurrency,
   formatDate,
   getEffectiveWorkspaceRole,
@@ -39,7 +40,6 @@ import {
   isGlobalPrivacyDisplayMaskEnabled,
   maskBankAccount,
   maskDisplayName,
-  resolveMemberId,
 } from '../core/ledgerMath.ts';
 import { buildVietQrPayload, findBankByBin, renderQrDataUrl, VIETNAM_BANKS } from '../core/vietqr.ts';
 import { normalizeSearchText } from '../core/searchText.ts';
@@ -183,7 +183,9 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
     };
   }, [member.payment_bank_bin, member.payment_account_no, member.display_name]);
 
-  const targetResolvedId = resolveMemberId(member.id, members);
+  const resolveMember = useMemo(() => createMemberIdResolver(members), [members]);
+
+  const targetResolvedId = resolveMember(member.id);
 
   const metrics = useMemo(
     () => computeCycleMetrics(scope === 'cycle' ? cycle : undefined, members, transactions),
@@ -204,10 +206,10 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
     const q = normalizeSearchText(search);
     return transactions.filter((tx) => {
       if (scope === 'cycle' && cycle && tx.cycle_id !== cycle.id) return false;
-      const payerResolved = resolveMemberId(tx.payer_member_id, members);
+      const payerResolved = resolveMember(tx.payer_member_id);
       const isPayer = tx.payer_member_id === member.id || payerResolved === targetResolvedId;
       const isBeneficiary = tx.splits.some(
-        (s) => s.member_id === member.id || resolveMemberId(s.member_id, members) === targetResolvedId,
+        (s) => s.member_id === member.id || resolveMember(s.member_id) === targetResolvedId,
       );
       if (!isPayer && !isBeneficiary) return false;
       if (txFilter !== 'ALL' && tx.tx_type !== (txFilter as TxType)) return false;
@@ -218,16 +220,16 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
         `#${tx.server_seq}`.includes(q)
       );
     });
-  }, [transactions, scope, cycle, members, member.id, targetResolvedId, txFilter, search]);
+  }, [transactions, scope, cycle, resolveMember, member.id, targetResolvedId, txFilter, search]);
 
   const memberRequests = useMemo(
     () =>
       contributionRequests.filter(
         (cr) =>
           (scope === 'all' || !cycle || cr.cycle_id === cycle.id) &&
-          (cr.member_id === member.id || resolveMemberId(cr.member_id, members) === targetResolvedId),
+          (cr.member_id === member.id || resolveMember(cr.member_id) === targetResolvedId),
       ),
-    [contributionRequests, scope, cycle, member.id, members, targetResolvedId],
+    [contributionRequests, scope, cycle, member.id, resolveMember, targetResolvedId],
   );
 
   const memberSettlements = useMemo(
@@ -237,10 +239,10 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
           (scope === 'all' || !cycle || st.cycle_id === cycle.id) &&
           (st.from_member_id === member.id ||
             st.to_member_id === member.id ||
-            resolveMemberId(st.from_member_id, members) === targetResolvedId ||
-            resolveMemberId(st.to_member_id, members) === targetResolvedId),
+            resolveMember(st.from_member_id) === targetResolvedId ||
+            resolveMember(st.to_member_id) === targetResolvedId),
       ),
-    [settlementItems, scope, cycle, member.id, members, targetResolvedId],
+    [settlementItems, scope, cycle, member.id, resolveMember, targetResolvedId],
   );
 
   const hasAnyLedgerHistory = useMemo(
@@ -741,10 +743,10 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
             ) : (
               <div className="divide-y divide-slate-100">
                 {relatedTransactions.map((tx) => {
-                  const payerResolved = resolveMemberId(tx.payer_member_id, members);
+                  const payerResolved = resolveMember(tx.payer_member_id);
                   const isPayer = tx.payer_member_id === member.id || payerResolved === targetResolvedId;
                   const split = tx.splits.find(
-                    (s) => s.member_id === member.id || resolveMemberId(s.member_id, members) === targetResolvedId,
+                    (s) => s.member_id === member.id || resolveMember(s.member_id) === targetResolvedId,
                   );
                   const parentTx = tx.parent_transaction_id ? txById.get(tx.parent_transaction_id) : undefined;
                   const isInflow =

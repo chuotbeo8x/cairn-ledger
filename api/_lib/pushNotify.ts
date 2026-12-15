@@ -182,14 +182,18 @@ export const sendPush: AdminAction = async (ctx) => {
     await ctx.firestore.deleteDocuments([dayPath]);
     throw error;
   }
-  await ctx.firestore.deleteDocuments(result.goneIds.map((id) => `${PUSH_DEVICES_COLLECTION}/${id}`));
+  try {
+    await ctx.firestore.deleteDocuments(result.goneIds.map((id) => `${PUSH_DEVICES_COLLECTION}/${id}`));
+  } catch {
+    // Cleanup thiết bị hết hạn là best-effort; không để lỗi xoá ngăn ghi nhận lịch sử và audit log.
+  }
 
   // Không tới được thiết bị nào và không hiện trên dải thông báo: coi là gửi lỗi, không tính vào giới hạn.
   const totalFailure = devices.length > 0 && result.delivered === 0 && !showBanner;
   if (totalFailure) await ctx.firestore.deleteDocuments([dayPath]);
   else if (showBanner) await showOnBanner(ctx, draft);
 
-  const id = `push_${ctx.nowMs.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const id = `push_${ctx.nowMs.toString(36)}_${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`;
   await ctx.firestore.setDocument(`${PUSH_SENDS_COLLECTION}/${id}`, {
     title_vi: draft.titleVi,
     body_vi: draft.bodyVi,

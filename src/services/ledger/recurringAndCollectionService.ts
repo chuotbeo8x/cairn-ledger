@@ -33,11 +33,13 @@ import {
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
+  auditLogRef,
   BatchOp,
+  buildAuditLog,
   commitBatchOperations,
   nowIso,
 } from "./shared.ts";
-import { postLedgerTransaction } from "./transactionService.ts";
+import { commitLedgerEntries, LedgerGuardError, postLedgerTransaction } from "./transactionService.ts";
 
 // ==========================================
 // RECURRING RULES (THU / CHI ĐỊNH KỲ)
@@ -430,35 +432,57 @@ export async function markContributionRequestStatus(params: {
 
   const remaining = Math.max(0, params.req.expected_amount - params.req.paid_amount);
   const delta = params.paidDelta !== undefined ? Math.max(0, Math.round(params.paidDelta)) : remaining;
-  const newPaid = params.req.paid_amount + delta;
-  const finalStatus = newPaid >= params.req.expected_amount ? 'PAID' : 'PARTIAL';
-
-  if (delta > 0) {
-    const baseNote = `Xác nhận thu từ yêu cầu ${params.req.id}`;
-    const fullNote = params.extraNote ? `${baseNote} ${params.extraNote}` : baseNote;
-    await postLedgerTransaction({
-      workspace: params.workspace,
-      cycle: params.cycle,
-      actorMember: params.actor,
-      txType: 'CONTRIBUTION',
-      title: `Thu quỹ: ${params.req.title} [${params.req.reference_code}]`,
-      notes: fullNote,
-      payerMemberId: params.req.member_id,
-      fundId: params.req.fund_id,
-      paymentAccountId: params.paymentAccountId,
-      originalAmount: delta,
-      originalCurrency: params.workspace.base_currency,
-      exchangeRate: 1,
-      baseAmount: delta,
-      splitMode: 'NONE',
-      splits: [],
-      forceApproved: true,
+  if (delta <= 0) {
+    const newPaid = params.req.paid_amount;
+    const finalStatus: ContributionRequest['status'] =
+      newPaid >= params.req.expected_amount ? 'PAID' : 'PARTIAL';
+    await updateDoc(reqRef, {
+      paid_amount: newPaid,
+      status: finalStatus,
     });
+    return { ...params.req, paid_amount: newPaid, status: finalStatus };
   }
 
-  await updateDoc(reqRef, {
-    paid_amount: newPaid,
-    status: finalStatus,
+  const baseNote = `Xác nhận thu từ yêu cầu ${params.req.id}`;
+  const fullNote = params.extraNote ? `${baseNote} ${params.extraNote}` : baseNote;
+  let newPaid = params.req.paid_amount + delta;
+  let finalStatus: ContributionRequest['status'] =
+    newPaid >= params.req.expected_amount ? 'PAID' : 'PARTIAL';
+
+  await commitLedgerEntries({
+    workspace: params.workspace,
+    entries: [
+      {
+        workspace: params.workspace,
+        cycle: params.cycle,
+        actorMember: params.actor,
+        txType: 'CONTRIBUTION',
+        title: `Thu quỹ: ${params.req.title} [${params.req.reference_code}]`,
+        notes: fullNote,
+        payerMemberId: params.req.member_id,
+        fundId: params.req.fund_id,
+        paymentAccountId: params.paymentAccountId,
+        originalAmount: delta,
+        originalCurrency: params.workspace.base_currency,
+        exchangeRate: 1,
+        baseAmount: delta,
+        splitMode: 'NONE',
+        splits: [],
+        forceApproved: true,
+      },
+    ],
+    guard: async (transaction) => {
+      const reqSnap = await transaction.get(reqRef);
+      const liveReq = reqSnap.exists() ? (reqSnap.data() as ContributionRequest) : params.req;
+      newPaid = liveReq.paid_amount + delta;
+      finalStatus = newPaid >= liveReq.expected_amount ? 'PAID' : 'PARTIAL';
+    },
+    extraWrites: (transaction) => {
+      transaction.update(reqRef, {
+        paid_amount: newPaid,
+        status: finalStatus,
+      });
+    },
   });
   return { ...params.req, paid_amount: newPaid, status: finalStatus };
 }
@@ -554,10 +578,12 @@ export function resolveCsvRowExternalId(params: {
   });
 }
 
+class BankTxDuplicateError extends LedgerGuardError {}
+
 /**
  * Bank Webhook Ingestion Simulator (SePay / Casso / payOS / CSV):
  * - Enforces 3-layer external_tx_id idempotency (in-memory, unmatched_incoming/txs, Firestore processed_bank_txs)
- * - Atomically claims processed_bank_txs marker FIRST via runTransaction (aborts if marker write fails)
+ * - Atomically claims processed_bank_txs marker + writes ledger/request or unmatched_incoming + audit log in ONE transaction
  * - Auto-matches reference code (e.g. "DN26 M02") with word boundaries against unpaid ContributionRequests
  * - Unrecognized transfers go to UNMATCHED_INCOMING for 1-to-Many manual allocation
  */
@@ -601,49 +627,101 @@ export async function ingestBankWebhook(params: {
   );
   const willMatchContribution = Boolean(matchedReq && params.cycle.status === 'OPEN');
 
-  // Claim processed_bank_txs marker atomically BEFORE writing contribution or unmatched_incoming.
-  // Any write failure aborts immediately without posting duplicate income.
   const extKey = toSafeExtTxKey(cleanExtId);
   const processedRef = doc(db, 'workspaces', params.workspace.id, 'processed_bank_txs', extKey);
-  const claimResult = await runTransaction(db, async (tx) => {
-    const existingProcessed = await tx.get(processedRef);
-    if (existingProcessed.exists()) {
-      return 'DUPLICATE' as const;
-    }
-    tx.set(processedRef, {
-      id: extKey,
-      workspace_id: params.workspace.id,
-      external_tx_id: cleanExtId,
-      provider: params.provider,
-      matched_request_id: willMatchContribution && matchedReq ? matchedReq.id : '',
-      created_at: nowIso(),
-    });
-    return 'CLAIMED' as const;
-  });
-
-  if (claimResult === 'DUPLICATE') {
-    return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
-  }
+  const now = nowIso();
+  const markerData = {
+    id: extKey,
+    workspace_id: params.workspace.id,
+    external_tx_id: cleanExtId,
+    provider: params.provider,
+    matched_request_id: willMatchContribution && matchedReq ? matchedReq.id : '',
+    created_at: now,
+  };
 
   if (willMatchContribution && matchedReq) {
-    const updatedRequest = await markContributionRequestStatus({
-      workspace: params.workspace,
-      cycle: params.cycle,
-      req: matchedReq,
-      newStatus: 'PAID',
-      paidDelta: Math.round(params.amount),
-      paymentAccountId: params.paymentAccountId,
-      actor: params.actor,
-      extraNote: extTag,
-    });
+    const reqRef = doc(db, 'workspaces', params.workspace.id, 'contribution_requests', matchedReq.id);
+    const delta = Math.max(0, Math.round(params.amount));
+    let newPaid = matchedReq.paid_amount + delta;
+    let finalStatus: ContributionRequest['status'] =
+      newPaid >= matchedReq.expected_amount ? 'PAID' : 'PARTIAL';
+
+    try {
+      if (delta > 0) {
+        await commitLedgerEntries({
+          workspace: params.workspace,
+          entries: [
+            {
+              workspace: params.workspace,
+              cycle: params.cycle,
+              actorMember: params.actor,
+              txType: 'CONTRIBUTION',
+              title: `Thu quỹ: ${matchedReq.title} [${matchedReq.reference_code}]`,
+              notes: `Xác nhận thu từ yêu cầu ${matchedReq.id} ${extTag}`,
+              payerMemberId: matchedReq.member_id,
+              fundId: matchedReq.fund_id,
+              paymentAccountId: params.paymentAccountId,
+              originalAmount: delta,
+              originalCurrency: params.workspace.base_currency,
+              exchangeRate: 1,
+              baseAmount: delta,
+              splitMode: 'NONE',
+              splits: [],
+              forceApproved: true,
+            },
+          ],
+          guard: async (transaction) => {
+            const existingProcessed = await transaction.get(processedRef);
+            if (existingProcessed.exists()) {
+              throw new BankTxDuplicateError();
+            }
+            const reqSnap = await transaction.get(reqRef);
+            const liveReq = reqSnap.exists() ? (reqSnap.data() as ContributionRequest) : matchedReq;
+            newPaid = liveReq.paid_amount + delta;
+            finalStatus = newPaid >= liveReq.expected_amount ? 'PAID' : 'PARTIAL';
+          },
+          beforeWrites: (transaction) => {
+            transaction.set(processedRef, markerData);
+          },
+          extraWrites: (transaction) => {
+            transaction.update(reqRef, {
+              paid_amount: newPaid,
+              status: finalStatus,
+            });
+          },
+        });
+      } else {
+        await runTransaction(db, async (transaction) => {
+          const existingProcessed = await transaction.get(processedRef);
+          if (existingProcessed.exists()) {
+            throw new BankTxDuplicateError();
+          }
+          const reqSnap = await transaction.get(reqRef);
+          const liveReq = reqSnap.exists() ? (reqSnap.data() as ContributionRequest) : matchedReq;
+          newPaid = liveReq.paid_amount;
+          finalStatus = newPaid >= liveReq.expected_amount ? 'PAID' : 'PARTIAL';
+          transaction.set(processedRef, markerData);
+          transaction.update(reqRef, {
+            paid_amount: newPaid,
+            status: finalStatus,
+          });
+        });
+      }
+    } catch (err) {
+      if (err instanceof BankTxDuplicateError) {
+        return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
+      }
+      throw err;
+    }
+
     return {
       matched: true,
-      updatedRequest,
+      updatedRequest: { ...matchedReq, paid_amount: newPaid, status: finalStatus },
       message: `Đã tự động khớp mã [${matchedReq.reference_code}] và ghi nhận đóng quỹ.`,
     };
   }
 
-  // Queue into UNMATCHED_INCOMING
+  // Queue into UNMATCHED_INCOMING atomically with processed_bank_txs + audit_logs
   const id = generateId('unm');
   const item: UnmatchedIncoming = {
     id,
@@ -656,10 +734,10 @@ export async function ingestBankWebhook(params: {
     payment_account_id: params.paymentAccountId,
     status: 'UNMATCHED',
     allocated_at: '',
-    created_at: nowIso(),
+    created_at: now,
   };
-  await setDoc(doc(db, 'workspaces', params.workspace.id, 'unmatched_incoming', id), item);
-  await appendAuditLog({
+  const unmatchedRef = doc(db, 'workspaces', params.workspace.id, 'unmatched_incoming', id);
+  const auditDoc = buildAuditLog({
     workspaceId: params.workspace.id,
     actorMemberId: params.actor.id,
     actorName: params.actor.display_name,
@@ -668,6 +746,22 @@ export async function ingestBankWebhook(params: {
     entityId: id,
     newSummary: `${params.provider} · ${item.amount} · "${item.transfer_content}"`,
   });
+
+  const claimResult = await runTransaction(db, async (tx) => {
+    const existingProcessed = await tx.get(processedRef);
+    if (existingProcessed.exists()) {
+      return 'DUPLICATE' as const;
+    }
+    tx.set(processedRef, markerData);
+    tx.set(unmatchedRef, item);
+    tx.set(auditLogRef(params.workspace.id, auditDoc.id), auditDoc);
+    return 'CLAIMED' as const;
+  });
+
+  if (claimResult === 'DUPLICATE') {
+    return { matched: false, duplicate: true, message: `Giao dịch này đã được ghi nhận trước đó (${cleanExtId}).` };
+  }
+
   return {
     matched: false,
     createdUnmatched: item,

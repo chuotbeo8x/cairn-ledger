@@ -178,6 +178,9 @@ export default function App() {
         setGhostAdminRecord(null);
         setActiveStorageMode(isLocalModePreferred() ? 'local' : 'cloud');
         void import('./lib/firebase.ts').then((m) => m.purgeClientSessionCaches());
+        void import('./services/receiptBackup/receiptBackupService.ts').then((m) =>
+          m.resetReceiptBackupSession(),
+        );
         void import('./services/systemAdminService.ts').then((m) => m.clearAdminCheckCache());
       }
       setUser(u);

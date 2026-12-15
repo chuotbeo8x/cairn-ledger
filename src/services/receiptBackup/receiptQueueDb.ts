@@ -114,6 +114,13 @@ export function removeQueuedReceipt(transactionId: string): Promise<void> {
   });
 }
 
+export async function clearAllQueuedReceipts(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  await runWrite((store) => {
+    store.clear();
+  });
+}
+
 export async function getQueuedReceipt(transactionId: string): Promise<QueuedReceipt | null> {
   const db = await openReceiptDb();
   return new Promise((resolve, reject) => {

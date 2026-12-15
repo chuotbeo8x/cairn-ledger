@@ -15,6 +15,7 @@ import type { FirestoreFilter, QueriedDocument } from './firestoreRest.ts';
 import { lookupAuthUser, setAuthUserDisabled } from './identityToolkit.ts';
 
 export const SYSTEM_CONFIG_PATH = 'system_config/global';
+export const AI_ACCESS_CONFIG_PATH = 'system_config/ai_access';
 const MAX_SHARE_ITEMS = 200;
 const MAX_LIST_ITEMS = 200;
 export const MAX_AI_BLOCKED = 500;
@@ -153,22 +154,51 @@ export const unlockAccount: AdminAction = async (ctx) => {
 
 // ---- Tắt trợ lý AI cho một người ----
 
-async function readAiBlockedUids(
-  ctx: Pick<AdminActionContext, 'firestore'>,
-): Promise<{ exists: boolean; uids: string[] }> {
-  const config = await ctx.firestore.getDocument(SYSTEM_CONFIG_PATH);
-  const raw = config?.ai_blocked_uids;
-  const uids = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
-  return { exists: config !== null, uids };
+function filterUidStrings(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
 }
 
-async function writeAiBlockedUids(ctx: AdminActionContext, exists: boolean, uids: string[]): Promise<void> {
-  // Chỉ ghi đúng trường này để không đè thay đổi cấu hình khác lưu từ /ghost.
-  if (exists) {
-    await ctx.firestore.updateFields(SYSTEM_CONFIG_PATH, { ai_blocked_uids: uids });
+async function readAiBlockedUids(
+  ctx: Pick<AdminActionContext, 'firestore'>,
+): Promise<{ existsInAiAccess: boolean; uids: string[]; legacyVips: string[] }> {
+  const aiAccess = await ctx.firestore.getDocument(AI_ACCESS_CONFIG_PATH);
+  if (aiAccess !== null && Array.isArray(aiAccess.ai_blocked_uids)) {
+    return {
+      existsInAiAccess: true,
+      uids: filterUidStrings(aiAccess.ai_blocked_uids),
+      legacyVips: [],
+    };
+  }
+  const legacyConfig = await ctx.firestore.getDocument(SYSTEM_CONFIG_PATH);
+  return {
+    existsInAiAccess: aiAccess !== null,
+    uids: filterUidStrings(legacyConfig?.ai_blocked_uids),
+    legacyVips: filterUidStrings(legacyConfig?.ai_vip_uids),
+  };
+}
+
+async function writeAiBlockedUids(
+  ctx: AdminActionContext,
+  existsInAiAccess: boolean,
+  uids: string[],
+  legacyVips: string[],
+): Promise<void> {
+  const now = new Date(ctx.nowMs).toISOString();
+  // Lưu danh sách chặn AI trong tài liệu riêng chỉ admin mới đọc được, giữ nguyên ai_vip_uids.
+  if (existsInAiAccess) {
+    await ctx.firestore.updateFields(AI_ACCESS_CONFIG_PATH, {
+      ai_blocked_uids: uids,
+      updated_at: now,
+      updated_by_uid: ctx.caller.uid,
+    });
     return;
   }
-  await ctx.firestore.setDocument(SYSTEM_CONFIG_PATH, { ai_blocked_uids: uids });
+  await ctx.firestore.setDocument(AI_ACCESS_CONFIG_PATH, {
+    ...(legacyVips.length > 0 ? { ai_vip_uids: legacyVips } : {}),
+    ai_blocked_uids: uids,
+    updated_at: now,
+    updated_by_uid: ctx.caller.uid,
+  });
 }
 
 export const blockAi: AdminAction = async (ctx) => {
@@ -181,7 +211,7 @@ export const blockAi: AdminAction = async (ctx) => {
   const current = await readAiBlockedUids(ctx);
   if (!current.uids.includes(uid)) {
     if (current.uids.length >= MAX_AI_BLOCKED) return adminError(400, 'LIST_FULL');
-    await writeAiBlockedUids(ctx, current.exists, [...current.uids, uid]);
+    await writeAiBlockedUids(ctx, current.existsInAiAccess, [...current.uids, uid], current.legacyVips);
   }
   await appendAdminLog(ctx, {
     action: 'BLOCK_AI',
@@ -202,8 +232,9 @@ export const unblockAi: AdminAction = async (ctx) => {
   if (current.uids.includes(uid)) {
     await writeAiBlockedUids(
       ctx,
-      current.exists,
+      current.existsInAiAccess,
       current.uids.filter((u) => u !== uid),
+      current.legacyVips,
     );
   }
   await appendAdminLog(ctx, {

@@ -1,5 +1,6 @@
 import React, { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReceiptBackupSync } from './hooks/useReceiptBackup.ts';
+import { resetReceiptBackupSession } from './services/receiptBackup/receiptBackupService.ts';
 import { ReceiptBackupBanner } from './components/receiptBackup/ReceiptBackupBanner.tsx';
 import { DataBackupBanner } from './components/dataBackup/DataBackupBanner.tsx';
 import { useDataBackupSync } from './hooks/useDataBackup.ts';
@@ -1565,6 +1566,7 @@ export function AuthenticatedApp({
       } catch {
         // Không xoá được (mất mạng): máy chủ tự bỏ mã khi gửi lỗi, vẫn cho đăng xuất.
       }
+      resetReceiptBackupSession();
       await logoutUser();
       // Hard reload ensures a fresh Firestore client instance after terminate() + clearIndexedDbPersistence()
       window.location.replace('/');

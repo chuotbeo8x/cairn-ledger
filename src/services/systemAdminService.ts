@@ -109,7 +109,7 @@ export const DEFAULT_SYSTEM_GLOBAL_CONFIG: SystemGlobalConfig = {
 };
 
 const adminCheckCache = new Map<string, SystemAdminRecord | null>();
-let globalConfigCache: { value: SystemGlobalConfig; fetchedAt: number } | null = null;
+let globalConfigCache: { value: SystemGlobalConfig; fetchedAt: number; hasAdminAccess: boolean } | null = null;
 const pushedErrorFingerprints = new Set<string>();
 let pushedErrorCount = 0;
 let lastFeedbackSentAt = 0;
@@ -237,8 +237,17 @@ function normalizeGlobalConfig(raw: Record<string, unknown> | undefined): System
   };
 }
 
-export async function fetchSystemGlobalConfig(forceRefresh = false): Promise<SystemGlobalConfig> {
-  if (!forceRefresh && globalConfigCache && Date.now() - globalConfigCache.fetchedAt < 60_000) {
+export async function fetchSystemGlobalConfig(
+  forceRefresh = false,
+  options?: { includeAdminAccess?: boolean },
+): Promise<SystemGlobalConfig> {
+  const includeAdminAccess = Boolean(options?.includeAdminAccess);
+  if (
+    !forceRefresh &&
+    globalConfigCache &&
+    Date.now() - globalConfigCache.fetchedAt < 60_000 &&
+    (!includeAdminAccess || globalConfigCache.hasAdminAccess)
+  ) {
     return globalConfigCache.value;
   }
   try {
@@ -246,7 +255,27 @@ export async function fetchSystemGlobalConfig(forceRefresh = false): Promise<Sys
     const normalized = snap.exists()
       ? normalizeGlobalConfig(snap.data() as Record<string, unknown>)
       : { ...DEFAULT_SYSTEM_GLOBAL_CONFIG };
-    globalConfigCache = { value: normalized, fetchedAt: Date.now() };
+    if (includeAdminAccess) {
+      try {
+        const aiSnap = await getDoc(doc(db, 'system_config', 'ai_access'));
+        if (aiSnap.exists()) {
+          const aiRaw = aiSnap.data() as Record<string, unknown>;
+          if (Array.isArray(aiRaw.ai_vip_uids)) {
+            normalized.ai_vip_uids = aiRaw.ai_vip_uids
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 128))
+              .slice(0, 100);
+          }
+        }
+      } catch {
+        // Fallback to any legacy ai_vip_uids on global if ai_access does not exist yet
+      }
+    }
+    globalConfigCache = {
+      value: normalized,
+      fetchedAt: Date.now(),
+      hasAdminAccess: includeAdminAccess,
+    };
     return normalized;
   } catch {
     return { ...DEFAULT_SYSTEM_GLOBAL_CONFIG };
@@ -281,15 +310,49 @@ export async function saveSystemGlobalConfig(
     updated_by_uid: actor.uid.slice(0, 128),
   };
 
-  // Gộp vào tài liệu có sẵn để giữ danh sách tắt trợ lý AI do máy chủ quản lý.
+  // Xóa ai_vip_uids / ai_blocked_uids khỏi /system_config/global và lưu quyền AI ở /system_config/ai_access (chỉ admin đọc được).
   // Email mặc định thì không lưu, để cấu hình cũ vẫn hợp luật khi luật mới chưa được đưa lên.
-  const { support_email: supportEmail, ...rest } = payload;
+  const { support_email: supportEmail, ai_vip_uids: vipUids, ...rest } = payload;
+  let legacyBlockedUids: string[] | undefined;
+  try {
+    const aiSnap = await getDoc(doc(db, 'system_config', 'ai_access'));
+    const aiData = aiSnap.exists() ? (aiSnap.data() as Record<string, unknown>) : undefined;
+    if (!aiData || !Array.isArray(aiData.ai_blocked_uids)) {
+      const globalSnap = await getDoc(doc(db, 'system_config', 'global'));
+      const globalData = globalSnap.exists()
+        ? (globalSnap.data() as Record<string, unknown>)
+        : undefined;
+      if (Array.isArray(globalData?.ai_blocked_uids)) {
+        legacyBlockedUids = globalData.ai_blocked_uids
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 128))
+          .slice(0, 500);
+      }
+    }
+  } catch {
+    // Bỏ qua nếu không đọc được tài liệu cũ trước khi ghi
+  }
   await setDoc(
-    doc(db, 'system_config', 'global'),
-    { ...rest, support_email: supportEmail === DEFAULT_SUPPORT_EMAIL ? deleteField() : supportEmail },
+    doc(db, 'system_config', 'ai_access'),
+    {
+      ai_vip_uids: vipUids,
+      ...(legacyBlockedUids ? { ai_blocked_uids: legacyBlockedUids } : {}),
+      updated_at: payload.updated_at,
+      updated_by_uid: payload.updated_by_uid,
+    },
     { merge: true },
   );
-  globalConfigCache = { value: payload, fetchedAt: Date.now() };
+  await setDoc(
+    doc(db, 'system_config', 'global'),
+    {
+      ...rest,
+      ai_vip_uids: deleteField(),
+      ai_blocked_uids: deleteField(),
+      support_email: supportEmail === DEFAULT_SUPPORT_EMAIL ? deleteField() : supportEmail,
+    },
+    { merge: true },
+  );
+  globalConfigCache = { value: payload, fetchedAt: Date.now(), hasAdminAccess: true };
 
   await appendSystemAdminLog({
     actorUid: actor.uid,

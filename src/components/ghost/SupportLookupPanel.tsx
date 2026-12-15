@@ -31,6 +31,8 @@ interface SupportLookupPanelProps {
   active?: boolean;
   /** Mở từ nút "Xem người gửi" của một góp ý. key đổi mỗi lần bấm để tra lại. */
   feedbackRequest?: { feedbackId: string; key: number };
+  /** Chỉ SUPER_ADMIN mới được tra không cần mã và thực hiện khóa/mở khóa. */
+  canMutate?: boolean;
 }
 
 type LookupState =
@@ -80,6 +82,7 @@ export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({
   currentUid,
   active = true,
   feedbackRequest,
+  canMutate = true,
 }) => {
   const dict = useDict(lang);
   const t = dict.ghost.support;
@@ -227,48 +230,52 @@ export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({
           </button>
         </form>
 
-        <button
-          type="button"
-          onClick={() => setShowNoCode((v) => !v)}
-          aria-expanded={showNoCode}
-          className="text-xs font-semibold text-sky-700 hover:underline"
-        >
-          {t.noCodeToggle}
-        </button>
-
-        {showNoCode && (
-          <form onSubmit={submitNoCode} className="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-            <p className="text-[11px] text-slate-600">{t.noCodeHint}</p>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-semibold text-slate-600">{t.emailOrUidLabel}</span>
-              <input
-                type="text"
-                value={emailOrUid}
-                maxLength={200}
-                onChange={(e) => setEmailOrUid(e.target.value)}
-                className={inputClass}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-semibold text-slate-600">{t.reasonLabel}</span>
-              <input
-                type="text"
-                value={reason}
-                maxLength={300}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder={t.reasonPlaceholder}
-                className={inputClass}
-              />
-            </label>
+        {canMutate && (
+          <>
             <button
-              type="submit"
-              disabled={loading || !emailOrUid.trim() || reason.trim().length < 3}
-              className="h-9 px-4 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs font-semibold shadow-xs inline-flex items-center gap-1.5"
+              type="button"
+              onClick={() => setShowNoCode((v) => !v)}
+              aria-expanded={showNoCode}
+              className="text-xs font-semibold text-sky-700 hover:underline"
             >
-              <Search className="w-3.5 h-3.5" />
-              <span>{loading ? t.looking : t.lookup}</span>
+              {t.noCodeToggle}
             </button>
-          </form>
+
+            {showNoCode && (
+              <form onSubmit={submitNoCode} className="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                <p className="text-[11px] text-slate-600">{t.noCodeHint}</p>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-semibold text-slate-600">{t.emailOrUidLabel}</span>
+                  <input
+                    type="text"
+                    value={emailOrUid}
+                    maxLength={200}
+                    onChange={(e) => setEmailOrUid(e.target.value)}
+                    className={inputClass}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-semibold text-slate-600">{t.reasonLabel}</span>
+                  <input
+                    type="text"
+                    value={reason}
+                    maxLength={300}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder={t.reasonPlaceholder}
+                    className={inputClass}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={loading || !emailOrUid.trim() || reason.trim().length < 3}
+                  className="h-9 px-4 rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-50 text-white text-xs font-semibold shadow-xs inline-flex items-center gap-1.5"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>{loading ? t.looking : t.lookup}</span>
+                </button>
+              </form>
+            )}
+          </>
         )}
 
         {state.status === 'error' && (
@@ -285,11 +292,12 @@ export const SupportLookupPanel: React.FC<SupportLookupPanelProps> = ({
           m={m}
           roles={dict.roles}
           currentUid={currentUid}
+          canMutate={canMutate}
           handlers={handlers}
         />
       )}
 
-      <LockedListSection lang={lang} active={active} reloadKey={locksReloadKey} onUnlock={handlers.unlock} />
+      <LockedListSection lang={lang} active={active} reloadKey={locksReloadKey} canUnlock={canMutate} onUnlock={handlers.unlock} />
 
       {dialog && <ModerationDialog lang={lang} {...dialog} onClose={() => setDialog(null)} />}
     </div>
@@ -349,8 +357,9 @@ const SupportLookupResultView: React.FC<{
   m: ModerationText;
   roles: Record<BaseRole, string>;
   currentUid: string;
+  canMutate: boolean;
   handlers: ModerationHandlers;
-}> = ({ data, t, m, roles, currentUid, handlers }) => {
+}> = ({ data, t, m, roles, currentUid, canMutate, handlers }) => {
   const { account } = data;
   const accountLabel = account.email || account.uid;
   const ownedCount = data.workspaces.filter((w) => w.role === 'OWNER' && !w.archived).length;
@@ -382,7 +391,7 @@ const SupportLookupResultView: React.FC<{
         </dl>
         {protectedNote ? (
           <p className="text-[11px] text-slate-500">{protectedNote}</p>
-        ) : (
+        ) : canMutate ? (
           <div className="flex flex-wrap gap-2 pt-1">
             {account.disabled ? (
               <button
@@ -423,7 +432,7 @@ const SupportLookupResultView: React.FC<{
               </button>
             )}
           </div>
-        )}
+        ) : null}
         <p className="text-[11px] text-slate-500" data-testid="account-lock-delay-note">
           {m.accountLockDelayNote}
         </p>
@@ -441,7 +450,7 @@ const SupportLookupResultView: React.FC<{
               <li key={ws.id} className="py-2 space-y-1">
                 <div className="flex items-start justify-between gap-3">
                   <div className="text-xs font-semibold text-slate-900">{ws.name || t.noName}</div>
-                  {ws.sharingLocked ? (
+                  {canMutate && (ws.sharingLocked ? (
                     <button
                       type="button"
                       onClick={() =>
@@ -459,7 +468,7 @@ const SupportLookupResultView: React.FC<{
                     >
                       {m.lockSharing}
                     </button>
-                  )}
+                  ))}
                 </div>
                 <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
                   <span>{roles[ws.role as BaseRole] ?? ws.role}</span>

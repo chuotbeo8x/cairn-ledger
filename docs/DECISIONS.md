@@ -2,6 +2,11 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-15 · Bật TypeScript nghiêm ngặt, lint thư mục `api/`, nâng cấp GitHub Actions Node 24 & tách 2 màn hình cài đặt/quyết toán
+- **Quyết định:** Bật `strict`, `noImplicitOverride`, `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns` và `noFallthroughCasesInSwitch` trong `tsconfig.json`; đưa `api/` vào lệnh `npm run lint` (`oxlint src api tests`); nâng cấp toàn bộ action trong CI và build APK Android lên phiên bản chạy trên Node 24 (`checkout@v7`, `setup-node@v7`, `setup-java@v6`, `cache@v6`, `upload-artifact@v7`); đồng thời tách `SettingsProfileView.tsx` (theo mẫu `src/views/settings/`) và `SettlementRolloverView.tsx` (theo `src/views/settlement/`).
+- **Lý do:** Trước đây `tsconfig.json` chưa bật `strict`, `api/` nằm ngoài phạm vi kiểm tra của `oxlint`, các workflow GitHub Actions vẫn trỏ vào action Node 20 sắp ngừng hỗ trợ, và hai view chính vượt quá 2.000 dòng gây khó bảo trì và dễ phát sinh lỗi ngầm khi sửa đổi.
+- **Hướng đi tiếp theo:** Các view lớn khác (như `MembersSubGroupsView`, `QuickTransactionSheet`) có thể tách dần theo từng phân hệ khi phát sinh tính năng mới; chưa bật `noUncheckedIndexedAccess` và `exactOptionalPropertyTypes` trong đợt này vì hiện có hơn 700 lỗi kiểu rải rác cần xử lý thành một chuyên đề riêng.
+
 ## 2026-12-13 · Giữ nguyên kiểm tra giới hạn 50 người vào bằng QR trong luật Firestore
 - **Quyết định:** giữ nguyên kiểm tra `member_uids.size() <= 50` sẵn có trong `isValidWorkspace` của `firestore.rules` và kiểm tra `invite.member_count >= 50` ở ứng dụng; chưa thêm biểu thức kiểm tra mới cho luồng vào bằng QR.
 - **Lý do:** máy làm việc hiện tại chưa cài JDK và Firestore Emulator (`node scripts/runFirestoreRulesTests.mjs` báo thiếu `cloud-firestore-emulator-*.jar`), nên chưa đo được `ruleCoverage` để kiểm chứng khoảng trống dưới trần 1000 biểu thức trên luật giao dịch nặng nhất.

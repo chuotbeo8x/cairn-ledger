@@ -401,8 +401,26 @@ export function subscribeOptionalWorkspaceCollection(
   };
 }
 
+export const MAX_CACHED_CYCLES = 25;
+
 const cycleTxMemoryCache = new Map<string, LedgerTransaction[]>();
 const cycleTxClosedImmutableCache = new Map<string, LedgerTransaction[]>();
+
+function setBoundedCacheEntry(
+  cache: Map<string, LedgerTransaction[]>,
+  key: string,
+  value: LedgerTransaction[],
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, value);
+  while (cache.size > MAX_CACHED_CYCLES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
 
 export function getCachedCycleTransactions(
   workspaceId: string,
@@ -498,7 +516,7 @@ export function subscribeCycleTransactions(
         const items = (useCycleWhere ? raw : raw.filter((tx) => tx.cycle_id === cycleId)).sort(
           (a, b) => b.server_seq - a.server_seq,
         );
-        cycleTxMemoryCache.set(cacheKey, items);
+        setBoundedCacheEntry(cycleTxMemoryCache, cacheKey, items);
         onUpdate(items);
       },
       (error) => {
@@ -614,8 +632,8 @@ export async function fetchCycleTransactionsOnce(
     const items = snap.docs
       .map((d) => d.data() as LedgerTransaction)
       .sort((a, b) => b.server_seq - a.server_seq);
-    cycleTxMemoryCache.set(key, items);
-    if (isClosed) cycleTxClosedImmutableCache.set(key, items);
+    setBoundedCacheEntry(cycleTxMemoryCache, key, items);
+    if (isClosed) setBoundedCacheEntry(cycleTxClosedImmutableCache, key, items);
     return items;
   } catch (err) {
     if (isFirestoreIndexPrecondition(err)) {
@@ -629,8 +647,8 @@ export async function fetchCycleTransactionsOnce(
         .map((d) => d.data() as LedgerTransaction)
         .filter((tx) => tx.cycle_id === cycleId)
         .sort((a, b) => b.server_seq - a.server_seq);
-      cycleTxMemoryCache.set(key, items);
-      if (isClosed) cycleTxClosedImmutableCache.set(key, items);
+      setBoundedCacheEntry(cycleTxMemoryCache, key, items);
+      if (isClosed) setBoundedCacheEntry(cycleTxClosedImmutableCache, key, items);
       return items;
     }
     handleFirestoreError(err, OperationType.LIST, path);

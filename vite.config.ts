@@ -151,9 +151,25 @@ export default defineConfig(({ mode }) => {
               next();
               return;
             }
+            const MAX_DEV_BODY_BYTES = 256 * 1024;
+            let totalBytes = 0;
+            let tooLarge = false;
             const chunks: Buffer[] = [];
-            req.on('data', (chunk: Buffer) => chunks.push(chunk));
+            req.on('data', (chunk: Buffer) => {
+              totalBytes += chunk.byteLength;
+              if (totalBytes > MAX_DEV_BODY_BYTES) {
+                tooLarge = true;
+                return;
+              }
+              chunks.push(chunk);
+            });
             req.on('end', async () => {
+              if (tooLarge) {
+                res.statusCode = 413;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: 'Payload too large.', code: 'PAYLOAD_TOO_LARGE' }));
+                return;
+              }
               try {
                 const rawBody = Buffer.concat(chunks).toString('utf8').trim();
                 const parsedBody = rawBody ? (JSON.parse(rawBody) as unknown) : undefined;

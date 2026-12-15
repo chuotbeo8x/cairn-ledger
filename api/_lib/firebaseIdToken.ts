@@ -71,8 +71,8 @@ export async function verifyFirebaseIdToken(
     throw new Error('Malformed Firebase ID token.');
   }
   const [headerB64, payloadB64, sigB64] = parts;
-  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
-  if (header.alg !== 'RS256' || !header.kid) {
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string; typ?: string }>(headerB64);
+  if (header.alg !== 'RS256' || !header.kid || (header.typ !== undefined && header.typ !== 'JWT')) {
     throw new Error('Unsupported Firebase token header.');
   }
 
@@ -115,6 +115,7 @@ export async function verifyFirebaseIdToken(
     sub?: string;
     exp?: number;
     iat?: number;
+    nbf?: number;
     auth_time?: number;
     email?: string;
     admin?: unknown;
@@ -132,6 +133,9 @@ export async function verifyFirebaseIdToken(
   }
   if (typeof payload.iat !== 'number' || payload.iat > nowSec + 60) {
     throw new Error('Firebase token issued in the future.');
+  }
+  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 60) {
+    throw new Error('Firebase token not yet valid.');
   }
   if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 60) {
     throw new Error('Firebase auth_time invalid.');

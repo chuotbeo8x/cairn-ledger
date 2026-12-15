@@ -81,6 +81,8 @@ export interface QueriedDocument {
   data: Record<string, PlainValue>;
 }
 
+export const MAX_COMMIT_WRITES = 450;
+
 export class FirestoreRestClient {
   private readonly root: string;
 
@@ -160,11 +162,15 @@ export class FirestoreRestClient {
   }
 
   async commit(writes: unknown[]): Promise<void> {
-    const resp = await this.call(this.url(':commit'), {
-      method: 'POST',
-      body: JSON.stringify({ writes }),
-    });
-    if (!resp.ok) throw new Error(`Firestore commit failed (${resp.status})`);
+    if (writes.length === 0) return;
+    for (let i = 0; i < writes.length; i += MAX_COMMIT_WRITES) {
+      const chunk = writes.slice(i, i + MAX_COMMIT_WRITES);
+      const resp = await this.call(this.url(':commit'), {
+        method: 'POST',
+        body: JSON.stringify({ writes: chunk }),
+      });
+      if (!resp.ok) throw new Error(`Firestore commit failed (${resp.status})`);
+    }
   }
 
   private structuredQuery(query: CollectionQuery): Record<string, unknown> {

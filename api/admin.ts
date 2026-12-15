@@ -24,6 +24,7 @@ import { getGoogleAccessToken, readServiceAccount, ServiceAccountMissingError } 
 import {
   applyCorsHeaders,
   headerValue,
+  PayloadTooLargeError,
   readNodeRequestBody,
   type NodeLikeReq,
   type NodeLikeRes,
@@ -195,11 +196,23 @@ export default async function handler(req: NodeLikeReq, res: NodeLikeRes): Promi
   applyCorsHeaders(req, res, 'GET, POST, OPTIONS');
   const method = (req.method || '').toUpperCase();
   const task = readTask(req);
+  let body: unknown;
+  if (method === 'POST') {
+    try {
+      body = await readNodeRequestBody(req);
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        res.status(413).json({ error: 'Payload too large.', code: 'PAYLOAD_TOO_LARGE' });
+        return;
+      }
+      throw err;
+    }
+  }
   const result = await handleAdminCore({
     method: req.method,
     authHeader: headerValue(req, 'authorization'),
     task,
-    body: method === 'POST' ? await readNodeRequestBody(req) : undefined,
+    body,
   });
   if (result.status === 204) {
     res.status(204).end();

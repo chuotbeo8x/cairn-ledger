@@ -1,6 +1,5 @@
 import {
   collection,
-  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -9,8 +8,11 @@ import {
   orderBy,
   query,
   setDoc,
-  updateDoc,
+  startAfter,
   where,
+  writeBatch,
+  type QueryConstraint,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase.ts';
 import { getRecentClientErrors, type ClientErrorRecord } from '../core/errorTelemetry.ts';
@@ -30,6 +32,8 @@ import {
   utcDayIndex,
 } from './dailySlotIds.ts';
 
+export type SystemAdminRole = 'SUPER_ADMIN' | 'SUPPORT';
+
 export interface SystemAdminRecord {
   uid: string;
   active: boolean;
@@ -45,6 +49,7 @@ export interface SystemGlobalConfig {
   ai_daily_limit: number;
   ai_rpm_limit: number;
   ai_primary_model: string;
+  ai_fallback_model: string;
   ai_vip_uids: string[];
   banner_enabled: boolean;
   banner_text_vi: string;
@@ -77,6 +82,12 @@ export interface SystemAdminLogRecord {
   created_at: string;
 }
 
+export interface AdminPageResult<T> {
+  items: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 export type SystemFeedbackCategory = 'BUG' | 'FEATURE' | 'QUESTION' | 'OTHER';
 export type SystemFeedbackStatus = 'NEW' | 'REVIEWED' | 'RESOLVED';
 
@@ -98,6 +109,7 @@ export const DEFAULT_SYSTEM_GLOBAL_CONFIG: SystemGlobalConfig = {
   ai_daily_limit: 25,
   ai_rpm_limit: 6,
   ai_primary_model: '',
+  ai_fallback_model: '',
   ai_vip_uids: [],
   banner_enabled: false,
   banner_text_vi: '',
@@ -115,6 +127,7 @@ let pushedErrorCount = 0;
 let lastFeedbackSentAt = 0;
 const MAX_CLIENT_ERROR_WRITES_PER_SESSION = 5;
 const FEEDBACK_COOLDOWN_MS = 10_000;
+const BULK_DELETE_BATCH_LIMIT = 400;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -139,48 +152,82 @@ export function resetSystemAdminCachesForTests(): void {
   resetDailySlotCounters();
 }
 
-/** Checks `/system_admins/{uid}` directly; returns record only when `active === true`. */
-export async function checkIsSystemAdmin(uid: string): Promise<SystemAdminRecord | null> {
-  const cleanUid = (uid || '').trim();
-  if (!cleanUid || cleanUid === 'local_device_user') return null;
-  if (adminCheckCache.has(cleanUid)) {
-    return adminCheckCache.get(cleanUid) ?? null;
-  }
-  try {
-    const snap = await getDoc(doc(db, 'system_admins', cleanUid));
-    if (!snap.exists()) {
-      adminCheckCache.set(cleanUid, null);
-      return null;
-    }
-    const data = snap.data() as Record<string, unknown>;
-    if (data?.active !== true) {
-      adminCheckCache.set(cleanUid, null);
-      return null;
-    }
-    const record: SystemAdminRecord = {
-      uid: cleanUid,
-      active: true,
-      email: typeof data.email === 'string' ? data.email : undefined,
-      role: typeof data.role === 'string' ? data.role : 'SUPER_ADMIN',
-      note: typeof data.note === 'string' ? data.note : undefined,
+export type AdminCheckTarget =
+  | string
+  | {
+      uid: string;
+      email?: string | null;
+      getIdTokenResult?: (forceRefresh?: boolean) => Promise<{ claims?: Record<string, unknown> }>;
     };
-    adminCheckCache.set(cleanUid, record);
-    return record;
-  } catch {
-    return null;
-  }
+
+export function isSuperAdminRole(record: SystemAdminRecord | null | undefined): boolean {
+  return Boolean(record?.active && (!record.role || record.role === 'SUPER_ADMIN'));
 }
 
-export async function appendSystemAdminLog(params: {
+/** Checks `/system_admins/{uid}` first, falling back to Firebase custom claim `admin === true`. */
+export async function checkIsSystemAdmin(target: AdminCheckTarget): Promise<SystemAdminRecord | null> {
+  const cleanUid = (typeof target === 'string' ? target : target?.uid || '').trim();
+  if (!cleanUid || cleanUid === 'local_device_user') return null;
+  const canCheckClaims = typeof target !== 'string' && typeof target.getIdTokenResult === 'function';
+  if (adminCheckCache.has(cleanUid)) {
+    const cached = adminCheckCache.get(cleanUid) ?? null;
+    if (cached !== null || !canCheckClaims) {
+      return cached;
+    }
+  }
+  let record: SystemAdminRecord | null = null;
+  let readFailed = false;
+  try {
+    const snap = await getDoc(doc(db, 'system_admins', cleanUid));
+    if (snap.exists()) {
+      const data = snap.data() as Record<string, unknown>;
+      if (data?.active === true) {
+        const rawRole = typeof data.role === 'string' ? data.role.trim() : '';
+        record = {
+          uid: cleanUid,
+          active: true,
+          email: typeof data.email === 'string' ? data.email : undefined,
+          role: rawRole === 'SUPPORT' ? 'SUPPORT' : rawRole || 'SUPER_ADMIN',
+          note: typeof data.note === 'string' ? data.note : undefined,
+        };
+      }
+    }
+  } catch {
+    readFailed = true;
+  }
+  if (!record && typeof target !== 'string' && typeof target.getIdTokenResult === 'function') {
+    try {
+      const tokenResult = await target.getIdTokenResult();
+      if (tokenResult?.claims?.admin === true) {
+        record = {
+          uid: cleanUid,
+          active: true,
+          email: typeof target.email === 'string' ? target.email : undefined,
+          role: 'SUPER_ADMIN',
+        };
+      }
+    } catch {
+      readFailed = true;
+    }
+  }
+  if (record || !readFailed) {
+    adminCheckCache.set(cleanUid, record);
+  }
+  return record;
+}
+
+interface AdminLogParams {
   actorUid: string;
   actorEmail: string;
   action: string;
   targetType: string;
   targetId: string;
   summary: string;
-}): Promise<void> {
+}
+
+function buildAdminLogRecord(params: AdminLogParams): SystemAdminLogRecord {
   const id = makeLogId('adm');
-  const record: SystemAdminLogRecord = {
+  return {
     id,
     actor_uid: params.actorUid.slice(0, 128),
     actor_email: (params.actorEmail || '').slice(0, 200),
@@ -190,7 +237,37 @@ export async function appendSystemAdminLog(params: {
     summary: params.summary.slice(0, 500),
     created_at: nowIso(),
   };
-  await setDoc(doc(db, 'system_admin_logs', id), record);
+}
+
+function queueAdminLog(batch: WriteBatch, params: AdminLogParams): void {
+  const record = buildAdminLogRecord(params);
+  batch.set(doc(db, 'system_admin_logs', record.id), record);
+}
+
+export async function appendSystemAdminLog(params: AdminLogParams): Promise<void> {
+  const record = buildAdminLogRecord(params);
+  await setDoc(doc(db, 'system_admin_logs', record.id), record);
+}
+
+async function fetchOrderedPage<T>(params: {
+  collectionName: string;
+  orderField: string;
+  pageSize?: number;
+  cursor?: string | null;
+  extractCursor: (item: T) => string;
+}): Promise<AdminPageResult<T>> {
+  const safeSize = Math.max(1, Math.min(200, Math.floor(params.pageSize ?? 50)));
+  const constraints: QueryConstraint[] = [orderBy(params.orderField, 'desc')];
+  if (params.cursor) {
+    constraints.push(startAfter(params.cursor));
+  }
+  constraints.push(limit(safeSize + 1));
+  const snap = await getDocs(query(collection(db, params.collectionName), ...constraints));
+  const items = snap.docs.slice(0, safeSize).map((d) => d.data() as T);
+  const hasMore = snap.docs.length > safeSize;
+  const lastItem = items[items.length - 1];
+  const nextCursor = hasMore && lastItem ? params.extractCursor(lastItem) || null : null;
+  return { items, nextCursor, hasMore };
 }
 
 export async function fetchSystemAdminLogs(maxItems = 100): Promise<SystemAdminLogRecord[]> {
@@ -207,6 +284,19 @@ export async function fetchSystemAdminLogs(maxItems = 100): Promise<SystemAdminL
   }
 }
 
+export async function fetchSystemAdminLogsPage(options?: {
+  pageSize?: number;
+  cursor?: string | null;
+}): Promise<AdminPageResult<SystemAdminLogRecord>> {
+  return fetchOrderedPage<SystemAdminLogRecord>({
+    collectionName: 'system_admin_logs',
+    orderField: 'created_at',
+    pageSize: options?.pageSize,
+    cursor: options?.cursor,
+    extractCursor: (item) => item.created_at,
+  });
+}
+
 function normalizeGlobalConfig(raw: Record<string, unknown> | undefined): SystemGlobalConfig {
   if (!raw) return { ...DEFAULT_SYSTEM_GLOBAL_CONFIG };
   const tone =
@@ -219,6 +309,8 @@ function normalizeGlobalConfig(raw: Record<string, unknown> | undefined): System
     ai_rpm_limit: Number.isFinite(rpm) && rpm >= 1 ? Math.min(300, Math.floor(rpm)) : 6,
     ai_primary_model:
       typeof raw.ai_primary_model === 'string' ? raw.ai_primary_model.trim().slice(0, 120) : '',
+    ai_fallback_model:
+      typeof raw.ai_fallback_model === 'string' ? raw.ai_fallback_model.trim().slice(0, 120) : '',
     ai_vip_uids: Array.isArray(raw.ai_vip_uids)
       ? raw.ai_vip_uids
           .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
@@ -283,7 +375,9 @@ export async function fetchSystemGlobalConfig(
 }
 
 export async function saveSystemGlobalConfig(
-  config: Omit<SystemGlobalConfig, 'updated_at' | 'updated_by_uid'>,
+  config: Omit<SystemGlobalConfig, 'updated_at' | 'updated_by_uid' | 'ai_fallback_model'> & {
+    ai_fallback_model?: string;
+  },
   actor: { uid: string; email: string },
 ): Promise<SystemGlobalConfig> {
   const payload: SystemGlobalConfig = {
@@ -291,6 +385,7 @@ export async function saveSystemGlobalConfig(
     ai_daily_limit: Math.max(1, Math.min(5000, Math.floor(Number(config.ai_daily_limit) || 25))),
     ai_rpm_limit: Math.max(1, Math.min(300, Math.floor(Number(config.ai_rpm_limit) || 6))),
     ai_primary_model: (config.ai_primary_model || '').trim().slice(0, 120),
+    ai_fallback_model: (config.ai_fallback_model || '').trim().slice(0, 120),
     ai_vip_uids: Array.from(
       new Set(
         (config.ai_vip_uids || [])
@@ -311,8 +406,13 @@ export async function saveSystemGlobalConfig(
   };
 
   // Xóa ai_vip_uids / ai_blocked_uids khỏi /system_config/global và lưu quyền AI ở /system_config/ai_access (chỉ admin đọc được).
-  // Email mặc định thì không lưu, để cấu hình cũ vẫn hợp luật khi luật mới chưa được đưa lên.
-  const { support_email: supportEmail, ai_vip_uids: vipUids, ...rest } = payload;
+  // Email mặc định / fallback model trống thì không lưu, để cấu hình cũ vẫn hợp luật khi luật mới chưa được đưa lên.
+  const {
+    support_email: supportEmail,
+    ai_vip_uids: vipUids,
+    ai_fallback_model: fallbackModel,
+    ...rest
+  } = payload;
   let legacyBlockedUids: string[] | undefined;
   try {
     const aiSnap = await getDoc(doc(db, 'system_config', 'ai_access'));
@@ -332,7 +432,9 @@ export async function saveSystemGlobalConfig(
   } catch {
     // Bỏ qua nếu không đọc được tài liệu cũ trước khi ghi
   }
-  await setDoc(
+
+  const batch = writeBatch(db);
+  batch.set(
     doc(db, 'system_config', 'ai_access'),
     {
       ai_vip_uids: vipUids,
@@ -342,19 +444,18 @@ export async function saveSystemGlobalConfig(
     },
     { merge: true },
   );
-  await setDoc(
+  batch.set(
     doc(db, 'system_config', 'global'),
     {
       ...rest,
+      ai_fallback_model: fallbackModel || deleteField(),
       ai_vip_uids: deleteField(),
       ai_blocked_uids: deleteField(),
       support_email: supportEmail === DEFAULT_SUPPORT_EMAIL ? deleteField() : supportEmail,
     },
     { merge: true },
   );
-  globalConfigCache = { value: payload, fetchedAt: Date.now(), hasAdminAccess: true };
-
-  await appendSystemAdminLog({
+  queueAdminLog(batch, {
     actorUid: actor.uid,
     actorEmail: actor.email,
     action: 'UPDATE_SYSTEM_CONFIG',
@@ -362,6 +463,8 @@ export async function saveSystemGlobalConfig(
     targetId: 'global',
     summary: `AI=${payload.ai_enabled ? 'ON' : 'OFF'} (${payload.ai_daily_limit}/ngày, ${payload.ai_rpm_limit}/phút, VIP=${payload.ai_vip_uids.length}), Banner=${payload.banner_enabled ? 'ON' : 'OFF'}`,
   });
+  await batch.commit();
+  globalConfigCache = { value: payload, fetchedAt: Date.now(), hasAdminAccess: true };
   return payload;
 }
 
@@ -419,13 +522,27 @@ export async function fetchSystemErrorLogs(maxItems = 80): Promise<SystemErrorLo
   }
 }
 
+export async function fetchSystemErrorLogsPage(options?: {
+  pageSize?: number;
+  cursor?: string | null;
+}): Promise<AdminPageResult<SystemErrorLogRecord>> {
+  return fetchOrderedPage<SystemErrorLogRecord>({
+    collectionName: 'system_error_logs',
+    orderField: 'created_at',
+    pageSize: options?.pageSize,
+    cursor: options?.cursor,
+    extractCursor: (item) => item.created_at,
+  });
+}
+
 export async function deleteSystemErrorLog(
   logId: string,
   actor?: { uid: string; email: string },
 ): Promise<void> {
-  await deleteDoc(doc(db, 'system_error_logs', logId));
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'system_error_logs', logId));
   if (actor) {
-    await appendSystemAdminLog({
+    queueAdminLog(batch, {
       actorUid: actor.uid,
       actorEmail: actor.email,
       action: 'DELETE_ERROR_LOG',
@@ -434,6 +551,35 @@ export async function deleteSystemErrorLog(
       summary: `Đã xóa bản ghi lỗi ${logId}`,
     });
   }
+  await batch.commit();
+}
+
+export async function bulkDeleteSystemErrorLogs(
+  logIds: string[],
+  actor?: { uid: string; email: string },
+): Promise<number> {
+  const uniqueIds = Array.from(new Set(logIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+
+  for (let i = 0; i < uniqueIds.length; i += BULK_DELETE_BATCH_LIMIT) {
+    const chunk = uniqueIds.slice(i, i + BULK_DELETE_BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const logId of chunk) {
+      batch.delete(doc(db, 'system_error_logs', logId));
+    }
+    if (actor) {
+      queueAdminLog(batch, {
+        actorUid: actor.uid,
+        actorEmail: actor.email,
+        action: 'BULK_DELETE_ERROR_LOGS',
+        targetType: 'system_error_logs',
+        targetId: chunk[0],
+        summary: `Đã xóa hàng loạt ${chunk.length} bản ghi lỗi`,
+      });
+    }
+    await batch.commit();
+  }
+  return uniqueIds.length;
 }
 
 /**
@@ -488,14 +634,14 @@ export async function updateMigratedWorkspaceAdmin(params: {
     ),
   ).slice(0, 50);
 
-  await updateDoc(doc(db, 'workspaces', params.workspaceId), {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'workspaces', params.workspaceId), {
     member_emails: cleanEmails,
     migrated_pending_claim: params.migratedPendingClaim,
     archived: params.archived,
     updated_at: nowIso(),
   });
-
-  await appendSystemAdminLog({
+  queueAdminLog(batch, {
     actorUid: params.actor.uid,
     actorEmail: params.actor.email,
     action: 'UPDATE_MIGRATED_WORKSPACE',
@@ -503,6 +649,7 @@ export async function updateMigratedWorkspaceAdmin(params: {
     targetId: params.workspaceId,
     summary: `emails=${cleanEmails.length}, pendingClaim=${params.migratedPendingClaim}, archived=${params.archived}`,
   });
+  await batch.commit();
 }
 
 export async function fetchAdminPublicShares(maxItems = 80): Promise<{
@@ -525,12 +672,39 @@ export async function fetchAdminPublicShares(maxItems = 80): Promise<{
   return { publicCycles, invites };
 }
 
+export async function fetchAdminPublicCyclesPage(options?: {
+  pageSize?: number;
+  cursor?: string | null;
+}): Promise<AdminPageResult<PublicCycleProjection>> {
+  return fetchOrderedPage<PublicCycleProjection>({
+    collectionName: 'public_cycles',
+    orderField: 'updated_at',
+    pageSize: options?.pageSize,
+    cursor: options?.cursor,
+    extractCursor: (item) => item.updated_at || '',
+  });
+}
+
+export async function fetchAdminInvitesPage(options?: {
+  pageSize?: number;
+  cursor?: string | null;
+}): Promise<AdminPageResult<WorkspaceInvite>> {
+  return fetchOrderedPage<WorkspaceInvite>({
+    collectionName: 'workspace_invites',
+    orderField: 'updated_at',
+    pageSize: options?.pageSize,
+    cursor: options?.cursor,
+    extractCursor: (item) => item.updated_at || item.created_at || '',
+  });
+}
+
 export async function revokeAdminPublicCycle(
   publicToken: string,
   actor: { uid: string; email: string },
 ): Promise<void> {
-  await deleteDoc(doc(db, 'public_cycles', publicToken));
-  await appendSystemAdminLog({
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'public_cycles', publicToken));
+  queueAdminLog(batch, {
     actorUid: actor.uid,
     actorEmail: actor.email,
     action: 'REVOKE_PUBLIC_CYCLE',
@@ -538,6 +712,7 @@ export async function revokeAdminPublicCycle(
     targetId: publicToken,
     summary: `Thu hồi khẩn cấp link công khai /p/${publicToken}`,
   });
+  await batch.commit();
 }
 
 export async function setAdminInviteActive(
@@ -545,11 +720,12 @@ export async function setAdminInviteActive(
   isActive: boolean,
   actor: { uid: string; email: string },
 ): Promise<void> {
-  await updateDoc(doc(db, 'workspace_invites', joinToken), {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'workspace_invites', joinToken), {
     is_active: isActive,
     updated_at: nowIso(),
   });
-  await appendSystemAdminLog({
+  queueAdminLog(batch, {
     actorUid: actor.uid,
     actorEmail: actor.email,
     action: isActive ? 'ENABLE_INVITE' : 'LOCK_INVITE',
@@ -557,14 +733,16 @@ export async function setAdminInviteActive(
     targetId: joinToken,
     summary: `${isActive ? 'Mở khóa' : 'Khóa tạm'} mã mời /join/${joinToken}`,
   });
+  await batch.commit();
 }
 
 export async function deleteAdminInvite(
   joinToken: string,
   actor: { uid: string; email: string },
 ): Promise<void> {
-  await deleteDoc(doc(db, 'workspace_invites', joinToken));
-  await appendSystemAdminLog({
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'workspace_invites', joinToken));
+  queueAdminLog(batch, {
     actorUid: actor.uid,
     actorEmail: actor.email,
     action: 'DELETE_INVITE',
@@ -572,6 +750,7 @@ export async function deleteAdminInvite(
     targetId: joinToken,
     summary: `Xóa vĩnh viễn mã mời /join/${joinToken}`,
   });
+  await batch.commit();
 }
 
 /** Submits voluntary feedback or bug report to `/system_feedback` (cooldown-protected, no private ledger data). */
@@ -670,6 +849,19 @@ export async function fetchSystemFeedbacks(maxItems = 100): Promise<SystemFeedba
   }
 }
 
+export async function fetchSystemFeedbacksPage(options?: {
+  pageSize?: number;
+  cursor?: string | null;
+}): Promise<AdminPageResult<SystemFeedbackRecord>> {
+  return fetchOrderedPage<SystemFeedbackRecord>({
+    collectionName: 'system_feedback',
+    orderField: 'created_at',
+    pageSize: options?.pageSize,
+    cursor: options?.cursor,
+    extractCursor: (item) => item.created_at,
+  });
+}
+
 export async function updateSystemFeedbackAdmin(params: {
   id: string;
   status: SystemFeedbackStatus;
@@ -677,12 +869,13 @@ export async function updateSystemFeedbackAdmin(params: {
   actor: { uid: string; email: string };
 }): Promise<void> {
   const cleanNote = (params.adminNote || '').trim().slice(0, 500);
-  await updateDoc(doc(db, 'system_feedback', params.id), {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'system_feedback', params.id), {
     status: params.status,
     admin_note: cleanNote,
     updated_at: nowIso(),
   });
-  await appendSystemAdminLog({
+  queueAdminLog(batch, {
     actorUid: params.actor.uid,
     actorEmail: params.actor.email,
     action: 'UPDATE_FEEDBACK',
@@ -690,14 +883,16 @@ export async function updateSystemFeedbackAdmin(params: {
     targetId: params.id,
     summary: `status=${params.status}${cleanNote ? `, note="${cleanNote.slice(0, 80)}"` : ''}`,
   });
+  await batch.commit();
 }
 
 export async function deleteSystemFeedbackAdmin(
   id: string,
   actor: { uid: string; email: string },
 ): Promise<void> {
-  await deleteDoc(doc(db, 'system_feedback', id));
-  await appendSystemAdminLog({
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'system_feedback', id));
+  queueAdminLog(batch, {
     actorUid: actor.uid,
     actorEmail: actor.email,
     action: 'DELETE_FEEDBACK',
@@ -705,4 +900,5 @@ export async function deleteSystemFeedbackAdmin(
     targetId: id,
     summary: `Xóa góp ý ${id}`,
   });
+  await batch.commit();
 }

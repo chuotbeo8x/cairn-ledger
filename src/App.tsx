@@ -202,7 +202,7 @@ export default function App() {
     let cancelled = false;
     setGhostChecking(true);
     void import('./services/systemAdminService.ts')
-      .then((mod) => mod.checkIsSystemAdmin(user.uid))
+      .then((mod) => mod.checkIsSystemAdmin(user))
       .then((rec) => {
         if (cancelled) return;
         if (rec) {

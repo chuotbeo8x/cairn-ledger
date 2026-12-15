@@ -35,6 +35,18 @@ service cloud.firestore {
       );
     }
 
+    function isSuperAdmin() {
+      let adminPath = /databases/$(database)/documents/system_admins/$(request.auth.uid);
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (
+          exists(adminPath) &&
+          get(adminPath).data.active == true &&
+          (!('role' in get(adminPath).data) || get(adminPath).data.role == 'SUPER_ADMIN')
+        )
+      );
+    }
+
     function hasWorkspaceEmail(wsData) {
       return 'member_emails' in wsData &&
         wsData.member_emails is list &&
@@ -774,9 +786,10 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ai_enabled', 'ai_daily_limit', 'ai_rpm_limit', 'ai_primary_model',
           'banner_enabled', 'banner_text_vi', 'banner_text_en', 'banner_tone',
-          'updated_at', 'updated_by_uid', 'support_email'
+          'updated_at', 'updated_by_uid', 'support_email', 'ai_fallback_model'
         ]) &&
         (!('support_email' in data) || (data.support_email is string && data.support_email.size() <= 254)) &&
+        (!('ai_fallback_model' in data) || (data.ai_fallback_model is string && data.ai_fallback_model.size() <= 120)) &&
         data.ai_enabled is bool &&
         data.ai_daily_limit is int && data.ai_daily_limit >= 1 && data.ai_daily_limit <= 5000 &&
         data.ai_rpm_limit is int && data.ai_rpm_limit >= 1 && data.ai_rpm_limit <= 300 &&
@@ -790,9 +803,10 @@ service cloud.firestore {
     }
 
     function isValidSystemAiAccess(data) {
-      return data.keys().hasOnly(['ai_vip_uids', 'ai_blocked_uids', 'updated_at', 'updated_by_uid']) &&
+      return data.keys().hasOnly(['ai_vip_uids', 'ai_blocked_uids', 'locked_account_uids', 'updated_at', 'updated_by_uid']) &&
         (!('ai_vip_uids' in data) || (data.ai_vip_uids is list && data.ai_vip_uids.size() <= 100)) &&
         (!('ai_blocked_uids' in data) || (data.ai_blocked_uids is list && data.ai_blocked_uids.size() <= 500)) &&
+        (!('locked_account_uids' in data) || (data.locked_account_uids is list && data.locked_account_uids.size() <= 1000)) &&
         (!('updated_at' in data) || (data.updated_at is string && data.updated_at.size() <= 64)) &&
         (!('updated_by_uid' in data) || (data.updated_by_uid is string && data.updated_by_uid.size() <= 128));
     }
@@ -861,7 +875,7 @@ service cloud.firestore {
     match /system_config/{configId} {
       allow get: if (configId == 'global' && isSignedIn()) || (configId == 'ai_access' && isAppAdmin());
       allow list, delete: if false;
-      allow create, update: if isAppAdmin() && (
+      allow create, update: if isSuperAdmin() && (
         (configId == 'global' && isValidSystemConfig(incoming())) ||
         (configId == 'ai_access' && isValidSystemAiAccess(incoming()))
       );
@@ -883,7 +897,8 @@ service cloud.firestore {
       // Tối đa 20 bản ghi lỗi mỗi người mỗi ngày (ô 0..19).
       allow create: if isSignedIn() && isValidSystemErrorLog(incoming(), logId) &&
         isDailySlotId(logId, 'err', '([0-9]|1[0-9])');
-      allow get, list, delete: if isAppAdmin();
+      allow get, list: if isAppAdmin();
+      allow delete: if isSuperAdmin();
       allow update: if false;
     }
 
@@ -900,7 +915,8 @@ service cloud.firestore {
         isDailySlotId(feedbackId, 'fb', '[0-4]') &&
         incoming().status == 'NEW' &&
         incoming().admin_note == '';
-      allow get, list, delete: if isAppAdmin();
+      allow get, list: if isAppAdmin();
+      allow delete: if isSuperAdmin();
       allow update: if isAppAdmin() &&
         isValidId(feedbackId) &&
         incoming().id == existing().id &&
@@ -1254,7 +1270,7 @@ service cloud.firestore {
           canUpdateWorkspaceQuickJoin(existing(), incoming())
         ) ||
         (
-          isAppAdmin() &&
+          isSuperAdmin() &&
           isValidId(workspaceId) &&
           'migrated_pending_claim' in existing() &&
           existing().migrated_pending_claim == true &&
@@ -1965,7 +1981,7 @@ service cloud.firestore {
         ]) &&
         isWorkspaceAdmin(existing().workspace_id) &&
         isSharingUnlocked(existing().workspace_id);
-      allow delete: if isAppAdmin();
+      allow delete: if isSuperAdmin();
     }
 
     // 4. Append-Only SHA-256 Audit Bundle Verification Registry (get ONLY for public, list for System Admin)
@@ -1995,10 +2011,10 @@ service cloud.firestore {
             'workspace_name', 'default_role', 'inviter_name', 'member_count', 'is_active', 'updated_at'
           ]) && isWorkspaceAdmin(existing().workspace_id) &&
             (incoming().is_active == false || isSharingUnlocked(existing().workspace_id))) ||
-          (incoming().diff(existing()).affectedKeys().hasOnly(['is_active', 'updated_at']) && isAppAdmin())
+          (incoming().diff(existing()).affectedKeys().hasOnly(['is_active', 'updated_at']) && isSuperAdmin())
         );
       allow delete: if isSignedIn() && isValidId(joinToken) && (
-        isWorkspaceAdmin(existing().workspace_id) || isAppAdmin()
+        isWorkspaceAdmin(existing().workspace_id) || isSuperAdmin()
       );
     }
   }

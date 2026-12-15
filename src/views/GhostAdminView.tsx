@@ -212,6 +212,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
           ai_daily_limit: config.ai_daily_limit,
           ai_rpm_limit: config.ai_rpm_limit,
           ai_primary_model: config.ai_primary_model,
+          ai_fallback_model: config.ai_fallback_model,
           ai_vip_uids: vipList,
           banner_enabled: config.banner_enabled,
           banner_text_vi: config.banner_text_vi,
@@ -326,6 +327,8 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
       await deleteSystemErrorLog(id, actor);
       setErrorLogs((prev) => prev.filter((e) => e.id !== id));
       emitToast('Đã xóa bản ghi lỗi.');
+      const nextLogs = await fetchSystemAdminLogs(120);
+      setAdminLogs(nextLogs);
     } catch (err) {
       emitToast(`Lỗi khi xóa log: ${(err as Error).message}`);
     }

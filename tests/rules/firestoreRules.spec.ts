@@ -2959,4 +2959,219 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       );
     });
   });
+
+  describe('Admin RBAC (isSuperAdmin vs SUPPORT) & extended config validators', () => {
+    const userCtx = (uid: string, claims: Record<string, unknown> = {}) =>
+      testEnv
+        .authenticatedContext(uid, { email: `${uid}@example.com`, email_verified: true, ...claims })
+        .firestore();
+
+    const baseGlobalConfig = (updatedByUid: string, overrides: Record<string, unknown> = {}) => ({
+      ai_enabled: true,
+      ai_daily_limit: 25,
+      ai_rpm_limit: 6,
+      ai_primary_model: 'llama-3.3-70b-versatile',
+      banner_enabled: false,
+      banner_text_vi: '',
+      banner_text_en: '',
+      banner_tone: 'info',
+      updated_at: NOW,
+      updated_by_uid: updatedByUid,
+      ...overrides,
+    });
+
+    it('lets SUPPORT read admin collections and triage feedback, while reserving config writes and deletions for SUPER_ADMIN', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'system_admins/uid_support'), { active: true, role: 'SUPPORT' });
+        await setDoc(doc(db, 'system_admins/uid_super_explicit'), { active: true, role: 'SUPER_ADMIN' });
+        await setDoc(doc(db, 'system_admins/uid_super_legacy'), { active: true });
+        await setDoc(doc(db, 'system_config/ai_access'), {
+          ai_vip_uids: [],
+          ai_blocked_uids: [],
+          locked_account_uids: [],
+          updated_at: NOW,
+          updated_by_uid: 'uid_super_legacy',
+        });
+        await setDoc(doc(db, 'system_error_logs/err_1'), {
+          id: 'err_1',
+          uid: 'uid_user',
+          source: 'Runtime',
+          code: 'E1',
+          message: 'Sample error',
+          route: '/home',
+          created_at: NOW,
+        });
+        await setDoc(doc(db, 'system_feedback/fb_1'), {
+          id: 'fb_1',
+          uid: 'uid_user',
+          category: 'BUG',
+          message: 'Button issue',
+          contact: 'user@example.com',
+          diagnostic_summary: '',
+          status: 'NEW',
+          admin_note: '',
+          created_at: NOW,
+          updated_at: NOW,
+        });
+        await setDoc(doc(db, 'system_admin_logs/adm_seed'), {
+          id: 'adm_seed',
+          actor_uid: 'uid_super_legacy',
+          actor_email: 'super@example.com',
+          action: 'SEED',
+          target_type: 'system_config',
+          target_id: 'global',
+          summary: 'seed',
+          created_at: NOW,
+        });
+        await setDoc(doc(db, 'public_cycles/pub_rbac_1'), {
+          public_token: 'pub_rbac_1',
+          workspace_id: 'ws_rbac_1',
+          cycle_id: 'cyc_1',
+          updated_at: NOW,
+        });
+        await setDoc(doc(db, 'workspace_invites/join_tok_rbac_1'), {
+          join_token: 'join_tok_rbac_1',
+          workspace_id: 'ws_rbac_1',
+          workspace_name: 'RBAC Fund',
+          workspace_mode: 'GROUP',
+          base_currency: 'VND',
+          default_role: 'MEMBER',
+          inviter_name: 'Owner',
+          member_count: 2,
+          is_active: true,
+          created_at: NOW,
+          updated_at: NOW,
+        });
+        await setDoc(
+          doc(db, 'workspaces/ws_migrated_rbac'),
+          baseWorkspaceDoc({
+            id: 'ws_migrated_rbac',
+            migrated_pending_claim: true,
+            member_emails: ['a@example.com'],
+          }),
+        );
+      });
+
+      const support = userCtx('uid_support');
+      await assertSucceeds(getDoc(doc(support, 'system_config/ai_access')));
+      await assertSucceeds(getDocs(collection(support, 'system_error_logs')));
+      await assertSucceeds(getDocs(collection(support, 'system_feedback')));
+      await assertSucceeds(getDocs(collection(support, 'system_admin_logs')));
+      await assertSucceeds(
+        updateDoc(doc(support, 'system_feedback/fb_1'), {
+          status: 'REVIEWED',
+          admin_note: 'Triaged by support',
+          updated_at: NOW,
+        }),
+      );
+      await assertSucceeds(
+        setDoc(doc(support, 'system_admin_logs/adm_sup_1'), {
+          id: 'adm_sup_1',
+          actor_uid: 'uid_support',
+          actor_email: 'uid_support@example.com',
+          action: 'UPDATE_FEEDBACK',
+          target_type: 'system_feedback',
+          target_id: 'fb_1',
+          summary: 'Reviewed',
+          created_at: NOW,
+        }),
+      );
+
+      // SUPPORT bị chặn ghi config và các thao tác xoá / quản trị mức cao.
+      await assertFails(setDoc(doc(support, 'system_config/global'), baseGlobalConfig('uid_support')));
+      await assertFails(
+        setDoc(doc(support, 'system_config/ai_access'), {
+          ai_vip_uids: [],
+          ai_blocked_uids: [],
+          updated_at: NOW,
+          updated_by_uid: 'uid_support',
+        }),
+      );
+      await assertFails(deleteDoc(doc(support, 'system_error_logs/err_1')));
+      await assertFails(deleteDoc(doc(support, 'system_feedback/fb_1')));
+      await assertFails(deleteDoc(doc(support, 'public_cycles/pub_rbac_1')));
+      await assertFails(
+        updateDoc(doc(support, 'workspace_invites/join_tok_rbac_1'), { is_active: false, updated_at: NOW }),
+      );
+      await assertFails(deleteDoc(doc(support, 'workspace_invites/join_tok_rbac_1')));
+      await assertFails(
+        updateDoc(doc(support, 'workspaces/ws_migrated_rbac'), {
+          archived: false,
+          member_emails: ['b@example.com'],
+          migrated_pending_claim: true,
+          updated_at: NOW,
+        }),
+      );
+
+      // SUPER_ADMIN (explicit, omitted role, và custom claim admin: true) đều được phép.
+      const superExplicit = userCtx('uid_super_explicit');
+      const superLegacy = userCtx('uid_super_legacy');
+      const claimAdmin = userCtx('uid_claim_admin', { admin: true });
+
+      await assertSucceeds(
+        setDoc(doc(superExplicit, 'system_config/global'), baseGlobalConfig('uid_super_explicit')),
+      );
+      await assertSucceeds(
+        setDoc(doc(claimAdmin, 'system_config/ai_access'), {
+          ai_vip_uids: ['uid_vip'],
+          ai_blocked_uids: [],
+          locked_account_uids: ['uid_locked'],
+          updated_at: NOW,
+          updated_by_uid: 'uid_claim_admin',
+        }),
+      );
+      await assertSucceeds(
+        updateDoc(doc(superExplicit, 'workspaces/ws_migrated_rbac'), {
+          archived: false,
+          member_emails: ['b@example.com'],
+          migrated_pending_claim: true,
+          updated_at: NOW,
+        }),
+      );
+      await assertSucceeds(
+        updateDoc(doc(superLegacy, 'workspace_invites/join_tok_rbac_1'), { is_active: false, updated_at: NOW }),
+      );
+      await assertSucceeds(deleteDoc(doc(superExplicit, 'public_cycles/pub_rbac_1')));
+      await assertSucceeds(deleteDoc(doc(superLegacy, 'workspace_invites/join_tok_rbac_1')));
+      await assertSucceeds(deleteDoc(doc(claimAdmin, 'system_error_logs/err_1')));
+      await assertSucceeds(deleteDoc(doc(superExplicit, 'system_feedback/fb_1')));
+    });
+
+    it('validates ai_fallback_model on system_config/global and locked_account_uids on system_config/ai_access', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'system_admins/uid_super'), {
+          active: true,
+          role: 'SUPER_ADMIN',
+        });
+      });
+      const admin = userCtx('uid_super');
+      const globalRef = doc(admin, 'system_config/global');
+      await assertSucceeds(
+        setDoc(globalRef, baseGlobalConfig('uid_super', { ai_fallback_model: 'llama-3.1-8b-instant' })),
+      );
+      await assertFails(setDoc(globalRef, baseGlobalConfig('uid_super', { ai_fallback_model: 123 })));
+      await assertFails(
+        setDoc(globalRef, baseGlobalConfig('uid_super', { ai_fallback_model: 'a'.repeat(121) })),
+      );
+
+      const aiAccessRef = doc(admin, 'system_config/ai_access');
+      await assertSucceeds(
+        setDoc(aiAccessRef, {
+          ai_vip_uids: [],
+          ai_blocked_uids: [],
+          locked_account_uids: ['uid_locked_1', 'uid_locked_2'],
+          updated_at: NOW,
+          updated_by_uid: 'uid_super',
+        }),
+      );
+      await assertFails(
+        setDoc(aiAccessRef, {
+          locked_account_uids: 'uid_locked_1',
+          updated_at: NOW,
+          updated_by_uid: 'uid_super',
+        }),
+      );
+    });
+  });
 });

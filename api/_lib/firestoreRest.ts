@@ -64,6 +64,8 @@ export interface FirestoreFilter {
     | 'GREATER_THAN'
     | 'ARRAY_CONTAINS';
   value: PlainValue;
+  /** Đặt `'timestamp'` khi lọc trường lưu kiểu Firestore Timestamp (ví dụ expires_at). */
+  valueType?: 'timestamp';
 }
 
 export interface CollectionQuery {
@@ -176,7 +178,11 @@ export class FirestoreRestClient {
   private structuredQuery(query: CollectionQuery): Record<string, unknown> {
     const from = [{ collectionId: query.collectionId, allDescendants: query.allDescendants === true }];
     const filters = (query.filters ?? []).map((f) => ({
-      fieldFilter: { field: { fieldPath: f.field }, op: f.op, value: toFirestoreValue(f.value) },
+      fieldFilter: {
+        field: { fieldPath: f.field },
+        op: f.op,
+        value: f.valueType === 'timestamp' ? { timestampValue: String(f.value) } : toFirestoreValue(f.value),
+      },
     }));
     const orderBy = query.orderBy
       ? { orderBy: [{ field: { fieldPath: query.orderBy.field }, direction: query.orderBy.direction }] }

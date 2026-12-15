@@ -100,6 +100,9 @@ async function resolveLookupTarget(ctx: AdminActionContext): Promise<LookupTarge
     return { by: { uid }, method: 'feedback', reason: '' };
   }
 
+  if (ctx.adminRole === 'SUPPORT') {
+    return adminError(403, 'FORBIDDEN');
+  }
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   if (reason.length < REASON_MIN || reason.length > REASON_MAX) return adminError(400, 'REASON_REQUIRED');
   if (typeof body.email === 'string' && body.email.trim()) {

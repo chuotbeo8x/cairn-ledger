@@ -29,16 +29,65 @@ const getDocMock = vi.fn(async (ref: { path: string }) => {
     data: () => data,
   };
 });
-const getDocsMock = vi.fn(async (q: { path?: string }) => {
-  const path = q?.path || '';
-  const items = mockStore.collections.get(path) ?? [];
-  return {
-    empty: items.length === 0,
-    docs: items.map((entry) => ({
-      id: entry.id,
-      data: () => entry.data,
-    })),
+const batchCommitMock = vi.fn(async () => undefined);
+const getDocsMock = vi.fn(
+  async (q: { path?: string; constraints?: Array<Record<string, unknown>> }) => {
+    const path = q?.path || '';
+    let items = [...(mockStore.collections.get(path) ?? [])];
+    const constraints = q?.constraints ?? [];
+    for (const c of constraints) {
+      if (c.type === 'orderBy') {
+        const field = String(c.field ?? '');
+        const dir = String(c.dir ?? 'asc');
+        items.sort((a, b) => {
+          const cmp = String(a.data[field] ?? '').localeCompare(String(b.data[field] ?? ''));
+          return dir === 'desc' ? -cmp : cmp;
+        });
+      } else if (c.type === 'startAfter') {
+        const orderC = constraints.find((item) => item.type === 'orderBy');
+        const field = String(orderC?.field ?? 'created_at');
+        const dir = String(orderC?.dir ?? 'desc');
+        const cursor = String(c.cursor ?? '');
+        items = items.filter((entry) => {
+          const cmp = String(entry.data[field] ?? '').localeCompare(cursor);
+          return dir === 'desc' ? cmp < 0 : cmp > 0;
+        });
+      } else if (c.type === 'limit') {
+        const n = Number(c.n);
+        if (Number.isFinite(n) && n >= 0) items = items.slice(0, n);
+      }
+    }
+    return {
+      empty: items.length === 0,
+      docs: items.map((entry) => ({
+        id: entry.id,
+        data: () => entry.data,
+      })),
+    };
+  },
+);
+
+const writeBatchMock = vi.fn(() => {
+  const ops: Array<() => Promise<void>> = [];
+  const batch = {
+    set: (ref: { path: string }, data: Record<string, unknown>, opts?: { merge?: boolean }) => {
+      ops.push(() => (opts === undefined ? setDocMock(ref, data) : setDocMock(ref, data, opts)));
+      return batch;
+    },
+    update: (ref: { path: string }, patch: Record<string, unknown>) => {
+      ops.push(() => updateDocMock(ref, patch));
+      return batch;
+    },
+    delete: (ref: { path: string }) => {
+      ops.push(() => deleteDocMock(ref));
+      return batch;
+    },
+    commit: async () => {
+      for (const op of ops) await op();
+      await batchCommitMock();
+    },
   };
+  return batch;
 });
 
 vi.mock('firebase/firestore', () => ({
@@ -48,14 +97,19 @@ vi.mock('firebase/firestore', () => ({
   deleteField: () => ({ type: 'deleteField' }),
   doc: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
   getDoc: (ref: { path: string }) => getDocMock(ref),
-  getDocs: (q: { path?: string }) => getDocsMock(q),
+  getDocs: (q: { path?: string; constraints?: Array<Record<string, unknown>> }) => getDocsMock(q),
   limit: (n: number) => ({ type: 'limit', n }),
   orderBy: (field: string, dir: string) => ({ type: 'orderBy', field, dir }),
-  query: (target: { path: string }) => target,
+  query: (target: { path: string }, ...constraints: Array<Record<string, unknown>>) => ({
+    ...target,
+    constraints,
+  }),
   setDoc: (ref: { path: string }, data: Record<string, unknown>, opts?: { merge?: boolean }) =>
     opts === undefined ? setDocMock(ref, data) : setDocMock(ref, data, opts),
+  startAfter: (cursor: unknown) => ({ type: 'startAfter', cursor }),
   updateDoc: (ref: { path: string }, patch: Record<string, unknown>) => updateDocMock(ref, patch),
   where: (field: string, op: string, value: unknown) => ({ type: 'where', field, op, value }),
+  writeBatch: () => writeBatchMock(),
 }));
 
 vi.mock('../src/lib/firebase.ts', () => ({
@@ -64,8 +118,16 @@ vi.mock('../src/lib/firebase.ts', () => ({
 }));
 
 import {
+  bulkDeleteSystemErrorLogs,
   checkIsSystemAdmin,
+  fetchAdminInvitesPage,
+  fetchAdminPublicCyclesPage,
+  fetchSystemAdminLogsPage,
+  fetchSystemErrorLogsPage,
+  fetchSystemFeedbacksPage,
+  isSuperAdminRole,
   resetSystemAdminCachesForTests,
+  saveSystemGlobalConfig,
   submitUserFeedback,
 } from '../src/services/systemAdminService.ts';
 import { clearClientErrorTelemetry, reportClientError } from '../src/core/errorTelemetry.ts';
@@ -627,5 +689,146 @@ describe('/ghost Admin System', () => {
         expect.objectContaining({ action: 'UPDATE_FEEDBACK', target_id: created.id }),
       );
     });
+  });
+
+  it('supports custom-claim admin fallback and distinguishes SUPER_ADMIN vs SUPPORT roles', async () => {
+    const claimAdmin = await checkIsSystemAdmin({
+      uid: 'uid_claim_admin',
+      email: 'claim@test.dev',
+      getIdTokenResult: async () => ({ claims: { admin: true } }),
+    });
+    expect(claimAdmin).toEqual({
+      uid: 'uid_claim_admin',
+      active: true,
+      email: 'claim@test.dev',
+      role: 'SUPER_ADMIN',
+    });
+    expect(isSuperAdminRole(claimAdmin)).toBe(true);
+
+    const nonClaim = await checkIsSystemAdmin({
+      uid: 'uid_non_admin_claim',
+      email: 'regular@test.dev',
+      getIdTokenResult: async () => ({ claims: { admin: false } }),
+    });
+    expect(nonClaim).toBeNull();
+
+    expect(isSuperAdminRole({ uid: 'u1', active: true })).toBe(true);
+    expect(isSuperAdminRole({ uid: 'u2', active: true, role: 'SUPER_ADMIN' })).toBe(true);
+    expect(isSuperAdminRole({ uid: 'u3', active: true, role: 'SUPPORT' })).toBe(false);
+    expect(isSuperAdminRole({ uid: 'u4', active: false, role: 'SUPER_ADMIN' })).toBe(false);
+    expect(isSuperAdminRole(null)).toBe(false);
+  });
+
+  it('saves ai_fallback_model and bulk-deletes error logs inside atomic writeBatch commits', async () => {
+    const actor = { uid: 'uid_admin_1', email: 'ghost@fundhub.app' };
+    const savedWithFallback = await saveSystemGlobalConfig(
+      {
+        ai_enabled: true,
+        ai_daily_limit: 25,
+        ai_rpm_limit: 6,
+        ai_primary_model: 'llama-3.3-70b-versatile',
+        ai_fallback_model: 'llama-3.1-8b-instant',
+        ai_vip_uids: ['uid_vip'],
+        banner_enabled: false,
+        banner_text_vi: '',
+        banner_text_en: '',
+        banner_tone: 'info',
+        support_email: 'help@test.dev',
+      },
+      actor,
+    );
+    expect(savedWithFallback.ai_fallback_model).toBe('llama-3.1-8b-instant');
+    expect(batchCommitMock).toHaveBeenCalledTimes(1);
+    expect(setDocMock).toHaveBeenCalledWith(
+      { path: 'system_config/global' },
+      expect.objectContaining({
+        ai_primary_model: 'llama-3.3-70b-versatile',
+        ai_fallback_model: 'llama-3.1-8b-instant',
+        support_email: 'help@test.dev',
+      }),
+      { merge: true },
+    );
+
+    batchCommitMock.mockClear();
+    setDocMock.mockClear();
+    await saveSystemGlobalConfig({ ...savedWithFallback, ai_fallback_model: '' }, actor);
+    expect(batchCommitMock).toHaveBeenCalledTimes(1);
+    expect(setDocMock).toHaveBeenCalledWith(
+      { path: 'system_config/global' },
+      expect.objectContaining({
+        ai_fallback_model: { type: 'deleteField' },
+      }),
+      { merge: true },
+    );
+
+    batchCommitMock.mockClear();
+    deleteDocMock.mockClear();
+    setDocMock.mockClear();
+    expect(await bulkDeleteSystemErrorLogs([], actor)).toBe(0);
+    expect(batchCommitMock).not.toHaveBeenCalled();
+
+    const deletedCount = await bulkDeleteSystemErrorLogs(['err_1', 'err_2', 'err_1'], actor);
+    expect(deletedCount).toBe(2);
+    expect(batchCommitMock).toHaveBeenCalledTimes(1);
+    expect(deleteDocMock).toHaveBeenCalledWith({ path: 'system_error_logs/err_1' });
+    expect(deleteDocMock).toHaveBeenCalledWith({ path: 'system_error_logs/err_2' });
+    expect(setDocMock).toHaveBeenCalledWith(
+      expect.objectContaining({ path: expect.stringMatching(/^system_admin_logs\/adm_/) }),
+      expect.objectContaining({ action: 'BULK_DELETE_ERROR_LOGS', target_id: 'err_1' }),
+    );
+  });
+
+  it('paginates logs, error logs, feedback, public cycles, and invites with startAfter cursors', async () => {
+    mockStore.collections.set('system_admin_logs', [
+      { id: 'a1', data: { id: 'a1', created_at: '2026-12-01T00:00:00.000Z' } },
+      { id: 'a2', data: { id: 'a2', created_at: '2026-12-02T00:00:00.000Z' } },
+      { id: 'a3', data: { id: 'a3', created_at: '2026-12-03T00:00:00.000Z' } },
+    ]);
+    mockStore.collections.set('system_error_logs', [
+      { id: 'e1', data: { id: 'e1', created_at: '2026-12-01T00:00:00.000Z' } },
+      { id: 'e2', data: { id: 'e2', created_at: '2026-12-02T00:00:00.000Z' } },
+      { id: 'e3', data: { id: 'e3', created_at: '2026-12-03T00:00:00.000Z' } },
+    ]);
+    mockStore.collections.set('system_feedback', [
+      { id: 'f1', data: { id: 'f1', created_at: '2026-12-01T00:00:00.000Z' } },
+      { id: 'f2', data: { id: 'f2', created_at: '2026-12-02T00:00:00.000Z' } },
+      { id: 'f3', data: { id: 'f3', created_at: '2026-12-03T00:00:00.000Z' } },
+    ]);
+    mockStore.collections.set('public_cycles', [
+      { id: 'p1', data: { public_token: 'p1', updated_at: '2026-12-01T00:00:00.000Z' } },
+      { id: 'p2', data: { public_token: 'p2', updated_at: '2026-12-02T00:00:00.000Z' } },
+      { id: 'p3', data: { public_token: 'p3', updated_at: '2026-12-03T00:00:00.000Z' } },
+    ]);
+    mockStore.collections.set('workspace_invites', [
+      { id: 'i1', data: { join_token: 'i1', updated_at: '2026-12-01T00:00:00.000Z' } },
+      { id: 'i2', data: { join_token: 'i2', updated_at: '2026-12-02T00:00:00.000Z' } },
+      { id: 'i3', data: { join_token: 'i3', updated_at: '2026-12-03T00:00:00.000Z' } },
+    ]);
+
+    const adminPage1 = await fetchSystemAdminLogsPage({ pageSize: 2 });
+    expect(adminPage1.items.map((x) => x.id)).toEqual(['a3', 'a2']);
+    expect(adminPage1.hasMore).toBe(true);
+    expect(adminPage1.nextCursor).toBe('2026-12-02T00:00:00.000Z');
+    const adminPage2 = await fetchSystemAdminLogsPage({ pageSize: 2, cursor: adminPage1.nextCursor });
+    expect(adminPage2.items.map((x) => x.id)).toEqual(['a1']);
+    expect(adminPage2.hasMore).toBe(false);
+    expect(adminPage2.nextCursor).toBeNull();
+
+    const errPage1 = await fetchSystemErrorLogsPage({ pageSize: 2 });
+    expect(errPage1.items.map((x) => x.id)).toEqual(['e3', 'e2']);
+    expect(errPage1.hasMore).toBe(true);
+    expect((await fetchSystemErrorLogsPage({ pageSize: 2, cursor: errPage1.nextCursor })).items.map((x) => x.id)).toEqual(['e1']);
+
+    const fbPage1 = await fetchSystemFeedbacksPage({ pageSize: 2 });
+    expect(fbPage1.items.map((x) => x.id)).toEqual(['f3', 'f2']);
+    expect((await fetchSystemFeedbacksPage({ pageSize: 2, cursor: fbPage1.nextCursor })).items.map((x) => x.id)).toEqual(['f1']);
+
+    const cycPage1 = await fetchAdminPublicCyclesPage({ pageSize: 2 });
+    expect(cycPage1.items.map((x) => x.public_token)).toEqual(['p3', 'p2']);
+    expect((await fetchAdminPublicCyclesPage({ pageSize: 2, cursor: cycPage1.nextCursor })).items.map((x) => x.public_token)).toEqual(['p1']);
+
+    const invPage1 = await fetchAdminInvitesPage({ pageSize: 2 });
+    expect(invPage1.items.map((x) => x.join_token)).toEqual(['i3', 'i2']);
+    expect((await fetchAdminInvitesPage({ pageSize: 2, cursor: invPage1.nextCursor })).items.map((x) => x.join_token)).toEqual(['i1']);
   });
 });

@@ -475,7 +475,7 @@ export function AuthenticatedApp({
         void adminMod.fetchSystemGlobalConfig().then((cfg) => {
           if (!cancelled) setSystemConfig(cfg);
         });
-        void adminMod.checkIsSystemAdmin(user.uid).then((rec) => {
+        void adminMod.checkIsSystemAdmin(user).then((rec) => {
           if (!cancelled) setIsSystemAdmin(Boolean(rec));
         });
       })
@@ -487,7 +487,7 @@ export function AuthenticatedApp({
       cancelled = true;
       cleanupSink?.();
     };
-  }, [bootIdleReady, isLocalMode, user.uid]);
+  }, [bootIdleReady, isLocalMode, user]);
 
   useEffect(() => {
     if (isLocalMode || !user.uid) {

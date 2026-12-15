@@ -19,10 +19,18 @@ interface LockedListSectionProps {
   /** Đổi giá trị để tải lại sau mỗi lần khóa hoặc mở. */
   reloadKey: number;
   onUnlock: (request: UnlockRequest) => void;
+  /** Chỉ SUPER_ADMIN được thao tác mở khóa/bật lại AI. */
+  canUnlock?: boolean;
 }
 
 /** Danh sách Đang khóa, để không quên mở khóa (tính năng G). */
-export const LockedListSection: React.FC<LockedListSectionProps> = ({ lang, active, reloadKey, onUnlock }) => {
+export const LockedListSection: React.FC<LockedListSectionProps> = ({
+  lang,
+  active,
+  reloadKey,
+  onUnlock,
+  canUnlock = true,
+}) => {
   const t = useDict(lang).ghost.moderation;
   const [list, setList] = useState<LocksList | null>(null);
   const [errorText, setErrorText] = useState('');
@@ -78,19 +86,21 @@ export const LockedListSection: React.FC<LockedListSectionProps> = ({ lang, acti
                     {formatText(t.lockedAtBy, { time: formatDateTime(item.lockedAt), email: item.lockedByEmail || '—' })}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUnlock(
-                      isUser
-                        ? { kind: 'account', uid: item.targetId, label }
-                        : { kind: 'sharing', workspaceId: item.targetId, label },
-                    )
-                  }
-                  className="h-8 px-3 shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                >
-                  {isUser ? t.unlockAccount : t.unlockSharing}
-                </button>
+                {canUnlock && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUnlock(
+                        isUser
+                          ? { kind: 'account', uid: item.targetId, label }
+                          : { kind: 'sharing', workspaceId: item.targetId, label },
+                      )
+                    }
+                    className="h-8 px-3 shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  >
+                    {isUser ? t.unlockAccount : t.unlockSharing}
+                  </button>
+                )}
               </li>
             );
           })}
@@ -99,13 +109,15 @@ export const LockedListSection: React.FC<LockedListSectionProps> = ({ lang, acti
               <div className="text-xs font-semibold text-slate-900 break-all min-w-0">
                 {t.typeAi}: {row.label || row.uid}
               </div>
-              <button
-                type="button"
-                onClick={() => onUnlock({ kind: 'ai', uid: row.uid, label: row.label || row.uid })}
-                className="h-8 px-3 shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
-              >
-                {t.unblockAi}
-              </button>
+              {canUnlock && (
+                <button
+                  type="button"
+                  onClick={() => onUnlock({ kind: 'ai', uid: row.uid, label: row.label || row.uid })}
+                  className="h-8 px-3 shrink-0 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                >
+                  {t.unblockAi}
+                </button>
+              )}
             </li>
           ))}
         </ul>

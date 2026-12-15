@@ -28,6 +28,8 @@ interface PushSendPanelProps {
   lang: Lang;
   /** Gọi sau khi gửi xong có hiện trên dải thông báo, để khung cấu hình tải lại. */
   onBannerChanged?: () => void;
+  /** Chỉ SUPER_ADMIN mới được bấm Gửi thông báo toàn hệ thống. */
+  canSendPush?: boolean;
 }
 
 type Preview = { draft: PushDraft; deviceCount: number };
@@ -176,8 +178,14 @@ const HistoryList: React.FC<{ t: PushText; items: PushHistoryItem[] | null }> = 
 };
 
 /** Khung "Gửi thông báo" trong mục AI và thông báo của /ghost (tính năng F). */
-export const PushSendPanel: React.FC<PushSendPanelProps> = ({ lang, onBannerChanged }) => {
-  const t = useDict(lang).ghost.push;
+export const PushSendPanel: React.FC<PushSendPanelProps> = ({
+  lang,
+  onBannerChanged,
+  canSendPush = true,
+}) => {
+  const ghostDict = useDict(lang).ghost;
+  const t = ghostDict.push;
+  const portalText = ghostDict.portal;
   const [draft, setDraft] = useState<PushDraft>(EMPTY_DRAFT);
   const [audience, setAudience] = useState<PushAudience>('all');
   const [showBanner, setShowBanner] = useState(false);
@@ -227,7 +235,7 @@ export const PushSendPanel: React.FC<PushSendPanelProps> = ({ lang, onBannerChan
   };
 
   const handleSend = async () => {
-    if (!preview) return;
+    if (!preview || !canSendPush) return;
     setBusy('send');
     setErrorText('');
     try {
@@ -249,7 +257,8 @@ export const PushSendPanel: React.FC<PushSendPanelProps> = ({ lang, onBannerChan
     preview && preview.deviceCount === 0 && showBanner
       ? t.confirmBannerOnly
       : formatText(t.confirm, { count: preview?.deviceCount ?? 0 });
-  const canSend = Boolean(preview) && !sentToday && busy === 'idle' && (showBanner || (preview?.deviceCount ?? 0) > 0);
+  const canSend =
+    canSendPush && Boolean(preview) && !sentToday && busy === 'idle' && (showBanner || (preview?.deviceCount ?? 0) > 0);
 
   return (
     <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4" data-testid="push-send-panel">
@@ -260,6 +269,12 @@ export const PushSendPanel: React.FC<PushSendPanelProps> = ({ lang, onBannerChan
         </div>
         <p className="text-[11px] text-slate-500">{t.intro}</p>
       </div>
+
+      {!canSendPush && (
+        <p role="status" className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+          {portalText.superAdminRequired}
+        </p>
+      )}
 
       {sentToday && (
         <p role="status" className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">

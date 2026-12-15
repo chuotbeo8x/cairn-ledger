@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeServiceAccountJson } from './helpers/firebaseTestTokens.ts';
 
@@ -113,7 +113,13 @@ vi.mock('firebase/firestore', () => ({
 }));
 
 vi.mock('../src/lib/firebase.ts', () => ({
-  auth: { currentUser: { uid: 'uid_admin_1', email: 'ghost@fundhub.app' } },
+  auth: {
+    currentUser: {
+      uid: 'uid_admin_1',
+      email: 'ghost@fundhub.app',
+      getIdToken: async () => 'mock_admin_token',
+    },
+  },
   db: {},
 }));
 
@@ -585,6 +591,11 @@ describe('/ghost Admin System', () => {
     const queriedPaths = getDocsMock.mock.calls.map((c) => (c[0] as { path?: string })?.path);
     expect(queriedPaths).not.toContain('users');
     expect(queriedPaths.some((p) => Boolean(p?.includes('/transactions')))).toBe(false);
+    expect(queriedPaths).not.toContain('public_cycles');
+    expect(queriedPaths).not.toContain('workspace_invites');
+    expect(queriedPaths).not.toContain('system_error_logs');
+    expect(queriedPaths).not.toContain('system_feedback');
+    expect(queriedPaths).not.toContain('system_admin_logs');
 
     fireEvent.click(screen.getByRole('button', { name: /Di trú & Khôi phục hộ/i }));
     expect(await screen.findByText('Quỹ Di Trú Chờ Nhận')).toBeTruthy();
@@ -627,6 +638,17 @@ describe('/ghost Admin System', () => {
     fireEvent.click(screen.getByRole('button', { name: /Link công khai & Mời/i }));
     const revokeBtn = await screen.findByRole('button', { name: 'Thu hồi' });
     fireEvent.click(revokeBtn);
+
+    const cancelDialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(cancelDialog).getByRole('button', { name: 'Hủy' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(deleteDocMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thu hồi' }));
+    const confirmDialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Thu hồi' }));
 
     await waitFor(() => {
       expect(deleteDocMock).toHaveBeenCalledWith({ path: 'public_cycles/pub_tok_123456' });

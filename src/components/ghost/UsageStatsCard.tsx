@@ -18,6 +18,8 @@ interface UsageStatsCardProps {
   lang: Lang;
   /** Để test cố định "hôm nay". */
   nowMs?: number;
+  /** Chỉ SUPER_ADMIN mới được chạy recount qua /api/admin. */
+  canRecount?: boolean;
 }
 
 type LoadState =
@@ -34,7 +36,7 @@ const METRICS: Array<{ key: UsageMetric; icon: React.ReactNode }> = [
 ];
 
 /** Khung "Tình hình sử dụng" ở mục Tổng quan của /ghost: 4 ô số và biểu đồ 30 ngày. */
-export const UsageStatsCard: React.FC<UsageStatsCardProps> = ({ lang, nowMs }) => {
+export const UsageStatsCard: React.FC<UsageStatsCardProps> = ({ lang, nowMs, canRecount = true }) => {
   const t = useDict(lang).ghost;
   const u = t.usageStats;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
@@ -103,15 +105,17 @@ export const UsageStatsCard: React.FC<UsageStatsCardProps> = ({ lang, nowMs }) =
           <LineChart className="w-5 h-5 text-sky-600" />
           <h2 className="text-sm font-bold text-slate-900">{u.title}</h2>
         </div>
-        <button
-          type="button"
-          onClick={() => void recount()}
-          disabled={recounting || state.status === 'loading'}
-          className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${recounting ? 'animate-spin' : ''}`} />
-          <span>{recounting ? u.recounting : u.recount}</span>
-        </button>
+        {canRecount && (
+          <button
+            type="button"
+            onClick={() => void recount()}
+            disabled={recounting || state.status === 'loading'}
+            className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${recounting ? 'animate-spin' : ''}`} />
+            <span>{recounting ? u.recounting : u.recount}</span>
+          </button>
+        )}
       </div>
 
       {notice && (

@@ -1049,7 +1049,8 @@ service cloud.firestore {
         isValidWorkspace(incoming()) &&
         incoming().id == workspaceId &&
         incoming().owner_uid == request.auth.uid &&
-        request.auth.uid in incoming().member_uids;
+        request.auth.uid in incoming().member_uids &&
+        (!('restoring' in incoming()) || incoming().restoring != true || incoming().member_uids.size() == 1);
       function isValidWorkspaceBaseUpdate(existingData, incomingData) {
         return isValidWorkspace(incomingData) &&
           incomingData.id == existingData.id &&
@@ -1090,6 +1091,11 @@ service cloud.firestore {
                 !hasNewRoles ||
                 !(uid in incomingData.member_roles) ||
                 incomingData.member_roles[uid] != 'OWNER') &&
+              (!('restoring' in diffKeys) ||
+                (existingData.owner_uid == uid &&
+                  'restoring' in existingData &&
+                  existingData.restoring == true &&
+                  incomingData.restoring == false)) &&
               diffKeys.hasOnly([
                 'name', 'approval_required', 'default_settlement_mode', 'default_rollover_mode',
                 'member_uids', 'member_emails', 'member_roles', 'join_token', 'restoring', 'archived', 'updated_at'

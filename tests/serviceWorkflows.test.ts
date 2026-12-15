@@ -192,6 +192,7 @@ import {
 import {
   confirmSettlementItemPaid,
   executeInterCycleRollover,
+  getRolloverDocIds,
   settleOverdueDebt,
   syncCycleOpeningBalance,
   settlementItemHasLedgerEntry,
@@ -1550,5 +1551,142 @@ describe('medium fixes (12/2026)', () => {
       (t) => t.cycle_id === cycle.id && t.system_kind === 'MEMBER_CARRY_IN',
     );
     expect(carry?.splits).toEqual([{ member_id: 'owner', weight: 1, amount: 300_000 }]);
+  });
+
+  it('chains 35 consecutive rollovers without 128-char ID collisions and keeps retry IDs deterministic', async () => {
+    let currentCycle = seedWorkspaceAndCycle('cyc_chain_0');
+    const leaver = makeMember('leaver', 'MEMBER');
+    const chainMembers = [...members, leaver];
+    putTx(
+      baseTx({
+        id: 'tx_chain_c1',
+        cycle_id: currentCycle.id,
+        tx_type: 'CONTRIBUTION',
+        payer_member_id: 'owner',
+        original_amount: 600_000,
+        base_amount: 600_000,
+      }),
+    );
+    putTx(
+      baseTx({
+        id: 'tx_chain_e1',
+        cycle_id: currentCycle.id,
+        server_seq: 2,
+        tx_type: 'EXPENSE',
+        payer_member_id: SYSTEM_POOL_ID,
+        original_amount: 300_000,
+        base_amount: 300_000,
+        split_mode: 'EQUAL',
+        splits: [
+          { member_id: 'owner', weight: 1, amount: 100_000 },
+          { member_id: 'member', weight: 1, amount: 100_000 },
+          { member_id: 'leaver', weight: 1, amount: 100_000 },
+        ],
+      }),
+    );
+
+    const seenCycleIds = new Set<string>([currentCycle.id]);
+    const seenCarryOutIds = new Set<string>();
+    const seenCarryInIds = new Set<string>();
+    const seenDebtIds = new Set<string>();
+
+    for (let i = 0; i < 35; i += 1) {
+      const ids = getRolloverDocIds(currentCycle.id);
+      const idsRetry = getRolloverDocIds(currentCycle.id);
+      expect(idsRetry.nextCycleId).toBe(ids.nextCycleId);
+      expect(idsRetry.carryOutTxId).toBe(ids.carryOutTxId);
+      expect(idsRetry.carryInTxId).toBe(ids.carryInTxId);
+      expect(idsRetry.debtId('leaver')).toBe(ids.debtId('leaver'));
+
+      for (const idVal of [
+        ids.nextCycleId,
+        ids.carryOutTxId,
+        ids.carryInTxId,
+        ids.debtId('leaver'),
+      ]) {
+        expect(idVal.length).toBeLessThanOrEqual(128);
+      }
+      expect(seenCycleIds.has(ids.nextCycleId)).toBe(false);
+      expect(seenCarryOutIds.has(ids.carryOutTxId)).toBe(false);
+      expect(seenCarryInIds.has(ids.carryInTxId)).toBe(false);
+      expect(seenDebtIds.has(ids.debtId('leaver'))).toBe(false);
+      seenCycleIds.add(ids.nextCycleId);
+      seenCarryOutIds.add(ids.carryOutTxId);
+      seenCarryInIds.add(ids.carryInTxId);
+      seenDebtIds.add(ids.debtId('leaver'));
+
+      const currentWs = store.get(`workspaces/${ws.id}`) as unknown as Workspace;
+      const cycleTxs = (listDocsIn(`workspaces/${ws.id}/transactions`) as unknown as LedgerTransaction[]).filter(
+        (t) => t.cycle_id === currentCycle.id,
+      );
+      currentCycle = await executeInterCycleRollover({
+        workspace: currentWs,
+        sourceCycle: currentCycle,
+        nextCycleName: `Kỳ ${i + 2}`,
+        nextCycleCode: `CK${String(i + 2).padStart(2, '0')}`,
+        rolloverMode: 'FULL_ROLLOVER',
+        exitingMemberIds: i === 0 ? ['leaver'] : [],
+        members: chainMembers,
+        transactions: cycleTxs,
+        settlementItems: [],
+        defaultFundId: 'f1',
+        defaultAccountId: 'a1',
+        actor: owner,
+      });
+      expect(currentCycle.id).toBe(ids.nextCycleId);
+    }
+
+    expect(seenCycleIds.size).toBe(36);
+    expect(seenCarryOutIds.size).toBe(35);
+    expect(seenCarryInIds.size).toBe(35);
+    expect(seenDebtIds.size).toBe(35);
+    expect(listDocsIn(`workspaces/${ws.id}/cycles`)).toHaveLength(36);
+  });
+
+  it('excludes invalid-split APPROVED and PENDING transactions from buildCycleSummarySnapshot', () => {
+    const cycle = makeCycle('cyc_sum', 'OPEN');
+    const validContrib = baseTx({
+      id: 'tx_valid_contrib',
+      cycle_id: cycle.id,
+      tx_type: 'CONTRIBUTION',
+      original_amount: 500_000,
+      base_amount: 500_000,
+    });
+    const invalidApproved = baseTx({
+      id: 'tx_bad_approved',
+      cycle_id: cycle.id,
+      server_seq: 2,
+      tx_type: 'EXPENSE',
+      payer_member_id: SYSTEM_POOL_ID,
+      original_amount: 120_000,
+      base_amount: 120_000,
+      split_mode: 'EXACT_AMOUNT',
+      splits: [{ member_id: 'owner', weight: 1, amount: 500_000 }],
+    });
+    const invalidPending = baseTx({
+      id: 'tx_bad_pending',
+      cycle_id: cycle.id,
+      server_seq: 3,
+      tx_type: 'EXPENSE',
+      status: 'PENDING',
+      payer_member_id: SYSTEM_POOL_ID,
+      original_amount: 80_000,
+      base_amount: 80_000,
+      split_mode: 'EXACT_AMOUNT',
+      splits: [{ member_id: 'owner', weight: 1, amount: 200_000 }],
+    });
+
+    const summary = buildCycleSummarySnapshot(cycle, members, [
+      validContrib,
+      invalidApproved,
+      invalidPending,
+    ]);
+    expect(summary.total_contributions).toBe(500_000);
+    expect(summary.total_expenses).toBe(0);
+    expect(summary.pool_balance).toBe(500_000);
+    expect(summary.approved_tx_count).toBe(1);
+    expect(summary.pending_tx_count).toBe(0);
+    expect(summary.fund_deltas).toEqual({ f1: { inflow: 500_000, outflow: 0, balance: 500_000 } });
+    expect(summary.account_deltas).toEqual({ a1: 500_000 });
   });
 });

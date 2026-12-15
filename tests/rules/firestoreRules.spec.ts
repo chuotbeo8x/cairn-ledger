@@ -2434,15 +2434,15 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
   });
 
   describe('atomic backup restoring lifecycle', () => {
-    it('allows owner to clean up restoring:true draft & subcollections while denying active workspace deletes and non-owners', async () => {
+    it('allows owner to clean up restoring:true draft & subcollections while denying active workspace deletes, non-owners, and restoring:true escalation', async () => {
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
         const db = ctx.firestore();
         await setDoc(doc(db, 'workspaces/ws_draft'), {
           ...baseWorkspaceDoc({
             id: 'ws_draft',
             owner_uid: 'uid_owner',
-            member_uids: ['uid_owner'],
-            member_roles: { uid_owner: 'OWNER' },
+            member_uids: ['uid_owner', 'uid_admin'],
+            member_roles: { uid_owner: 'OWNER', uid_admin: 'ADMIN' },
             restoring: true,
           }),
         });
@@ -2478,9 +2478,31 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
           ...baseWorkspaceDoc({
             id: 'ws_live',
             owner_uid: 'uid_owner',
-            member_uids: ['uid_owner'],
-            member_roles: { uid_owner: 'OWNER' },
+            member_uids: ['uid_owner', 'uid_admin'],
+            member_roles: { uid_owner: 'OWNER', uid_admin: 'ADMIN' },
             restoring: false,
+          }),
+        });
+        await setDoc(doc(db, 'workspaces/ws_live/audit_logs/aud_live'), {
+          id: 'aud_live',
+          workspace_id: 'ws_live',
+          actor_uid: 'uid_owner',
+          actor_member_id: 'mem_1',
+          actor_name: 'Owner',
+          action: 'POST_EXPENSE',
+          entity_type: 'TRANSACTION',
+          entity_id: 'tx_live',
+          old_summary: '',
+          new_summary: 'live',
+          created_at: NOW,
+        });
+        await setDoc(doc(db, 'workspaces/ws_live/transactions/tx_live'), baseTxDoc({ id: 'tx_live', workspace_id: 'ws_live' }));
+        await setDoc(doc(db, 'workspaces/ws_legacy'), {
+          ...baseWorkspaceDoc({
+            id: 'ws_legacy',
+            owner_uid: 'uid_owner',
+            member_uids: ['uid_owner', 'uid_admin'],
+            member_roles: { uid_owner: 'OWNER', uid_admin: 'ADMIN' },
           }),
         });
       });
@@ -2488,9 +2510,63 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       const ownerDb = testEnv
         .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
         .firestore();
+      const adminDb = testEnv
+        .authenticatedContext('uid_admin', { email: 'admin@example.com', email_verified: true })
+        .firestore();
       const strangerDb = testEnv
         .authenticatedContext('uid_other', { email: 'other@example.com', email_verified: true })
         .firestore();
+
+      // Creating a restoring:true workspace with >1 member is denied
+      await assertFails(
+        setDoc(
+          doc(ownerDb, 'workspaces/ws_multi_draft'),
+          baseWorkspaceDoc({
+            id: 'ws_multi_draft',
+            owner_uid: 'uid_owner',
+            member_uids: ['uid_owner', 'uid_admin'],
+            member_roles: { uid_owner: 'OWNER', uid_admin: 'ADMIN' },
+            restoring: true,
+          }),
+        ),
+      );
+
+      // Owner CAN create a single-user restoring:true draft and finalize it once (true -> false)
+      await assertSucceeds(
+        setDoc(
+          doc(ownerDb, 'workspaces/ws_new_draft'),
+          baseWorkspaceDoc({
+            id: 'ws_new_draft',
+            owner_uid: 'uid_owner',
+            member_uids: ['uid_owner'],
+            member_roles: { uid_owner: 'OWNER' },
+            restoring: true,
+          }),
+        ),
+      );
+      await assertSucceeds(
+        updateDoc(doc(ownerDb, 'workspaces/ws_new_draft'), { restoring: false, updated_at: NOW }),
+      );
+      // Re-enabling restoring:true afterwards is denied
+      await assertFails(
+        updateDoc(doc(ownerDb, 'workspaces/ws_new_draft'), { restoring: true, updated_at: NOW }),
+      );
+
+      // Owner and ADMIN cannot flip restoring:true on active or legacy workspaces to gain delete powers
+      await assertFails(
+        updateDoc(doc(ownerDb, 'workspaces/ws_live'), { restoring: true, updated_at: NOW }),
+      );
+      await assertFails(
+        updateDoc(doc(ownerDb, 'workspaces/ws_legacy'), { restoring: true, updated_at: NOW }),
+      );
+      await assertFails(
+        updateDoc(doc(adminDb, 'workspaces/ws_live'), { restoring: true, updated_at: NOW }),
+      );
+      await assertFails(
+        updateDoc(doc(adminDb, 'workspaces/ws_draft'), { restoring: false, updated_at: NOW }),
+      );
+      await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_live/audit_logs/aud_live')));
+      await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_live/transactions/tx_live')));
 
       // Non-owner cannot delete restoring draft or its logs
       await assertFails(deleteDoc(doc(strangerDb, 'workspaces/ws_draft/audit_logs/aud_1')));

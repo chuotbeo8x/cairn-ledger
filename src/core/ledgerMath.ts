@@ -1339,12 +1339,15 @@ export function computeCycleFundAndAccountDeltas(
     accountMap.set(id, (accountMap.get(id) ?? 0) + delta);
   };
 
-  const refTxs = allTransactions ?? cycleTransactions;
+  const { countable: countableCycleTxs } = partitionCountableTransactions(cycleTransactions);
+  const countableRefTxs = allTransactions
+    ? partitionCountableTransactions(allTransactions).countable
+    : countableCycleTxs;
   const approvedById = new Map(
-    refTxs.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
+    countableRefTxs.filter((t) => t.status === 'APPROVED').map((t) => [t.id, t]),
   );
 
-  for (const tx of cycleTransactions) {
+  for (const tx of countableCycleTxs) {
     if (tx.status !== 'APPROVED') continue;
     const f = tx.fund_id ? ensureFund(tx.fund_id) : null;
 

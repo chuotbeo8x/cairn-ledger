@@ -265,7 +265,9 @@ export async function relinkQueuedReceipt(clientTxId: string, transactionId: str
       awaiting_transaction: false,
       updated_at: new Date(deps.now()).toISOString(),
     });
-    await removeQueuedReceipt(clientTxId);
+    if (clientTxId !== transactionId) {
+      await removeQueuedReceipt(clientTxId);
+    }
   } catch (err) {
     // Never block the offline transaction sync because of the receipt copy.
     reportClientError('Runtime', err, { operationType: 'receipt-backup-relink' });

@@ -57,6 +57,9 @@ function makeSnap(path: string, id: string) {
   };
 }
 
+let txQueue = Promise.resolve();
+const txControl = { retriesRemaining: 0, failWritePathPrefix: '' };
+
 vi.mock('firebase/firestore', () => ({
   arrayUnion: (...items: unknown[]) => ({ __arrayUnion: items }),
   collection: (_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }),
@@ -132,37 +135,69 @@ vi.mock('firebase/firestore', () => ({
     };
   },
   runTransaction: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => {
-    const snapshot = new Map(Array.from(store.entries()).map(([k, v]) => [k, clone(v)]));
-    const pendingWrites: Array<() => void> = [];
-    const txApi = {
-      get: async (ref: { path: string; id: string }) => makeSnap(ref.path, ref.id),
-      set: (ref: { path: string }, data: Record<string, unknown>) => {
-        pendingWrites.push(() => {
-          store.set(ref.path, clone(data));
-        });
-      },
-      update: (ref: { path: string }, patch: Record<string, unknown>) => {
-        pendingWrites.push(() => {
-          const cur = store.get(ref.path);
-          if (!cur) throw new Error(`Missing doc in tx.update: ${ref.path}`);
-          store.set(ref.path, applyPatch(cur, patch));
-        });
-      },
-      delete: (ref: { path: string }) => {
-        pendingWrites.push(() => {
-          store.delete(ref.path);
-        });
-      },
-    };
-    try {
-      const result = await fn(txApi);
-      for (const apply of pendingWrites) apply();
-      return result;
-    } catch (err) {
-      store.clear();
-      for (const [k, v] of snapshot.entries()) store.set(k, v);
-      throw err;
-    }
+    const run = txQueue.then(async () => {
+      const executeAttempt = async () => {
+        const snapshot = new Map(Array.from(store.entries()).map(([k, v]) => [k, clone(v)]));
+        const pendingWrites: Array<{ path: string; apply: () => void }> = [];
+        const txApi = {
+          get: async (ref: { path: string; id: string }) => makeSnap(ref.path, ref.id),
+          set: (ref: { path: string }, data: Record<string, unknown>) => {
+            pendingWrites.push({
+              path: ref.path,
+              apply: () => {
+                store.set(ref.path, clone(data));
+              },
+            });
+          },
+          update: (ref: { path: string }, patch: Record<string, unknown>) => {
+            pendingWrites.push({
+              path: ref.path,
+              apply: () => {
+                const cur = store.get(ref.path);
+                if (!cur) throw new Error(`Missing doc in tx.update: ${ref.path}`);
+                store.set(ref.path, applyPatch(cur, patch));
+              },
+            });
+          },
+          delete: (ref: { path: string }) => {
+            pendingWrites.push({
+              path: ref.path,
+              apply: () => {
+                store.delete(ref.path);
+              },
+            });
+          },
+        };
+        try {
+          const result = await fn(txApi);
+          if (txControl.failWritePathPrefix) {
+            const hit = pendingWrites.find((w) => w.path.includes(txControl.failWritePathPrefix));
+            if (hit) {
+              throw new Error(`Simulated transaction write failure: ${hit.path}`);
+            }
+          }
+          if (txControl.retriesRemaining > 0) {
+            txControl.retriesRemaining -= 1;
+            return { retry: true as const, result };
+          }
+          for (const w of pendingWrites) w.apply();
+          return { retry: false as const, result };
+        } catch (err) {
+          store.clear();
+          for (const [k, v] of snapshot.entries()) store.set(k, v);
+          throw err;
+        }
+      };
+      while (true) {
+        const outcome = await executeAttempt();
+        if (!outcome.retry) return outcome.result;
+      }
+    });
+    txQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   },
 }));
 
@@ -196,6 +231,7 @@ import {
   settleOverdueDebt,
   syncCycleOpeningBalance,
   settlementItemHasLedgerEntry,
+  undoPaidSettlementSync,
 } from '../src/services/ledger/cycleAndSettlementService.ts';
 import {
   flushOfflineQueueToServer,
@@ -1688,5 +1724,492 @@ describe('medium fixes (12/2026)', () => {
     expect(summary.pending_tx_count).toBe(0);
     expect(summary.fund_deltas).toEqual({ f1: { inflow: 500_000, outflow: 0, balance: 500_000 } });
     expect(summary.account_deltas).toEqual({ a1: 500_000 });
+  });
+
+  it('enforces cross-type cap across SETTLE_ADVANCE + REFUND on the same ADVANCE parent', async () => {
+    const ws = makeWorkspace({ mode: 'GROUP', approval_required: false });
+    const cyc = makeCycle('cyc_adv', 'OPEN');
+    const owner = makeMember('owner', 'OWNER');
+    store.set(`workspaces/${ws.id}`, ws as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/cycles/${cyc.id}`, cyc as unknown as Record<string, unknown>);
+
+    const adv = await postLedgerTransaction({
+      workspace: ws,
+      cycle: cyc,
+      actorMember: owner,
+      txType: 'ADVANCE',
+      title: 'Tạm ứng đi chợ',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 100_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 100_000,
+      splitMode: 'NONE',
+      splits: [],
+    });
+
+    await postLedgerTransaction({
+      workspace: ws,
+      cycle: cyc,
+      actorMember: owner,
+      txType: 'SETTLE_ADVANCE',
+      title: 'Hoàn ứng 70k',
+      payerMemberId: owner.id,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 70_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 70_000,
+      splitMode: 'NONE',
+      splits: [],
+      parentTransactionId: adv.id,
+    });
+
+    await expect(
+      postLedgerTransaction({
+        workspace: ws,
+        cycle: cyc,
+        actorMember: owner,
+        txType: 'REFUND',
+        title: 'Hoàn thêm 40k',
+        payerMemberId: owner.id,
+        fundId: 'f1',
+        paymentAccountId: 'a1',
+        originalAmount: 40_000,
+        originalCurrency: 'VND',
+        exchangeRate: 1,
+        baseAmount: 40_000,
+        splitMode: 'NONE',
+        splits: [],
+        parentTransactionId: adv.id,
+      }),
+    ).rejects.toThrow(/Tổng số tiền hoàn \(110000\) vượt quá giao dịch gốc \(100000\)/);
+
+    const exact = await postLedgerTransaction({
+      workspace: ws,
+      cycle: cyc,
+      actorMember: owner,
+      txType: 'REFUND',
+      title: 'Hoàn đúng 30k còn lại',
+      payerMemberId: owner.id,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 30_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 30_000,
+      splitMode: 'NONE',
+      splits: [],
+      parentTransactionId: adv.id,
+    });
+    expect(exact.status).toBe('APPROVED');
+    expect(store.get(`workspaces/${ws.id}/reversal_locks/${adv.id}`)).toEqual(
+      expect.objectContaining({ total_amount: 100_000, approved_amount: 100_000 }),
+    );
+  });
+
+  it('serializes concurrent partial refunds via reversal_locks and stays retry-safe on transaction retry', async () => {
+    const ws = makeWorkspace({ mode: 'ORGANIZATION', approval_required: true });
+    const cyc = makeCycle('cyc_conc', 'OPEN');
+    const member = makeMember('member', 'MEMBER');
+    store.set(`workspaces/${ws.id}`, ws as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/cycles/${cyc.id}`, cyc as unknown as Record<string, unknown>);
+
+    const makeParent = (id: string): LedgerTransaction => ({
+      id,
+      workspace_id: ws.id,
+      cycle_id: cyc.id,
+      server_seq: 1,
+      tx_type: 'EXPENSE',
+      status: 'APPROVED',
+      title: 'Chi gốc',
+      notes: '',
+      payer_member_id: SYSTEM_POOL_ID,
+      fund_id: 'f1',
+      to_fund_id: '',
+      payment_account_id: 'a1',
+      to_payment_account_id: '',
+      original_amount: 100_000,
+      original_currency: 'VND',
+      exchange_rate: 1,
+      base_amount: 100_000,
+      split_mode: 'NONE',
+      splits: [],
+      parent_transaction_id: '',
+      transfer_tag: '',
+      system_kind: '',
+      parent_tx_type: '',
+      e_invoice_tax_code: '',
+      e_invoice_number: '',
+      receipt_filename: '',
+      created_by_uid: 'uid_owner',
+      created_by_member_id: 'owner',
+      approved_by_member_id: 'owner',
+      occurred_at: '2026-12-01',
+      created_at: NOW,
+      updated_at: NOW,
+    });
+    store.set(`workspaces/${ws.id}/transactions/tx_par_conc`, makeParent('tx_par_conc') as unknown as Record<string, unknown>);
+
+    const [resA, resB] = await Promise.allSettled([
+      postLedgerTransaction({
+        workspace: ws,
+        cycle: cyc,
+        actorMember: member,
+        txType: 'REFUND',
+        title: 'Hoàn lần A',
+        payerMemberId: SYSTEM_POOL_ID,
+        fundId: 'f1',
+        paymentAccountId: 'a1',
+        originalAmount: 60_000,
+        originalCurrency: 'VND',
+        exchangeRate: 1,
+        baseAmount: 60_000,
+        splitMode: 'NONE',
+        splits: [],
+        parentTransactionId: 'tx_par_conc',
+      }),
+      postLedgerTransaction({
+        workspace: ws,
+        cycle: cyc,
+        actorMember: member,
+        txType: 'REFUND',
+        title: 'Hoàn lần B',
+        payerMemberId: SYSTEM_POOL_ID,
+        fundId: 'f1',
+        paymentAccountId: 'a1',
+        originalAmount: 60_000,
+        originalCurrency: 'VND',
+        exchangeRate: 1,
+        baseAmount: 60_000,
+        splitMode: 'NONE',
+        splits: [],
+        parentTransactionId: 'tx_par_conc',
+      }),
+    ]);
+
+    const fulfilled = [resA, resB].filter((r) => r.status === 'fulfilled');
+    const rejected = [resA, resB].filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(String(rejected[0].reason)).toMatch(/vượt quá giao dịch gốc/);
+    expect(store.get(`workspaces/${ws.id}/reversal_locks/tx_par_conc`)).toEqual(
+      expect.objectContaining({ total_amount: 60_000, approved_amount: 0 }),
+    );
+
+    // Retry-safe check: forcing one retry does NOT double-count 60k into 120k
+    store.set(`workspaces/${ws.id}/transactions/tx_par_retry`, makeParent('tx_par_retry') as unknown as Record<string, unknown>);
+    txControl.retriesRemaining = 1;
+    try {
+      const retryRefund = await postLedgerTransaction({
+        workspace: ws,
+        cycle: cyc,
+        actorMember: member,
+        txType: 'REFUND',
+        title: 'Hoàn tự thử lại',
+        payerMemberId: SYSTEM_POOL_ID,
+        fundId: 'f1',
+        paymentAccountId: 'a1',
+        originalAmount: 60_000,
+        originalCurrency: 'VND',
+        exchangeRate: 1,
+        baseAmount: 60_000,
+        splitMode: 'NONE',
+        splits: [],
+        parentTransactionId: 'tx_par_retry',
+      });
+      expect(retryRefund.base_amount).toBe(60_000);
+      expect(store.get(`workspaces/${ws.id}/reversal_locks/tx_par_retry`)).toEqual(
+        expect.objectContaining({ total_amount: 60_000, approved_amount: 0 }),
+      );
+    } finally {
+      txControl.retriesRemaining = 0;
+    }
+  });
+
+  it('serializes concurrent reviewPendingTransaction approvals and tracks updatePendingTransaction lock bounds', async () => {
+    const ws = makeWorkspace({ mode: 'ORGANIZATION', approval_required: true });
+    const cyc = makeCycle('cyc_rev', 'OPEN');
+    const owner = makeMember('owner', 'OWNER');
+    const member = makeMember('member', 'MEMBER');
+    store.set(`workspaces/${ws.id}`, ws as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/cycles/${cyc.id}`, cyc as unknown as Record<string, unknown>);
+
+    const makeTx = (overrides: Partial<LedgerTransaction>): LedgerTransaction => ({
+      id: 'tx_def',
+      workspace_id: ws.id,
+      cycle_id: cyc.id,
+      server_seq: 1,
+      tx_type: 'EXPENSE',
+      status: 'APPROVED',
+      title: 'Gốc',
+      notes: '',
+      payer_member_id: SYSTEM_POOL_ID,
+      fund_id: 'f1',
+      to_fund_id: '',
+      payment_account_id: 'a1',
+      to_payment_account_id: '',
+      original_amount: 100_000,
+      original_currency: 'VND',
+      exchange_rate: 1,
+      base_amount: 100_000,
+      split_mode: 'NONE',
+      splits: [],
+      parent_transaction_id: '',
+      transfer_tag: '',
+      system_kind: '',
+      parent_tx_type: '',
+      e_invoice_tax_code: '',
+      e_invoice_number: '',
+      receipt_filename: '',
+      created_by_uid: 'uid_owner',
+      created_by_member_id: 'owner',
+      approved_by_member_id: 'owner',
+      occurred_at: '2026-12-01',
+      created_at: NOW,
+      updated_at: NOW,
+      ...overrides,
+    });
+
+    store.set(`workspaces/${ws.id}/transactions/tx_par_rev`, makeTx({ id: 'tx_par_rev' }) as unknown as Record<string, unknown>);
+    const pendA = makeTx({
+      id: 'tx_pend_a',
+      tx_type: 'REFUND',
+      status: 'PENDING',
+      base_amount: 60_000,
+      original_amount: 60_000,
+      parent_transaction_id: 'tx_par_rev',
+      parent_tx_type: 'EXPENSE',
+      created_by_uid: 'uid_member',
+      created_by_member_id: 'member',
+      approved_by_member_id: '',
+    });
+    const pendB = makeTx({
+      id: 'tx_pend_b',
+      tx_type: 'REFUND',
+      status: 'PENDING',
+      base_amount: 60_000,
+      original_amount: 60_000,
+      parent_transaction_id: 'tx_par_rev',
+      parent_tx_type: 'EXPENSE',
+      created_by_uid: 'uid_member',
+      created_by_member_id: 'member',
+      approved_by_member_id: '',
+    });
+    store.set(`workspaces/${ws.id}/transactions/${pendA.id}`, pendA as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/transactions/${pendB.id}`, pendB as unknown as Record<string, unknown>);
+
+    const [revA, revB] = await Promise.allSettled([
+      reviewPendingTransaction({
+        workspaceId: ws.id,
+        workspace: ws,
+        tx: pendA,
+        decision: 'APPROVED',
+        approver: owner,
+      }),
+      reviewPendingTransaction({
+        workspaceId: ws.id,
+        workspace: ws,
+        tx: pendB,
+        decision: 'APPROVED',
+        approver: owner,
+      }),
+    ]);
+    expect([revA, revB].filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect([revA, revB].filter((r) => r.status === 'rejected')).toHaveLength(1);
+    expect(store.get(`workspaces/${ws.id}/reversal_locks/tx_par_rev`)).toEqual(
+      expect.objectContaining({ approved_amount: 60_000 }),
+    );
+
+    // updatePendingTransaction raises/lowers lock total_amount and blocks exceeding parent amount
+    store.set(`workspaces/${ws.id}/transactions/tx_par_upd`, makeTx({ id: 'tx_par_upd' }) as unknown as Record<string, unknown>);
+    const pendUpd = await postLedgerTransaction({
+      workspace: ws,
+      cycle: cyc,
+      actorMember: member,
+      txType: 'REFUND',
+      title: 'Hoàn chờ sửa',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 40_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 40_000,
+      splitMode: 'NONE',
+      splits: [],
+      parentTransactionId: 'tx_par_upd',
+    });
+    expect(store.get(`workspaces/${ws.id}/reversal_locks/tx_par_upd`)).toEqual(
+      expect.objectContaining({ total_amount: 40_000, approved_amount: 0 }),
+    );
+
+    await expect(
+      updatePendingTransaction({
+        workspace: ws,
+        tx: pendUpd,
+        actorMember: member,
+        title: 'Quá hạn mức',
+        payerMemberId: SYSTEM_POOL_ID,
+        fundId: 'f1',
+        paymentAccountId: 'a1',
+        originalAmount: 110_000,
+        originalCurrency: 'VND',
+        exchangeRate: 1,
+        baseAmount: 110_000,
+        splitMode: 'NONE',
+        splits: [],
+      }),
+    ).rejects.toThrow(/vượt quá giao dịch gốc/);
+
+    await updatePendingTransaction({
+      workspace: ws,
+      tx: pendUpd,
+      actorMember: member,
+      title: 'Tăng lên 80k',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 80_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 80_000,
+      splitMode: 'NONE',
+      splits: [],
+    });
+    expect(store.get(`workspaces/${ws.id}/reversal_locks/tx_par_upd`)).toEqual(
+      expect.objectContaining({ total_amount: 80_000, approved_amount: 0 }),
+    );
+
+    const raisedTx = store.get(`workspaces/${ws.id}/transactions/${pendUpd.id}`) as unknown as LedgerTransaction;
+    await updatePendingTransaction({
+      workspace: ws,
+      tx: raisedTx,
+      actorMember: member,
+      title: 'Giảm xuống 30k',
+      payerMemberId: SYSTEM_POOL_ID,
+      fundId: 'f1',
+      paymentAccountId: 'a1',
+      originalAmount: 30_000,
+      originalCurrency: 'VND',
+      exchangeRate: 1,
+      baseAmount: 30_000,
+      splitMode: 'NONE',
+      splits: [],
+    });
+    expect(store.get(`workspaces/${ws.id}/reversal_locks/tx_par_upd`)).toEqual(
+      expect.objectContaining({ total_amount: 30_000, approved_amount: 0 }),
+    );
+  });
+
+  it('commits undoPaidSettlementSync atomically in SETTLING cycle without status toggling or partial writes', async () => {
+    const ws = makeWorkspace({ mode: 'GROUP', approval_required: false });
+    const cyc = makeCycle('cyc_set_undo', 'SETTLING');
+    const owner = makeMember('owner', 'OWNER');
+    store.set(`workspaces/${ws.id}`, ws as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/cycles/${cyc.id}`, cyc as unknown as Record<string, unknown>);
+
+    const stlItem: SettlementItem = {
+      id: 'stl_undo_1',
+      workspace_id: ws.id,
+      cycle_id: cyc.id,
+      from_member_id: 'member',
+      to_member_id: SYSTEM_POOL_ID,
+      amount: 100_000,
+      billing_mode: 'SEPARATE',
+      algorithm: 'POOL_SETTLEMENT',
+      status: 'PAID',
+      reference_code: 'STL-1',
+      paid_at: NOW,
+      created_at: NOW,
+    };
+    const makeSyncedTx = (overrides: Partial<LedgerTransaction>): LedgerTransaction => ({
+      id: 'tx_s',
+      workspace_id: ws.id,
+      cycle_id: cyc.id,
+      server_seq: 1,
+      tx_type: 'CONTRIBUTION',
+      status: 'APPROVED',
+      title: 'Thu quyết toán',
+      notes: `Xác nhận [STL:${stlItem.id}]`,
+      payer_member_id: 'member',
+      fund_id: 'f1',
+      to_fund_id: '',
+      payment_account_id: 'a1',
+      to_payment_account_id: '',
+      original_amount: 100_000,
+      original_currency: 'VND',
+      exchange_rate: 1,
+      base_amount: 100_000,
+      split_mode: 'NONE',
+      splits: [],
+      parent_transaction_id: '',
+      transfer_tag: '',
+      system_kind: 'SETTLEMENT_COLLECT',
+      parent_tx_type: '',
+      e_invoice_tax_code: '',
+      e_invoice_number: '',
+      receipt_filename: '',
+      created_by_uid: 'uid_owner',
+      created_by_member_id: 'owner',
+      approved_by_member_id: 'owner',
+      occurred_at: '2026-12-01',
+      created_at: NOW,
+      updated_at: NOW,
+      ...overrides,
+    });
+    const txContrib = makeSyncedTx({ id: 'tx_stl_c' });
+    const txPayout = makeSyncedTx({
+      id: 'tx_stl_p',
+      tx_type: 'TRANSFER',
+      title: 'Chi quyết toán từ Quỹ ➔ Member B',
+      payer_member_id: SYSTEM_POOL_ID,
+      transfer_tag: 'CARRY_OVER_OUT',
+      system_kind: 'SETTLEMENT_PAYOUT',
+    });
+    store.set(`workspaces/${ws.id}/transactions/${txContrib.id}`, txContrib as unknown as Record<string, unknown>);
+    store.set(`workspaces/${ws.id}/transactions/${txPayout.id}`, txPayout as unknown as Record<string, unknown>);
+
+    // Failure during the single transaction leaves zero reversals, zero audit logs, and SETTLING untouched
+    txControl.failWritePathPrefix = '/audit_logs/';
+    try {
+      await expect(
+        undoPaidSettlementSync({
+          workspace: ws,
+          cycle: cyc,
+          item: stlItem,
+          transactions: [txContrib, txPayout],
+          actor: owner,
+        }),
+      ).rejects.toThrow(/Simulated transaction write failure/);
+    } finally {
+      txControl.failWritePathPrefix = '';
+    }
+    expect(store.get(`workspaces/${ws.id}/cycles/${cyc.id}`)?.status).toBe('SETTLING');
+    expect(listDocsIn(`workspaces/${ws.id}/transactions`)).toHaveLength(2);
+    expect(listDocsIn(`workspaces/${ws.id}/audit_logs`)).toHaveLength(0);
+
+    // Clean run commits both reversals + UNDO_SETTLEMENT_SYNC audit log in one transaction
+    const res = await undoPaidSettlementSync({
+      workspace: ws,
+      cycle: cyc,
+      item: stlItem,
+      transactions: [txContrib, txPayout],
+      actor: owner,
+    });
+    expect(res).toEqual({ reversedCount: 2, pendingApproval: false });
+    expect(store.get(`workspaces/${ws.id}/cycles/${cyc.id}`)?.status).toBe('SETTLING');
+    expect(store.get(`workspaces/${ws.id}`)?.next_server_seq).toBe(2);
+
+    const allTxs = listDocsIn(`workspaces/${ws.id}/transactions`) as unknown as LedgerTransaction[];
+    expect(allTxs).toHaveLength(4);
+    const undoTxs = allTxs.filter((t) => t.system_kind === 'SETTLEMENT_UNDO');
+    expect(undoTxs).toHaveLength(2);
+    expect(undoTxs.map((t) => t.tx_type).sort()).toEqual(['REFUND', 'TRANSFER']);
+    const auditLogs = listDocsIn(`workspaces/${ws.id}/audit_logs`);
+    expect(auditLogs.some((a) => a.action === 'UNDO_SETTLEMENT_SYNC')).toBe(true);
   });
 });

@@ -1138,8 +1138,201 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       }),
     );
     await assertFails(updateDoc(doc(ownerDb, 'workspaces/ws_1/einvoice_index/0100_INV1'), { invoice_number: 'INV99' }));
+    await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_1/einvoice_index/0100_INV1')));
     await assertFails(deleteDoc(doc(memberDb, 'workspaces/ws_1/einvoice_index/0100_INV1')));
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await updateDoc(doc(db, 'workspaces/ws_1'), {
+        member_uids: ['uid_owner', 'uid_member', 'uid_member2'],
+        member_roles: { uid_owner: 'OWNER', uid_member: 'MEMBER', uid_member2: 'MEMBER' },
+      });
+      await setDoc(doc(db, 'workspaces/ws_1/members/m_member2'), baseMemberDoc('m_member2', 'uid_member2', 'MEMBER'));
+    });
+    const member2Db = testEnv
+      .authenticatedContext('uid_member2', { email: 'mem2@example.com', email_verified: true })
+      .firestore();
+    await assertFails(deleteDoc(doc(member2Db, 'workspaces/ws_1/einvoice_index/0100_INV2')));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await deleteDoc(doc(db, 'workspaces/ws_1/members/m_member2'));
+      await updateDoc(doc(db, 'workspaces/ws_1'), {
+        member_uids: ['uid_owner', 'uid_member'],
+        member_roles: { uid_owner: 'OWNER', uid_member: 'MEMBER' },
+      });
+    });
+
     await assertSucceeds(deleteDoc(doc(memberDb, 'workspaces/ws_1/einvoice_index/0100_INV2')));
+
+    // reversal_locks: monotonic approved_amount, total_amount <= parent.base_amount, state-bound decrease/delete
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_rev_parent'),
+        baseTxDoc({ id: 'tx_rev_parent', status: 'APPROVED', base_amount: 100_000, original_amount: 100_000 }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_rev_parent_app'),
+        baseTxDoc({ id: 'tx_rev_parent_app', status: 'APPROVED', base_amount: 100_000, original_amount: 100_000 }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_rev_parent_del'),
+        baseTxDoc({ id: 'tx_rev_parent_del', status: 'APPROVED', base_amount: 100_000, original_amount: 100_000 }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_rev_child_app'),
+        baseTxDoc({
+          id: 'tx_rev_child_app',
+          tx_type: 'REFUND',
+          status: 'APPROVED',
+          parent_transaction_id: 'tx_rev_parent_app',
+          parent_tx_type: 'EXPENSE',
+          base_amount: 100_000,
+          original_amount: 100_000,
+        }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_rev_child_pend'),
+        baseTxDoc({
+          id: 'tx_rev_child_pend',
+          tx_type: 'REFUND',
+          status: 'PENDING',
+          parent_transaction_id: 'tx_rev_parent',
+          parent_tx_type: 'EXPENSE',
+          base_amount: 40_000,
+          original_amount: 40_000,
+          created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
+          approved_by_member_id: '',
+        }),
+      );
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_rev_child_del'),
+        baseTxDoc({
+          id: 'tx_rev_child_del',
+          tx_type: 'REFUND',
+          status: 'PENDING',
+          parent_transaction_id: 'tx_rev_parent_del',
+          parent_tx_type: 'EXPENSE',
+          base_amount: 50_000,
+          original_amount: 50_000,
+          created_by_uid: 'uid_member',
+          created_by_member_id: 'm_member',
+          approved_by_member_id: '',
+        }),
+      );
+      await setDoc(doc(db, 'workspaces/ws_1/reversal_locks/tx_rev_parent_app'), {
+        id: 'tx_rev_parent_app',
+        workspace_id: 'ws_1',
+        parent_transaction_id: 'tx_rev_parent_app',
+        transaction_id: 'tx_rev_child_app',
+        tx_type: 'REFUND',
+        total_amount: 100_000,
+        approved_amount: 100_000,
+        created_at: NOW,
+        updated_at: NOW,
+      });
+      await setDoc(doc(db, 'workspaces/ws_1/reversal_locks/tx_rev_parent_del'), {
+        id: 'tx_rev_parent_del',
+        workspace_id: 'ws_1',
+        parent_transaction_id: 'tx_rev_parent_del',
+        transaction_id: 'tx_rev_child_del',
+        tx_type: 'REFUND',
+        total_amount: 50_000,
+        approved_amount: 0,
+        created_at: NOW,
+        updated_at: NOW,
+      });
+    });
+
+    // OWNER cannot delete a lock backed by an APPROVED child tx
+    await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent_app')));
+    // Create lock exceeding parent.base_amount fails; <= parent.base_amount succeeds
+    await assertFails(
+      setDoc(doc(memberDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent'), {
+        id: 'tx_rev_parent',
+        workspace_id: 'ws_1',
+        parent_transaction_id: 'tx_rev_parent',
+        transaction_id: 'tx_rev_child_pend',
+        tx_type: 'REFUND',
+        total_amount: 120_000,
+        approved_amount: 0,
+        created_at: NOW,
+        updated_at: NOW,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(memberDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent'), {
+        id: 'tx_rev_parent',
+        workspace_id: 'ws_1',
+        parent_transaction_id: 'tx_rev_parent',
+        transaction_id: 'tx_rev_child_pend',
+        tx_type: 'REFUND',
+        total_amount: 40_000,
+        approved_amount: 0,
+        created_at: NOW,
+        updated_at: NOW,
+      }),
+    );
+    // Increase within cap succeeds; above parent cap fails; decreasing approved_amount fails
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent'), {
+        total_amount: 70_000,
+        approved_amount: 30_000,
+        updated_at: NOW,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent'), {
+        total_amount: 110_000,
+        updated_at: NOW,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent'), {
+        approved_amount: 10_000,
+        updated_at: NOW,
+      }),
+    );
+    // Lowering total_amount standalone without paired PENDING -> REJECTED / lower PENDING child fails
+    await assertFails(
+      updateDoc(doc(ownerDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent'), {
+        total_amount: 30_000,
+        updated_at: NOW,
+      }),
+    );
+    // Paired batch rejecting the PENDING child allows lowering total_amount or deleting lock when approved_amount == 0
+    const rejectUpdateBatch = writeBatch(ownerDb);
+    rejectUpdateBatch.update(doc(ownerDb, 'workspaces/ws_1/transactions/tx_rev_child_pend'), {
+      status: 'REJECTED',
+      approved_by_member_id: 'm_owner',
+      updated_at: NOW,
+    });
+    rejectUpdateBatch.set(
+      doc(ownerDb, 'workspaces/ws_1/audit_logs/aud_tx_rev_child_pend_reject'),
+      txAuditLogDoc('ws_1', 'tx_rev_child_pend', 'reject', 'uid_owner', 'm_owner'),
+    );
+    rejectUpdateBatch.update(doc(ownerDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent'), {
+      transaction_id: 'tx_rev_child_pend',
+      total_amount: 30_000,
+      approved_amount: 30_000,
+      updated_at: NOW,
+    });
+    await assertSucceeds(rejectUpdateBatch.commit());
+
+    await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent_del')));
+    const rejectDeleteBatch = writeBatch(ownerDb);
+    rejectDeleteBatch.update(doc(ownerDb, 'workspaces/ws_1/transactions/tx_rev_child_del'), {
+      status: 'REJECTED',
+      approved_by_member_id: 'm_owner',
+      updated_at: NOW,
+    });
+    rejectDeleteBatch.set(
+      doc(ownerDb, 'workspaces/ws_1/audit_logs/aud_tx_rev_child_del_reject'),
+      txAuditLogDoc('ws_1', 'tx_rev_child_del', 'reject', 'uid_owner', 'm_owner'),
+    );
+    rejectDeleteBatch.delete(doc(ownerDb, 'workspaces/ws_1/reversal_locks/tx_rev_parent_del'));
+    await assertSucceeds(rejectDeleteBatch.commit());
 
     // processed_bank_txs: create allowed, update & delete forbidden
     await assertSucceeds(
@@ -1589,6 +1782,44 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
     const longId = 'a'.repeat(129);
     await assertFails(setDoc(doc(memberDb, `workspaces/ws_1/transactions/${longId}`), memberTx(longId)));
     await assertFails(setDoc(doc(memberDb, 'workspaces/ws_1/transactions/tx_mismatch'), memberTx('tx_other')));
+
+    // Heaviest valid MEMBER REFUND batch: parent_transaction_id + fund_permissions + 6 splits + audit_logs + next_server_seq increment
+    let currentSeq = 1;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const wsSnap = await getDoc(doc(db, 'workspaces/ws_1'));
+      currentSeq = Number(wsSnap.data()?.next_server_seq ?? 1);
+      await setDoc(
+        doc(db, 'workspaces/ws_1/transactions/tx_parent_for_refund'),
+        baseTxDoc({
+          id: 'tx_parent_for_refund',
+          fund_id: 'f_contrib',
+          original_amount: 500_000,
+          base_amount: 500_000,
+        }),
+      );
+    });
+    const heavyRefundBatch = writeBatch(memberDb);
+    heavyRefundBatch.set(
+      doc(memberDb, 'workspaces/ws_1/transactions/tx_heavy_refund'),
+      memberTx('tx_heavy_refund', {
+        server_seq: currentSeq,
+        tx_type: 'REFUND',
+        parent_transaction_id: 'tx_parent_for_refund',
+        parent_tx_type: 'EXPENSE',
+      }),
+    );
+    heavyRefundBatch.set(
+      doc(memberDb, 'workspaces/ws_1/audit_logs/aud_tx_heavy_refund_post'),
+      txAuditLogDoc('ws_1', 'tx_heavy_refund', 'post', 'uid_member', 'm_member', {
+        action: 'POST_REFUND',
+      }),
+    );
+    heavyRefundBatch.update(doc(memberDb, 'workspaces/ws_1'), {
+      next_server_seq: currentSeq + 1,
+      updated_at: NOW,
+    });
+    await assertSucceeds(heavyRefundBatch.commit());
   });
 
   it('enforces multi-subgroup member updates (sub_group_ids) via canAdminUpdateMember and canSelfUpdateMember without member_secrets', async () => {
@@ -1654,7 +1885,19 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
   it('limits receipt_backups to members writing their own Drive pointer for an existing transaction', async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
-      await setDoc(doc(db, 'workspaces/ws_1'), baseWorkspaceDoc());
+      await setDoc(
+        doc(db, 'workspaces/ws_1'),
+        baseWorkspaceDoc({
+          member_uids: ['uid_owner', 'uid_approver', 'uid_member', 'uid_member2', 'uid_viewer'],
+          member_roles: {
+            uid_owner: 'OWNER',
+            uid_approver: 'APPROVER',
+            uid_member: 'MEMBER',
+            uid_member2: 'MEMBER',
+            uid_viewer: 'VIEWER',
+          },
+        }),
+      );
       await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
       await setDoc(doc(db, 'workspaces/ws_1/transactions/tx_1'), baseTxDoc({ receipt_filename: 'hoa-don.pdf' }));
     });
@@ -1677,6 +1920,21 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
     const memberDb = ctxFor('uid_member');
     await assertSucceeds(setDoc(doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_1'), record('uid_member')));
     await assertSucceeds(getDoc(doc(ctxFor('uid_viewer'), 'workspaces/ws_1/receipt_backups/tx_1')));
+
+    // Second MEMBER cannot overwrite uid_member's backup, while uid_member and OWNER can update it.
+    await assertFails(setDoc(doc(ctxFor('uid_member2'), 'workspaces/ws_1/receipt_backups/tx_1'), record('uid_member2')));
+    await assertSucceeds(
+      setDoc(
+        doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_1'),
+        record('uid_member', { file_name: 'updated-by-member.pdf' }),
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(ctxFor('uid_owner'), 'workspaces/ws_1/receipt_backups/tx_1'),
+        record('uid_owner', { file_name: 'updated-by-owner.pdf' }),
+      ),
+    );
 
     // Cannot claim someone else's upload, write as a viewer, point outside Google Drive, add fields, or delete.
     await assertFails(setDoc(doc(memberDb, 'workspaces/ws_1/receipt_backups/tx_1'), record('uid_owner')));
@@ -2232,17 +2490,17 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       );
     });
 
-    it('accepts the new config fields (AI-off list, contact email) and still rejects bad values', async () => {
+    it('splits public system_config/global from admin-only system_config/ai_access', async () => {
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
         await setDoc(doc(ctx.firestore(), 'system_admins/uid_ghost'), { active: true });
       });
       const admin = userCtx('uid_ghost');
+      const regularUser = userCtx('uid_regular');
       const config = {
         ai_enabled: true,
         ai_daily_limit: 25,
         ai_rpm_limit: 6,
         ai_primary_model: '',
-        ai_vip_uids: [],
         banner_enabled: false,
         banner_text_vi: '',
         banner_text_en: '',
@@ -2250,14 +2508,37 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
         updated_at: NOW,
         updated_by_uid: 'uid_ghost',
       };
-      const ref = doc(admin, 'system_config/global');
-      await assertSucceeds(setDoc(ref, config));
+      const globalRef = doc(admin, 'system_config/global');
+      await assertSucceeds(setDoc(globalRef, config));
       await assertSucceeds(
-        setDoc(ref, { ...config, ai_blocked_uids: ['uid_bad'], support_email: 'help@example.com' }),
+        setDoc(globalRef, { ...config, support_email: 'help@example.com' }),
       );
-      await assertFails(setDoc(ref, { ...config, support_email: 42 }));
-      await assertFails(setDoc(ref, { ...config, ai_blocked_uids: 'uid_bad' }));
-      await assertFails(setDoc(ref, { ...config, something_else: true }));
+      await assertSucceeds(getDoc(doc(regularUser, 'system_config/global')));
+      await assertFails(setDoc(globalRef, { ...config, support_email: 42 }));
+      await assertFails(setDoc(globalRef, { ...config, ai_vip_uids: [] }));
+      await assertFails(setDoc(globalRef, { ...config, ai_blocked_uids: ['uid_bad'] }));
+      await assertFails(setDoc(globalRef, { ...config, something_else: true }));
+
+      const aiAccessRef = doc(admin, 'system_config/ai_access');
+      await assertSucceeds(
+        setDoc(aiAccessRef, {
+          ai_vip_uids: ['uid_vip'],
+          ai_blocked_uids: ['uid_bad'],
+          updated_at: NOW,
+          updated_by_uid: 'uid_ghost',
+        }),
+      );
+      await assertSucceeds(getDoc(aiAccessRef));
+      await assertFails(getDoc(doc(regularUser, 'system_config/ai_access')));
+      await assertFails(
+        setDoc(doc(regularUser, 'system_config/ai_access'), {
+          ai_vip_uids: ['uid_regular'],
+          ai_blocked_uids: [],
+          updated_at: NOW,
+          updated_by_uid: 'uid_regular',
+        }),
+      );
+      await assertFails(setDoc(aiAccessRef, { ai_blocked_uids: 'uid_bad' }));
     });
   });
 
@@ -2579,6 +2860,103 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       await assertSucceeds(deleteDoc(doc(ownerDb, 'workspaces/ws_draft/audit_logs/aud_1')));
       await assertSucceeds(deleteDoc(doc(ownerDb, 'workspaces/ws_draft/members/mem_1')));
       await assertSucceeds(deleteDoc(doc(ownerDb, 'workspaces/ws_draft')));
+    });
+
+    it('allows OWNER to post SETTLEMENT_UNDO REFUND in a SETTLING cycle while denying regular REFUND or MEMBER write', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'workspaces/ws_settle_undo'), baseWorkspaceDoc({ id: 'ws_settle_undo' }));
+        await setDoc(
+          doc(db, 'workspaces/ws_settle_undo/cycles/cyc_settle'),
+          baseCycleDoc('SETTLING', { id: 'cyc_settle', workspace_id: 'ws_settle_undo' }),
+        );
+        await setDoc(
+          doc(db, 'workspaces/ws_settle_undo/members/m_owner'),
+          baseMemberDoc('m_owner', 'uid_owner', 'OWNER', { workspace_id: 'ws_settle_undo' }),
+        );
+        await setDoc(
+          doc(db, 'workspaces/ws_settle_undo/members/m_member'),
+          baseMemberDoc('m_member', 'uid_member', 'MEMBER', { workspace_id: 'ws_settle_undo' }),
+        );
+        await setDoc(
+          doc(db, 'workspaces/ws_settle_undo/transactions/tx_contrib_parent'),
+          baseTxDoc({
+            id: 'tx_contrib_parent',
+            workspace_id: 'ws_settle_undo',
+            cycle_id: 'cyc_settle',
+            tx_type: 'CONTRIBUTION',
+            payer_member_id: 'm_member',
+            split_mode: 'NONE',
+            splits: [],
+          }),
+        );
+      });
+
+      const ownerDb = testEnv
+        .authenticatedContext('uid_owner', { email: 'owner@example.com', email_verified: true })
+        .firestore();
+      const memberDb = testEnv
+        .authenticatedContext('uid_member', { email: 'mem@example.com', email_verified: true })
+        .firestore();
+
+      await assertSucceeds(
+        setDoc(
+          doc(ownerDb, 'workspaces/ws_settle_undo/transactions/tx_undo_1'),
+          baseTxDoc({
+            id: 'tx_undo_1',
+            workspace_id: 'ws_settle_undo',
+            cycle_id: 'cyc_settle',
+            server_seq: 2,
+            tx_type: 'REFUND',
+            system_kind: 'SETTLEMENT_UNDO',
+            parent_transaction_id: 'tx_contrib_parent',
+            parent_tx_type: 'CONTRIBUTION',
+            payer_member_id: 'm_member',
+            split_mode: 'NONE',
+            splits: [],
+          }),
+        ),
+      );
+      await assertFails(
+        setDoc(
+          doc(ownerDb, 'workspaces/ws_settle_undo/transactions/tx_reg_refund'),
+          baseTxDoc({
+            id: 'tx_reg_refund',
+            workspace_id: 'ws_settle_undo',
+            cycle_id: 'cyc_settle',
+            server_seq: 3,
+            tx_type: 'REFUND',
+            system_kind: '',
+            parent_transaction_id: 'tx_contrib_parent',
+            parent_tx_type: 'CONTRIBUTION',
+            payer_member_id: 'm_member',
+            split_mode: 'NONE',
+            splits: [],
+          }),
+        ),
+      );
+      await assertFails(
+        postTxWithAudit(
+          memberDb,
+          baseTxDoc({
+            id: 'tx_mem_undo',
+            workspace_id: 'ws_settle_undo',
+            cycle_id: 'cyc_settle',
+            server_seq: 3,
+            tx_type: 'REFUND',
+            system_kind: 'SETTLEMENT_UNDO',
+            parent_transaction_id: 'tx_contrib_parent',
+            parent_tx_type: 'CONTRIBUTION',
+            payer_member_id: 'm_member',
+            split_mode: 'NONE',
+            splits: [],
+            status: 'PENDING',
+            created_by_uid: 'uid_member',
+            created_by_member_id: 'm_member',
+            approved_by_member_id: '',
+          }),
+        ),
+      );
     });
   });
 });

@@ -1,7 +1,6 @@
 import {
   collection,
   doc,
-  getDoc,
   getDocs,
   query,
   runTransaction,
@@ -293,16 +292,14 @@ export function isCappedParentChild(txType: TxType, parentTransactionId?: string
 }
 
 /**
- * Đọc từ máy chủ tổng các khoản hoàn (hoặc hoàn ứng) đã ghi cho một giao dịch gốc, không dựa vào
- * danh sách đang có trên màn hình (danh sách đó có thể thiếu kỳ khác hoặc đã cũ).
+ * Đọc từ máy chủ tổng các khoản hoàn / hoàn ứng / hoàn tác chuyển quỹ đã ghi cho một giao dịch gốc,
+ * cộng gộp cả nhánh APPROVED lẫn PENDING (kể cả SETTLE_ADVANCE + REFUND chung một khoản Tạm ứng).
  */
-async function fetchCappedChildrenTotal(params: {
+async function fetchCappedChildrenTotals(params: {
   workspaceId: string;
   parentTransactionId: string;
-  txType: TxType;
-  includePending: boolean;
   excludeTxId?: string;
-}): Promise<number> {
+}): Promise<{ all: number; approved: number }> {
   const snap = await getDocs(
     query(
       collection(db, "workspaces", params.workspaceId, "transactions"),
@@ -310,15 +307,20 @@ async function fetchCappedChildrenTotal(params: {
       where("parent_transaction_id", "==", params.parentTransactionId),
     ),
   );
-  return snap.docs
-    .map((d) => d.data() as LedgerTransaction)
-    .filter(
-      (t) =>
-        t.id !== params.excludeTxId &&
-        t.tx_type === params.txType &&
-        (t.status === "APPROVED" || (params.includePending && t.status === "PENDING")),
-    )
-    .reduce((acc, t) => acc + t.base_amount, 0);
+  let all = 0;
+  let approved = 0;
+  for (const d of snap.docs) {
+    const t = d.data() as LedgerTransaction;
+    if (t.id === params.excludeTxId) continue;
+    if (!isCappedParentChild(t.tx_type, t.parent_transaction_id)) continue;
+    if (t.status === "APPROVED") {
+      approved += t.base_amount;
+      all += t.base_amount;
+    } else if (t.status === "PENDING") {
+      all += t.base_amount;
+    }
+  }
+  return { all, approved };
 }
 
 /** Một cách kiểm tra chung cho lúc ghi và lúc duyệt: tổng các khoản con không vượt giao dịch gốc. */
@@ -353,12 +355,14 @@ export function assertWithinParentCap(params: {
  * Cách ghi sổ chung duy nhất: ghi một hoặc nhiều bút toán (kèm các thay đổi đi theo) trong
  * MỘT lần ghi Firestore. Nếu mạng rớt giữa chừng thì không có gì được ghi, thử lại an toàn.
  * - guard: đọc / kiểm tra thêm trước khi ghi (vd. kỳ nguồn chưa khóa sổ). Ném LedgerGuardError để dừng.
+ * - beforeWrites: ghi các khóa bổ sung trước khi ghi bút toán (chỉ chạy sau khi tất cả lệnh đọc đã xong).
  * - extraWrites: các thay đổi khác cần ghi cùng lúc (vd. tạo kỳ mới, đánh dấu nợ đã thu).
  */
 export async function commitLedgerEntries(options: {
   workspace: Workspace;
   entries: PostLedgerTransactionParams[];
   guard?: (transaction: LedgerTransactionHandle) => Promise<void>;
+  beforeWrites?: (transaction: LedgerTransactionHandle) => void;
   extraWrites?: (transaction: LedgerTransactionHandle, committedTxs: LedgerTransaction[]) => void;
 }): Promise<LedgerTransaction[]> {
   const workspace = options.workspace;
@@ -373,22 +377,19 @@ export async function commitLedgerEntries(options: {
     ? `workspaces/${workspace.id}/transactions/${prepared[0].txId}`
     : `workspaces/${workspace.id}`;
 
-  // Tổng các khoản hoàn / hoàn ứng / hoàn tác chuyển quỹ đã có cho từng giao dịch gốc, đọc từ máy chủ trước khi ghi.
-  const priorChildTotals = new Map<string, number>();
+  // Tổng các khoản con đã có theo từng giao dịch gốc (gộp mọi loại hoàn/hoàn ứng/hoàn tác), đọc trước khi ghi.
+  const priorAllByParent = new Map<string, number>();
+  const priorApprovedByParent = new Map<string, number>();
   for (const entry of prepared) {
     const parentId = entry.params.parentTransactionId;
     if (!parentId || !isCappedParentChild(entry.params.txType, parentId)) continue;
-    const key = `${entry.params.txType}:${parentId}`;
-    if (priorChildTotals.has(key)) continue;
-    priorChildTotals.set(
-      key,
-      await fetchCappedChildrenTotal({
-        workspaceId: workspace.id,
-        parentTransactionId: parentId,
-        txType: entry.params.txType,
-        includePending: true,
-      }),
-    );
+    if (priorAllByParent.has(parentId)) continue;
+    const totals = await fetchCappedChildrenTotals({
+      workspaceId: workspace.id,
+      parentTransactionId: parentId,
+    });
+    priorAllByParent.set(parentId, totals.all);
+    priorApprovedByParent.set(parentId, totals.approved);
   }
 
   try {
@@ -408,18 +409,34 @@ export async function commitLedgerEntries(options: {
           existingByTxId.set(entry.txId, existingTxSnap.data() as LedgerTransaction);
         }
       }
-      if (existingByTxId.size === prepared.length && prepared.length > 0 && !options.extraWrites) {
+      if (
+        existingByTxId.size === prepared.length &&
+        prepared.length > 0 &&
+        !options.extraWrites &&
+        !options.beforeWrites
+      ) {
         return prepared.map((e) => existingByTxId.get(e.txId)!);
       }
 
       if (options.guard) await options.guard(transaction);
 
+      const batchAllByParent = new Map(priorAllByParent);
+      const batchApprovedByParent = new Map(priorApprovedByParent);
+      const lockStates = new Map<
+        string,
+        {
+          ref: ReturnType<typeof doc>;
+          exists: boolean;
+          total: number;
+          approved: number;
+          lastTxId: string;
+          lastTxType: TxType;
+        }
+      >();
+      const touchedLockParents = new Set<string>();
       const parentTypes: Array<TxType | ''> = [];
-      const shouldWriteReversalLock: boolean[] = [];
-      const lockedParentIdsInBatch = new Set<string>();
       for (const entry of prepared) {
         let detectedParentType: TxType | '' = '';
-        let willWriteReversalLock = false;
         if (entry.parentRef) {
           const parentSnap = await transaction.get(entry.parentRef);
           if (!parentSnap.exists()) {
@@ -438,31 +455,67 @@ export async function commitLedgerEntries(options: {
             throw new Error("Số tiền hoàn không được vượt quá số tiền của giao dịch gốc.");
           }
           if (entry.reversalLockRef) {
-            const existingReversalLock = await transaction.get(entry.reversalLockRef);
-            if (existingReversalLock.exists() || lockedParentIdsInBatch.has(parentData.id)) {
-              throw new LedgerGuardError("Giao dịch này đã được hoàn tác / hoàn ứng đủ 100% trước đó.");
+            let lockState = lockStates.get(parentData.id);
+            if (!lockState) {
+              const existingReversalLock = await transaction.get(entry.reversalLockRef);
+              if (existingReversalLock.exists()) {
+                const lockData = existingReversalLock.data() as Record<string, unknown>;
+                if (typeof lockData.total_amount !== "number") {
+                  throw new LedgerGuardError("Giao dịch này đã được hoàn tác / hoàn ứng đủ 100% trước đó.");
+                }
+                lockState = {
+                  ref: entry.reversalLockRef,
+                  exists: true,
+                  total: Number(lockData.total_amount),
+                  approved: Number(lockData.approved_amount ?? 0),
+                  lastTxId: String(lockData.transaction_id || ""),
+                  lastTxType: (lockData.tx_type as TxType) || entry.params.txType,
+                };
+              } else {
+                lockState = {
+                  ref: entry.reversalLockRef,
+                  exists: false,
+                  total: 0,
+                  approved: 0,
+                  lastTxId: "",
+                  lastTxType: entry.params.txType,
+                };
+              }
+              lockStates.set(parentData.id, lockState);
             }
-          }
-          if (cappedChild) {
-            const key = `${entry.params.txType}:${parentData.id}`;
-            const prior = priorChildTotals.get(key) ?? 0;
+            if (cappedChild && !existingByTxId.has(entry.txId)) {
+              const effectivePrior = Math.max(batchAllByParent.get(parentData.id) ?? 0, lockState.total);
+              const effectivePriorApproved = Math.max(
+                batchApprovedByParent.get(parentData.id) ?? 0,
+                lockState.approved,
+              );
+              assertWithinParentCap({
+                txType: entry.params.txType,
+                parentAmount: parentData.base_amount,
+                priorTotal: effectivePrior,
+                amount: entry.baseAmt,
+              });
+              // Nhiều khoản con cho cùng một giao dịch gốc trong cùng lần ghi cũng được cộng dồn vào lock.
+              lockState.total = effectivePrior + entry.baseAmt;
+              lockState.approved = effectivePriorApproved + (entry.needsApproval ? 0 : entry.baseAmt);
+              lockState.lastTxId = entry.txId;
+              lockState.lastTxType = entry.params.txType;
+              batchAllByParent.set(parentData.id, lockState.total);
+              batchApprovedByParent.set(parentData.id, lockState.approved);
+              touchedLockParents.add(parentData.id);
+            }
+          } else if (cappedChild && !existingByTxId.has(entry.txId)) {
+            const effectivePrior = batchAllByParent.get(parentData.id) ?? 0;
             assertWithinParentCap({
               txType: entry.params.txType,
               parentAmount: parentData.base_amount,
-              priorTotal: prior,
+              priorTotal: effectivePrior,
               amount: entry.baseAmt,
             });
-            // Nhiều khoản con cho cùng một giao dịch gốc trong cùng lần ghi cũng được cộng dồn.
-            const nextTotal = prior + entry.baseAmt;
-            priorChildTotals.set(key, nextTotal);
-            if (entry.reversalLockRef && nextTotal >= parentData.base_amount) {
-              willWriteReversalLock = true;
-              lockedParentIdsInBatch.add(parentData.id);
-            }
+            batchAllByParent.set(parentData.id, effectivePrior + entry.baseAmt);
           }
         }
         parentTypes.push(detectedParentType);
-        shouldWriteReversalLock.push(willWriteReversalLock);
 
         if (entry.einvoiceRef) {
           const existingLock = await transaction.get(entry.einvoiceRef);
@@ -473,6 +526,8 @@ export async function commitLedgerEntries(options: {
           }
         }
       }
+
+      options.beforeWrites?.(transaction);
 
       // Cả lô dùng chung một số thứ tự: luật Firestore chỉ cho tăng next_server_seq thêm 1 mỗi lần ghi.
       const seq = Math.max(1, currentSeq);
@@ -548,18 +603,33 @@ export async function commitLedgerEntries(options: {
             created_at: now,
           });
         }
-        if (shouldWriteReversalLock[idx] && entry.reversalLockRef && entry.params.parentTransactionId) {
-          transaction.set(entry.reversalLockRef, {
-            id: entry.params.parentTransactionId,
-            workspace_id: workspace.id,
-            parent_transaction_id: entry.params.parentTransactionId,
-            transaction_id: entry.txId,
-            tx_type: entry.params.txType,
-            created_at: now,
-          });
-        }
         return tx;
       });
+      for (const parentId of touchedLockParents) {
+        const lockState = lockStates.get(parentId);
+        if (!lockState) continue;
+        if (!lockState.exists) {
+          transaction.set(lockState.ref, {
+            id: parentId,
+            workspace_id: workspace.id,
+            parent_transaction_id: parentId,
+            transaction_id: lockState.lastTxId,
+            tx_type: lockState.lastTxType,
+            total_amount: lockState.total,
+            approved_amount: lockState.approved,
+            created_at: now,
+            updated_at: now,
+          });
+        } else {
+          transaction.update(lockState.ref, {
+            transaction_id: lockState.lastTxId,
+            tx_type: lockState.lastTxType,
+            total_amount: lockState.total,
+            approved_amount: lockState.approved,
+            updated_at: now,
+          });
+        }
+      }
       if (wroteAnyNewTx) {
         transaction.update(wsRef, {
           next_server_seq: currentSeq + 1,
@@ -642,50 +712,25 @@ export async function reviewPendingTransaction(params: {
   });
   const path = `workspaces/${params.workspaceId}/transactions/${params.tx.id}`;
   const txRef = doc(db, 'workspaces', params.workspaceId, 'transactions', params.tx.id);
-  if (
-    params.decision === 'APPROVED' &&
-    params.tx.parent_transaction_id &&
-    isCappedParentChild(params.tx.tx_type, params.tx.parent_transaction_id)
-  ) {
-    // Kiểm tra lại lúc duyệt: hai yêu cầu hoàn cùng chờ duyệt không được cộng vượt giao dịch gốc.
-    const parentRef = doc(db, 'workspaces', params.workspaceId, 'transactions', params.tx.parent_transaction_id);
-    const [parentSnap, priorApproved] = await Promise.all([
-      getDoc(parentRef),
-      fetchCappedChildrenTotal({
-        workspaceId: params.workspaceId,
-        parentTransactionId: params.tx.parent_transaction_id,
-        txType: params.tx.tx_type,
-        includePending: false,
-        excludeTxId: params.tx.id,
-      }),
-    ]);
-    if (!parentSnap.exists()) {
-      throw new Error("Không tìm thấy giao dịch gốc để thực hiện hoàn tác / hoàn tiền / hoàn ứng.");
-    }
-    const parentData = parentSnap.data() as LedgerTransaction;
-    if (parentData.status !== 'APPROVED') {
-      throw new Error("Chỉ có thể hoàn tác, hoàn tiền hoặc hoàn ứng đối với giao dịch đã được duyệt.");
-    }
-    assertWithinParentCap({
-      txType: params.tx.tx_type,
-      parentAmount: parentData.base_amount,
-      priorTotal: priorApproved,
-      amount: params.tx.base_amount,
-    });
-  }
+  const isCapped = isCappedParentChild(params.tx.tx_type, params.tx.parent_transaction_id);
+  const priorTotals =
+    params.decision === 'APPROVED' && isCapped
+      ? await fetchCappedChildrenTotals({
+          workspaceId: params.workspaceId,
+          parentTransactionId: params.tx.parent_transaction_id,
+          excludeTxId: params.tx.id,
+        })
+      : { all: 0, approved: 0 };
+
   const oldLockKey =
     params.decision === 'REJECTED'
       ? buildEInvoiceLockKey(params.tx.e_invoice_tax_code, params.tx.e_invoice_number)
       : '';
-  const reversalLockParentId =
-    params.decision === 'REJECTED' &&
-    isCappedParentChild(params.tx.tx_type, params.tx.parent_transaction_id)
-      ? params.tx.parent_transaction_id
-      : '';
+  const now = nowIso();
   const statusPatch = {
     status: params.decision,
     approved_by_member_id: params.approver.id,
-    updated_at: nowIso(),
+    updated_at: now,
   };
   // Nhật ký duyệt/từ chối ghi cùng lần với việc đổi trạng thái.
   const auditId = auditLogIdFor(params.tx.id, params.decision === 'APPROVED' ? 'approve' : 'reject');
@@ -703,41 +748,136 @@ export async function reviewPendingTransaction(params: {
     },
     auditId,
   );
-  const commitStatusWithAudit = async () => {
-    const batch = writeBatch(db);
-    batch.update(txRef, statusPatch);
-    batch.set(auditDocRef, auditLog);
-    await batch.commit();
-  };
+
   try {
-    if (oldLockKey || reversalLockParentId) {
-      const einvoiceLockRef = oldLockKey
-        ? doc(db, 'workspaces', params.workspaceId, 'einvoice_index', oldLockKey)
-        : null;
-      const reversalLockRef = reversalLockParentId
-        ? doc(db, 'workspaces', params.workspaceId, 'reversal_locks', reversalLockParentId)
-        : null;
-      try {
-        await runTransaction(db, async (transaction) => {
-          const einvoiceSnap = einvoiceLockRef ? await transaction.get(einvoiceLockRef) : null;
-          const reversalSnap = reversalLockRef ? await transaction.get(reversalLockRef) : null;
-          transaction.update(txRef, statusPatch);
-          transaction.set(auditDocRef, auditLog);
-          if (einvoiceLockRef && einvoiceSnap?.exists() && einvoiceSnap.data()?.transaction_id === params.tx.id) {
+    if (isCapped || oldLockKey) {
+      await runTransaction(db, async (transaction) => {
+        const txSnap = await transaction.get(txRef);
+        if (!txSnap.exists() || (txSnap.data() as LedgerTransaction).status !== 'PENDING') {
+          throw new LedgerGuardError('Chỉ có thể duyệt hoặc từ chối giao dịch đang chờ duyệt.');
+        }
+        const liveTx = txSnap.data() as LedgerTransaction;
+        const liveIsCapped = isCappedParentChild(liveTx.tx_type, liveTx.parent_transaction_id);
+        const parentRef =
+          params.decision === 'APPROVED' && liveIsCapped
+            ? doc(db, 'workspaces', params.workspaceId, 'transactions', liveTx.parent_transaction_id)
+            : null;
+        const reversalLockRef = liveIsCapped
+          ? doc(db, 'workspaces', params.workspaceId, 'reversal_locks', liveTx.parent_transaction_id)
+          : null;
+        const liveOldLockKey =
+          params.decision === 'REJECTED'
+            ? buildEInvoiceLockKey(liveTx.e_invoice_tax_code, liveTx.e_invoice_number)
+            : '';
+        const einvoiceLockRef = liveOldLockKey
+          ? doc(db, 'workspaces', params.workspaceId, 'einvoice_index', liveOldLockKey)
+          : null;
+
+        const parentSnap = parentRef ? await transaction.get(parentRef) : null;
+        const reversalSnap = reversalLockRef ? await transaction.get(reversalLockRef) : null;
+        const einvoiceSnap = einvoiceLockRef ? await transaction.get(einvoiceLockRef) : null;
+
+        let lockData: Record<string, unknown> | undefined;
+        let isLegacyLock = false;
+        let lockTotal = 0;
+        let lockApproved = 0;
+        let nextApproved = 0;
+        let nextTotal = 0;
+
+        if (params.decision === 'APPROVED' && liveIsCapped) {
+          if (!parentSnap || !parentSnap.exists()) {
+            throw new LedgerGuardError('Không tìm thấy giao dịch gốc để thực hiện hoàn tác / hoàn tiền / hoàn ứng.');
+          }
+          const parentData = parentSnap.data() as LedgerTransaction;
+          if (parentData.status !== 'APPROVED') {
+            throw new LedgerGuardError('Chỉ có thể hoàn tác, hoàn tiền hoặc hoàn ứng đối với giao dịch đã được duyệt.');
+          }
+          lockData = reversalSnap?.exists() ? (reversalSnap.data() as Record<string, unknown>) : undefined;
+          isLegacyLock = Boolean(lockData && typeof lockData.total_amount !== 'number');
+          if (isLegacyLock && lockData?.transaction_id !== liveTx.id) {
+            throw new LedgerGuardError('Giao dịch này đã được hoàn tác / hoàn ứng đủ 100% trước đó.');
+          }
+          lockTotal = lockData && typeof lockData.total_amount === 'number' ? Number(lockData.total_amount) : 0;
+          lockApproved = lockData && typeof lockData.approved_amount === 'number' ? Number(lockData.approved_amount) : 0;
+          const effectivePriorApproved = Math.max(priorTotals.approved, lockApproved);
+          assertWithinParentCap({
+            txType: liveTx.tx_type,
+            parentAmount: parentData.base_amount,
+            priorTotal: effectivePriorApproved,
+            amount: liveTx.base_amount,
+          });
+          nextApproved = effectivePriorApproved + liveTx.base_amount;
+          nextTotal = Math.min(
+            parentData.base_amount,
+            Math.max(lockTotal, nextApproved, priorTotals.all + liveTx.base_amount),
+          );
+        }
+
+        transaction.update(txRef, statusPatch);
+        transaction.set(auditDocRef, auditLog);
+
+        if (params.decision === 'APPROVED' && liveIsCapped && reversalLockRef && !isLegacyLock) {
+          if (!reversalSnap?.exists()) {
+            transaction.set(reversalLockRef, {
+              id: liveTx.parent_transaction_id,
+              workspace_id: params.workspaceId,
+              parent_transaction_id: liveTx.parent_transaction_id,
+              transaction_id: liveTx.id,
+              tx_type: liveTx.tx_type,
+              total_amount: nextTotal,
+              approved_amount: nextApproved,
+              created_at: now,
+              updated_at: now,
+            });
+          } else {
+            transaction.update(reversalLockRef, {
+              total_amount: nextTotal,
+              approved_amount: nextApproved,
+              transaction_id: liveTx.id,
+              tx_type: liveTx.tx_type,
+              updated_at: now,
+            });
+          }
+        } else if (params.decision === 'REJECTED') {
+          if (einvoiceLockRef && einvoiceSnap?.exists() && einvoiceSnap.data()?.transaction_id === liveTx.id) {
             transaction.delete(einvoiceLockRef);
           }
-          if (reversalLockRef && reversalSnap?.exists() && reversalSnap.data()?.transaction_id === params.tx.id) {
-            transaction.delete(reversalLockRef);
+          if (reversalLockRef && reversalSnap?.exists()) {
+            const rejLock = reversalSnap.data() as Record<string, unknown>;
+            if (typeof rejLock.total_amount !== 'number') {
+              if (rejLock.transaction_id === liveTx.id) {
+                transaction.delete(reversalLockRef);
+              }
+            } else {
+              const curApproved = Number(rejLock.approved_amount ?? 0);
+              const updatedTotal = Math.max(curApproved, Number(rejLock.total_amount) - liveTx.base_amount);
+              if (updatedTotal === 0 && curApproved === 0 && rejLock.transaction_id === liveTx.id) {
+                transaction.delete(reversalLockRef);
+              } else {
+                transaction.update(reversalLockRef, {
+                  total_amount: updatedTotal,
+                  approved_amount: curApproved,
+                  transaction_id: liveTx.id,
+                  updated_at: now,
+                });
+              }
+            }
           }
-        });
-      } catch {
-        // Fallback if deployed Firestore rules still disallow deleting lock docs
-        await commitStatusWithAudit();
-      }
+        }
+      });
     } else {
-      await commitStatusWithAudit();
+      const batch = writeBatch(db);
+      batch.update(txRef, statusPatch);
+      batch.set(auditDocRef, auditLog);
+      await batch.commit();
     }
   } catch (err) {
+    if (
+      err instanceof LedgerGuardError ||
+      (err instanceof Error && PASSTHROUGH_ERROR_PREFIXES.some((prefix) => err.message.startsWith(prefix)))
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -793,6 +933,16 @@ export async function updatePendingTransaction(params: {
   const cleanInv = (params.eInvoiceNumber ?? '').trim().slice(0, 64);
   const oldLockKey = buildEInvoiceLockKey(params.tx.e_invoice_tax_code, params.tx.e_invoice_number);
   const newLockKey = buildEInvoiceLockKey(cleanTax, cleanInv);
+  const isCapped = isCappedParentChild(params.tx.tx_type, params.tx.parent_transaction_id);
+  const priorOthers = isCapped
+    ? (
+        await fetchCappedChildrenTotals({
+          workspaceId: params.workspace.id,
+          parentTransactionId: params.tx.parent_transaction_id,
+          excludeTxId: params.tx.id,
+        })
+      ).all
+    : 0;
 
   const now = nowIso();
   const path = `workspaces/${params.workspace.id}/transactions/${params.tx.id}`;
@@ -821,6 +971,51 @@ export async function updatePendingTransaction(params: {
       }
 
       const oldSnap = oldLockRef ? await transaction.get(oldLockRef) : null;
+      const txSnap = await transaction.get(txRef);
+      if (!txSnap.exists() || (txSnap.data() as LedgerTransaction).status !== 'PENDING') {
+        throw new LedgerGuardError('Chỉ có thể chỉnh sửa giao dịch khi còn ở trạng thái Chờ duyệt.');
+      }
+      const liveTx = txSnap.data() as LedgerTransaction;
+      const liveIsCapped = isCappedParentChild(liveTx.tx_type, liveTx.parent_transaction_id);
+      const parentRef = liveIsCapped
+        ? doc(db, 'workspaces', params.workspace.id, 'transactions', liveTx.parent_transaction_id)
+        : null;
+      const reversalLockRef = liveIsCapped
+        ? doc(db, 'workspaces', params.workspace.id, 'reversal_locks', liveTx.parent_transaction_id)
+        : null;
+
+      const parentSnap = parentRef ? await transaction.get(parentRef) : null;
+      const reversalSnap = reversalLockRef ? await transaction.get(reversalLockRef) : null;
+
+      let isLegacyLock = false;
+      let nextLockTotal = 0;
+      let nextLockApproved = 0;
+
+      if (liveIsCapped) {
+        if (!parentSnap || !parentSnap.exists()) {
+          throw new LedgerGuardError('Không tìm thấy giao dịch gốc để thực hiện hoàn tác / hoàn tiền / hoàn ứng.');
+        }
+        const parentData = parentSnap.data() as LedgerTransaction;
+        if (parentData.status !== 'APPROVED') {
+          throw new LedgerGuardError('Chỉ có thể hoàn tác, hoàn tiền hoặc hoàn ứng đối với giao dịch đã được duyệt.');
+        }
+        const lockData = reversalSnap?.exists() ? (reversalSnap.data() as Record<string, unknown>) : undefined;
+        isLegacyLock = Boolean(lockData && typeof lockData.total_amount !== 'number');
+        if (isLegacyLock && lockData?.transaction_id !== liveTx.id) {
+          throw new LedgerGuardError('Giao dịch này đã được hoàn tác / hoàn ứng đủ 100% trước đó.');
+        }
+        const lockTotal = lockData && typeof lockData.total_amount === 'number' ? Number(lockData.total_amount) : 0;
+        const lockApproved = lockData && typeof lockData.approved_amount === 'number' ? Number(lockData.approved_amount) : 0;
+        const effectivePrior = Math.max(priorOthers, Math.max(lockApproved, lockTotal - liveTx.base_amount));
+        assertWithinParentCap({
+          txType: liveTx.tx_type,
+          parentAmount: parentData.base_amount,
+          priorTotal: effectivePrior,
+          amount: baseAmt,
+        });
+        nextLockTotal = effectivePrior + baseAmt;
+        nextLockApproved = lockApproved;
+      }
 
       transaction.update(txRef, {
         title: cleanTitle,
@@ -860,6 +1055,29 @@ export async function updatePendingTransaction(params: {
       if (oldLockRef && oldSnap?.exists() && oldSnap.data()?.transaction_id === params.tx.id) {
         transaction.delete(oldLockRef);
       }
+      if (liveIsCapped && reversalLockRef && !isLegacyLock) {
+        if (!reversalSnap?.exists()) {
+          transaction.set(reversalLockRef, {
+            id: liveTx.parent_transaction_id,
+            workspace_id: params.workspace.id,
+            parent_transaction_id: liveTx.parent_transaction_id,
+            transaction_id: liveTx.id,
+            tx_type: liveTx.tx_type,
+            total_amount: nextLockTotal,
+            approved_amount: nextLockApproved,
+            created_at: now,
+            updated_at: now,
+          });
+        } else {
+          transaction.update(reversalLockRef, {
+            total_amount: nextLockTotal,
+            approved_amount: nextLockApproved,
+            transaction_id: liveTx.id,
+            tx_type: liveTx.tx_type,
+            updated_at: now,
+          });
+        }
+      }
       const auditLog = buildAuditLog({
         workspaceId: params.workspace.id,
         actorMemberId: params.actorMember.id,
@@ -874,7 +1092,10 @@ export async function updatePendingTransaction(params: {
     });
 
   } catch (err) {
-    if (err instanceof Error && err.message.startsWith('Hóa đơn điện tử trùng lặp:')) {
+    if (
+      err instanceof LedgerGuardError ||
+      (err instanceof Error && PASSTHROUGH_ERROR_PREFIXES.some((prefix) => err.message.startsWith(prefix)))
+    ) {
       throw err;
     }
     handleFirestoreError(err, OperationType.UPDATE, path);

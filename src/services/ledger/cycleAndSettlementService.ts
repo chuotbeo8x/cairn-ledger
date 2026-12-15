@@ -37,7 +37,9 @@ import {
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
+  auditLogRef,
   BatchOp,
+  buildAuditLog,
   commitBatchOperations,
   nowIso,
 } from "./shared.ts";
@@ -553,20 +555,12 @@ export async function undoPaidSettlementSync(params: {
     (params.workspace.member_uids?.length ?? 0) > 1
   );
   const undoMarker = `[UNDO_STL:${params.item.id}]`;
-  let reversedCount = 0;
+  const entries: PostLedgerTransactionParams[] = [];
 
-  // Group by target cycle so SETTLING cycles with CONTRIBUTION refunds are handled cleanly
-  const byCycle = new Map<string, LedgerTransaction[]>();
   for (const tx of activeSynced) {
-    const arr = byCycle.get(tx.cycle_id) || [];
-    arr.push(tx);
-    byCycle.set(tx.cycle_id, arr);
-  }
-
-  for (const [targetCycleId, txs] of byCycle.entries()) {
     const targetCycle =
-      params.cycles?.find((c) => c.id === targetCycleId) ||
-      (params.cycle.id === targetCycleId ? params.cycle : undefined);
+      params.cycles?.find((c) => c.id === tx.cycle_id) ||
+      (params.cycle.id === tx.cycle_id ? params.cycle : undefined);
     if (!targetCycle) {
       throw new Error('Không tìm thấy kỳ quỹ chứa bút toán cần hoàn tác.');
     }
@@ -576,115 +570,105 @@ export async function undoPaidSettlementSync(params: {
       );
     }
 
-    const needsTempOpen =
-      targetCycle.status === 'SETTLING' && txs.some((t) => t.tx_type === 'CONTRIBUTION');
-    const cycleRef = doc(db, 'workspaces', params.workspace.id, 'cycles', targetCycle.id);
-
-    if (needsTempOpen) {
-      await updateDoc(cycleRef, { status: 'OPEN' });
-    }
-
-    try {
-      const effectiveCycle: Cycle = needsTempOpen
-        ? { ...targetCycle, status: 'OPEN' }
-        : targetCycle;
-
-      for (const tx of txs) {
-        if (tx.tx_type === 'CONTRIBUTION') {
-          await postLedgerTransaction({
-            workspace: params.workspace,
-            cycle: effectiveCycle,
-            actorMember: params.actor,
-            txType: 'REFUND',
-            title: `Hoàn tác ghi sổ: ${tx.title}`,
-            notes: `Hoàn tác lệnh quyết toán ghi nhầm ${undoMarker}`,
-            payerMemberId: tx.payer_member_id,
-            fundId: tx.fund_id,
-            paymentAccountId: tx.payment_account_id,
-            originalAmount: tx.original_amount,
-            originalCurrency: tx.original_currency,
-            exchangeRate: tx.exchange_rate || 1,
-            baseAmount: tx.base_amount,
-            splitMode: 'NONE',
-            splits: [],
-            parentTransactionId: tx.id,
-            systemKind: 'SETTLEMENT_UNDO',
-            forceApproved: canForceApprove,
-          });
-          reversedCount += 1;
-        } else if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_OUT') {
-          const toLabel = tx.title.replace(/^Chi quyết toán từ Quỹ\s*➔\s*/i, '').trim();
-          await postLedgerTransaction({
-            workspace: params.workspace,
-            cycle: effectiveCycle,
-            actorMember: params.actor,
-            txType: 'TRANSFER',
-            title: `Hoàn tác chi quyết toán: ${toLabel}`,
-            notes: `Hoàn tác chi quyết toán ghi nhầm ${undoMarker}`,
-            payerMemberId: SYSTEM_POOL_ID,
-            fundId: tx.fund_id,
-            paymentAccountId: tx.payment_account_id,
-            originalAmount: tx.original_amount,
-            originalCurrency: tx.original_currency,
-            exchangeRate: tx.exchange_rate || 1,
-            baseAmount: tx.base_amount,
-            splitMode: 'NONE',
-            splits: [],
-            parentTransactionId: tx.id,
-            transferTag: 'CARRY_OVER_OUT',
-            systemKind: 'SETTLEMENT_UNDO',
-            forceApproved: canForceApprove,
-            allowSettling: true,
-          });
-          reversedCount += 1;
-        } else if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_IN') {
-          await postLedgerTransaction({
-            workspace: params.workspace,
-            cycle: effectiveCycle,
-            actorMember: params.actor,
-            txType: 'TRANSFER',
-            title: `Hoàn tác ghi sổ: ${tx.title}`,
-            notes: `Hoàn tác công nợ quyết toán ghi nhầm ${undoMarker}`,
-            payerMemberId: tx.payer_member_id,
-            fundId: tx.fund_id,
-            paymentAccountId: tx.payment_account_id,
-            originalAmount: tx.original_amount,
-            originalCurrency: tx.original_currency,
-            exchangeRate: tx.exchange_rate || 1,
-            baseAmount: tx.base_amount,
-            splitMode: tx.splits.length > 0 ? 'EXACT_AMOUNT' : 'NONE',
-            splits: tx.splits.map((s) => ({
-              member_id: s.member_id,
-              weight: s.weight,
-              amount: -Math.round(s.amount),
-            })),
-            parentTransactionId: tx.id,
-            transferTag: 'CARRY_OVER_IN',
-            systemKind: 'SETTLEMENT_UNDO',
-            forceApproved: canForceApprove,
-            allowSettling: true,
-          });
-          reversedCount += 1;
-        }
-      }
-    } finally {
-      if (needsTempOpen) {
-        await updateDoc(cycleRef, { status: 'SETTLING' });
-      }
+    if (tx.tx_type === 'CONTRIBUTION') {
+      entries.push({
+        workspace: params.workspace,
+        cycle: targetCycle,
+        actorMember: params.actor,
+        txType: 'REFUND',
+        title: `Hoàn tác ghi sổ: ${tx.title}`,
+        notes: `Hoàn tác lệnh quyết toán ghi nhầm ${undoMarker}`,
+        payerMemberId: tx.payer_member_id,
+        fundId: tx.fund_id,
+        paymentAccountId: tx.payment_account_id,
+        originalAmount: tx.original_amount,
+        originalCurrency: tx.original_currency,
+        exchangeRate: tx.exchange_rate || 1,
+        baseAmount: tx.base_amount,
+        splitMode: 'NONE',
+        splits: [],
+        parentTransactionId: tx.id,
+        systemKind: 'SETTLEMENT_UNDO',
+        forceApproved: canForceApprove,
+        allowSettling: true,
+      });
+    } else if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_OUT') {
+      const toLabel = tx.title.replace(/^Chi quyết toán từ Quỹ\s*➔\s*/i, '').trim();
+      entries.push({
+        workspace: params.workspace,
+        cycle: targetCycle,
+        actorMember: params.actor,
+        txType: 'TRANSFER',
+        title: `Hoàn tác chi quyết toán: ${toLabel}`,
+        notes: `Hoàn tác chi quyết toán ghi nhầm ${undoMarker}`,
+        payerMemberId: SYSTEM_POOL_ID,
+        fundId: tx.fund_id,
+        paymentAccountId: tx.payment_account_id,
+        originalAmount: tx.original_amount,
+        originalCurrency: tx.original_currency,
+        exchangeRate: tx.exchange_rate || 1,
+        baseAmount: tx.base_amount,
+        splitMode: 'NONE',
+        splits: [],
+        parentTransactionId: tx.id,
+        transferTag: 'CARRY_OVER_OUT',
+        systemKind: 'SETTLEMENT_UNDO',
+        forceApproved: canForceApprove,
+        allowSettling: true,
+      });
+    } else if (tx.tx_type === 'TRANSFER' && tx.transfer_tag === 'CARRY_OVER_IN') {
+      entries.push({
+        workspace: params.workspace,
+        cycle: targetCycle,
+        actorMember: params.actor,
+        txType: 'TRANSFER',
+        title: `Hoàn tác ghi sổ: ${tx.title}`,
+        notes: `Hoàn tác công nợ quyết toán ghi nhầm ${undoMarker}`,
+        payerMemberId: tx.payer_member_id,
+        fundId: tx.fund_id,
+        paymentAccountId: tx.payment_account_id,
+        originalAmount: tx.original_amount,
+        originalCurrency: tx.original_currency,
+        exchangeRate: tx.exchange_rate || 1,
+        baseAmount: tx.base_amount,
+        splitMode: tx.splits.length > 0 ? 'EXACT_AMOUNT' : 'NONE',
+        splits: tx.splits.map((s) => ({
+          member_id: s.member_id,
+          weight: s.weight,
+          amount: -Math.round(s.amount),
+        })),
+        parentTransactionId: tx.id,
+        transferTag: 'CARRY_OVER_IN',
+        systemKind: 'SETTLEMENT_UNDO',
+        forceApproved: canForceApprove,
+        allowSettling: true,
+      });
     }
   }
 
-  await appendAuditLog({
+  if (entries.length === 0) {
+    return { reversedCount: 0, pendingApproval: false };
+  }
+
+  const auditDoc = buildAuditLog({
     workspaceId: params.workspace.id,
     actorMemberId: params.actor.id,
     actorName: params.actor.display_name,
     action: 'UNDO_SETTLEMENT_SYNC',
     entityType: 'SETTLEMENT_ITEM',
     entityId: params.item.id,
-    newSummary: `Reversed ${reversedCount} ledger entry(ies) for ${params.item.from_member_id} -> ${params.item.to_member_id} (${params.item.amount})`,
+    newSummary: `Reversed ${entries.length} ledger entry(ies) for ${params.item.from_member_id} -> ${params.item.to_member_id} (${params.item.amount})`,
   });
 
-  return { reversedCount, pendingApproval: !canForceApprove };
+  await commitLedgerEntries({
+    workspace: params.workspace,
+    entries,
+    extraWrites: (transaction) => {
+      transaction.set(auditLogRef(params.workspace.id, auditDoc.id), auditDoc);
+    },
+  });
+
+  return { reversedCount: entries.length, pendingApproval: !canForceApprove };
 }
 
 export async function deleteSettlementItem(

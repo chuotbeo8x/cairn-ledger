@@ -12,6 +12,11 @@ import type { Lang } from '../src/types/ledger.ts';
 import { getRuntimeEnv, resolveFirebaseTarget, wrapFetch } from './_lib/firebaseEnv.ts';
 import { resetIdTokenCacheForTests, verifyFirebaseIdToken } from './_lib/firebaseIdToken.ts';
 import {
+  getGoogleAccessToken,
+  readServiceAccount,
+  resetGoogleAuthCacheForTests,
+} from './_lib/googleAuth.ts';
+import {
   applyCorsHeaders,
   headerValue,
   readNodeRequestBody,
@@ -66,6 +71,7 @@ let remoteConfigCache: RemoteConfigCacheEntry | null = null;
 
 export function resetAiProxyCachesForTests(): void {
   resetIdTokenCacheForTests();
+  resetGoogleAuthCacheForTests();
   remoteConfigCache = null;
   resetGroqModelCacheForTests();
 }
@@ -77,10 +83,31 @@ interface FirestoreFieldValue {
   arrayValue?: { values?: Array<{ stringValue?: string }> };
 }
 
+async function readFirestoreDocFields(
+  url: string,
+  bearerToken: string,
+  fetchImpl: typeof fetch,
+): Promise<{ ok: boolean; status: number; fields: Record<string, FirestoreFieldValue> | null }> {
+  try {
+    const resp = await fetchImpl(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${bearerToken}` },
+    });
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, fields: null };
+    }
+    const docJson = (await resp.json()) as { fields?: Record<string, FirestoreFieldValue> };
+    return { ok: true, status: resp.status, fields: docJson.fields ?? null };
+  } catch {
+    return { ok: false, status: 0, fields: null };
+  }
+}
+
 async function fetchRemoteAiConfig(params: {
   projectId: string;
   databaseId: string;
   idToken: string;
+  env: Record<string, string | undefined>;
   fetchImpl: typeof fetch;
   nowMs: number;
   defaultDailyLimit: number;
@@ -89,51 +116,77 @@ async function fetchRemoteAiConfig(params: {
   if (remoteConfigCache && remoteConfigCache.value && remoteConfigCache.expiresAtMs > params.nowMs) {
     return remoteConfigCache.value;
   }
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+  const docBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     params.projectId,
-  )}/databases/${encodeURIComponent(params.databaseId)}/documents/system_config/global`;
-  try {
-    const resp = await params.fetchImpl(url, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${params.idToken}` },
-    });
-    if (!resp.ok) {
+  )}/databases/${encodeURIComponent(params.databaseId)}/documents`;
+
+  let serviceToken: string | null = null;
+  if ((params.env.FIREBASE_SERVICE_ACCOUNT || '').trim()) {
+    try {
+      const account = readServiceAccount(params.env);
+      serviceToken = await getGoogleAccessToken(account, params.fetchImpl, params.nowMs);
+    } catch {
       remoteConfigCache = null;
       return null;
     }
-    const docJson = (await resp.json()) as { fields?: Record<string, FirestoreFieldValue> };
-    const fields = docJson.fields;
-    if (!fields) {
-      remoteConfigCache = null;
-      return null;
-    }
-    const parsedDaily = Number(fields.ai_daily_limit?.integerValue);
-    const parsedRpm = Number(fields.ai_rpm_limit?.integerValue);
-    const vipValues = fields.ai_vip_uids?.arrayValue?.values ?? [];
-    const blockedValues = fields.ai_blocked_uids?.arrayValue?.values ?? [];
-    const value: RemoteAiConfig = {
-      aiEnabled: fields.ai_enabled?.booleanValue !== false,
-      dailyLimit:
-        Number.isFinite(parsedDaily) && parsedDaily > 0
-          ? Math.floor(parsedDaily)
-          : params.defaultDailyLimit,
-      rpmLimit:
-        Number.isFinite(parsedRpm) && parsedRpm > 0
-          ? Math.floor(parsedRpm)
-          : params.defaultRpmLimit,
-      primaryModel: (fields.ai_primary_model?.stringValue || '').trim(),
-      vipUids: vipValues
-        .map((v) => (v.stringValue || '').trim())
-        .filter(Boolean),
-      blockedUids: blockedValues.map((v) => (v.stringValue || '').trim()).filter(Boolean),
-      supportEmail: normalizeSupportEmail(fields.support_email?.stringValue),
-    };
-    remoteConfigCache = { value, expiresAtMs: params.nowMs + 60_000 };
-    return value;
-  } catch {
+  }
+
+  const readToken = serviceToken ?? params.idToken;
+  const globalDoc = await readFirestoreDocFields(
+    `${docBase}/system_config/global`,
+    readToken,
+    params.fetchImpl,
+  );
+  const fields = globalDoc.fields;
+  if (!globalDoc.ok || !fields) {
     remoteConfigCache = null;
     return null;
   }
+
+  let aiAccessFields: Record<string, FirestoreFieldValue> | null = null;
+  if (serviceToken) {
+    const aiAccessDoc = await readFirestoreDocFields(
+      `${docBase}/system_config/ai_access`,
+      serviceToken,
+      params.fetchImpl,
+    );
+    if (aiAccessDoc.ok && aiAccessDoc.fields) {
+      aiAccessFields = aiAccessDoc.fields;
+    } else if (aiAccessDoc.status !== 404) {
+      remoteConfigCache = null;
+      return null;
+    }
+  }
+
+  const parsedDaily = Number(fields.ai_daily_limit?.integerValue);
+  const parsedRpm = Number(fields.ai_rpm_limit?.integerValue);
+  const vipValues =
+    aiAccessFields && 'ai_vip_uids' in aiAccessFields
+      ? (aiAccessFields.ai_vip_uids?.arrayValue?.values ?? [])
+      : (fields.ai_vip_uids?.arrayValue?.values ?? []);
+  const blockedValues =
+    aiAccessFields && 'ai_blocked_uids' in aiAccessFields
+      ? (aiAccessFields.ai_blocked_uids?.arrayValue?.values ?? [])
+      : (fields.ai_blocked_uids?.arrayValue?.values ?? []);
+  const value: RemoteAiConfig = {
+    aiEnabled: fields.ai_enabled?.booleanValue !== false,
+    dailyLimit:
+      Number.isFinite(parsedDaily) && parsedDaily > 0
+        ? Math.floor(parsedDaily)
+        : params.defaultDailyLimit,
+    rpmLimit:
+      Number.isFinite(parsedRpm) && parsedRpm > 0
+        ? Math.floor(parsedRpm)
+        : params.defaultRpmLimit,
+    primaryModel: (fields.ai_primary_model?.stringValue || '').trim(),
+    vipUids: vipValues
+      .map((v) => (v.stringValue || '').trim())
+      .filter(Boolean),
+    blockedUids: blockedValues.map((v) => (v.stringValue || '').trim()).filter(Boolean),
+    supportEmail: normalizeSupportEmail(fields.support_email?.stringValue),
+  };
+  remoteConfigCache = { value, expiresAtMs: params.nowMs + 60_000 };
+  return value;
 }
 
 export { verifyFirebaseIdToken };
@@ -323,6 +376,7 @@ export async function handleAiChatCore(params: HandleAiChatParams): Promise<Hand
     projectId,
     databaseId,
     idToken: bearerMatch[1],
+    env,
     fetchImpl,
     nowMs,
     defaultDailyLimit: envDailyLimit,

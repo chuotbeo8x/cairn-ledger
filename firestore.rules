@@ -362,8 +362,8 @@ service cloud.firestore {
     // hasOnly() plus reading member_id, weight and amount below means exactly these 3 keys
     // (a missing key makes the read fail, which denies), so no separate keys().size() check.
     function isValidSplitItem(sp, allowNeg) {
-      // keys() chỉ chạy trên map; phần tử không phải map làm luật lỗi và bị từ chối.
-      return sp.keys().hasOnly(['member_id', 'weight', 'amount']) &&
+      // keys() chỉ chạy trên map; đủ 3 trường đọc bên dưới với size() == 3 bảo đảm không thừa/thiếu khóa và tiết kiệm biểu thức.
+      return sp.keys().size() == 3 &&
         sp.member_id is string && sp.member_id.size() >= 1 && sp.member_id.size() <= 128 &&
         sp.weight is number && sp.weight >= 0 &&
         sp.amount is int && (allowNeg || sp.amount >= 0);
@@ -652,13 +652,23 @@ service cloud.firestore {
 
     function isValidReversalLock(data, workspaceId) {
       return data.keys().hasAll(['id', 'workspace_id', 'parent_transaction_id', 'transaction_id', 'tx_type', 'created_at']) &&
-        data.keys().hasOnly(['id', 'workspace_id', 'parent_transaction_id', 'transaction_id', 'tx_type', 'created_at']) &&
+        data.keys().hasOnly([
+          'id', 'workspace_id', 'parent_transaction_id', 'transaction_id', 'tx_type',
+          'created_at', 'total_amount', 'approved_amount', 'updated_at'
+        ]) &&
         isValidId(data.id) &&
         data.workspace_id == workspaceId &&
         isValidId(data.parent_transaction_id) &&
         data.id == data.parent_transaction_id &&
         isValidId(data.transaction_id) &&
         data.tx_type in ['REFUND', 'TRANSFER', 'SETTLE_ADVANCE'] &&
+        (!('total_amount' in data) || (data.total_amount is int && data.total_amount >= 0)) &&
+        (!('approved_amount' in data) || (
+          data.approved_amount is int &&
+          data.approved_amount >= 0 &&
+          (!('total_amount' in data) || data.approved_amount <= data.total_amount)
+        )) &&
+        (!('updated_at' in data) || (data.updated_at is string && data.updated_at.size() <= 64)) &&
         data.created_at is string && data.created_at.size() <= 64;
     }
 
@@ -757,28 +767,34 @@ service cloud.firestore {
 
     function isValidSystemConfig(data) {
       return data.keys().hasAll([
-          'ai_enabled', 'ai_daily_limit', 'ai_rpm_limit', 'ai_primary_model', 'ai_vip_uids',
+          'ai_enabled', 'ai_daily_limit', 'ai_rpm_limit', 'ai_primary_model',
           'banner_enabled', 'banner_text_vi', 'banner_text_en', 'banner_tone',
           'updated_at', 'updated_by_uid'
         ]) &&
         data.keys().hasOnly([
-          'ai_enabled', 'ai_daily_limit', 'ai_rpm_limit', 'ai_primary_model', 'ai_vip_uids',
+          'ai_enabled', 'ai_daily_limit', 'ai_rpm_limit', 'ai_primary_model',
           'banner_enabled', 'banner_text_vi', 'banner_text_en', 'banner_tone',
-          'updated_at', 'updated_by_uid', 'ai_blocked_uids', 'support_email'
+          'updated_at', 'updated_by_uid', 'support_email'
         ]) &&
-        (!('ai_blocked_uids' in data) || (data.ai_blocked_uids is list && data.ai_blocked_uids.size() <= 500)) &&
         (!('support_email' in data) || (data.support_email is string && data.support_email.size() <= 254)) &&
         data.ai_enabled is bool &&
         data.ai_daily_limit is int && data.ai_daily_limit >= 1 && data.ai_daily_limit <= 5000 &&
         data.ai_rpm_limit is int && data.ai_rpm_limit >= 1 && data.ai_rpm_limit <= 300 &&
         data.ai_primary_model is string && data.ai_primary_model.size() <= 120 &&
-        data.ai_vip_uids is list && data.ai_vip_uids.size() <= 100 &&
         data.banner_enabled is bool &&
         data.banner_text_vi is string && data.banner_text_vi.size() <= 400 &&
         data.banner_text_en is string && data.banner_text_en.size() <= 400 &&
         data.banner_tone in ['info', 'warning', 'emerald'] &&
         data.updated_at is string && data.updated_at.size() <= 64 &&
         data.updated_by_uid is string && data.updated_by_uid.size() <= 128;
+    }
+
+    function isValidSystemAiAccess(data) {
+      return data.keys().hasOnly(['ai_vip_uids', 'ai_blocked_uids', 'updated_at', 'updated_by_uid']) &&
+        (!('ai_vip_uids' in data) || (data.ai_vip_uids is list && data.ai_vip_uids.size() <= 100)) &&
+        (!('ai_blocked_uids' in data) || (data.ai_blocked_uids is list && data.ai_blocked_uids.size() <= 500)) &&
+        (!('updated_at' in data) || (data.updated_at is string && data.updated_at.size() <= 64)) &&
+        (!('updated_by_uid' in data) || (data.updated_by_uid is string && data.updated_by_uid.size() <= 128));
     }
 
     function isValidSystemErrorLog(data, logId) {
@@ -843,10 +859,12 @@ service cloud.firestore {
     }
 
     match /system_config/{configId} {
-      allow get: if isSignedIn() && configId == 'global';
-      allow list: if false;
-      allow create, update: if configId == 'global' && isAppAdmin() && isValidSystemConfig(incoming());
-      allow delete: if false;
+      allow get: if (configId == 'global' && isSignedIn()) || (configId == 'ai_access' && isAppAdmin());
+      allow list, delete: if false;
+      allow create, update: if isAppAdmin() && (
+        (configId == 'global' && isValidSystemConfig(incoming())) ||
+        (configId == 'ai_access' && isValidSystemAiAccess(incoming()))
+      );
     }
 
     // Giới hạn bản ghi người dùng tự gửi: mã tài liệu phải là tiềnTố_uid_ngày_ô, với ngày là
@@ -1104,8 +1122,7 @@ service cloud.firestore {
             (existingData.owner_uid == uid &&
               incomingData.owner_uid in incomingData.member_uids &&
               diffKeys.hasOnly(['owner_uid', 'member_uids', 'member_roles', 'updated_at']))
-          ) &&
-          isValidWorkspaceBaseUpdate(existingData, incomingData);
+          );
       }
 
       function canUpdateWorkspaceEmailAutoLink(existingData, incomingData) {
@@ -1145,8 +1162,7 @@ service cloud.firestore {
               'migrated_pending_claim' in incomingData &&
               incomingData.migrated_pending_claim == false &&
               claimedMem.base_role == 'OWNER' &&
-              incomingData.owner_uid == uid)) &&
-          isValidWorkspaceBaseUpdate(existingData, incomingData);
+              incomingData.owner_uid == uid));
       }
 
       function canUpdateWorkspaceSelfClaim(existingData, incomingData) {
@@ -1174,8 +1190,7 @@ service cloud.firestore {
           claimedMem.status == 'ACTIVE' &&
           claimedMem.member_kind != 'REAL' &&
           incomingData.member_roles[uid] == (claimedMem.base_role == 'VIEWER' ? 'VIEWER' : 'MEMBER') &&
-          getAfter(claimedMemPath).data.user_id == uid &&
-          isValidWorkspaceBaseUpdate(existingData, incomingData);
+          getAfter(claimedMemPath).data.user_id == uid;
       }
 
       function canUpdateWorkspaceQuickJoin(existingData, incomingData) {
@@ -1208,39 +1223,45 @@ service cloud.firestore {
           inviteDoc.is_active == true &&
           incomingData.member_roles[uid] == inviteDoc.default_role &&
           claimedMemAfter.user_id == uid &&
-          claimedMemAfter.claimed_with_token == existingData.join_token &&
-          isValidWorkspaceBaseUpdate(existingData, incomingData);
+          claimedMemAfter.claimed_with_token == existingData.join_token;
       }
 
       allow update: if isSignedIn() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['next_server_seq', 'updated_at']) &&
         canIncrementWorkspaceSeq(existing(), incoming());
-      allow update: if isSignedIn() &&
-        (existing().owner_uid == request.auth.uid || request.auth.uid in existing().member_uids) &&
-        canUpdateWorkspaceAdminOrOwner(existing(), incoming());
-      allow update: if isSignedIn() &&
-        hasWorkspaceEmail(existing()) &&
-        canUpdateWorkspaceEmailAutoLink(existing(), incoming());
-      allow update: if isSignedIn() &&
-        existing().archived == false &&
-        !(request.auth.uid in existing().member_uids) &&
-        'last_claimed_member_id' in incoming() &&
-        incoming().last_claimed_member_id != 'mem_join_' + request.auth.uid &&
-        canUpdateWorkspaceSelfClaim(existing(), incoming());
-      allow update: if isSignedIn() &&
-        existing().archived == false &&
-        existing().mode != 'PERSONAL' &&
-        !(request.auth.uid in existing().member_uids) &&
-        'last_claimed_member_id' in incoming() &&
-        incoming().last_claimed_member_id == 'mem_join_' + request.auth.uid &&
-        canUpdateWorkspaceQuickJoin(existing(), incoming());
-      allow update: if isAppAdmin() &&
-        isValidId(workspaceId) &&
-        'migrated_pending_claim' in existing() &&
-        existing().migrated_pending_claim == true &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'member_emails', 'migrated_pending_claim', 'updated_at']) &&
-        incoming().owner_uid == existing().owner_uid &&
-        isValidWorkspaceBaseUpdate(existing(), incoming());
+      allow update: if isSignedIn() && (
+        (
+          (existing().owner_uid == request.auth.uid || request.auth.uid in existing().member_uids) &&
+          canUpdateWorkspaceAdminOrOwner(existing(), incoming())
+        ) ||
+        (
+          hasWorkspaceEmail(existing()) &&
+          canUpdateWorkspaceEmailAutoLink(existing(), incoming())
+        ) ||
+        (
+          existing().archived == false &&
+          !(request.auth.uid in existing().member_uids) &&
+          'last_claimed_member_id' in incoming() &&
+          incoming().last_claimed_member_id != 'mem_join_' + request.auth.uid &&
+          canUpdateWorkspaceSelfClaim(existing(), incoming())
+        ) ||
+        (
+          existing().archived == false &&
+          existing().mode != 'PERSONAL' &&
+          !(request.auth.uid in existing().member_uids) &&
+          'last_claimed_member_id' in incoming() &&
+          incoming().last_claimed_member_id == 'mem_join_' + request.auth.uid &&
+          canUpdateWorkspaceQuickJoin(existing(), incoming())
+        ) ||
+        (
+          isAppAdmin() &&
+          isValidId(workspaceId) &&
+          'migrated_pending_claim' in existing() &&
+          existing().migrated_pending_claim == true &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'member_emails', 'migrated_pending_claim', 'updated_at']) &&
+          incoming().owner_uid == existing().owner_uid
+        )
+      ) && isValidWorkspaceBaseUpdate(existing(), incoming());
       allow delete: if isValidId(workspaceId) &&
         isSignedIn() &&
         existing().owner_uid == request.auth.uid &&
@@ -1296,14 +1317,10 @@ service cloud.firestore {
         }
 
         // Action 1: OWNER / ADMIN managing member details, roles, tags, merge, or anonymization
-        function canAdminUpdateMember(existingData, incomingData) {
-          let diffKeys = incomingData.diff(existingData).affectedKeys();
+        function canAdminUpdateMember(existingData, incomingData, wsData, diffKeys) {
           let uid = request.auth.uid;
-          let wsSnap = getWorkspace(workspaceId);
-          let wsData = wsSnap.data;
           let role = getWorkspaceRoleDoc(wsData);
-          return wsSnap != null &&
-            isWorkspaceMemberDoc(wsData) &&
+          return isWorkspaceMemberDoc(wsData) &&
             role in ['OWNER', 'ADMIN'] &&
             (existingData.base_role != 'OWNER' || incomingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
             (incomingData.base_role != 'OWNER' || existingData.base_role == 'OWNER' || wsData.owner_uid == uid) &&
@@ -1312,29 +1329,22 @@ service cloud.firestore {
               'sponsored_by_member_id', 'sub_group_id', 'sub_group_ids', 'claim_token', 'status',
               'merged_into_member_id', 'payment_bank_bin', 'payment_account_no',
               'payment_account_name', 'email', 'avatar_url'
-            ]) &&
-            isValidMemberBaseUpdate(existingData, incomingData);
+            ]);
         }
 
         // Action 2: Authenticated member editing their own safe profile & payout info only
-        function canSelfUpdateMember(existingData, incomingData) {
-          let diffKeys = incomingData.diff(existingData).affectedKeys();
-          let wsSnap = getWorkspace(workspaceId);
-          return wsSnap != null &&
-            isWorkspaceMemberDoc(wsSnap.data) &&
+        function canSelfUpdateMember(existingData, incomingData, wsData, diffKeys) {
+          return isWorkspaceMemberDoc(wsData) &&
             existingData.user_id == request.auth.uid &&
             diffKeys.hasOnly([
               'display_name', 'payment_bank_bin', 'payment_account_no', 'payment_account_name', 'avatar_url'
-            ]) &&
-            isValidMemberBaseUpdate(existingData, incomingData);
+            ]);
         }
 
         // Action 3: Verified email auto-link for active migrated member matched by email
-        function canEmailAutoLinkMember(existingData, incomingData) {
+        function canEmailAutoLinkMember(existingData, incomingData, wsData, diffKeys) {
           let uid = request.auth.uid;
-          let wsSnap = getWorkspace(workspaceId);
-          return wsSnap != null &&
-            isWorkspaceMemberDoc(wsSnap.data) &&
+          return isWorkspaceMemberDoc(wsData) &&
             existingData.status == 'ACTIVE' &&
             'email' in existingData &&
             request.auth.token.email != null &&
@@ -1343,25 +1353,21 @@ service cloud.firestore {
             incomingData.user_id == uid &&
             incomingData.member_kind == 'REAL' &&
             incomingData.claim_token == '' &&
-            incomingData.diff(existingData).affectedKeys().hasOnly(['user_id', 'member_kind', 'claim_token']) &&
-            isValidMemberBaseUpdate(existingData, incomingData);
+            diffKeys.hasOnly(['user_id', 'member_kind', 'claim_token']);
         }
 
         // Action 4: Single-use Secret Claim Token verification converting active VIRTUAL_* -> REAL
         // Supports admin-only member_secrets/{memberId} (primary) and legacy members/{memberId}.claim_token
-        function canSecretClaimMember(existingData, incomingData) {
+        function canSecretClaimMember(existingData, incomingData, wsData, diffKeys) {
           let uid = request.auth.uid;
-          let wsSnap = getWorkspace(workspaceId);
           let secretPath = /databases/$(database)/documents/workspaces/$(workspaceId)/member_secrets/$(memberId);
           let hasSecret = exists(secretPath);
           let wsAfter = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
-          let diffKeys = incomingData.diff(existingData).affectedKeys();
           return existingData.status == 'ACTIVE' &&
             existingData.member_kind != 'REAL' &&
             existingData.user_id == '' &&
             (!('claimed_with_token' in existingData) || existingData.claimed_with_token == '') &&
-            wsSnap != null &&
-            !(uid in wsSnap.data.member_uids) &&
+            !(uid in wsData.member_uids) &&
             uid in wsAfter.member_uids &&
             'claimed_with_token' in incomingData &&
             incomingData.claimed_with_token is string &&
@@ -1378,19 +1384,15 @@ service cloud.firestore {
             incomingData.claim_token == '' &&
             incomingData.user_id == uid &&
             incomingData.member_kind == 'REAL' &&
-            diffKeys.hasOnly(['user_id', 'member_kind', 'claim_token', 'claimed_with_token']) &&
-            isValidMemberBaseUpdate(existingData, incomingData);
+            diffKeys.hasOnly(['user_id', 'member_kind', 'claim_token', 'claimed_with_token']);
         }
 
         // Action 5: Self-reactivation of EXITED / ANONYMIZED QR join member via active workspace join_token
-        function canReactivateQuickJoinMember(existingData, incomingData) {
+        function canReactivateQuickJoinMember(existingData, incomingData, wsData, diffKeys) {
           let uid = request.auth.uid;
-          let wsSnap = getWorkspace(workspaceId);
-          let wsData = wsSnap.data;
           let wsAfter = getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
           return memberId == 'mem_join_' + uid &&
             existingData.status in ['EXITED', 'ANONYMIZED'] &&
-            wsSnap != null &&
             (!('archived' in wsData) || wsData.archived != true) &&
             'join_token' in wsData &&
             wsData.join_token is string &&
@@ -1403,17 +1405,25 @@ service cloud.firestore {
             incomingData.claim_token == '' &&
             incomingData.claimed_with_token == wsData.join_token &&
             incomingData.base_role == wsAfter.member_roles[uid] &&
-            incomingData.diff(existingData).affectedKeys().hasOnly([
+            diffKeys.hasOnly([
               'status', 'base_role', 'display_name', 'avatar_url', 'user_id', 'member_kind', 'claim_token', 'claimed_with_token'
-            ]) &&
-            isValidMemberBaseUpdate(existingData, incomingData);
+            ]);
         }
 
-        allow update: if isSignedIn() && canAdminUpdateMember(existing(), incoming());
-        allow update: if isSignedIn() && existing().user_id == request.auth.uid && canSelfUpdateMember(existing(), incoming());
-        allow update: if isSignedIn() && existing().status == 'ACTIVE' && 'email' in existing() && canEmailAutoLinkMember(existing(), incoming());
-        allow update: if isSignedIn() && existing().status == 'ACTIVE' && existing().member_kind != 'REAL' && existing().user_id == '' && canSecretClaimMember(existing(), incoming());
-        allow update: if isSignedIn() && memberId == 'mem_join_' + request.auth.uid && existing().status in ['EXITED', 'ANONYMIZED'] && canReactivateQuickJoinMember(existing(), incoming());
+        function canUpdateMember(existingData, incomingData) {
+          let wsSnap = getWorkspace(workspaceId);
+          let wsData = wsSnap.data;
+          let diffKeys = incomingData.diff(existingData).affectedKeys();
+          return wsSnap != null && (
+            canAdminUpdateMember(existingData, incomingData, wsData, diffKeys) ||
+            (existingData.user_id == request.auth.uid && canSelfUpdateMember(existingData, incomingData, wsData, diffKeys)) ||
+            (existingData.status == 'ACTIVE' && 'email' in existingData && canEmailAutoLinkMember(existingData, incomingData, wsData, diffKeys)) ||
+            (existingData.status == 'ACTIVE' && existingData.member_kind != 'REAL' && existingData.user_id == '' && canSecretClaimMember(existingData, incomingData, wsData, diffKeys)) ||
+            (memberId == 'mem_join_' + request.auth.uid && existingData.status in ['EXITED', 'ANONYMIZED'] && canReactivateQuickJoinMember(existingData, incomingData, wsData, diffKeys))
+          ) && isValidMemberBaseUpdate(existingData, incomingData);
+        }
+
+        allow update: if isSignedIn() && canUpdateMember(existing(), incoming());
         allow delete: if isValidId(workspaceId) && isValidId(memberId) && (
           isRestoringWorkspaceOwner(workspaceId) ||
           (existing().base_role != 'OWNER' && isWorkspaceAdmin(workspaceId))
@@ -1595,11 +1605,11 @@ service cloud.firestore {
         incomingData.created_by_uid == request.auth.uid &&
         isWorkspaceMemberDoc(wsData) &&
         role in ['OWNER', 'ADMIN', 'APPROVER', 'MEMBER'] &&
+        (isAdminRole || !isSystemEntry) &&
+        (isAdminRole || existsAfter(txAuditLogPath(workspaceId, txId, 'post'))) &&
         isAllowedCreateTxStatus(wsData, role, incomingData) &&
         canWriteFundByPermission(workspaceId, role, incomingData.fund_id, incomingData.created_by_member_id, incomingData.tx_type) &&
         isValidTransaction(incomingData, workspaceId) &&
-        (isAdminRole || !isSystemEntry) &&
-        (isAdminRole || existsAfter(txAuditLogPath(workspaceId, txId, 'post'))) &&
         (incomingData.parent_transaction_id == ''
           ? incomingData.parent_tx_type == ''
           : incomingData.parent_tx_type == getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(incomingData.parent_transaction_id)).data.tx_type) && (
@@ -1607,6 +1617,7 @@ service cloud.firestore {
           (cycStatus == 'SETTLING' &&
             isAdminRole &&
             (incomingData.tx_type == 'CONTRIBUTION' ||
+              (incomingData.tx_type == 'REFUND' && incomingData.system_kind == 'SETTLEMENT_UNDO') ||
               (incomingData.tx_type == 'TRANSFER' && incomingData.transfer_tag in ['CARRY_OVER_OUT', 'CARRY_OVER_IN']))) ||
           // Kết chuyển kỳ: bút toán chuyển số dư ghi cùng lần với việc khóa sổ kỳ nguồn.
           (cycStatus == 'CLOSED' &&
@@ -1673,12 +1684,12 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(txId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if canCreateTransaction(workspaceId, txId, incoming());
-        allow update: if existing().status == 'PENDING' &&
-          incoming().status in ['APPROVED', 'REJECTED'] &&
-          canReviewPendingTransaction(workspaceId, txId, existing(), incoming());
-        allow update: if existing().status == 'PENDING' &&
-          incoming().status == 'PENDING' &&
-          canEditPendingTransaction(workspaceId, txId, existing(), incoming());
+        allow update: if existing().status == 'PENDING' && (
+          (incoming().status in ['APPROVED', 'REJECTED'] &&
+            canReviewPendingTransaction(workspaceId, txId, existing(), incoming())) ||
+          (incoming().status == 'PENDING' &&
+            canEditPendingTransaction(workspaceId, txId, existing(), incoming()))
+        );
         allow delete: if isValidId(workspaceId) && isValidId(txId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
@@ -1812,11 +1823,31 @@ service cloud.firestore {
       match /receipt_backups/{txId} {
         allow get: if isValidId(workspaceId) && isValidId(txId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
-        allow create, update: if isValidId(workspaceId) && isValidId(txId) &&
+        allow create: if isValidId(workspaceId) && isValidId(txId) &&
           isValidReceiptBackup(incoming(), workspaceId, txId) &&
           canWorkspaceWrite(workspaceId) &&
           exists(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(txId));
+        allow update: if isValidId(workspaceId) && isValidId(txId) &&
+          isValidReceiptBackup(incoming(), workspaceId, txId) &&
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(txId)) &&
+          ((existing().uploaded_by_uid == request.auth.uid && canWorkspaceWrite(workspaceId)) ||
+            isWorkspaceAdmin(workspaceId));
         allow delete: if false;
+      }
+
+      function canDeleteEInvoiceLock(workspaceId, existingData) {
+        let txPath = /databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(existingData.transaction_id);
+        let txAfter = getAfter(txPath).data;
+        return isRestoringWorkspaceOwner(workspaceId) || (
+          isValidId(existingData.transaction_id) &&
+          exists(txPath) && (
+            (txAfter.status == 'REJECTED' && canWorkspaceWrite(workspaceId)) ||
+            (txAfter.status == 'PENDING' && (
+              isWorkspaceAdmin(workspaceId) ||
+              (canWorkspaceWrite(workspaceId) && txAfter.created_by_uid == request.auth.uid)
+            ))
+          )
+        );
       }
 
       match /einvoice_index/{einvoiceKey} {
@@ -1826,30 +1857,80 @@ service cloud.firestore {
           isValidEInvoiceLock(incoming(), workspaceId) && incoming().id == einvoiceKey &&
           canWorkspaceWrite(workspaceId);
         allow update: if false;
-        allow delete: if isValidId(workspaceId) && isValidId(einvoiceKey) && (
-          isWorkspaceAdmin(workspaceId) ||
-          (canWorkspaceWrite(workspaceId) &&
-            isValidId(existing().transaction_id) &&
-            exists(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(existing().transaction_id)) &&
-            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(existing().transaction_id)).data.status in ['PENDING', 'REJECTED'])
+        allow delete: if isValidId(workspaceId) && isValidId(einvoiceKey) &&
+          canDeleteEInvoiceLock(workspaceId, existing());
+      }
+
+      function canDecreaseReversalLockTotal(workspaceId, parentTxId, childTxId, existingTotal, incomingTotal) {
+        let childPath = /databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(childTxId);
+        let childBefore = get(childPath).data;
+        let childAfter = getAfter(childPath).data;
+        return isValidId(childTxId) &&
+          exists(childPath) &&
+          existsAfter(childPath) &&
+          childBefore.parent_transaction_id == parentTxId &&
+          childBefore.status == 'PENDING' && (
+            (childAfter.status == 'REJECTED' &&
+              incomingTotal >= existingTotal - childBefore.base_amount) ||
+            (childAfter.status == 'PENDING' &&
+              childAfter.base_amount < childBefore.base_amount &&
+              incomingTotal >= existingTotal - (childBefore.base_amount - childAfter.base_amount))
+          );
+      }
+
+      function canUpdateReversalLock(workspaceId, parentTxId, existingData, incomingData) {
+        let parentPath = /databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(parentTxId);
+        return isValidReversalLock(incomingData, workspaceId) &&
+          incomingData.id == existingData.id &&
+          incomingData.workspace_id == existingData.workspace_id &&
+          incomingData.parent_transaction_id == existingData.parent_transaction_id &&
+          incomingData.created_at == existingData.created_at &&
+          canWorkspaceWrite(workspaceId) &&
+          'total_amount' in existingData &&
+          'total_amount' in incomingData &&
+          incomingData.total_amount <= get(parentPath).data.base_amount &&
+          (!('approved_amount' in existingData) ||
+            ('approved_amount' in incomingData && incomingData.approved_amount >= existingData.approved_amount)) &&
+          (incomingData.total_amount >= existingData.total_amount ||
+            canDecreaseReversalLockTotal(
+              workspaceId,
+              parentTxId,
+              incomingData.transaction_id,
+              existingData.total_amount,
+              incomingData.total_amount,
+            ));
+      }
+
+      function canDeleteReversalLock(workspaceId, parentTxId, existingData) {
+        let childPath = /databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(existingData.transaction_id);
+        let childBefore = get(childPath).data;
+        let childAfter = getAfter(childPath).data;
+        return isRestoringWorkspaceOwner(workspaceId) || (
+          canWorkspaceWrite(workspaceId) &&
+          (!('approved_amount' in existingData) || existingData.approved_amount == 0) &&
+          isValidId(existingData.transaction_id) &&
+          exists(childPath) &&
+          existsAfter(childPath) &&
+          childBefore.parent_transaction_id == parentTxId &&
+          childBefore.status == 'PENDING' &&
+          childAfter.status == 'REJECTED'
         );
       }
 
-      // Atomic Full-Reversal / Full-Settlement Lock (prevents concurrent double-reversal race conditions)
+      // Atomic Full-Reversal / Partial-Cap Lock (prevents concurrent double-reversal race conditions)
       match /reversal_locks/{parentTxId} {
         allow get: if isValidId(workspaceId) && isValidId(parentTxId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(parentTxId) &&
           isValidReversalLock(incoming(), workspaceId) && incoming().id == parentTxId &&
-          canWorkspaceWrite(workspaceId);
-        allow update: if false;
-        allow delete: if isValidId(workspaceId) && isValidId(parentTxId) && (
-          isWorkspaceAdmin(workspaceId) ||
-          (canWorkspaceWrite(workspaceId) &&
-            isValidId(existing().transaction_id) &&
-            exists(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(existing().transaction_id)) &&
-            getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(existing().transaction_id)).data.status in ['PENDING', 'REJECTED'])
-        );
+          canWorkspaceWrite(workspaceId) &&
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(parentTxId)) &&
+          (!('total_amount' in incoming()) ||
+            incoming().total_amount <= get(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(parentTxId)).data.base_amount);
+        allow update: if isValidId(workspaceId) && isValidId(parentTxId) &&
+          canUpdateReversalLock(workspaceId, parentTxId, existing(), incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(parentTxId) &&
+          canDeleteReversalLock(workspaceId, parentTxId, existing());
       }
 
       // Bank Webhook / CSV External Transaction Idempotency Index (Create-only lock)

@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContributionRequest, Cycle, Workspace, WorkspaceMember } from '../src/types/ledger';
 
-const { store, eventOrder, markerWriteFailure } = vi.hoisted(() => ({
+const { store, eventOrder, markerWriteFailure, failWritePath } = vi.hoisted(() => ({
   store: new Map<string, Record<string, unknown>>(),
   eventOrder: [] as string[],
   markerWriteFailure: { fail: false },
+  failWritePath: { prefix: '' },
 }));
 
 function cloneVal<T>(v: T): T {
@@ -106,6 +107,12 @@ vi.mock('../src/lib/dataStore.ts', () => ({
       const out = await fn(txApi);
       if (pending.length > 0 && markerWriteFailure.fail) {
         throw new Error('Permission denied writing processed_bank_txs');
+      }
+      const failOp = failWritePath.prefix
+        ? pending.find((w) => w.path.includes(failWritePath.prefix))
+        : undefined;
+      if (failOp) {
+        throw new Error(`Simulated write failure on ${failOp.path}`);
       }
       for (const w of pending) {
         eventOrder.push(`tx.${w.type}:${w.path}`);
@@ -367,5 +374,74 @@ describe('Bank CSV import idempotency & marker-first ordering', () => {
       k.startsWith(`workspaces/${ws.id}/unmatched_incoming/`),
     );
     expect(unmatchedDocs).toHaveLength(1);
+    expect(eventOrder.some((e) => e.includes('/audit_logs/'))).toBe(true);
+  });
+
+  it('rolls back processed_bank_txs and transaction atomically if contribution_requests update fails, allowing clean retry', async () => {
+    const req: ContributionRequest = {
+      id: 'req_atomic_1',
+      workspace_id: ws.id,
+      cycle_id: cyc.id,
+      member_id: owner.id,
+      fund_id: 'f_1',
+      kind: 'FIXED_QUOTA',
+      title: 'Đóng quỹ T12',
+      reference_code: 'T12 ATM',
+      expected_amount: 300000,
+      paid_amount: 0,
+      prepaid_credit_applied: 0,
+      opening_debt_added: 0,
+      status: 'UNPAID',
+      due_date: '2026-12-10',
+      created_at: '2026-12-01T00:00:00Z',
+    };
+    store.set(`workspaces/${ws.id}/contribution_requests/${req.id}`, req as unknown as Record<string, unknown>);
+
+    failWritePath.prefix = `/contribution_requests/${req.id}`;
+    try {
+      await expect(
+        ingestBankWebhook({
+          workspace: ws,
+          cycle: cyc,
+          provider: 'SEPAY',
+          externalTxId: 'SEPAY_FAIL_RETRY_1',
+          amount: 300000,
+          transferContent: 'T12 ATM',
+          senderName: 'Nguyen C',
+          paymentAccountId: 'acc_1',
+          contributionRequests: [req],
+          existingUnmatched: [],
+          actor: owner,
+        }),
+      ).rejects.toThrow(/Simulated write failure/);
+    } finally {
+      failWritePath.prefix = '';
+    }
+
+    // ZERO partial writes left behind: no marker, no transaction, request still UNPAID
+    expect(Array.from(store.keys()).filter((k) => k.includes('/processed_bank_txs/'))).toHaveLength(0);
+    expect(Array.from(store.keys()).filter((k) => k.includes('/transactions/'))).toHaveLength(0);
+    expect(store.get(`workspaces/${ws.id}/contribution_requests/${req.id}`)?.paid_amount).toBe(0);
+
+    // Retry succeeds cleanly and writes marker + transaction + request update atomically
+    const retryRes = await ingestBankWebhook({
+      workspace: ws,
+      cycle: cyc,
+      provider: 'SEPAY',
+      externalTxId: 'SEPAY_FAIL_RETRY_1',
+      amount: 300000,
+      transferContent: 'T12 ATM',
+      senderName: 'Nguyen C',
+      paymentAccountId: 'acc_1',
+      contributionRequests: [req],
+      existingUnmatched: [],
+      actor: owner,
+    });
+    expect(retryRes.matched).toBe(true);
+    expect(retryRes.updatedRequest?.status).toBe('PAID');
+    expect(retryRes.updatedRequest?.paid_amount).toBe(300000);
+    expect(Array.from(store.keys()).filter((k) => k.includes('/processed_bank_txs/'))).toHaveLength(1);
+    expect(Array.from(store.keys()).filter((k) => k.includes('/transactions/'))).toHaveLength(1);
+    expect(store.get(`workspaces/${ws.id}/contribution_requests/${req.id}`)?.status).toBe('PAID');
   });
 });

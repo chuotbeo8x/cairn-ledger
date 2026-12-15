@@ -2,15 +2,19 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeServiceAccountJson } from './helpers/firebaseTestTokens.ts';
 
 const mockStore = vi.hoisted(() => ({
   docs: new Map<string, Record<string, unknown>>(),
   collections: new Map<string, Array<{ id: string; data: Record<string, unknown> }>>(),
 }));
 
-const setDocMock = vi.fn(async (ref: { path: string }, data: Record<string, unknown>) => {
-  mockStore.docs.set(ref.path, data);
-});
+const setDocMock = vi.fn(
+  async (ref: { path: string }, data: Record<string, unknown>, opts?: { merge?: boolean }) => {
+    const base = opts?.merge ? (mockStore.docs.get(ref.path) ?? {}) : {};
+    mockStore.docs.set(ref.path, { ...base, ...data });
+  },
+);
 const updateDocMock = vi.fn(async (ref: { path: string }, patch: Record<string, unknown>) => {
   const existing = mockStore.docs.get(ref.path) ?? {};
   mockStore.docs.set(ref.path, { ...existing, ...patch });
@@ -49,7 +53,8 @@ vi.mock('firebase/firestore', () => ({
   limit: (n: number) => ({ type: 'limit', n }),
   orderBy: (field: string, dir: string) => ({ type: 'orderBy', field, dir }),
   query: (target: { path: string }) => target,
-  setDoc: (ref: { path: string }, data: Record<string, unknown>) => setDocMock(ref, data),
+  setDoc: (ref: { path: string }, data: Record<string, unknown>, opts?: { merge?: boolean }) =>
+    opts === undefined ? setDocMock(ref, data) : setDocMock(ref, data, opts),
   updateDoc: (ref: { path: string }, patch: Record<string, unknown>) => updateDocMock(ref, patch),
   where: (field: string, op: string, value: unknown) => ({ type: 'where', field, op, value }),
 }));
@@ -79,15 +84,15 @@ function toBase64Url(input: Uint8Array | string): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function makeSignedToken(projectId: string, uid: string, nowSec: number) {
+async function makeSignedToken(projectId: string, uid: string, nowSec: number, kid = 'ghost-kid') {
   const keyPair = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
     true,
     ['sign', 'verify'],
   );
   const pubJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
-  const jwk = { ...pubJwk, kid: 'ghost-kid', use: 'sig', alg: 'RS256' };
-  const h = toBase64Url(JSON.stringify({ alg: 'RS256', kid: 'ghost-kid', typ: 'JWT' }));
+  const jwk = { ...pubJwk, kid, use: 'sig', alg: 'RS256' };
+  const h = toBase64Url(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' }));
   const p = toBase64Url(
     JSON.stringify({
       aud: projectId,
@@ -340,6 +345,137 @@ describe('/ghost Admin System', () => {
     expect(groqCalls).toEqual([]);
   });
 
+  it('handleAiChatCore loads ai_vip_uids and ai_blocked_uids from system_config/ai_access via service account and fails closed on 500', async () => {
+    const nowMs = Date.UTC(2026, 11, 10, 12, 0, 0);
+    const serviceAccountJson = await makeServiceAccountJson('battrace');
+    const vipTok = await makeSignedToken('battrace', 'uid_vip', Math.floor(nowMs / 1000), 'kid-vip');
+    const blockedTok = await makeSignedToken('battrace', 'uid_blocked', Math.floor(nowMs / 1000), 'kid-blocked');
+
+    let aiAccessMode: 'pop' | 'empty_override' | 'error_500' = 'pop';
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('googleapis.com/service_accounts')) {
+        return new Response(JSON.stringify({ keys: [vipTok.jwk, blockedTok.jwk] }), {
+          status: 200,
+        });
+      }
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'svc-tok', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.includes('/documents/system_config/global')) {
+        expect(init?.headers).toEqual(expect.objectContaining({ Authorization: 'Bearer svc-tok' }));
+        return new Response(
+          JSON.stringify({
+            fields: {
+              ai_enabled: { booleanValue: true },
+              ai_daily_limit: { integerValue: '1' },
+              ai_rpm_limit: { integerValue: '1' },
+              ai_primary_model: { stringValue: 'llama-3.1-8b-instant' },
+              ai_blocked_uids: { arrayValue: { values: [{ stringValue: 'uid_vip' }] } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/documents/system_config/ai_access')) {
+        expect(init?.headers).toEqual(expect.objectContaining({ Authorization: 'Bearer svc-tok' }));
+        if (aiAccessMode === 'error_500') {
+          return new Response(JSON.stringify({ error: { message: 'boom' } }), { status: 500 });
+        }
+        if (aiAccessMode === 'empty_override') {
+          return new Response(
+            JSON.stringify({
+              fields: {
+                ai_vip_uids: { arrayValue: {} },
+                ai_blocked_uids: { arrayValue: {} },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            fields: {
+              ai_vip_uids: { arrayValue: { values: [{ stringValue: 'uid_vip' }] } },
+              ai_blocked_uids: { arrayValue: { values: [{ stringValue: 'uid_blocked' }] } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/ai_usage/')) {
+        return new Response('{"error":{"status":"NOT_FOUND"}}', { status: 404 });
+      }
+      if (url.endsWith(':commit')) {
+        return new Response('{}', { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          model: 'llama-3.1-8b-instant',
+          choices: [{ message: { content: 'OK' } }],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const env = {
+      GROQ_API_KEY: 'gsk_test',
+      FIREBASE_PROJECT_ID: 'battrace',
+      FIREBASE_SERVICE_ACCOUNT: serviceAccountJson,
+    };
+
+    // 1. Reads VIP and blocked UIDs from ai_access instead of stale global
+    const vipRes = await handleAiChatCore({
+      method: 'POST',
+      authHeader: `Bearer ${vipTok.token}`,
+      body: { messages: [{ role: 'user', content: 'Hi' }], lang: 'vi' },
+      env,
+      fetchImpl: mockFetch,
+      nowMs,
+    });
+    expect(vipRes.status).toBe(200);
+    expect(vipRes.body.remainingToday).toBe(999);
+
+    const blockedRes = await handleAiChatCore({
+      method: 'POST',
+      authHeader: `Bearer ${blockedTok.token}`,
+      body: { messages: [{ role: 'user', content: 'Hi' }], lang: 'vi' },
+      env,
+      fetchImpl: mockFetch,
+      nowMs,
+    });
+    expect(blockedRes.status).toBe(403);
+    expect(blockedRes.body.code).toBe('AI_BLOCKED');
+
+    // 2. Empty ai_blocked_uids: { arrayValue: {} } in ai_access overrides legacy global block list
+    resetAiProxyCachesForTests();
+    aiAccessMode = 'empty_override';
+    const overrideRes = await handleAiChatCore({
+      method: 'POST',
+      authHeader: `Bearer ${vipTok.token}`,
+      body: { messages: [{ role: 'user', content: 'Hi' }], lang: 'vi' },
+      env,
+      fetchImpl: mockFetch,
+      nowMs,
+    });
+    expect(overrideRes.status).toBe(200);
+    expect(overrideRes.body.remainingToday).toBe(0);
+
+    // 3. Non-404 error reading ai_access fails closed with 503
+    resetAiProxyCachesForTests();
+    aiAccessMode = 'error_500';
+    const failClosedRes = await handleAiChatCore({
+      method: 'POST',
+      authHeader: `Bearer ${vipTok.token}`,
+      body: { messages: [{ role: 'user', content: 'Hi' }], lang: 'vi' },
+      env,
+      fetchImpl: mockFetch,
+      nowMs,
+    });
+    expect(failClosedRes.status).toBe(503);
+    expect(failClosedRes.body.code).toBe('AI_SERVICE_UNAVAILABLE');
+  });
+
   it('GhostAdminView enforces zero-access privacy (never queries users/transactions), manages migrated workspaces, saves config, and revokes public links', async () => {
     const pendingWs = {
       id: 'ws_migrated_1',
@@ -410,9 +546,20 @@ describe('/ghost Admin System', () => {
 
     await waitFor(() => {
       expect(setDocMock).toHaveBeenCalledWith(
+        { path: 'system_config/ai_access' },
+        expect.objectContaining({ ai_vip_uids: [] }),
+        { merge: true },
+      );
+      expect(setDocMock).toHaveBeenCalledWith(
         { path: 'system_config/global' },
-        // Email liên hệ mặc định không ghi vào cấu hình; ai_blocked_uids do máy chủ giữ nên phải gộp.
-        expect.objectContaining({ ai_enabled: true, ai_daily_limit: 25, support_email: { type: 'deleteField' } }),
+        expect.objectContaining({
+          ai_enabled: true,
+          ai_daily_limit: 25,
+          ai_vip_uids: { type: 'deleteField' },
+          ai_blocked_uids: { type: 'deleteField' },
+          support_email: { type: 'deleteField' },
+        }),
+        { merge: true },
       );
     });
 

@@ -409,6 +409,18 @@ import {
 } from '../src/lib/localMode.ts';
 import { purgeClientSessionCaches } from '../src/lib/firebase.ts';
 import {
+  getValidAccessToken,
+  setAccessTokenForTests,
+} from '../src/services/receiptBackup/driveAuth.ts';
+import {
+  listQueuedReceipts,
+  putQueuedReceipt,
+} from '../src/services/receiptBackup/receiptQueueDb.ts';
+import {
+  getStoredGroqByokKey,
+  setStoredGroqByokKey,
+} from '../src/services/aiAssistantService.ts';
+import {
   clearAllOfflineData,
   loadWorkspaceSnapshotCache,
   saveWorkspaceSnapshotCache,
@@ -702,6 +714,36 @@ describe('Local-First Mode & Cloud Sync Migration', () => {
       });
 
       await saveWorkspaceSnapshotCache('ws_cloud_sample', { ok: true });
+      setAccessTokenForTests('drive_token_secret');
+      await putQueuedReceipt({
+        transaction_id: 'tx_queued_1',
+        awaiting_transaction: false,
+        workspace_id: 'ws_cloud_sample',
+        workspace_name: 'Cloud Group',
+        owner_uid: 'cloud_uid_1',
+        uploader_name: 'Cloud User',
+        file_name: 'receipt.jpg',
+        mime_type: 'image/jpeg',
+        data: new Uint8Array([1, 2, 3]).buffer,
+        size: 3,
+        sha256: 'abc123',
+        occurred_at: '2026-12-01',
+        base_amount: 50_000,
+        title: 'Lunch',
+        tax_code: '',
+        invoice_number: '',
+        status: 'pending',
+        attempts: 0,
+        last_error: '',
+        next_attempt_at: 0,
+        queued_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      });
+      setStoredGroqByokKey('gsk_user_byok_secret');
+      localStorage.setItem(
+        'cairn_drive_backup_v1:cloud_uid_1',
+        JSON.stringify({ folderId: 'drv_1', connected: true }),
+      );
       localStorage.setItem(`cairn_last_ws_v1:${LOCAL_USER_UID}`, 'ws_local_1');
       localStorage.setItem(`cairn_pinned_ws_v1:${LOCAL_USER_UID}`, JSON.stringify(['ws_local_1']));
       localStorage.setItem(LOCAL_DISPLAY_NAME_KEY, 'Local Owner');
@@ -709,6 +751,10 @@ describe('Local-First Mode & Cloud Sync Migration', () => {
       localStorage.setItem('cairn_last_ws_v1:cloud_uid_1', 'ws_cloud_1');
       localStorage.setItem('cairn_pinned_ws_v1:cloud_uid_1', JSON.stringify(['ws_cloud_1']));
       localStorage.setItem('cairn_ws_usage_v1', JSON.stringify({ ws_cloud_1: 5 }));
+
+      expect(getValidAccessToken()).toBe('drive_token_secret');
+      expect(await listQueuedReceipts('cloud_uid_1')).toHaveLength(1);
+      expect(getStoredGroqByokKey()).toBe('gsk_user_byok_secret');
 
       await clearAllOfflineData();
       expect(await loadWorkspaceSnapshotCache('ws_cloud_sample')).toBeNull();
@@ -724,6 +770,10 @@ describe('Local-First Mode & Cloud Sync Migration', () => {
       expect(localStorage.getItem(LOCAL_DISPLAY_NAME_KEY)).toBe('Local Owner');
       expect(localStorage.getItem(LOCAL_SYNCED_MAP_KEY)).toBe(JSON.stringify({ u1: {} }));
 
+      expect(getValidAccessToken()).toBeNull();
+      expect(await listQueuedReceipts('cloud_uid_1')).toEqual([]);
+      expect(getStoredGroqByokKey()).toBe('');
+      expect(localStorage.getItem('cairn_drive_backup_v1:cloud_uid_1')).toBeNull();
       expect(localStorage.getItem('cairn_last_ws_v1:cloud_uid_1')).toBeNull();
       expect(localStorage.getItem('cairn_pinned_ws_v1:cloud_uid_1')).toBeNull();
       expect(localStorage.getItem('cairn_ws_usage_v1')).toBeNull();

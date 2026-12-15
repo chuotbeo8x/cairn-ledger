@@ -180,6 +180,14 @@ const RETRYABLE: ReadonlySet<ReceiptBackupErrorKind> = new Set(['rate', 'server'
 
 // ---------- Public API ----------
 
+export function resetReceiptBackupSession(): void {
+  clearAccessToken();
+  processing = null;
+  rerunRequested = false;
+  state = initialState();
+  listeners.forEach((listener) => listener());
+}
+
 export async function initReceiptBackup(uid: string): Promise<void> {
   const stored = loadStoredConnection(uid);
   setState({

@@ -134,7 +134,7 @@ describe('admin gateway: lock and unlock an account', () => {
 });
 
 describe('admin gateway: turn off the AI assistant for one person', () => {
-  it('adds and removes the person in the global config without touching other settings', async () => {
+  it('adds and removes the person in ai_access config without touching global settings', async () => {
     const { server, call } = await setup();
     expect(await call('ai.block', { uid: 'uid_lan', reason: 'AI_ABUSE' })).toEqual({
       status: 200,
@@ -143,21 +143,49 @@ describe('admin gateway: turn off the AI assistant for one person', () => {
     expect(server.docs.get('system_config/global')).toEqual({
       ai_enabled: true,
       ai_daily_limit: 25,
-      ai_blocked_uids: ['uid_lan'],
     });
+    expect(server.docs.get('system_config/ai_access')).toEqual(
+      expect.objectContaining({
+        ai_blocked_uids: ['uid_lan'],
+      }),
+    );
 
     const listed = await call('locks.list');
     expect((listed.body as any).aiBlocked).toEqual([{ uid: 'uid_lan', label: 'lan@example.com' }]);
 
     await call('ai.unblock', { uid: 'uid_lan', note: 'đã nói chuyện' });
-    expect(server.docs.get('system_config/global')?.ai_blocked_uids).toEqual([]);
+    expect(server.docs.get('system_config/ai_access')?.ai_blocked_uids).toEqual([]);
     expect(adminLogs(server.docs).map((l) => l.action).sort()).toEqual(['BLOCK_AI', 'UNBLOCK_AI']);
+  });
+
+  it('migrates legacy ai_blocked_uids from system_config/global while preserving legacy ai_vip_uids', async () => {
+    const { server, call } = await setup();
+    server.docs.set('system_config/global', {
+      ai_enabled: true,
+      ai_vip_uids: ['uid_vip'],
+      ai_blocked_uids: ['uid_old'],
+    });
+    expect(await call('ai.block', { uid: 'uid_lan', reason: 'AI_ABUSE' })).toEqual({
+      status: 200,
+      body: { ok: true },
+    });
+    expect(server.docs.get('system_config/ai_access')).toEqual(
+      expect.objectContaining({
+        ai_vip_uids: ['uid_vip'],
+        ai_blocked_uids: ['uid_old', 'uid_lan'],
+      }),
+    );
+    expect(server.docs.get('system_config/global')).toEqual({
+      ai_enabled: true,
+      ai_vip_uids: ['uid_vip'],
+      ai_blocked_uids: ['uid_old'],
+    });
   });
 
   it('stops at the size limit', async () => {
     const { server, call } = await setup();
     const full = Array.from({ length: 500 }, (_, i) => `uid_${i}`);
-    server.docs.set('system_config/global', { ai_blocked_uids: full });
+    server.docs.set('system_config/ai_access', { ai_blocked_uids: full });
     expect(await call('ai.block', { uid: 'uid_lan', reason: 'AI_ABUSE' })).toEqual({
       status: 400,
       body: { code: 'LIST_FULL' },

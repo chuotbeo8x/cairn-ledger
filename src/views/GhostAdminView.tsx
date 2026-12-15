@@ -149,7 +149,7 @@ export const GhostAdminView: React.FC<GhostAdminViewProps> = ({
     try {
       const [overviewRes, cfgRes, sharesRes, errRes, fbRes, logsRes] = await Promise.allSettled([
         fetchAdminOverviewData(100),
-        fetchSystemGlobalConfig(true),
+        fetchSystemGlobalConfig(true, { includeAdminAccess: true }),
         fetchAdminPublicShares(100),
         fetchSystemErrorLogs(100),
         fetchSystemFeedbacks(100),

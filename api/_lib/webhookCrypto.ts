@@ -153,7 +153,8 @@ export interface StoredTelegramTarget {
 
 export interface StoredUrlTarget {
   url: string;
-  payloadMode?: 'full' | 'text_only';
+  payloadMode?: 'full' | 'text_only' | 'custom_template';
+  customTemplate?: string;
 }
 
 export type StoredWebhookTarget = StoredTelegramTarget | StoredUrlTarget;

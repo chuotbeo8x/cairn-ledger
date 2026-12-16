@@ -12,12 +12,13 @@ export type WorkspaceWebhookChannel = (typeof WORKSPACE_WEBHOOK_CHANNELS)[number
 
 export type WorkspaceWebhookStatus = 'ACTIVE' | 'PAUSED';
 export type WorkspaceWebhookScenario = 'summary' | 'reminder' | 'test';
-export type GenericWebhookPayloadMode = 'full' | 'text_only';
+export type GenericWebhookPayloadMode = 'full' | 'text_only' | 'custom_template';
 
 export const MAX_WEBHOOKS_PER_WORKSPACE = 3;
 export const MAX_WEBHOOK_NAME_LEN = 60;
 export const MAX_WEBHOOK_MESSAGE_LEN = 3500;
 export const MAX_WEBHOOK_URL_LEN = 600;
+export const MAX_WEBHOOK_TEMPLATE_LEN = 1500;
 export const WEBHOOK_TEST_COOLDOWN_MS = 15_000;
 export const WEBHOOK_WINDOW_MS = 10 * 60_000;
 export const WEBHOOK_WINDOW_LIMIT = 10;
@@ -38,6 +39,7 @@ export interface WorkspaceWebhookSummary {
   target_preview: string;
   has_secret: boolean;
   payload_mode?: GenericWebhookPayloadMode;
+  custom_template?: string;
   status: WorkspaceWebhookStatus;
   default_selected: boolean;
   consecutive_failures: number;
@@ -101,6 +103,7 @@ export type WebhookGatewayErrorCode =
   | 'INVALID_CHANNEL'
   | 'INVALID_NAME'
   | 'INVALID_TARGET'
+  | 'INVALID_TEMPLATE'
   | 'INVALID_MESSAGE'
   | 'SECRET_LINK_FORBIDDEN'
   | 'WEBHOOK_LIMIT_REACHED'
@@ -125,6 +128,7 @@ export const KNOWN_WEBHOOK_ERROR_CODES: readonly WebhookGatewayErrorCode[] = [
   'INVALID_CHANNEL',
   'INVALID_NAME',
   'INVALID_TARGET',
+  'INVALID_TEMPLATE',
   'INVALID_MESSAGE',
   'SECRET_LINK_FORBIDDEN',
   'WEBHOOK_LIMIT_REACHED',

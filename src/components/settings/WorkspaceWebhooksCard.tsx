@@ -129,9 +129,13 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
   const [chatId, setChatId] = useState('');
   const [threadId, setThreadId] = useState('');
   const [payloadMode, setPayloadMode] = useState<GenericWebhookPayloadMode>('full');
+  const [customTemplate, setCustomTemplate] = useState('{\n  "text": "{{text}}"\n}');
   const [defaultSelected, setDefaultSelected] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [lastTestErrorByHook, setLastTestErrorByHook] = useState<
+    Record<string, { code: string; detail: string }>
+  >({});
 
   // One-time secret banner for GENERIC
   const [revealedSecret, setRevealedSecret] = useState<{ hookName: string; secret: string } | null>(null);
@@ -160,6 +164,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
     setFormOpen(false);
     setEditingHook(null);
     setRevealedSecret(null);
+    setLastTestErrorByHook({});
     setHistoryOpen(false);
     setDeliveries([]);
     void refreshHooks();
@@ -191,6 +196,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
     setChatId('');
     setThreadId('');
     setPayloadMode('full');
+    setCustomTemplate('{\n  "text": "{{text}}"\n}');
     setDefaultSelected(true);
     setFormOpen(true);
   };
@@ -204,6 +210,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
     setChatId('');
     setThreadId('');
     setPayloadMode(hook.payload_mode ?? 'full');
+    setCustomTemplate(hook.custom_template || '{\n  "text": "{{text}}"\n}');
     setDefaultSelected(hook.default_selected);
     setFormOpen(true);
   };
@@ -215,6 +222,21 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
     if (!trimmedName) {
       onToast(vi ? 'Vui lòng nhập tên gợi nhớ cho kênh.' : 'Please enter a channel name.');
       return;
+    }
+    if (channel === 'GENERIC' && payloadMode === 'custom_template') {
+      try {
+        const parsed = JSON.parse(customTemplate);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('not object');
+        }
+      } catch {
+        onToast(
+          vi
+            ? 'Mẫu JSON chưa đúng cú pháp (phải là đối tượng { ... } hợp lệ).'
+            : 'Invalid JSON template (must be a valid JSON object).',
+        );
+        return;
+      }
     }
 
     setSaving(true);
@@ -229,7 +251,12 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
           hookId: editingHook.id,
           name: trimmedName,
           defaultSelected,
-          ...(channel === 'GENERIC' ? { payloadMode } : {}),
+          ...(channel === 'GENERIC'
+            ? {
+                payloadMode,
+                ...(payloadMode === 'custom_template' ? { customTemplate: customTemplate.trim() } : {}),
+              }
+            : {}),
           ...(hasTargetChange
             ? channel === 'TELEGRAM'
               ? { botToken: botToken.trim(), chatId: chatId.trim(), threadId: threadId.trim() }
@@ -246,7 +273,12 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
           name: trimmedName,
           channel,
           defaultSelected,
-          ...(channel === 'GENERIC' ? { payloadMode } : {}),
+          ...(channel === 'GENERIC'
+            ? {
+                payloadMode,
+                ...(payloadMode === 'custom_template' ? { customTemplate: customTemplate.trim() } : {}),
+              }
+            : {}),
           ...(channel === 'TELEGRAM'
             ? { botToken: botToken.trim(), chatId: chatId.trim(), threadId: threadId.trim() }
             : { url: url.trim() }),
@@ -334,17 +366,28 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
         lang,
       });
       if (res.ok) {
+        setLastTestErrorByHook((prev) => {
+          const next = { ...prev };
+          delete next[hook.id];
+          return next;
+        });
         onToast(
           vi
             ? `Đã gửi tin thử tới "${hook.name}" (${res.result.latency_ms}ms).`
             : `Test sent to "${hook.name}" (${res.result.latency_ms}ms).`,
         );
       } else {
-        const detail = res.result.error_detail ? ` — ${res.result.error_detail}` : '';
+        setLastTestErrorByHook((prev) => ({
+          ...prev,
+          [hook.id]: {
+            code: res.result.error_code || 'ERROR',
+            detail: res.result.error_detail || '',
+          },
+        }));
         onToast(
           vi
-            ? `Gửi thử tới "${hook.name}" thất bại (${res.result.error_code || 'Lỗi kết nối'}${detail}).`
-            : `Test delivery to "${hook.name}" failed (${res.result.error_code || 'Error'}${detail}).`,
+            ? `Gửi thử tới "${hook.name}" thất bại (${res.result.error_code || 'Lỗi kết nối'}). Xem chi tiết bên dưới thẻ kênh.`
+            : `Test delivery to "${hook.name}" failed (${res.result.error_code || 'Error'}). See details on the card.`,
         );
       }
       await refreshHooks();
@@ -608,39 +651,72 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
                       className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-900 focus:border-brand focus:outline-none"
                     />
                     {channel === 'GENERIC' && (
-                      <div className="mt-2 space-y-1">
+                      <div className="mt-2 space-y-2">
                         <span className="block text-[11px] font-semibold text-slate-700">
                           {vi ? 'Định dạng gói JSON' : 'JSON payload format'}
                         </span>
-                        <div className="grid grid-cols-2 gap-1.5">
+                        <div className="grid grid-cols-3 gap-1.5">
                           <button
                             type="button"
                             onClick={() => setPayloadMode('full')}
-                            className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold text-left transition-colors ${
+                            className={`min-h-[34px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold text-center transition-colors ${
                               payloadMode === 'full'
                                 ? 'border-brand bg-white text-brand'
                                 : 'border-slate-200 bg-white/70 text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            {vi ? 'Đầy đủ (text + summary)' : 'Full (text + summary)'}
+                            {vi ? 'Đầy đủ' : 'Full JSON'}
                           </button>
                           <button
                             type="button"
                             onClick={() => setPayloadMode('text_only')}
-                            className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold text-left transition-colors ${
+                            className={`min-h-[34px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold text-center transition-colors ${
                               payloadMode === 'text_only'
                                 ? 'border-brand bg-white text-brand'
                                 : 'border-slate-200 bg-white/70 text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            {vi ? 'Tối giản { "text": "..." }' : 'Minimal { "text": "..." }'}
+                            {vi ? 'Tối giản' : 'Text Only'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPayloadMode('custom_template')}
+                            className={`min-h-[34px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold text-center transition-colors ${
+                              payloadMode === 'custom_template'
+                                ? 'border-brand bg-white text-brand'
+                                : 'border-slate-200 bg-white/70 text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {vi ? 'Mẫu tùy chỉnh' : 'Custom'}
                           </button>
                         </div>
-                        <p className="text-[10px] text-slate-500">
-                          {vi
-                            ? 'Chọn Tối giản nếu app chat nội bộ báo lỗi 400 do chỉ nhận đúng trường "text".'
-                            : 'Pick Minimal if an internal chat app rejects extra fields and only accepts { "text": "..." }.'}
-                        </p>
+                        {payloadMode === 'custom_template' ? (
+                          <div className="space-y-1.5">
+                            <textarea
+                              rows={5}
+                              value={customTemplate}
+                              onChange={(e) => setCustomTemplate(e.target.value)}
+                              placeholder={'{\n  "clientMsgId": "{{uuid}}",\n  "text": "{{text}}"\n}'}
+                              className="w-full rounded-lg border border-slate-200 bg-white p-2.5 text-[11px] font-mono text-slate-900 focus:border-brand focus:outline-none resize-y"
+                            />
+                            <p className="text-[10px] text-slate-500 leading-relaxed">
+                              {vi ? 'Biến hỗ trợ: ' : 'Variables: '}
+                              <code>{'{{text}}'}</code>, <code>{'{{message}}'}</code>, <code>{'{{title}}'}</code>,{' '}
+                              <code>{'{{uuid}}'}</code>, <code>{'{{delivery_id}}'}</code>, <code>{'{{timestamp}}'}</code>,{' '}
+                              <code>{'{{timestamp_ms}}'}</code>, <code>{'{{workspace_name}}'}</code>, <code>{'{{actor_name}}'}</code>
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-[10px] text-slate-500">
+                            {payloadMode === 'text_only'
+                              ? vi
+                                ? 'Chỉ gửi duy nhất { "text": "..." }.'
+                                : 'Sends only { "text": "..." }.'
+                              : vi
+                                ? 'Gửi JSON FundHub v1 (gồm text, content, message, summary). Nếu chat nội bộ đòi trường riêng, chọn Mẫu tùy chỉnh.'
+                                : 'Sends FundHub v1 JSON (text, content, message, summary). Pick Custom for proprietary chat schemas.'}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -694,6 +770,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
               {hooks.map((hook) => {
                 const isBusy = busyId === hook.id;
                 const warnFailures = hook.consecutive_failures >= WEBHOOK_WARN_FAILURES;
+                const testError = lastTestErrorByHook[hook.id];
                 return (
                   <div
                     key={hook.id}
@@ -742,6 +819,30 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
                             ? `Lỗi gần nhất: ${hook.last_error || 'Không kết nối được'} (${hook.consecutive_failures} lần liên tiếp)`
                             : `Last error: ${hook.last_error || 'Failed'} (${hook.consecutive_failures} consecutive)`}
                         </span>
+                      </div>
+                    )}
+
+                    {testError && testError.detail && (
+                      <div className="rounded-lg border border-rose-200 bg-rose-50/90 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-rose-900">
+                            {vi ? `Phản hồi chi tiết (${testError.code}):` : `Server response (${testError.code}):`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await PlatformBridge.copyText(`${testError.code}: ${testError.detail}`);
+                              onToast(vi ? 'Đã chép nội dung lỗi.' : 'Error detail copied.');
+                            }}
+                            className="text-[11px] font-semibold text-rose-700 hover:underline inline-flex items-center gap-1 shrink-0"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>{vi ? 'Chép lỗi' : 'Copy'}</span>
+                          </button>
+                        </div>
+                        <p className="text-[11px] font-mono text-rose-950 break-all leading-relaxed select-text">
+                          {testError.detail}
+                        </p>
                       </div>
                     )}
 

@@ -207,6 +207,10 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
       CREATE_RECURRING_RULE: ['Tạo lịch thu chi định kỳ', 'Created recurring rule'],
       TRIGGER_RECURRING_RULE: ['Chạy lịch thu chi định kỳ', 'Ran recurring rule'],
       LEGACY_IMPORT: ['Khôi phục dữ liệu quỹ cũ', 'Restored backup fund'],
+      WEBHOOK_CREATE: ['Thêm kênh thông báo Webhook', 'Added webhook channel'],
+      WEBHOOK_UPDATE: ['Cập nhật kênh Webhook', 'Updated webhook channel'],
+      WEBHOOK_DELETE: ['Xóa kênh Webhook', 'Deleted webhook channel'],
+      WEBHOOK_SEND: ['Gửi thông báo qua Webhook', 'Sent webhook notification'],
     };
     const found = map[action];
     if (found) return lang === 'vi' ? found[0] : found[1];
@@ -221,6 +225,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
     const map: Record<string, [string, string]> = {
       WORKSPACE: ['Quỹ', 'Fund'],
       WORKSPACE_INVITE: ['Mã QR mời tham gia', 'Quick Join QR'],
+      WEBHOOK: ['Kênh Webhook', 'Webhook'],
       TRANSACTION: ['Giao dịch', 'Transaction'],
       CYCLE: ['Kỳ quỹ', 'Cycle'],
       MEMBER: ['Thành viên', 'Member'],

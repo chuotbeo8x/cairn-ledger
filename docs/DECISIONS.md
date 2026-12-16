@@ -2,6 +2,12 @@
 
 Ghi lại các quyết định về sản phẩm và kỹ thuật, mới nhất ở trên.
 
+## 2026-12-16 · Thông báo qua Webhook theo Quỹ (bắn thủ công) qua cổng duy nhất `api/webhook.ts`
+- **Quyết định:** Xây dựng kênh thông báo Webhook cho quỹ Nhóm (`GROUP`) và Tổ chức (`ORGANIZATION`), chỉ bắn thủ công từ `ShareSheetModal` (kịch bản Tổng kết quỹ & Nhắc đóng quỹ) và nút Gửi thử trong `WorkspaceSettingsTab`, hỗ trợ 5 kênh: Telegram Bot, Discord, Slack, Google Chat, Generic HTTPS (JSON + HMAC-SHA256). Toàn bộ CRUD và gửi đi qua 1 hàm Vercel duy nhất `api/webhook.ts`; cấu hình đích và khóa ký mã hóa AES-256-GCM bằng `WEBHOOK_ENCRYPTION_KEY`, lưu trong các subcollection đóng hoàn toàn với client SDK (`webhook_configs`, `webhook_deliveries`, `webhook_quota`).
+- **Lý do:** Giữ chi phí \$0 (không cần Firebase Blaze / Cloud Functions), giữ gọn dưới trần 12 hàm Vercel Hobby (3/12), không tăng độ phức tạp biểu thức luật `workspaces`/`transactions`, tránh spam khi chốt kỳ hoặc nhập sao kê, và bảo vệ tuyệt đối URL/Bot Token/Google Chat key&token khỏi lộ trên trình duyệt hoặc file backup JSON.
+- **Không chọn:** Auto-trigger nền trên mọi thao tác ghi sổ quỹ; gọi thẳng URL webhook từ trình duyệt (vi phạm CSP, vướng CORS, lộ bí mật); gửi kèm ảnh PNG trong V1 (vượt trần 256 KB body của API).
+- **Đặc tả:** [features/thong-bao-webhook-quy.md](features/thong-bao-webhook-quy.md)
+
 ## 2026-12-15 · Bật TypeScript nghiêm ngặt, lint thư mục `api/`, nâng cấp GitHub Actions Node 24 & tách 2 màn hình cài đặt/quyết toán
 - **Quyết định:** Bật `strict`, `noImplicitOverride`, `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns` và `noFallthroughCasesInSwitch` trong `tsconfig.json`; đưa `api/` vào lệnh `npm run lint` (`oxlint src api tests`); nâng cấp toàn bộ action trong CI và build APK Android lên phiên bản chạy trên Node 24 (`checkout@v7`, `setup-node@v7`, `setup-java@v6`, `cache@v6`, `upload-artifact@v7`); đồng thời tách `SettingsProfileView.tsx` (theo mẫu `src/views/settings/`) và `SettlementRolloverView.tsx` (theo `src/views/settlement/`).
 - **Lý do:** Trước đây `tsconfig.json` chưa bật `strict`, `api/` nằm ngoài phạm vi kiểm tra của `oxlint`, các workflow GitHub Actions vẫn trỏ vào action Node 20 sắp ngừng hỗ trợ, và hai view chính vượt quá 2.000 dòng gây khó bảo trì và dễ phát sinh lỗi ngầm khi sửa đổi.

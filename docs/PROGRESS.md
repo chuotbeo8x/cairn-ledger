@@ -10,6 +10,7 @@
 - Gửi Google xác minh thương hiệu trước khi mở sao lưu Drive cho mọi người.
 
 ## Đã xong
+- 2026-12-16 · Thông báo qua Webhook theo Quỹ (bắn thủ công, Phạm vi A): Chủ quỹ / Quản trị của quỹ Nhóm và Tổ chức cấu hình tối đa 3 kênh (Telegram Bot, Discord, Slack, Google Chat, Generic HTTPS JSON + HMAC-SHA256) trong Cài đặt > Quỹ (`WorkspaceWebhooksCard`), gửi thử và xem lịch sử 20 lần gần nhất; bắn thủ công Tổng kết quỹ / Nhắc đóng quỹ trực tiếp từ `ShareSheetModal` (chặn gửi link `#m=` cá nhân, có giới hạn 10 lần/10 phút và 30 lần/ngày, tự ngắt sau 10 lỗi liên tiếp). Cần đặt `WEBHOOK_ENCRYPTION_KEY` trên Vercel và deploy luật Firestore. Đặc tả: `docs/features/thong-bao-webhook-quy.md`.
 - 2026-12-15 · Hoàn tất rà soát & gia cố toàn dự án 4 đợt (PR #43, #44, #45 và Đợt 4):
   - Đợt 1 (PR #43): khóa bất biến bản nháp khôi phục (`restoring: true`), truy vấn/hoàn tác giao dịch khôi phục, mã kết chuyển kỳ cố định, liên kết hóa đơn Drive khi khôi phục, và đối chiếu tổng số dư.
   - Đợt 2 (PR #44): gia cố `firestore.rules` (đóng băng quỹ lưu trữ, bảo vệ `owner_uid` trang công khai), khóa giao dịch nguyên tử cho thu/quyết toán/import ngân hàng, cách ly quyền AI theo trạng thái khóa tài khoản, và xóa sạch cache/IndexedDB cục bộ khi đăng xuất (`clearLocalSessionCaches`, `clearReceiptBackupLocalState`).

@@ -35,6 +35,7 @@ import { formatText, useDict } from '../../i18n/translations.ts';
 import { getSettlementModeOptions, p2pPoolDeficit } from '../../core/expenseSource.ts';
 import { PlatformBridge } from '../../core/platformBridge.ts';
 import { AppSelect } from '../../components/AppSelect.tsx';
+import { WorkspaceWebhooksCard } from '../../components/settings/WorkspaceWebhooksCard.tsx';
 
 export interface WorkspaceSettingsTabProps {
   userUid: string;
@@ -723,6 +724,15 @@ export const WorkspaceSettingsTab: React.FC<WorkspaceSettingsTabProps> = ({
               </div>
             )}
           </div>
+
+          {/* Manual Webhook Notifications (Group & Organization, Owner/Admin only) */}
+          <WorkspaceWebhooksCard
+            workspace={workspace}
+            canManage={canManageWorkspace}
+            isLocalMode={isLocalMode}
+            lang={lang}
+            onToast={onToast}
+          />
 
           {/* Ownership Transfer (Group & Organization only) */}
           {!isPersonalWorkspace && (

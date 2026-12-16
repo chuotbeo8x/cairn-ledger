@@ -23,7 +23,7 @@ import {
   PublicTransferSummary,
   SYSTEM_POOL_ID,
 } from '../types/ledger.ts';
-import { formatCurrency, formatDate } from '../core/ledgerMath.ts';
+import { formatCurrency, formatDate, getMemberAmountDue } from '../core/ledgerMath.ts';
 import { findBankByBin } from '../core/vietqr.ts';
 import { normalizeSearchText } from '../core/searchText.ts';
 import { renderSettlementCardPng } from '../core/exportEngine.ts';
@@ -372,7 +372,10 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
       poolBalance: data.pool_balance,
       totalContributions: computedTotals.totalIn,
       totalExpenses: computedTotals.totalOut,
-      members: data.members_summary.map((m) => ({ name: m.display_name, net: m.net_position })),
+      members: data.members_summary.map((m) => {
+        const due = getMemberAmountDue(m.net_position, m.unpaid_contribution_due);
+        return { name: m.display_name, net: due > 0 ? -due : m.net_position };
+      }),
       transfers,
       vietQr:
         !data.privacy_masked && data.bank_bin && data.account_number
@@ -381,7 +384,11 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
               bankName: data.bank_name,
               accountNumber: data.account_number,
               accountHolder: data.account_holder,
-              amount: activeMember && activeMember.net_position < 0 ? Math.abs(activeMember.net_position) : undefined,
+              amount:
+                activeMember &&
+                getMemberAmountDue(activeMember.net_position, activeMember.unpaid_contribution_due) > 0
+                  ? getMemberAmountDue(activeMember.net_position, activeMember.unpaid_contribution_due)
+                  : undefined,
               purpose: activeMember?.reference_code || `${data.cycle_code} NOP QUY`,
             }
           : undefined,
@@ -429,20 +436,24 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
 
   const filteredMembers = useMemo(() => {
     if (!data) return [];
+    const getDue = (m: PublicMemberSummary) =>
+      getMemberAmountDue(m.net_position, m.unpaid_contribution_due);
     const sorted = [...data.members_summary].sort((a, b) => {
-      const group = (net: number) => (net < 0 ? 0 : net > 0 ? 1 : 2);
-      const ga = group(a.net_position);
-      const gb = group(b.net_position);
+      const da = getDue(a);
+      const db = getDue(b);
+      const group = (m: PublicMemberSummary, due: number) => (due > 0 ? 0 : m.net_position > 0 ? 1 : 2);
+      const ga = group(a, da);
+      const gb = group(b, db);
       if (ga !== gb) return ga - gb;
-      if (ga === 0) return a.net_position - b.net_position;
+      if (ga === 0) return db - da;
       if (ga === 1) return b.net_position - a.net_position;
       return a.display_name.localeCompare(b.display_name, lang === 'vi' ? 'vi' : 'en');
     });
     const byStatus =
       memberFilter === 'due'
-        ? sorted.filter((m) => m.net_position < 0)
+        ? sorted.filter((m) => getDue(m) > 0)
         : memberFilter === 'settled'
-          ? sorted.filter((m) => m.net_position >= 0)
+          ? sorted.filter((m) => getDue(m) === 0)
           : sorted;
     if (!normalizedMemberSearch) return byStatus;
     return byStatus.filter((m) =>
@@ -534,9 +545,13 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
     );
   }
 
-  const amountDue = activeMember && activeMember.net_position < 0 ? Math.abs(activeMember.net_position) : 0;
+  const amountDue = activeMember
+    ? getMemberAmountDue(activeMember.net_position, activeMember.unpaid_contribution_due)
+    : 0;
   const activePurpose = activeMember?.reference_code || `${data.cycle_code} NOP QUY`;
-  const dueCount = data.members_summary.filter((m) => m.net_position < 0).length;
+  const dueCount = data.members_summary.filter(
+    (m) => getMemberAmountDue(m.net_position, m.unpaid_contribution_due) > 0,
+  ).length;
   const settledCount = data.members_summary.length - dueCount;
   const visibleMembers = normalizedMemberSearch
     ? filteredMembers
@@ -1367,32 +1382,40 @@ export const PublicCyclePage: React.FC<PublicCyclePageProps> = ({
                               </div>
                             )}
                           </div>
-                          <div className="text-right shrink-0">
-                            <div
-                              className={`font-mono text-xs sm:text-sm font-bold tabular-nums ${
-                                m.net_position > 0
-                                  ? 'text-emerald-700'
-                                  : m.net_position < 0
-                                    ? 'text-red-600'
-                                    : 'text-slate-600'
-                              }`}
-                            >
-                              {formatCurrency(m.net_position, data.base_currency, m.net_position !== 0)}
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {m.net_position < 0
-                                ? lang === 'vi'
-                                  ? 'Cần đóng'
-                                  : 'Due'
-                                : m.net_position > 0
-                                  ? lang === 'vi'
-                                    ? 'Nhận lại'
-                                    : 'Refund'
-                                  : lang === 'vi'
-                                    ? 'Đã đủ'
-                                    : 'Settled'}
-                            </div>
-                          </div>
+                          {(() => {
+                            const memberDue = getMemberAmountDue(m.net_position, m.unpaid_contribution_due);
+                            const displayValue =
+                              memberDue > 0 && m.net_position >= 0 ? -memberDue : m.net_position;
+                            const isDue = memberDue > 0;
+                            return (
+                              <div className="text-right shrink-0">
+                                <div
+                                  className={`font-mono text-xs sm:text-sm font-bold tabular-nums ${
+                                    isDue
+                                      ? 'text-red-600'
+                                      : m.net_position > 0
+                                        ? 'text-emerald-700'
+                                        : 'text-slate-600'
+                                  }`}
+                                >
+                                  {formatCurrency(displayValue, data.base_currency, displayValue !== 0)}
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {isDue
+                                    ? lang === 'vi'
+                                      ? 'Cần đóng'
+                                      : 'Due'
+                                    : m.net_position > 0
+                                      ? lang === 'vi'
+                                        ? 'Nhận lại'
+                                        : 'Refund'
+                                      : lang === 'vi'
+                                        ? 'Đã đủ'
+                                        : 'Settled'}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </button>
                       );
                     })

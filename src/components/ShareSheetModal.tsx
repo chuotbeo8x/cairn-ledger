@@ -44,7 +44,9 @@ import {
 import {
   computeCycleMetrics,
   computeSettlementPlan,
+  computeUnpaidContributionSummary,
   formatCurrency,
+  getMemberAmountDue,
   maskMemberName,
 } from '../core/ledgerMath.ts';
 import { renderSettlementCardPng } from '../core/exportEngine.ts';
@@ -199,13 +201,16 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     [accounts],
   );
 
+  const contribDueMap = useMemo(
+    () => computeUnpaidContributionSummary({ cycle, members, contributionRequests }),
+    [cycle, members, contributionRequests],
+  );
+
   const memberItems: ShareMemberItem[] = useMemo(() => {
     const map = new Map(members.map((m) => [m.id, m]));
     return metrics.member_positions.map((pos) => {
       const m = map.get(pos.member_id);
-      const req = contributionRequests.find(
-        (r) => cycle && r.cycle_id === cycle.id && r.member_id === pos.member_id,
-      );
+      const contribInfo = contribDueMap.get(pos.member_id);
       return {
         member_id: pos.member_id,
         display_name: privacyMasked ? maskMemberName(pos.display_name) : pos.display_name,
@@ -213,13 +218,14 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
         p2p_paid: pos.p2p_expenses_paid,
         expense_shares: pos.expense_shares,
         net_position: pos.net_position,
+        unpaid_contribution_due: contribInfo?.unpaidAmount || 0,
         reference_code:
-          req?.reference_code || `${cycle?.code || 'QUY'} ${pos.member_id.slice(-4).toUpperCase()}`,
+          contribInfo?.referenceCode || `${cycle?.code || 'QUY'} ${pos.member_id.slice(-4).toUpperCase()}`,
         claim_token: m?.claim_token || '',
         member_kind: pos.member_kind,
       };
     });
-  }, [metrics.member_positions, members, contributionRequests, cycle, privacyMasked]);
+  }, [metrics.member_positions, members, contribDueMap, cycle, privacyMasked]);
 
   const rawMemberNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -231,7 +237,9 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   useEffect(() => {
     if (!open) return;
     if (selectedMemberId && memberItems.some((m) => m.member_id === selectedMemberId)) return;
-    const firstDebtor = memberItems.find((m) => m.net_position < 0);
+    const firstDebtor = memberItems.find(
+      (m) => getMemberAmountDue(m.net_position, m.unpaid_contribution_due) > 0,
+    );
     setSelectedMemberId(firstDebtor?.member_id || memberItems[0]?.member_id || '');
   }, [open, selectedMemberId, memberItems]);
 
@@ -243,9 +251,10 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   const baseCurrency = workspace.base_currency;
 
   const formatMemberNetLabel = useCallback(
-    (netPosition: number) => {
-      if (netPosition < 0) {
-        return `${lang === 'vi' ? 'Đóng' : 'Due'} ${formatCurrency(Math.abs(netPosition), baseCurrency, false, { bypassPrivacy: true })}`;
+    (netPosition: number, unpaidDue = 0) => {
+      const due = getMemberAmountDue(netPosition, unpaidDue);
+      if (due > 0) {
+        return `${lang === 'vi' ? 'Đóng' : 'Due'} ${formatCurrency(due, baseCurrency, false, { bypassPrivacy: true })}`;
       }
       if (netPosition > 0) {
         return formatCurrency(netPosition, baseCurrency, true, { bypassPrivacy: true });
@@ -260,13 +269,13 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
       memberItems.map((m) => ({
         value: m.member_id,
         label: m.display_name,
-        hint: formatMemberNetLabel(m.net_position),
+        hint: formatMemberNetLabel(m.net_position, m.unpaid_contribution_due),
       })),
     [memberItems, formatMemberNetLabel],
   );
 
   const debtorsCount = useMemo(
-    () => memberItems.filter((m) => m.net_position < 0).length,
+    () => memberItems.filter((m) => getMemberAmountDue(m.net_position, m.unpaid_contribution_due) > 0).length,
     [memberItems],
   );
 
@@ -465,20 +474,40 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
 
     const pngMembers =
       scenario === 'reminder'
-        ? memberItems.filter((m) => m.net_position < 0).map((m) => ({ name: m.display_name, net: m.net_position }))
+        ? memberItems
+            .map((m) => ({
+              name: m.display_name,
+              due: getMemberAmountDue(m.net_position, m.unpaid_contribution_due),
+            }))
+            .filter((m) => m.due > 0)
+            .map((m) => ({ name: m.name, net: -m.due }))
         : scenario === 'member' && selectedMember
-          ? [{ name: selectedMember.display_name, net: selectedMember.net_position }]
-          : memberItems.map((m) => ({ name: m.display_name, net: m.net_position }));
+          ? (() => {
+              const due = getMemberAmountDue(
+                selectedMember.net_position,
+                selectedMember.unpaid_contribution_due,
+              );
+              return [
+                {
+                  name: selectedMember.display_name,
+                  net: due > 0 ? -due : selectedMember.net_position,
+                },
+              ];
+            })()
+          : memberItems.map((m) => {
+              const due = getMemberAmountDue(m.net_position, m.unpaid_contribution_due);
+              return { name: m.display_name, net: due > 0 ? -due : m.net_position };
+            });
 
     const pngTransfers =
       scenario === 'summary'
         ? transfers.map((tr) => ({ from: tr.from_name, to: tr.to_name, amount: tr.amount }))
         : [];
 
-    const qrAmount =
-      scenario === 'member' && selectedMember && selectedMember.net_position < 0
-        ? Math.abs(selectedMember.net_position)
-        : undefined;
+    const selectedDue = selectedMember
+      ? getMemberAmountDue(selectedMember.net_position, selectedMember.unpaid_contribution_due)
+      : 0;
+    const qrAmount = scenario === 'member' && selectedDue > 0 ? selectedDue : undefined;
     const qrPurpose =
       scenario === 'member' && selectedMember
         ? selectedMember.reference_code

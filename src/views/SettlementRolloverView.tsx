@@ -14,6 +14,7 @@ import {
 import {
   ActiveNavTab,
   BillingMode,
+  ContributionRequest,
   Cycle,
   Fund,
   Lang,
@@ -32,6 +33,7 @@ import {
   computeCarriedCredits,
   computeCycleMetrics,
   computeSettlementPlan,
+  computeUnpaidContributionSummary,
   evaluateCyclePreFlightGuards,
   formatCurrency,
   generateCycleCodeFromName,
@@ -69,6 +71,7 @@ interface SettlementRolloverViewProps {
   funds: Fund[];
   accounts: PaymentAccount[];
   transactions: LedgerTransaction[];
+  contributionRequests?: ContributionRequest[];
   unmatchedIncoming: UnmatchedIncoming[];
   settlementItems: SettlementItem[];
   overdueDebts: OverdueDebt[];
@@ -90,6 +93,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
   funds,
   accounts,
   transactions,
+  contributionRequests = [],
   unmatchedIncoming,
   settlementItems,
   overdueDebts,
@@ -234,6 +238,17 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
       }),
     [metrics.member_positions, effectiveBillingMode, members],
   );
+
+  const unpaidContribSummary = useMemo(() => {
+    const map = computeUnpaidContributionSummary({ cycle, members, contributionRequests });
+    let count = 0;
+    let total = 0;
+    for (const item of map.values()) {
+      count += item.unpaidCount;
+      total += item.unpaidAmount;
+    }
+    return { count, total };
+  }, [cycle, members, contributionRequests]);
   const carriedCreditsTotal = useMemo(
     () => carriedCreditsPreview.reduce((sum, item) => sum + item.amount, 0),
     [carriedCreditsPreview],
@@ -1034,9 +1049,13 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 ? lang === 'vi'
                   ? 'Bước 1: Đã bỏ qua tạo lệnh thu — toàn bộ số dư hiện có sẽ xử lý ở Bước 2 bên dưới.'
                   : 'Step 1: Skipped payment collection — balances will carry forward in Step 2 below.'
-                : lang === 'vi'
-                  ? 'Bước 1: Không có khoản cần thu — chốt kỳ & mở kỳ mới ở Bước 2 bên dưới.'
-                  : 'Step 1: No payments needed — finish and start the next cycle in Step 2 below.'}
+                : unpaidContribSummary.count > 0
+                  ? lang === 'vi'
+                    ? `Bước 1: Chênh lệch sổ chi = 0, nhưng còn ${unpaidContribSummary.count} phiếu thu quỹ chưa đóng (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}).`
+                    : `Step 1: Ledger balances are 0, with ${unpaidContribSummary.count} unpaid contribution request(s) (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}).`
+                  : lang === 'vi'
+                    ? 'Bước 1: Không có khoản cần thu — chốt kỳ & mở kỳ mới ở Bước 2 bên dưới.'
+                    : 'Step 1: No payments needed — finish and start the next cycle in Step 2 below.'}
             </span>
           </div>
           <button
@@ -1364,14 +1383,32 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="p-4 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
-                {collectDebtsOnly && carriedCreditsPreview.length > 0
-                  ? lang === 'vi'
-                    ? 'Không có ai còn thiếu tiền — bạn có thể đi thẳng xuống Bước 2 để chốt & chuyển tiền dư sang kỳ mới.'
-                    : 'No members owe money — continue to Step 2 below to close and carry positive balances to the next cycle.'
-                  : lang === 'vi'
-                    ? 'Mọi thành viên đều đã cân bằng 0 ₫.'
-                    : 'All member balances are already settled at 0.'}
+              <div className="space-y-2.5">
+                <div className="p-4 text-center text-xs font-medium text-slate-600 border border-slate-200 rounded-xl bg-slate-50/70">
+                  {collectDebtsOnly && carriedCreditsPreview.length > 0
+                    ? lang === 'vi'
+                      ? 'Không có ai còn thiếu tiền — bạn có thể đi thẳng xuống Bước 2 để chốt & chuyển tiền dư sang kỳ mới.'
+                      : 'No members owe money — continue to Step 2 below to close and carry positive balances to the next cycle.'
+                    : lang === 'vi'
+                      ? 'Mọi thành viên đều đã cân bằng 0 ₫.'
+                      : 'All member balances are already settled at 0.'}
+                </div>
+                {unpaidContribSummary.count > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                    <span>
+                      {lang === 'vi'
+                        ? `Lưu ý: Vẫn còn ${unpaidContribSummary.count} phiếu thu quỹ chưa đóng (tổng ${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}) ở mục Thu quỹ & Sao kê.`
+                        : `Note: ${unpaidContribSummary.count} contribution request(s) (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}) remain unpaid in Collections & Bank.`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('collections')}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white hover:bg-amber-700 font-semibold shrink-0"
+                    >
+                      {lang === 'vi' ? 'Mở Thu quỹ & Sao kê' : 'Open Collections'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

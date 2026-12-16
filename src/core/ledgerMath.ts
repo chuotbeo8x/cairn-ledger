@@ -1,12 +1,15 @@
 import {
   BaseRole,
   BillingMode,
+  ContributionRequest,
   Cycle,
   CycleFundDelta,
   Fund,
   Lang,
   LedgerTransaction,
   PaymentAccount,
+  RecurringCadence,
+  RecurringRule,
   SettlementAlgorithm,
   SplitMode,
   SystemKind,
@@ -1583,6 +1586,133 @@ export function computeNextRunDate(
   d = Math.min(targetDay, maxDayInMonth);
 
   return `${y}-${pad2(m)}-${pad2(d)}`;
+}
+
+function addLocalDaysIso(isoDate: string, days: number): string {
+  const m = isoDate.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const dt = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days) : new Date();
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+/**
+ * Advances a recurring rule's next_run_at anchored on its scheduled date when running early or
+ * catching up from missed periods, avoiding day-of-week/day-of-month drift or backward jumps.
+ */
+export function advanceRecurringNextRunDate(params: {
+  currentNextRunAt?: string;
+  todayIso?: string;
+  cadence: RecurringCadence;
+  dayOfPeriod: number;
+}): string {
+  const today = (params.todayIso || getLocalTodayIso()).slice(0, 10);
+  const rawCurrent = (params.currentNextRunAt || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawCurrent)) {
+    return computeNextRunDate(today, params.cadence, params.dayOfPeriod);
+  }
+  if (rawCurrent > today) {
+    return computeNextRunDate(rawCurrent, params.cadence, params.dayOfPeriod);
+  }
+  if (params.cadence === 'PER_CYCLE') {
+    return computeNextRunDate(today, 'PER_CYCLE', params.dayOfPeriod);
+  }
+  let cursor = rawCurrent;
+  for (let i = 0; i < 240; i++) {
+    const next = computeNextRunDate(cursor, params.cadence, params.dayOfPeriod);
+    if (next === cursor) break;
+    cursor = next;
+    if (cursor > today) return cursor;
+  }
+  return computeNextRunDate(today, params.cadence, params.dayOfPeriod);
+}
+
+export function isRecurringRuleDue(
+  rule: Pick<RecurringRule, 'is_active' | 'cadence' | 'next_run_at' | 'last_run_at' | 'last_run_cycle_id'>,
+  todayIso: string,
+  cycle?: Pick<Cycle, 'id' | 'status'>,
+): boolean {
+  if (!rule.is_active) return false;
+  const today = (todayIso || getLocalTodayIso()).slice(0, 10);
+  if (rule.cadence === 'PER_CYCLE') {
+    if (!cycle || cycle.status !== 'OPEN') return false;
+    if (rule.last_run_cycle_id) {
+      return rule.last_run_cycle_id !== cycle.id;
+    }
+    return !rule.last_run_at || !rule.next_run_at || rule.next_run_at.slice(0, 10) <= today;
+  }
+  return Boolean(rule.next_run_at) && rule.next_run_at.slice(0, 10) <= today;
+}
+
+export function computeContributionRequestDueDate(
+  todayIso: string,
+  cadence: RecurringCadence,
+  nextRunAt: string,
+): string {
+  const today = (todayIso || getLocalTodayIso()).slice(0, 10);
+  const windowDays = cadence === 'WEEKLY' ? 7 : 14;
+  const target = addLocalDaysIso(today, windowDays);
+  const cleanNext = (nextRunAt || '').trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleanNext) && cleanNext > today && cleanNext < target) {
+    return cleanNext;
+  }
+  return target;
+}
+
+export interface UnpaidContributionSummary {
+  unpaidAmount: number;
+  unpaidCount: number;
+  referenceCode: string;
+}
+
+/**
+ * Aggregates unpaid ContributionRequest balances & preferred VietQR reference codes per canonical member
+ * for an active (non-CLOSED) cycle.
+ */
+export function computeUnpaidContributionSummary(params: {
+  cycle: Pick<Cycle, 'id' | 'status'> | undefined;
+  members: WorkspaceMember[];
+  contributionRequests: ContributionRequest[];
+}): Map<string, UnpaidContributionSummary> {
+  const map = new Map<string, UnpaidContributionSummary>();
+  if (!params.cycle || params.cycle.status === 'CLOSED') return map;
+  const resolveMember = createMemberIdResolver(params.members);
+  const unpaidRefByMember = new Map<string, string>();
+  const anyRefByMember = new Map<string, string>();
+
+  for (const req of params.contributionRequests) {
+    if (req.cycle_id !== params.cycle.id) continue;
+    const memberId = resolveMember(req.member_id);
+    if (!memberId) continue;
+    const existing = map.get(memberId) || { unpaidAmount: 0, unpaidCount: 0, referenceCode: '' };
+    if (req.reference_code && !anyRefByMember.has(memberId)) {
+      anyRefByMember.set(memberId, req.reference_code);
+    }
+    if (req.status !== 'PAID') {
+      const remaining = Math.max(0, Math.round(req.expected_amount) - Math.round(req.paid_amount));
+      if (remaining > 0) {
+        existing.unpaidAmount += remaining;
+        existing.unpaidCount += 1;
+      }
+      if (req.reference_code && !unpaidRefByMember.has(memberId)) {
+        unpaidRefByMember.set(memberId, req.reference_code);
+      }
+    }
+    map.set(memberId, existing);
+  }
+
+  for (const [memberId, entry] of map.entries()) {
+    entry.referenceCode = unpaidRefByMember.get(memberId) || anyRefByMember.get(memberId) || '';
+  }
+  return map;
+}
+
+/**
+ * Computes effective amount due for reminders & public pages without double-counting
+ * pool-paid expenses against an unpaid contribution quota.
+ */
+export function getMemberAmountDue(netPosition: number, unpaidContributionDue = 0): number {
+  const netDue = netPosition < 0 ? Math.abs(netPosition) : 0;
+  const contribDue = Math.max(0, Math.round(unpaidContributionDue || 0));
+  return Math.max(netDue, contribDue);
 }
 
 function stripDiacriticsAscii(input: string): string {

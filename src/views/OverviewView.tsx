@@ -37,9 +37,11 @@ import {
   computeCycleMetrics,
   computeFundAndAccountBalances,
   computeFundAndAccountBalancesWithSummaries,
+  computeUnpaidContributionSummary,
   formatCurrency,
   formatDate,
   getLocalTodayIso,
+  getMemberAmountDue,
   maskDisplayName,
   getRefundParentType,
   isSettlementPayoutReversalTx,
@@ -70,6 +72,7 @@ interface OverviewViewProps {
   cycles?: Cycle[];
   contributionRequests: ContributionRequest[];
   settlementItems?: SettlementItem[];
+  dueRecurringCount?: number;
   actorMember: WorkspaceMember | undefined;
   lang: Lang;
   onOpenComposer: () => void;
@@ -121,6 +124,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   cycles,
   contributionRequests,
   settlementItems,
+  dueRecurringCount = 0,
   actorMember,
   lang,
   onOpenComposer,
@@ -322,9 +326,30 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       ? t.common.pool
       : maskDisplayName(members.find((m) => m.id === id)?.display_name ?? id);
 
+  const contribDueMap = useMemo(
+    () => computeUnpaidContributionSummary({ cycle, members, contributionRequests }),
+    [cycle, members, contributionRequests],
+  );
+
+  const { unpaidContribMembersCount, unpaidContribTotal } = useMemo(() => {
+    let count = 0;
+    let total = 0;
+    for (const entry of contribDueMap.values()) {
+      if (entry.unpaidAmount > 0) {
+        count += 1;
+        total += entry.unpaidAmount;
+      }
+    }
+    return { unpaidContribMembersCount: count, unpaidContribTotal: total };
+  }, [contribDueMap]);
+
   const debtorsCount = useMemo(
-    () => metrics.member_positions.filter((p) => p.net_position < 0).length,
-    [metrics.member_positions],
+    () =>
+      metrics.member_positions.filter((p) => {
+        const unpaid = contribDueMap.get(p.member_id)?.unpaidAmount || 0;
+        return getMemberAmountDue(p.net_position, unpaid) > 0;
+      }).length,
+    [metrics.member_positions, contribDueMap],
   );
 
   const handlePublishPublic = async (togglePrivacy?: boolean) => {
@@ -751,7 +776,8 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
         {!isPersonal &&
           (metrics.pending_txs.length > 0 ||
             (isOrg && metrics.unsettled_advance_txs.length > 0) ||
-            debtorsCount > 0) && (
+            debtorsCount > 0 ||
+            (isAdmin && dueRecurringCount > 0)) && (
             <button
               type="button"
               onClick={() =>
@@ -760,7 +786,11 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                     ? isOrg || workspace.approval_required
                       ? 'governance'
                       : 'ledger'
-                    : 'settlement',
+                    : unpaidContribMembersCount > 0
+                      ? 'collections'
+                      : debtorsCount > 0
+                        ? 'settlement'
+                        : 'recurring',
                 )
               }
               className="w-full app-surface rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left active:bg-slate-50 transition-colors"
@@ -768,7 +798,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               <div className="flex items-center gap-2.5 min-w-0">
                 <span
                   className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                    metrics.pending_txs.length > 0
+                    metrics.pending_txs.length > 0 || unpaidContribMembersCount > 0
                       ? 'bg-amber-50 border-amber-300 text-amber-800'
                       : 'bg-sky-50 border-sky-200 text-brand'
                   }`}
@@ -785,9 +815,17 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                         ? lang === 'vi'
                           ? `${metrics.unsettled_advance_txs.length} khoản tạm ứng chưa hoàn`
                           : `${metrics.unsettled_advance_txs.length} open advances`
-                        : lang === 'vi'
-                          ? `${debtorsCount} thành viên cần đóng thêm`
-                          : `${debtorsCount} member(s) owe`}
+                        : unpaidContribMembersCount > 0
+                          ? lang === 'vi'
+                            ? `${unpaidContribMembersCount} thành viên chưa đóng quỹ (${formatCurrency(unpaidContribTotal, workspace.base_currency)})`
+                            : `${unpaidContribMembersCount} unpaid collection(s) (${formatCurrency(unpaidContribTotal, workspace.base_currency)})`
+                          : debtorsCount > 0
+                            ? lang === 'vi'
+                              ? `${debtorsCount} thành viên cần đóng thêm`
+                              : `${debtorsCount} member(s) owe`
+                            : lang === 'vi'
+                              ? `${dueRecurringCount} lịch định kỳ đến hạn`
+                              : `${dueRecurringCount} recurring rule(s) due`}
                   </div>
                 </div>
               </div>
@@ -921,7 +959,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                   ? isOrg || workspace.approval_required
                     ? 'governance'
                     : 'ledger'
-                  : 'settlement',
+                  : unpaidContribMembersCount > 0
+                    ? 'collections'
+                    : debtorsCount > 0
+                      ? 'settlement'
+                      : isAdmin && dueRecurringCount > 0
+                        ? 'recurring'
+                        : 'settlement',
               )
             }
             className="app-surface rounded-2xl p-4 flex items-center justify-between gap-3 text-left hover:border-slate-400 group transition-colors"
@@ -929,12 +973,12 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
             <div className="flex items-center gap-3.5 min-w-0">
               <div
                 className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
-                  metrics.pending_txs.length > 0
+                  metrics.pending_txs.length > 0 || unpaidContribMembersCount > 0
                     ? 'bg-amber-50 border-amber-300 text-amber-800'
                     : 'bg-sky-50 border-sky-200 text-brand'
                 }`}
               >
-                {metrics.pending_txs.length > 0 ? (
+                {metrics.pending_txs.length > 0 || unpaidContribMembersCount > 0 ? (
                   <Clock className="w-5 h-5" />
                 ) : (
                   <CheckCircle2 className="w-5 h-5" />
@@ -959,22 +1003,34 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                     ? lang === 'vi'
                       ? `${metrics.pending_txs.length} phiếu chờ duyệt`
                       : `${metrics.pending_txs.length} pending`
-                    : lang === 'vi'
-                      ? 'Sổ sách sẵn sàng'
-                      : 'All caught up'}
+                    : unpaidContribMembersCount > 0
+                      ? lang === 'vi'
+                        ? `${unpaidContribMembersCount} người chưa đóng quỹ`
+                        : `${unpaidContribMembersCount} unpaid collection(s)`
+                      : isAdmin && dueRecurringCount > 0
+                        ? lang === 'vi'
+                          ? `${dueRecurringCount} lịch định kỳ đến hạn`
+                          : `${dueRecurringCount} rule(s) due`
+                        : lang === 'vi'
+                          ? 'Sổ sách sẵn sàng'
+                          : 'All caught up'}
                 </div>
                 <div className="text-[11px] text-slate-600 truncate">
                   {isOrg
                     ? lang === 'vi'
                       ? `${metrics.unsettled_advance_txs.length} tạm ứng · ${cycleTxs.length} giao dịch`
                       : `${metrics.unsettled_advance_txs.length} advances · ${cycleTxs.length} entries`
-                    : debtorsCount > 0
+                    : unpaidContribMembersCount > 0
                       ? lang === 'vi'
-                        ? `${debtorsCount} thành viên cần đóng · ${cycleTxs.length} giao dịch`
-                        : `${debtorsCount} member(s) owe · ${cycleTxs.length} entries`
-                      : lang === 'vi'
-                        ? `${cycleTxs.length} giao dịch trong kỳ`
-                        : `${cycleTxs.length} entries this cycle`}
+                        ? `Cần thu ${formatCurrency(unpaidContribTotal, workspace.base_currency)} · ${cycleTxs.length} giao dịch`
+                        : `${formatCurrency(unpaidContribTotal, workspace.base_currency)} due · ${cycleTxs.length} entries`
+                      : debtorsCount > 0
+                        ? lang === 'vi'
+                          ? `${debtorsCount} thành viên cần đóng · ${cycleTxs.length} giao dịch`
+                          : `${debtorsCount} member(s) owe · ${cycleTxs.length} entries`
+                        : lang === 'vi'
+                          ? `${cycleTxs.length} giao dịch trong kỳ`
+                          : `${cycleTxs.length} entries this cycle`}
                 </div>
               </div>
             </div>
@@ -1231,6 +1287,14 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                       </span>
                     </span>
                   </div>
+                  {workspace.mode !== 'PERSONAL' && (contribDueMap.get(pos.member_id)?.unpaidAmount || 0) > 0 && (
+                    <div className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                      <span>{lang === 'vi' ? 'Chưa đóng quỹ:' : 'Unpaid call:'}</span>
+                      <span className="font-mono tabular-nums font-semibold">
+                        {formatCurrency(contribDueMap.get(pos.member_id)?.unpaidAmount || 0, workspace.base_currency)}
+                      </span>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -1311,6 +1375,14 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                               {pos.sponsored_by_member_id &&
                                 ` · ${lang === 'vi' ? 'Bảo lãnh' : 'Sponsored'}: ${memberName(pos.sponsored_by_member_id)}`}
                             </div>
+                            {workspace.mode !== 'PERSONAL' && (contribDueMap.get(pos.member_id)?.unpaidAmount || 0) > 0 && (
+                              <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                                <span>{lang === 'vi' ? 'Chưa đóng quỹ:' : 'Unpaid call:'}</span>
+                                <span className="font-mono tabular-nums font-semibold">
+                                  {formatCurrency(contribDueMap.get(pos.member_id)?.unpaidAmount || 0, workspace.base_currency)}
+                                </span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>

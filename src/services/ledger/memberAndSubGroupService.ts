@@ -19,6 +19,7 @@ import {
   Fund,
   LedgerTransaction,
   MemberKind,
+  RecurringRule,
   SettlementItem,
   SubGroup,
   SubGroupKind,
@@ -126,6 +127,7 @@ export async function mergeVirtualMemberIntoReal(params: {
   targetMember: WorkspaceMember;
   contributionRequests: ContributionRequest[];
   settlementItems: SettlementItem[];
+  recurringRules?: RecurringRule[];
   actor: WorkspaceMember;
 }): Promise<void> {
   if (params.sourceMember.id === params.targetMember.id) {
@@ -133,6 +135,21 @@ export async function mergeVirtualMemberIntoReal(params: {
   }
   const path = `workspaces/${params.workspaceId}/members/${params.sourceMember.id}`;
   try {
+    let rulesToCheck = params.recurringRules;
+    if (!rulesToCheck) {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'workspaces', params.workspaceId, 'recurring_rules'),
+            where('workspace_id', '==', params.workspaceId),
+          ),
+        );
+        rulesToCheck = snap.docs.map((d) => d.data() as RecurringRule);
+      } catch {
+        rulesToCheck = [];
+      }
+    }
+
     const ops: BatchOp[] = [
       {
         type: 'update',
@@ -167,6 +184,17 @@ export async function mergeVirtualMemberIntoReal(params: {
           data: {
             from_member_id: st.from_member_id === params.sourceMember.id ? params.targetMember.id : st.from_member_id,
             to_member_id: st.to_member_id === params.sourceMember.id ? params.targetMember.id : st.to_member_id,
+          },
+        });
+      }
+    }
+    for (const rr of rulesToCheck) {
+      if (rr.payer_member_id === params.sourceMember.id) {
+        ops.push({
+          type: 'update',
+          ref: doc(db, 'workspaces', params.workspaceId, 'recurring_rules', rr.id),
+          data: {
+            payer_member_id: params.targetMember.id,
           },
         });
       }

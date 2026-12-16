@@ -86,6 +86,8 @@ import {
 } from './core/offlineDb.ts';
 import {
   getEffectiveWorkspaceRole,
+  getLocalTodayIso,
+  isRecurringRuleDue,
   maskEmailAddress,
   setGlobalPrivacyDisplayMask,
 } from './core/ledgerMath.ts';
@@ -1008,6 +1010,8 @@ export function AuthenticatedApp({
     (activeTab === 'overview' ||
       activeTab === 'collections' ||
       activeTab === 'members' ||
+      activeTab === 'recurring' ||
+      activeTab === 'settlement' ||
       shareSheetState.open);
 
   const requiredOptionalKeys = useMemo<OptionalWorkspaceCollectionKey[]>(() => {
@@ -1043,7 +1047,7 @@ export function AuthenticatedApp({
       }
     }
 
-    if (activeTab === 'recurring') {
+    if (activeTab === 'recurring' || (activeTab === 'overview' && isActiveWorkspaceAdmin)) {
       keys.add('recurringRules');
     }
     if (activeTab === 'audit') {
@@ -1367,6 +1371,19 @@ export function AuthenticatedApp({
     userProfile?.display_name,
   ]);
 
+  const dueRecurringCount = useMemo(() => {
+    if (!isActiveWorkspaceAdmin) return 0;
+    const today = getLocalTodayIso();
+    return wsData.recurringRules.filter((r) => isRecurringRuleDue(r, today, activeCycle)).length;
+  }, [isActiveWorkspaceAdmin, wsData.recurringRules, activeCycle]);
+
+  const unpaidReqCount = useMemo(() => {
+    if (!activeCycle || activeCycle.status === 'CLOSED') return 0;
+    return wsData.contributionRequests.filter(
+      (r) => r.cycle_id === activeCycle.id && r.status !== 'PAID' && r.expected_amount > r.paid_amount,
+    ).length;
+  }, [activeCycle, wsData.contributionRequests]);
+
   // Progressive Disclosure Navigation items based on Workspace Mode (with section grouping)
   const navItems = useMemo(() => {
     const mode = activeWorkspace?.mode || 'GROUP';
@@ -1380,9 +1397,16 @@ export function AuthenticatedApp({
       { id: 'overview', group: 'core', label: t.nav.overview, icon: <LayoutDashboard className="w-4 h-4" /> },
       { id: 'ledger', group: 'core', label: t.nav.ledger, icon: <BookOpen className="w-4 h-4" /> },
       { id: 'funds', group: 'core', label: t.nav.funds, icon: <Wallet className="w-4 h-4" /> },
-      { id: 'recurring', group: 'core', label: t.nav.recurring, icon: <CalendarClock className="w-4 h-4" /> },
+      {
+        id: 'recurring',
+        group: 'core',
+        label: t.nav.recurring,
+        icon: <CalendarClock className="w-4 h-4" />,
+        badge: dueRecurringCount > 0 ? dueRecurringCount : undefined,
+      },
     ];
     if (mode !== 'PERSONAL') {
+      const unmatchedCount = wsData.unmatchedIncoming.filter((u) => u.status === 'UNMATCHED').length;
       items.push(
         { id: 'members', group: 'group_ops', label: t.nav.members, icon: <Users className="w-4 h-4" /> },
         {
@@ -1390,7 +1414,7 @@ export function AuthenticatedApp({
           group: 'group_ops',
           label: t.nav.collections,
           icon: <Landmark className="w-4 h-4" />,
-          badge: wsData.unmatchedIncoming.filter((u) => u.status === 'UNMATCHED').length || undefined,
+          badge: unpaidReqCount + unmatchedCount || undefined,
         },
         { id: 'settlement', group: 'group_ops', label: t.nav.settlement, icon: <Repeat className="w-4 h-4" /> },
       );
@@ -1422,7 +1446,18 @@ export function AuthenticatedApp({
     items.push({ id: 'audit', group: 'system', label: t.nav.audit, icon: <Receipt className="w-4 h-4" /> });
     items.push({ id: 'settings', group: 'system', label: t.nav.settings, icon: <Settings className="w-4 h-4" /> });
     return items;
-  }, [activeWorkspace, activeCycle, wsData, offlineQueue, activeWorkspaceId, advancedMode, isLocalMode, t]);
+  }, [
+    activeWorkspace,
+    activeCycle,
+    wsData,
+    offlineQueue,
+    activeWorkspaceId,
+    advancedMode,
+    isLocalMode,
+    dueRecurringCount,
+    unpaidReqCount,
+    t,
+  ]);
 
   const desktopNavGroups = useMemo(() => {
     return [
@@ -2728,6 +2763,7 @@ export function AuthenticatedApp({
                   cycles={wsData.cycles}
                   contributionRequests={wsData.contributionRequests}
                   settlementItems={hasSettlementItemsSubscribed ? wsData.settlementItems : undefined}
+                  dueRecurringCount={dueRecurringCount}
                   actorMember={actorMember}
                   lang={lang}
                   privacyVersion={privacyVersion}
@@ -2834,14 +2870,19 @@ export function AuthenticatedApp({
 
               {activeTab === 'recurring' && (
                 <RecurringRulesView
+                  key={activeWorkspace.id}
                   workspace={activeWorkspace}
                   cycle={activeCycle}
                   rules={wsData.recurringRules}
                   members={wsData.members}
                   funds={wsData.funds}
                   accounts={wsData.accounts}
+                  transactions={wsData.transactions}
+                  contributionRequests={wsData.contributionRequests}
                   actorMember={actorMember}
                   lang={lang}
+                  onNavigate={navigateTab}
+                  onOpenShareSheet={openShareSheet}
                   onToast={showToast}
                 />
               )}
@@ -2875,6 +2916,7 @@ export function AuthenticatedApp({
                   funds={wsData.funds}
                   accounts={wsData.accounts}
                   transactions={wsData.transactions}
+                  contributionRequests={wsData.contributionRequests}
                   unmatchedIncoming={wsData.unmatchedIncoming}
                   settlementItems={wsData.settlementItems}
                   overdueDebts={wsData.overdueDebts}

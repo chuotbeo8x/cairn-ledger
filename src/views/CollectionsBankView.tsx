@@ -240,6 +240,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
         multiplyByWeight: callWeighted,
         dueDate: getLocalTodayIso(7),
         members,
+        existingRequests: contributionRequests,
         actor: actorMember,
       });
       setCallTitle('');

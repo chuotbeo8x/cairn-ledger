@@ -3216,5 +3216,116 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
         );
       }
     });
+
+    it('enforces recurring_rules admin RBAC, expanded editable fields, and blocks writes in archived workspaces', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(
+          doc(db, 'workspaces/ws_1'),
+          baseWorkspaceDoc({
+            member_uids: ['uid_owner', 'uid_member'],
+            member_roles: { uid_owner: 'OWNER', uid_member: 'MEMBER' },
+          }),
+        );
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_owner'), baseMemberDoc('m_owner', 'uid_owner', 'OWNER'));
+        await setDoc(doc(db, 'workspaces/ws_1/members/m_member'), baseMemberDoc('m_member', 'uid_member', 'MEMBER'));
+        await setDoc(doc(db, 'workspaces/ws_1/cycles/cyc_1'), baseCycleDoc('OPEN'));
+      });
+
+      const ownerDb = userCtx('uid_owner');
+      const memberDb = userCtx('uid_member');
+
+      const baseRule = (overrides: Record<string, unknown> = {}) => ({
+        id: 'rul_1',
+        workspace_id: 'ws_1',
+        rule_kind: 'FIXED_EXPENSE',
+        title: 'Monthly Court Rent',
+        tx_type: 'EXPENSE',
+        amount: 300_000,
+        currency: 'VND',
+        fund_id: 'f_1',
+        payment_account_id: 'a_1',
+        payer_member_id: 'SYSTEM_POOL',
+        split_mode: 'EQUAL',
+        cadence: 'MONTHLY',
+        day_of_period: 5,
+        next_run_at: '2026-12-05',
+        last_run_at: '',
+        last_run_cycle_id: '',
+        is_active: true,
+        created_by_member_id: 'm_owner',
+        created_at: NOW,
+        ...overrides,
+      });
+
+      const baseReq = (overrides: Record<string, unknown> = {}) => ({
+        id: 'req_1',
+        workspace_id: 'ws_1',
+        cycle_id: 'cyc_1',
+        member_id: 'm_member',
+        fund_id: 'f_1',
+        kind: 'FIXED_QUOTA',
+        title: 'Thu quỹ T12',
+        reference_code: 'M02',
+        expected_amount: 500_000,
+        paid_amount: 0,
+        prepaid_credit_applied: 0,
+        opening_debt_added: 0,
+        status: 'UNPAID',
+        due_date: '2026-12-15',
+        created_at: NOW,
+        ...overrides,
+      });
+
+      // Non-admin member cannot create recurring rules
+      await assertFails(setDoc(doc(memberDb, 'workspaces/ws_1/recurring_rules/rul_1'), baseRule()));
+
+      // Owner can create and update expanded fields + PER_CYCLE tracking
+      await assertSucceeds(setDoc(doc(ownerDb, 'workspaces/ws_1/recurring_rules/rul_1'), baseRule()));
+      await assertSucceeds(
+        updateDoc(doc(ownerDb, 'workspaces/ws_1/recurring_rules/rul_1'), {
+          title: 'Monthly Court Rent v2',
+          amount: 450_000,
+          fund_id: 'f_2',
+          payment_account_id: 'a_2',
+          payer_member_id: 'm_member',
+          split_mode: 'WEIGHTED',
+          cadence: 'PER_CYCLE',
+          last_run_at: '2026-12-16',
+          last_run_cycle_id: 'cyc_1',
+        }),
+      );
+
+      // Member still cannot update or delete recurring rules; immutable fields remain locked
+      await assertFails(
+        updateDoc(doc(memberDb, 'workspaces/ws_1/recurring_rules/rul_1'), { title: 'Hacked' }),
+      );
+      await assertFails(deleteDoc(doc(memberDb, 'workspaces/ws_1/recurring_rules/rul_1')));
+      await assertFails(
+        updateDoc(doc(ownerDb, 'workspaces/ws_1/recurring_rules/rul_1'), {
+          rule_kind: 'CONTRIBUTION_CALL',
+        }),
+      );
+      await assertSucceeds(setDoc(doc(ownerDb, 'workspaces/ws_1/contribution_requests/req_1'), baseReq()));
+
+      // Archiving workspace blocks all recurring_rules & contribution_requests writes even for OWNER
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'workspaces/ws_1'), { archived: true, updated_at: NOW });
+      });
+
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/recurring_rules/rul_2'), baseRule({ id: 'rul_2' })),
+      );
+      await assertFails(
+        updateDoc(doc(ownerDb, 'workspaces/ws_1/recurring_rules/rul_1'), { title: 'After archive' }),
+      );
+      await assertFails(deleteDoc(doc(ownerDb, 'workspaces/ws_1/recurring_rules/rul_1')));
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/contribution_requests/req_2'), baseReq({ id: 'req_2' })),
+      );
+      await assertFails(
+        updateDoc(doc(ownerDb, 'workspaces/ws_1/contribution_requests/req_1'), { status: 'PAID' }),
+      );
+    });
   });
 });

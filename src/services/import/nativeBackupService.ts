@@ -852,32 +852,48 @@ export async function importNativeWorkspaceBundle(
   // Phase 4: Secondary collections (recurring rules, collections, unmatched, settlements, overdue, audit logs)
   const secondaryWrites: Array<{ path: [string, ...string[]]; data: Record<string, unknown> }> = [];
 
+  const fallbackFundId = fundIdMap.values().next().value || '';
+  const fallbackAccId = accIdMap.values().next().value || '';
+  const restoreTodayIso = getLocalTodayIso();
+
   for (let idx = 0; idx < srcRecurring.length; idx++) {
     const r = srcRecurring[idx];
     const amt = Math.round(Number(r.amount) || 0);
     if (amt <= 0) continue;
     const id = deterministicRestoreDocId('rr', newWsId, `${r.id || ''}:${idx}`);
+    const ruleKind: RecurringRule['rule_kind'] =
+      r.rule_kind === 'FIXED_EXPENSE' ? 'FIXED_EXPENSE' : 'CONTRIBUTION_CALL';
+    const restoredSplitMode: RecurringRule['split_mode'] =
+      r.split_mode === 'EQUAL' || r.split_mode === 'WEIGHTED' || r.split_mode === 'NONE'
+        ? wsMode === 'GROUP'
+          ? r.split_mode
+          : 'NONE'
+        : wsMode === 'GROUP'
+          ? 'EQUAL'
+          : 'NONE';
+    const nextRun = String(r.next_run_at || '').trim().slice(0, 64) || restoreTodayIso;
     secondaryWrites.push({
       path: ['workspaces', newWsId, 'recurring_rules', id],
       data: {
         id,
         workspace_id: newWsId,
-        rule_kind: r.rule_kind === 'FIXED_EXPENSE' ? 'FIXED_EXPENSE' : 'CONTRIBUTION_CALL',
-        title: String(r.title || 'Lịch định kỳ').slice(0, 160),
-        tx_type: r.tx_type === 'EXPENSE' ? 'EXPENSE' : 'CONTRIBUTION',
+        rule_kind: ruleKind,
+        title: String(r.title || '').trim().slice(0, 160) || 'Lịch định kỳ',
+        tx_type: ruleKind === 'FIXED_EXPENSE' ? 'EXPENSE' : 'CONTRIBUTION',
         amount: amt,
         currency: String(r.currency || baseCurrency).slice(0, 8),
-        fund_id: r.fund_id ? fundIdMap.get(r.fund_id) ?? '' : '',
-        payment_account_id: r.payment_account_id ? accIdMap.get(r.payment_account_id) ?? '' : '',
+        fund_id: (r.fund_id ? fundIdMap.get(r.fund_id) : '') || fallbackFundId,
+        payment_account_id: (r.payment_account_id ? accIdMap.get(r.payment_account_id) : '') || fallbackAccId,
         payer_member_id: mapMember(r.payer_member_id),
-        split_mode: r.split_mode === 'EQUAL' || r.split_mode === 'WEIGHTED' || r.split_mode === 'NONE' ? r.split_mode : 'EQUAL',
+        split_mode: restoredSplitMode,
         cadence:
           r.cadence === 'WEEKLY' || r.cadence === 'MONTHLY' || r.cadence === 'QUARTERLY' || r.cadence === 'PER_CYCLE'
             ? r.cadence
             : 'MONTHLY',
         day_of_period: Math.min(31, Math.max(1, Math.round(Number(r.day_of_period) || 1))),
-        next_run_at: String(r.next_run_at || '').slice(0, 64),
+        next_run_at: nextRun,
         last_run_at: String(r.last_run_at || '').slice(0, 64),
+        last_run_cycle_id: r.last_run_cycle_id ? cycleIdMap.get(r.last_run_cycle_id) ?? '' : '',
         is_active: Boolean(r.is_active),
         created_by_member_id: mapMember(r.created_by_member_id) || ownerNewMemberId,
         created_at: parseIso(r.created_at, now),

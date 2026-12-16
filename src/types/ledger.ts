@@ -279,6 +279,7 @@ export interface RecurringRule {
   day_of_period: number;
   next_run_at: string;
   last_run_at: string;
+  last_run_cycle_id?: string;
   is_active: boolean;
   created_by_member_id: string;
   created_at: string;
@@ -400,6 +401,7 @@ export interface PublicMemberSummary {
   expense_shares: number;
   unsettled_advances: number;
   net_position: number;
+  unpaid_contribution_due?: number;
   reference_code: string;
   payment_bank_bin?: string;
   payment_bank_name?: string;

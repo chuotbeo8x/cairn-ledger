@@ -1,9 +1,13 @@
 import {
+  collection,
   deleteDoc,
   doc,
+  getDocs,
+  query,
   runTransaction,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from "../../lib/dataStore.ts";
 import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
@@ -11,26 +15,35 @@ import {
   ContributionKind,
   ContributionRequest,
   Cycle,
+  Fund,
   LedgerTransaction,
+  PaymentAccount,
   RecurringCadence,
   RecurringRule,
   RecurringRuleKind,
   SplitMode,
   SYSTEM_POOL_ID,
   TransactionSplit,
+  TxStatus,
   UnmatchedIncoming,
   WebhookProvider,
   Workspace,
   WorkspaceMember,
 } from "../../types/ledger.ts";
 import {
+  advanceRecurringNextRunDate,
   calculateSplits,
-  computeNextRunDate,
+  computeContributionRequestDueDate,
+  createMemberIdResolver,
   generateId,
   getEffectiveWorkspaceRole,
   getLocalTodayIso,
   matchesReferenceCodeToken,
 } from "../../core/ledgerMath.ts";
+import {
+  getEffectiveSettlementMode,
+  getRecurringExpensePayerId,
+} from "../../core/expenseSource.ts";
 import {
   appendAuditLog,
   auditLogRef,
@@ -45,7 +58,61 @@ import { commitLedgerEntries, LedgerGuardError, postLedgerTransaction } from "./
 // RECURRING RULES (THU / CHI ĐỊNH KỲ)
 // ==========================================
 
+function assertRecurringManageable(workspace: Workspace | undefined, actor: WorkspaceMember): void {
+  if (workspace?.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể thay đổi hoặc chạy lịch định kỳ.');
+  }
+  const role = getEffectiveWorkspaceRole(workspace, actor);
+  if (role !== 'OWNER' && role !== 'ADMIN') {
+    throw new Error('Chỉ Chủ quỹ hoặc Quản trị viên mới có quyền quản lý lịch định kỳ.');
+  }
+}
+
+export function buildUniqueContributionRefCodes(
+  cycleCode: string,
+  activeMembers: WorkspaceMember[],
+  existingRequests: ContributionRequest[] = [],
+  cycleId?: string,
+): string[] {
+  const cleanCycleCode = (cycleCode || 'QUY').trim().slice(0, 24) || 'QUY';
+  const used = new Set<string>();
+  for (const req of existingRequests) {
+    if (cycleId && req.cycle_id !== cycleId) continue;
+    const code = (req.reference_code || '').trim().toUpperCase();
+    if (code) used.add(code);
+  }
+  for (let round = 1; round <= 1000; round++) {
+    const suffixPrefix = round === 1 ? 'M' : `D${round} M`;
+    const batchCodes = activeMembers.map((_, idx) =>
+      `${cleanCycleCode} ${suffixPrefix}${String(idx + 1).padStart(2, '0')}`.trim().slice(0, 48),
+    );
+    if (batchCodes.every((c) => !used.has(c.toUpperCase()))) {
+      return batchCodes;
+    }
+  }
+  const tag = Date.now().toString(36).slice(-4).toUpperCase();
+  return activeMembers.map((_, idx) =>
+    `${cleanCycleCode} D${tag} M${String(idx + 1).padStart(2, '0')}`.trim().slice(0, 48),
+  );
+}
+
+async function resolveCycleContributionRequests(
+  workspaceId: string,
+  provided?: ContributionRequest[],
+): Promise<ContributionRequest[]> {
+  if (provided) return provided;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'workspaces', workspaceId, 'contribution_requests'), where('workspace_id', '==', workspaceId)),
+    );
+    return snap.docs.map((d) => d.data() as ContributionRequest);
+  } catch {
+    return [];
+  }
+}
+
 export async function createRecurringRule(params: {
+  workspace?: Workspace;
   workspaceId: string;
   ruleKind: RecurringRuleKind;
   title: string;
@@ -60,23 +127,38 @@ export async function createRecurringRule(params: {
   nextRunAt: string;
   actor: WorkspaceMember;
 }): Promise<RecurringRule> {
+  assertRecurringManageable(params.workspace, params.actor);
+  const cleanTitle = params.title.trim().slice(0, 160);
+  if (!cleanTitle) {
+    throw new Error('Tiêu đề lịch định kỳ không được để trống.');
+  }
+  const rawAmt = Number(params.amount);
+  const cleanAmount = Number.isFinite(rawAmt) ? Math.round(rawAmt) : 0;
+  if (cleanAmount <= 0) {
+    throw new Error('Số tiền lịch định kỳ phải lớn hơn 0.');
+  }
+  const cleanNextRunAt = (params.nextRunAt || getLocalTodayIso()).trim().slice(0, 32) || getLocalTodayIso();
+  const parsedDay = Number.isFinite(Number(params.dayOfPeriod))
+    ? Number(params.dayOfPeriod)
+    : Number(cleanNextRunAt.slice(8, 10)) || 1;
   const id = generateId('rec');
   const rule: RecurringRule = {
     id,
     workspace_id: params.workspaceId,
     rule_kind: params.ruleKind,
-    title: params.title.trim().slice(0, 160),
+    title: cleanTitle,
     tx_type: params.ruleKind === 'CONTRIBUTION_CALL' ? 'CONTRIBUTION' : 'EXPENSE',
-    amount: Math.max(1, Math.round(params.amount)),
-    currency: params.currency || 'VND',
-    fund_id: params.fundId,
-    payment_account_id: params.paymentAccountId,
-    payer_member_id: params.payerMemberId || SYSTEM_POOL_ID,
+    amount: cleanAmount,
+    currency: (params.currency || 'VND').slice(0, 8),
+    fund_id: (params.fundId || '').slice(0, 128),
+    payment_account_id: (params.paymentAccountId || '').slice(0, 128),
+    payer_member_id: (params.payerMemberId || SYSTEM_POOL_ID).slice(0, 128),
     split_mode: params.splitMode,
     cadence: params.cadence,
-    day_of_period: Math.min(31, Math.max(1, Math.round(params.dayOfPeriod))),
-    next_run_at: params.nextRunAt || getLocalTodayIso(),
+    day_of_period: Math.min(31, Math.max(1, Math.round(parsedDay))),
+    next_run_at: cleanNextRunAt,
     last_run_at: '',
+    last_run_cycle_id: '',
     is_active: true,
     created_by_member_id: params.actor.id,
     created_at: nowIso(),
@@ -99,6 +181,7 @@ export async function createRecurringRule(params: {
 }
 
 export async function updateRecurringRule(params: {
+  workspace?: Workspace;
   workspaceId: string;
   rule: RecurringRule;
   title: string;
@@ -106,21 +189,38 @@ export async function updateRecurringRule(params: {
   cadence: RecurringCadence;
   dayOfPeriod: number;
   nextRunAt: string;
+  fundId?: string;
+  paymentAccountId?: string;
+  payerMemberId?: string;
+  splitMode?: 'EQUAL' | 'WEIGHTED' | 'NONE';
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertRecurringManageable(params.workspace, params.actor);
   const cleanTitle = params.title.trim().slice(0, 160);
-  const cleanAmount = Math.max(1, Math.round(Number(params.amount) || 0));
-  const cleanDay = Math.min(31, Math.max(1, Math.round(Number(params.dayOfPeriod) || 1)));
   if (!cleanTitle) throw new Error('Tiêu đề lịch định kỳ không được để trống.');
+  const rawAmt = Number(params.amount);
+  const cleanAmount = Number.isFinite(rawAmt) ? Math.round(rawAmt) : 0;
+  if (cleanAmount <= 0) throw new Error('Số tiền lịch định kỳ phải lớn hơn 0.');
+  const cleanDay = Math.min(31, Math.max(1, Math.round(Number(params.dayOfPeriod) || params.rule.day_of_period || 1)));
+  const cleanNextRunAt = (params.nextRunAt || params.rule.next_run_at || getLocalTodayIso()).trim().slice(0, 32);
+
+  const patch: Record<string, unknown> = {
+    title: cleanTitle,
+    amount: cleanAmount,
+    cadence: params.cadence,
+    day_of_period: cleanDay,
+    next_run_at: cleanNextRunAt,
+  };
+  if (params.fundId !== undefined) patch.fund_id = params.fundId.slice(0, 128);
+  if (params.paymentAccountId !== undefined) patch.payment_account_id = params.paymentAccountId.slice(0, 128);
+  if (params.payerMemberId !== undefined) {
+    patch.payer_member_id = (params.payerMemberId || SYSTEM_POOL_ID).slice(0, 128);
+  }
+  if (params.splitMode !== undefined) patch.split_mode = params.splitMode;
+
   const path = `workspaces/${params.workspaceId}/recurring_rules/${params.rule.id}`;
   try {
-    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'recurring_rules', params.rule.id), {
-      title: cleanTitle,
-      amount: cleanAmount,
-      cadence: params.cadence,
-      day_of_period: cleanDay,
-      next_run_at: params.nextRunAt.slice(0, 32),
-    });
+    await updateDoc(doc(db, 'workspaces', params.workspaceId, 'recurring_rules', params.rule.id), patch);
     await appendAuditLog({
       workspaceId: params.workspaceId,
       actorMemberId: params.actor.id,
@@ -136,7 +236,13 @@ export async function updateRecurringRule(params: {
   }
 }
 
-export async function toggleRecurringRule(workspaceId: string, rule: RecurringRule, actor: WorkspaceMember): Promise<void> {
+export async function toggleRecurringRule(
+  workspaceId: string,
+  rule: RecurringRule,
+  actor: WorkspaceMember,
+  workspace?: Workspace,
+): Promise<void> {
+  assertRecurringManageable(workspace, actor);
   const nextActive = !rule.is_active;
   try {
     await updateDoc(doc(db, 'workspaces', workspaceId, 'recurring_rules', rule.id), {
@@ -156,7 +262,13 @@ export async function toggleRecurringRule(workspaceId: string, rule: RecurringRu
   }
 }
 
-export async function deleteRecurringRule(workspaceId: string, rule: RecurringRule, actor: WorkspaceMember): Promise<void> {
+export async function deleteRecurringRule(
+  workspaceId: string,
+  rule: RecurringRule,
+  actor: WorkspaceMember,
+  workspace?: Workspace,
+): Promise<void> {
+  assertRecurringManageable(workspace, actor);
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'recurring_rules', rule.id));
     await appendAuditLog({
@@ -175,25 +287,78 @@ export async function deleteRecurringRule(workspaceId: string, rule: RecurringRu
 
 /**
  * Execute a recurring rule against an OPEN cycle:
- * - CONTRIBUTION_CALL: generates ContributionRequests for every active member (multiplied by default_weight if WEIGHTED)
- * - FIXED_EXPENSE: posts an EXPENSE transaction (respecting workspace approval_required workflow)
+ * - CONTRIBUTION_CALL: generates ContributionRequests (GROUP) or posts direct CONTRIBUTION (PERSONAL/ORG)
+ * - FIXED_EXPENSE: posts an EXPENSE transaction atomically alongside rule schedule update
  */
 export async function executeRecurringRule(params: {
   workspace: Workspace;
   cycle: Cycle;
   rule: RecurringRule;
   members: WorkspaceMember[];
+  funds?: Fund[];
+  accounts?: PaymentAccount[];
+  existingContributionRequests?: ContributionRequest[];
+  skipConcurrencyCheck?: boolean;
   actor: WorkspaceMember;
-}): Promise<{ createdCount: number; summary: string }> {
+}): Promise<{
+  createdCount: number;
+  summary: string;
+  kind: RecurringRuleKind;
+  txStatus?: TxStatus;
+  createdTxId?: string;
+}> {
+  assertRecurringManageable(params.workspace, params.actor);
   if (params.cycle.status !== 'OPEN') {
     throw new Error('Chỉ có thể kích hoạt lịch định kỳ vào kỳ quỹ đang mở.');
   }
+
   const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
   const today = getLocalTodayIso();
-  const nextRun = computeNextRunDate(today, params.rule.cadence, params.rule.day_of_period);
+  const nextRun = advanceRecurringNextRunDate({
+    currentNextRunAt: params.rule.next_run_at,
+    todayIso: today,
+    cadence: params.rule.cadence,
+    dayOfPeriod: params.rule.day_of_period,
+  });
+
+  const activeFunds = params.funds?.filter((f) => f.is_active) ?? [];
+  const validFundIds = params.funds ? new Set(params.funds.map((f) => f.id)) : null;
+  const effectiveFundId =
+    params.rule.fund_id && (!validFundIds || validFundIds.has(params.rule.fund_id))
+      ? params.rule.fund_id
+      : activeFunds[0]?.id || params.funds?.[0]?.id || params.rule.fund_id || '';
+
+  const validAccountIds = params.accounts ? new Set(params.accounts.map((a) => a.id)) : null;
+  const effectiveAccountId =
+    params.rule.payment_account_id && (!validAccountIds || validAccountIds.has(params.rule.payment_account_id))
+      ? params.rule.payment_account_id
+      : params.accounts?.[0]?.id || params.rule.payment_account_id || '';
+
+  const ruleRef = doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id);
+
+  const assertRuleFreshInTx = async (
+    transaction: Parameters<Parameters<typeof runTransaction>[1]>[0],
+  ): Promise<void> => {
+    const snap = await transaction.get(ruleRef);
+    if (!snap.exists()) {
+      throw new LedgerGuardError('Lịch định kỳ này không còn tồn tại.');
+    }
+    if (!params.skipConcurrencyCheck) {
+      const live = snap.data() as RecurringRule;
+      if (
+        live.last_run_at !== params.rule.last_run_at ||
+        live.next_run_at !== params.rule.next_run_at ||
+        (live.last_run_cycle_id || '') !== (params.rule.last_run_cycle_id || '')
+      ) {
+        throw new LedgerGuardError(
+          'Lịch định kỳ này vừa được chạy hoặc cập nhật ở nơi khác. Vui lòng tải lại trước khi chạy.',
+        );
+      }
+    }
+  };
 
   if (params.rule.rule_kind === 'CONTRIBUTION_CALL') {
-    // PERSONAL recurring income or ORGANIZATION direct budget inflow -> post CONTRIBUTION directly
+    // PERSONAL recurring income or ORGANIZATION direct budget inflow -> post CONTRIBUTION atomically
     if (
       params.workspace.mode === 'PERSONAL' ||
       (params.workspace.mode === 'ORGANIZATION' && params.rule.split_mode === 'NONE')
@@ -203,109 +368,205 @@ export async function executeRecurringRule(params: {
           ? SYSTEM_POOL_ID
           : params.actor.id || activeMembers[0]?.id || SYSTEM_POOL_ID;
 
-      await postLedgerTransaction({
+      const ruleAuditDoc = buildAuditLog({
+        workspaceId: params.workspace.id,
+        actorMemberId: params.actor.id,
+        actorName: params.actor.display_name,
+        action: 'TRIGGER_RECURRING_RULE',
+        entityType: 'RECURRING_RULE',
+        entityId: params.rule.id,
+        newSummary: `Ghi thu định kỳ "${params.rule.title}" (${params.rule.amount})`,
+      });
+
+      const [committedTx] = await commitLedgerEntries({
         workspace: params.workspace,
-        cycle: params.cycle,
-        actorMember: params.actor,
-        txType: 'CONTRIBUTION',
-        title: `${params.rule.title} (Định kỳ ${today})`,
-        notes: `Tự động ghi từ lịch định kỳ "${params.rule.title}"`,
-        payerMemberId: inflowPayerId,
-        fundId: params.rule.fund_id,
-        paymentAccountId: params.rule.payment_account_id,
-        originalAmount: params.rule.amount,
-        originalCurrency: params.rule.currency || params.workspace.base_currency,
-        exchangeRate: 1,
-        baseAmount: params.rule.amount,
-        splitMode: 'NONE',
-        splits: [],
-        occurredAt: today,
+        entries: [
+          {
+            workspace: params.workspace,
+            cycle: params.cycle,
+            actorMember: params.actor,
+            txType: 'CONTRIBUTION',
+            title: `${params.rule.title} (Định kỳ ${today})`,
+            notes: `Tự động ghi từ lịch định kỳ "${params.rule.title}"`,
+            payerMemberId: inflowPayerId,
+            fundId: effectiveFundId,
+            paymentAccountId: effectiveAccountId,
+            originalAmount: params.rule.amount,
+            originalCurrency: params.rule.currency || params.workspace.base_currency,
+            exchangeRate: 1,
+            baseAmount: params.rule.amount,
+            splitMode: 'NONE',
+            splits: [],
+            occurredAt: today,
+          },
+        ],
+        guard: assertRuleFreshInTx,
+        extraWrites: (transaction) => {
+          transaction.update(ruleRef, {
+            last_run_at: today,
+            last_run_cycle_id: params.cycle.id,
+            next_run_at: nextRun,
+          });
+          transaction.set(auditLogRef(params.workspace.id, ruleAuditDoc.id), ruleAuditDoc);
+        },
       });
 
-      await updateDoc(doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id), {
-        last_run_at: today,
-        next_run_at: nextRun,
-      });
-
+      const isPending = committedTx.status === 'PENDING';
       return {
         createdCount: 1,
-        summary:
-          params.workspace.mode === 'PERSONAL'
+        kind: 'CONTRIBUTION_CALL',
+        txStatus: committedTx.status,
+        createdTxId: committedTx.id,
+        summary: isPending
+          ? `Đã tạo phiếu thu định kỳ "${params.rule.title}" (đang chờ phê duyệt).`
+          : params.workspace.mode === 'PERSONAL'
             ? `Đã ghi nhận khoản thu nhập định kỳ "${params.rule.title}".`
             : `Đã ghi nhận khoản nạp ngân sách định kỳ "${params.rule.title}".`,
       };
     }
 
-    const ops: BatchOp[] = [];
-    let idx = 1;
-    for (const m of activeMembers) {
-      const reqId = generateId('creq');
+    if (activeMembers.length === 0) {
+      throw new Error('Chưa có thành viên đang hoạt động để tạo yêu cầu đóng quỹ.');
+    }
+
+    const existingReqs = await resolveCycleContributionRequests(
+      params.workspace.id,
+      params.existingContributionRequests,
+    );
+    const refCodes = buildUniqueContributionRefCodes(
+      params.cycle.code,
+      activeMembers,
+      existingReqs,
+      params.cycle.id,
+    );
+    const dateSuffix = ` (${today})`;
+    const maxBaseLen = Math.max(1, 160 - dateSuffix.length);
+    const reqTitle = `${(params.rule.title || 'Thu quỹ định kỳ').trim().slice(0, maxBaseLen)}${dateSuffix}`.slice(
+      0,
+      160,
+    );
+    const dueDate = computeContributionRequestDueDate(today, params.rule.cadence, nextRun);
+    const now = nowIso();
+
+    const requests: ContributionRequest[] = activeMembers.map((m, idx) => {
       const mult = params.rule.split_mode === 'WEIGHTED' ? m.default_weight : 1;
-      const expected = Math.round(params.rule.amount * mult);
-      const refCode = `${params.cycle.code} M${String(idx).padStart(2, '0')}`;
-      idx++;
-      const req: ContributionRequest = {
-        id: reqId,
+      const expected = Math.max(1, Math.round(params.rule.amount * mult));
+      return {
+        id: generateId('creq'),
         workspace_id: params.workspace.id,
         cycle_id: params.cycle.id,
         member_id: m.id,
-        fund_id: params.rule.fund_id,
+        fund_id: effectiveFundId,
         kind: 'FIXED_QUOTA',
-        title: `${params.rule.title} (${today})`,
-        reference_code: refCode,
+        title: reqTitle,
+        reference_code: refCodes[idx],
         expected_amount: expected,
         paid_amount: 0,
         prepaid_credit_applied: 0,
         opening_debt_added: 0,
         status: 'UNPAID',
-        due_date: nextRun,
-        created_at: nowIso(),
+        due_date: dueDate,
+        created_at: now,
       };
-      ops.push({
-        type: 'set',
-        ref: doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId),
-        data: req as unknown as Record<string, unknown>,
-      });
-    }
-    ops.push({
-      type: 'update',
-      ref: doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id),
-      data: {
-        last_run_at: today,
-        next_run_at: nextRun,
-      },
     });
-    await commitBatchOperations(ops, 400);
 
-    await appendAuditLog({
+    const rulePatch = {
+      last_run_at: today,
+      last_run_cycle_id: params.cycle.id,
+      next_run_at: nextRun,
+    };
+    const ruleAuditDoc = buildAuditLog({
       workspaceId: params.workspace.id,
       actorMemberId: params.actor.id,
       actorName: params.actor.display_name,
-      action: 'RUN_RECURRING_CONTRIBUTION',
+      action: 'TRIGGER_RECURRING_RULE',
       entityType: 'RECURRING_RULE',
       entityId: params.rule.id,
-      newSummary: `Sinh ${activeMembers.length} yêu cầu thu quỹ cho "${params.rule.title}"`,
+      newSummary: `Sinh ${requests.length} yêu cầu thu quỹ cho "${params.rule.title}" (${params.cycle.name})`,
     });
+
+    if (requests.length <= 390) {
+      try {
+        await runTransaction(db, async (transaction) => {
+          await assertRuleFreshInTx(transaction);
+          for (const req of requests) {
+            transaction.set(
+              doc(db, 'workspaces', params.workspace.id, 'contribution_requests', req.id),
+              req as unknown as Record<string, unknown>,
+            );
+          }
+          transaction.update(ruleRef, rulePatch);
+          transaction.set(auditLogRef(params.workspace.id, ruleAuditDoc.id), ruleAuditDoc);
+        });
+      } catch (err) {
+        if (err instanceof LedgerGuardError) throw err;
+        handleFirestoreError(err, OperationType.WRITE, `workspaces/${params.workspace.id}/recurring_rules/${params.rule.id}`);
+      }
+    } else {
+      const ops: BatchOp[] = requests.map((req) => ({
+        type: 'set',
+        ref: doc(db, 'workspaces', params.workspace.id, 'contribution_requests', req.id),
+        data: req as unknown as Record<string, unknown>,
+      }));
+      ops.push({ type: 'update', ref: ruleRef, data: rulePatch });
+      await commitBatchOperations(ops, 400);
+      await appendAuditLog({
+        workspaceId: params.workspace.id,
+        actorMemberId: params.actor.id,
+        actorName: params.actor.display_name,
+        action: 'TRIGGER_RECURRING_RULE',
+        entityType: 'RECURRING_RULE',
+        entityId: params.rule.id,
+        newSummary: `Sinh ${requests.length} yêu cầu thu quỹ cho "${params.rule.title}" (${params.cycle.name})`,
+      });
+    }
+
     return {
-      createdCount: activeMembers.length,
-      summary: `Đã tạo ${activeMembers.length} yêu cầu đóng quỹ cho kỳ ${params.cycle.name}.`,
+      createdCount: requests.length,
+      kind: 'CONTRIBUTION_CALL',
+      summary: `Đã tạo ${requests.length} yêu cầu đóng quỹ cho kỳ ${params.cycle.name}.`,
     };
   }
 
   // FIXED_EXPENSE
+  const resolveMember = createMemberIdResolver(params.members);
+  const activeMemberIds = new Set(activeMembers.map((m) => m.id));
+  let effectivePayerId = SYSTEM_POOL_ID;
   let effectiveSplitMode: SplitMode = 'NONE';
   let effectiveSplits: TransactionSplit[] = [];
 
   if (params.workspace.mode === 'ORGANIZATION') {
-    // Organization fixed expenses are paid from shared pool without member splitting
+    effectivePayerId = SYSTEM_POOL_ID;
     effectiveSplitMode = 'NONE';
     effectiveSplits = [];
   } else if (params.workspace.mode === 'PERSONAL') {
-    // Personal fixed expenses assign silently to owner to keep pool/net invariant at 0
+    effectivePayerId = SYSTEM_POOL_ID;
     const ownerId = params.actor.id || activeMembers[0]?.id;
     effectiveSplitMode = ownerId ? 'EQUAL' : 'NONE';
     effectiveSplits = ownerId ? [{ member_id: ownerId, weight: 1, amount: params.rule.amount }] : [];
   } else {
+    const rawPayer = params.rule.payer_member_id || '';
+    const resolvedPayer = rawPayer && rawPayer !== SYSTEM_POOL_ID ? resolveMember(rawPayer) : rawPayer;
+    if (resolvedPayer === SYSTEM_POOL_ID) {
+      effectivePayerId = SYSTEM_POOL_ID;
+    } else if (resolvedPayer && activeMemberIds.has(resolvedPayer)) {
+      effectivePayerId = resolvedPayer;
+    } else {
+      effectivePayerId = getRecurringExpensePayerId(
+        getEffectiveSettlementMode(params.workspace, params.cycle),
+        params.actor.id,
+      );
+    }
+
+    if (activeMembers.length === 0) {
+      throw new Error('Chưa có thành viên đang hoạt động để chia khoản chi định kỳ.');
+    }
+    if (activeMembers.length > 50) {
+      throw new Error(
+        'Nhóm có hơn 50 thành viên hoạt động nên không thể chia tự động vào một phiếu chi định kỳ (giới hạn 50 người/phiếu).',
+      );
+    }
+
     const beneficiaries = activeMembers.map((m) => ({
       member_id: m.id,
       weight: params.rule.split_mode === 'WEIGHTED' ? m.default_weight : 1,
@@ -314,39 +575,67 @@ export async function executeRecurringRule(params: {
     const splitRes = calculateSplits({
       baseAmount: params.rule.amount,
       mode: effectiveSplitMode,
-      payerMemberId: params.rule.payer_member_id,
+      payerMemberId: effectivePayerId,
       beneficiaries,
     });
+    if (splitRes.error || splitRes.splits.length === 0) {
+      throw new Error(splitRes.error || 'Không thể chia khoản chi định kỳ cho danh sách thành viên hiện tại.');
+    }
     effectiveSplits = splitRes.splits;
   }
 
-  await postLedgerTransaction({
+  const ruleAuditDoc = buildAuditLog({
+    workspaceId: params.workspace.id,
+    actorMemberId: params.actor.id,
+    actorName: params.actor.display_name,
+    action: 'TRIGGER_RECURRING_RULE',
+    entityType: 'RECURRING_RULE',
+    entityId: params.rule.id,
+    newSummary: `Ghi chi định kỳ "${params.rule.title}" (${params.rule.amount})`,
+  });
+
+  const [committedTx] = await commitLedgerEntries({
     workspace: params.workspace,
-    cycle: params.cycle,
-    actorMember: params.actor,
-    txType: 'EXPENSE',
-    title: `${params.rule.title} (Định kỳ ${today})`,
-    notes: `Tự động ghi từ lịch định kỳ "${params.rule.title}"`,
-    payerMemberId: params.rule.payer_member_id || SYSTEM_POOL_ID,
-    fundId: params.rule.fund_id,
-    paymentAccountId: params.rule.payment_account_id,
-    originalAmount: params.rule.amount,
-    originalCurrency: params.rule.currency || params.workspace.base_currency,
-    exchangeRate: 1,
-    baseAmount: params.rule.amount,
-    splitMode: effectiveSplitMode,
-    splits: effectiveSplits,
-    occurredAt: today,
+    entries: [
+      {
+        workspace: params.workspace,
+        cycle: params.cycle,
+        actorMember: params.actor,
+        txType: 'EXPENSE',
+        title: `${params.rule.title} (Định kỳ ${today})`,
+        notes: `Tự động ghi từ lịch định kỳ "${params.rule.title}"`,
+        payerMemberId: effectivePayerId,
+        fundId: effectiveFundId,
+        paymentAccountId: effectiveAccountId,
+        originalAmount: params.rule.amount,
+        originalCurrency: params.rule.currency || params.workspace.base_currency,
+        exchangeRate: 1,
+        baseAmount: params.rule.amount,
+        splitMode: effectiveSplitMode,
+        splits: effectiveSplits,
+        occurredAt: today,
+      },
+    ],
+    guard: assertRuleFreshInTx,
+    extraWrites: (transaction) => {
+      transaction.update(ruleRef, {
+        last_run_at: today,
+        last_run_cycle_id: params.cycle.id,
+        next_run_at: nextRun,
+      });
+      transaction.set(auditLogRef(params.workspace.id, ruleAuditDoc.id), ruleAuditDoc);
+    },
   });
 
-  await updateDoc(doc(db, 'workspaces', params.workspace.id, 'recurring_rules', params.rule.id), {
-    last_run_at: today,
-    next_run_at: nextRun,
-  });
-
+  const isPending = committedTx.status === 'PENDING';
   return {
     createdCount: 1,
-    summary: `Đã ghi nhận khoản chi định kỳ "${params.rule.title}".`,
+    kind: 'FIXED_EXPENSE',
+    txStatus: committedTx.status,
+    createdTxId: committedTx.id,
+    summary: isPending
+      ? `Đã tạo phiếu chi định kỳ "${params.rule.title}" (đang chờ phê duyệt).`
+      : `Đã ghi nhận khoản chi định kỳ "${params.rule.title}".`,
   };
 }
 
@@ -364,20 +653,31 @@ export async function issueContributionCall(params: {
   multiplyByWeight: boolean;
   dueDate: string;
   members: WorkspaceMember[];
+  existingRequests?: ContributionRequest[];
   actor: WorkspaceMember;
 }): Promise<number> {
+  if (params.workspace.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể phát hành đợt thu quỹ mới.');
+  }
   const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
+  if (activeMembers.length === 0) {
+    throw new Error('Chưa có thành viên đang hoạt động để phát hành đợt thu quỹ.');
+  }
+  const existingReqs = await resolveCycleContributionRequests(params.workspace.id, params.existingRequests);
+  const refCodes = buildUniqueContributionRefCodes(
+    params.cycle.code,
+    activeMembers,
+    existingReqs,
+    params.cycle.id,
+  );
   const ops: BatchOp[] = [];
   const now = nowIso();
   const todayLocal = getLocalTodayIso();
-  let idx = 1;
-  for (const m of activeMembers) {
+  activeMembers.forEach((m, idx) => {
     const reqId = generateId('creq');
     const amount = params.multiplyByWeight
-      ? Math.round(params.baseQuotaAmount * m.default_weight)
-      : Math.round(params.baseQuotaAmount);
-    const refCode = `${params.cycle.code} M${String(idx).padStart(2, '0')}`;
-    idx++;
+      ? Math.max(1, Math.round(params.baseQuotaAmount * m.default_weight))
+      : Math.max(1, Math.round(params.baseQuotaAmount));
     const req: ContributionRequest = {
       id: reqId,
       workspace_id: params.workspace.id,
@@ -386,7 +686,7 @@ export async function issueContributionCall(params: {
       fund_id: params.fundId,
       kind: params.kind,
       title: params.title.trim().slice(0, 160),
-      reference_code: refCode,
+      reference_code: refCodes[idx],
       expected_amount: amount,
       paid_amount: 0,
       prepaid_credit_applied: 0,
@@ -400,7 +700,7 @@ export async function issueContributionCall(params: {
       ref: doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId),
       data: req as unknown as Record<string, unknown>,
     });
-  }
+  });
   await commitBatchOperations(ops, 400);
   await appendAuditLog({
     workspaceId: params.workspace.id,

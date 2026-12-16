@@ -43,6 +43,7 @@ import {
   calculateSplits,
   computeCycleMetrics,
   computeSettlementPlan,
+  computeUnpaidContributionSummary,
   generateId,
   generateToken,
   maskAccountNumber,
@@ -342,12 +343,16 @@ export async function publishPublicCycleProjection(
     return out;
   };
 
+  const contribDueMap = computeUnpaidContributionSummary({
+    cycle: params.cycle,
+    members: params.members,
+    contributionRequests: resolvedContributionRequests,
+  });
+
   const membersSummary = await Promise.all(
     metrics.member_positions.slice(0, 50).map(async (pos) => {
       const m = memberMap.get(pos.member_id);
-      const req = resolvedContributionRequests.find(
-        (r) => r.cycle_id === params.cycle.id && r.member_id === pos.member_id,
-      );
+      const contribInfo = contribDueMap.get(pos.member_id);
       const claimTokenHash = m?.claim_token ? await hashClaimToken(m.claim_token) : '';
       const bankBin = masked ? '' : (m?.payment_bank_bin || '').trim();
       const accountNo = masked ? '' : (m?.payment_account_no || '').trim();
@@ -367,7 +372,11 @@ export async function publishPublicCycleProjection(
         expense_shares: pos.expense_shares,
         unsettled_advances: pos.unsettled_advances,
         net_position: pos.net_position,
-        reference_code: req?.reference_code || `${params.cycle.code} ${pos.member_id.slice(-4).toUpperCase()}`,
+        ...(contribInfo && contribInfo.unpaidAmount > 0
+          ? { unpaid_contribution_due: contribInfo.unpaidAmount }
+          : {}),
+        reference_code:
+          contribInfo?.referenceCode || `${params.cycle.code} ${pos.member_id.slice(-4).toUpperCase()}`,
         payment_bank_bin: bankBin,
         payment_bank_name: bankBin ? findBankByBin(bankBin)?.name || '' : '',
         payment_account_no: accountNo,

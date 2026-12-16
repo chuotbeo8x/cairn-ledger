@@ -215,6 +215,7 @@
         "day_of_period": { "type": "integer" },
         "next_run_at": { "type": "string", "maxLength": 64 },
         "last_run_at": { "type": "string", "maxLength": 64 },
+        "last_run_cycle_id": { "type": "string", "maxLength": 128 },
         "is_active": { "type": "boolean" },
         "created_by_member_id": { "type": "string", "maxLength": 128 },
         "created_at": { "type": "string", "maxLength": 64 }

@@ -1,5 +1,5 @@
 import { CycleStatus, Lang, PublicTransferSummary } from '../types/ledger.ts';
-import { formatCurrency } from './ledgerMath.ts';
+import { formatCurrency, getMemberAmountDue } from './ledgerMath.ts';
 
 export interface ShareMemberItem {
   member_id: string;
@@ -8,6 +8,7 @@ export interface ShareMemberItem {
   p2p_paid: number;
   expense_shares: number;
   net_position: number;
+  unpaid_contribution_due?: number;
   reference_code: string;
   claim_token?: string;
   member_kind?: string;
@@ -80,13 +81,14 @@ export function buildGroupReportMessage(params: {
     lang,
   } = params;
 
+  const getDue = (m: ShareMemberItem) => getMemberAmountDue(m.net_position, m.unpaid_contribution_due);
   const debtors = members
-    .filter((m) => m.net_position < 0)
-    .sort((a, b) => a.net_position - b.net_position);
+    .filter((m) => getDue(m) > 0)
+    .sort((a, b) => getDue(b) - getDue(a));
   const creditors = members
-    .filter((m) => m.net_position > 0)
+    .filter((m) => m.net_position > 0 && getDue(m) === 0)
     .sort((a, b) => b.net_position - a.net_position);
-  const settledCount = members.filter((m) => m.net_position === 0).length;
+  const settledCount = members.filter((m) => m.net_position === 0 && getDue(m) === 0).length;
 
   const lines: string[] = [];
 
@@ -102,7 +104,7 @@ export function buildGroupReportMessage(params: {
       lines.push('');
       lines.push(`Cần đóng thêm (${debtors.length} thành viên):`);
       for (const d of debtors.slice(0, 15)) {
-        lines.push(`• ${d.display_name}: ${fmtAmt(Math.abs(d.net_position), currency)}`);
+        lines.push(`• ${d.display_name}: ${fmtAmt(getDue(d), currency)}`);
       }
       if (debtors.length > 15) {
         lines.push(`• ...và ${debtors.length - 15} thành viên khác`);
@@ -154,7 +156,7 @@ export function buildGroupReportMessage(params: {
       lines.push('');
       lines.push(`Outstanding (${debtors.length}):`);
       for (const d of debtors.slice(0, 15)) {
-        lines.push(`• ${d.display_name}: ${fmtAmt(Math.abs(d.net_position), currency)}`);
+        lines.push(`• ${d.display_name}: ${fmtAmt(getDue(d), currency)}`);
       }
     } else if (members.length > 0) {
       lines.push('');
@@ -196,10 +198,11 @@ export function buildReminderMessage(params: {
   lang: Lang;
 }): string {
   const { workspaceName, cycleName, cycleStatus, currency, members, bank, publicUrl, lang } = params;
+  const getDue = (m: ShareMemberItem) => getMemberAmountDue(m.net_position, m.unpaid_contribution_due);
   const debtors = members
-    .filter((m) => m.net_position < 0)
-    .sort((a, b) => a.net_position - b.net_position);
-  const totalOutstanding = debtors.reduce((s, d) => s + Math.abs(d.net_position), 0);
+    .filter((m) => getDue(m) > 0)
+    .sort((a, b) => getDue(b) - getDue(a));
+  const totalOutstanding = debtors.reduce((s, d) => s + getDue(d), 0);
 
   const lines: string[] = [];
 
@@ -220,7 +223,7 @@ export function buildReminderMessage(params: {
     );
     lines.push('');
     for (const d of debtors) {
-      lines.push(`• ${d.display_name}: ${fmtAmt(Math.abs(d.net_position), currency)} (ND: ${d.reference_code})`);
+      lines.push(`• ${d.display_name}: ${fmtAmt(getDue(d), currency)} (ND: ${d.reference_code})`);
     }
 
     if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
@@ -250,7 +253,7 @@ export function buildReminderMessage(params: {
     );
     lines.push('');
     for (const d of debtors) {
-      lines.push(`• ${d.display_name}: ${fmtAmt(Math.abs(d.net_position), currency)} (Ref: ${d.reference_code})`);
+      lines.push(`• ${d.display_name}: ${fmtAmt(getDue(d), currency)} (Ref: ${d.reference_code})`);
     }
 
     if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
@@ -281,7 +284,7 @@ export function buildPersonalMemberMessage(params: {
 }): string {
   const { workspaceName, cycleName, cycleStatus, currency, member, bank, personalUrl, lang } = params;
   const paidTotal = member.contributions_paid + member.p2p_paid;
-  const amountDue = member.net_position < 0 ? Math.abs(member.net_position) : 0;
+  const amountDue = getMemberAmountDue(member.net_position, member.unpaid_contribution_due);
   const isClaimable = Boolean(member.claim_token && member.member_kind && member.member_kind !== 'REAL');
 
   const lines: string[] = [];
@@ -292,7 +295,11 @@ export function buildPersonalMemberMessage(params: {
     lines.push(`• Phần chi tiêu của bạn: ${fmtAmt(member.expense_shares, currency)}`);
 
     if (amountDue > 0) {
-      lines.push(`• Cần đóng thêm: ${fmtAmt(amountDue, currency)}`);
+      lines.push(
+        member.net_position < 0
+          ? `• Cần đóng thêm: ${fmtAmt(amountDue, currency)}`
+          : `• Cần đóng (đợt thu quỹ): ${fmtAmt(amountDue, currency)}`,
+      );
     } else if (member.net_position > 0) {
       lines.push(`• Số dư đang có (được hoàn lại): ${fmtAmt(member.net_position, currency, true)}`);
     } else {
@@ -326,7 +333,11 @@ export function buildPersonalMemberMessage(params: {
     lines.push(`• Your Share: ${fmtAmt(member.expense_shares, currency)}`);
 
     if (amountDue > 0) {
-      lines.push(`• Remaining Due: ${fmtAmt(amountDue, currency)}`);
+      lines.push(
+        member.net_position < 0
+          ? `• Remaining Due: ${fmtAmt(amountDue, currency)}`
+          : `• Contribution Due: ${fmtAmt(amountDue, currency)}`,
+      );
     } else if (member.net_position > 0) {
       lines.push(`• Credit / Refundable: ${fmtAmt(member.net_position, currency, true)}`);
     } else {

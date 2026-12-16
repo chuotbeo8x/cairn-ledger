@@ -877,7 +877,7 @@ export async function seedVietnameseSampleWorkspaces(ownerName: string): Promise
     fund_id: orgFundOps.id,
     payment_account_id: orgAccTcb.id,
     payer_member_id: SYSTEM_POOL_ID,
-    split_mode: 'EQUAL',
+    split_mode: 'NONE',
     cadence: 'MONTHLY',
     day_of_period: 1,
     next_run_at: today,

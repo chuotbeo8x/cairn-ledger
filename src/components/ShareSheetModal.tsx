@@ -21,9 +21,11 @@ import {
   QrCode,
   RefreshCw,
   RotateCcw,
+  Send,
   Share2,
   UserRound,
   Users,
+  Webhook,
   X,
 } from 'lucide-react';
 import {
@@ -53,10 +55,22 @@ import {
   buildReminderMessage,
   ShareMemberItem,
 } from '../core/shareTemplates.ts';
+import {
+  containsSecretClaimLink,
+  isWorkspaceWebhookEligible,
+  MAX_WEBHOOK_MESSAGE_LEN,
+  type WorkspaceWebhookSummary,
+} from '../core/webhookTypes.ts';
 import { publishPublicCycleProjection } from '../services/ledger/offlineAndSharingService.ts';
 import { sharingErrorText } from '../services/ledger/sharingLockError.ts';
+import {
+  listWorkspaceWebhooks,
+  sendWorkspaceWebhook,
+  webhookErrorMessage,
+} from '../services/webhookService.ts';
 import { confirmPublicPrivacyChange } from '../core/publicPrivacy.ts';
 import { AppSelect, AppSelectOption } from './AppSelect.tsx';
+import { askConfirm } from './ConfirmHost.tsx';
 
 export type ShareScenario = 'summary' | 'reminder' | 'member';
 type ShareFormatTab = 'message' | 'image' | 'link';
@@ -102,6 +116,8 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
 }) => {
   const canPublishPublic =
     !isLocalMode && (actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN');
+  const canUseWebhooks =
+    canPublishPublic && !workspace.archived && isWorkspaceWebhookEligible(workspace.mode);
   const [scenario, setScenario] = useState<ShareScenario>(initialScenario);
   useBodyScrollLock(open);
   useEscapeKey(open, onClose);
@@ -118,6 +134,11 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   const [pngBlob, setPngBlob] = useState<Blob | null>(null);
   const [pngPreviewUrl, setPngPreviewUrl] = useState<string>('');
   const [renderingPng, setRenderingPng] = useState<boolean>(false);
+  const [activeWebhooks, setActiveWebhooks] = useState<WorkspaceWebhookSummary[]>([]);
+  const [selectedHookIds, setSelectedHookIds] = useState<string[]>([]);
+  const [loadingWebhooks, setLoadingWebhooks] = useState<boolean>(false);
+  const [sendingWebhook, setSendingWebhook] = useState<boolean>(false);
+  const [webhooksUnavailable, setWebhooksUnavailable] = useState<boolean>(false);
   const persistPrivacyRef = useRef<boolean>(false);
 
   // Sync props when modal opens
@@ -134,6 +155,38 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
       setSelectedMemberId(initialMemberId);
     }
   }, [open, initialScenario, initialMemberId, cycle?.privacy_masked]);
+
+  useEffect(() => {
+    if (!open || !canUseWebhooks) {
+      setActiveWebhooks([]);
+      setSelectedHookIds([]);
+      setWebhooksUnavailable(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingWebhooks(true);
+    setWebhooksUnavailable(false);
+    listWorkspaceWebhooks(workspace.id)
+      .then((list) => {
+        if (cancelled) return;
+        const active = list.filter((h) => h.status === 'ACTIVE');
+        setActiveWebhooks(active);
+        const defaults = active.filter((h) => h.default_selected).map((h) => h.id);
+        setSelectedHookIds(defaults.length > 0 ? defaults : active.map((h) => h.id));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setActiveWebhooks([]);
+        setSelectedHookIds([]);
+        setWebhooksUnavailable(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingWebhooks(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, canUseWebhooks, workspace.id]);
 
   const metrics = useMemo(
     () => computeCycleMetrics(cycle, members, transactions),
@@ -523,6 +576,98 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     markCopied('share-msg', lang === 'vi' ? 'Đã sẵn sàng chia sẻ.' : 'Ready to share.');
   };
 
+  const toggleWebhookSelection = (hookId: string) => {
+    setSelectedHookIds((prev) =>
+      prev.includes(hookId) ? prev.filter((id) => id !== hookId) : [...prev, hookId],
+    );
+  };
+
+  const handleSendWebhook = async () => {
+    if (!canUseWebhooks || (scenario !== 'summary' && scenario !== 'reminder')) return;
+    const trimmed = activeMessage.trim();
+    if (!trimmed) {
+      onToast(lang === 'vi' ? 'Nội dung tin nhắn đang trống.' : 'Message is empty.');
+      return;
+    }
+    if (trimmed.length > MAX_WEBHOOK_MESSAGE_LEN) {
+      onToast(
+        lang === 'vi'
+          ? `Tin nhắn vượt quá ${MAX_WEBHOOK_MESSAGE_LEN} ký tự cho phép gửi qua Webhook.`
+          : `Message exceeds ${MAX_WEBHOOK_MESSAGE_LEN} characters.`,
+      );
+      return;
+    }
+    if (containsSecretClaimLink(trimmed)) {
+      onToast(
+        lang === 'vi'
+          ? 'Không thể gửi nội dung chứa đường dẫn nhận tài khoản cá nhân (#m=...) vào kênh nhóm.'
+          : 'Cannot send personal account-claim links (#m=...) to a group webhook.',
+      );
+      return;
+    }
+    const chosenHooks = activeWebhooks.filter((h) => selectedHookIds.includes(h.id));
+    if (chosenHooks.length === 0) {
+      onToast(lang === 'vi' ? 'Hãy chọn ít nhất 1 kênh webhook.' : 'Select at least 1 webhook channel.');
+      return;
+    }
+
+    const namesList = chosenHooks.map((h) => h.name).join(', ');
+    const confirmed = await askConfirm({
+      message:
+        lang === 'vi'
+          ? `Gửi tin nhắn này qua Webhook tới ${chosenHooks.length} kênh (${namesList})?`
+          : `Send this message via Webhook to ${chosenHooks.length} channel(s) (${namesList})?`,
+      lang,
+      confirmLabel: lang === 'vi' ? 'Gửi ngay' : 'Send Now',
+    });
+    if (!confirmed) return;
+
+    setSendingWebhook(true);
+    try {
+      const res = await sendWorkspaceWebhook({
+        workspaceId: workspace.id,
+        hookIds: chosenHooks.map((h) => h.id),
+        scenario,
+        message: trimmed,
+        actorName: actorMember?.display_name,
+        summary: {
+          cycle_id: cycle.id,
+          cycle_name: cycle.name,
+          cycle_code: cycle.code,
+          cycle_status: cycle.status,
+          currency: workspace.base_currency,
+          pool_balance: metrics.pool_balance,
+          total_contributions: metrics.total_contributions,
+          total_expenses: metrics.total_expenses,
+          debtors_count: debtorsCount,
+          ...(activeShareUrl.startsWith('https://') ? { public_url: activeShareUrl } : {}),
+        },
+      });
+
+      if (res.failed === 0) {
+        onToast(
+          lang === 'vi'
+            ? `Đã gửi qua Webhook tới ${res.delivered}/${res.results.length} kênh.`
+            : `Sent via Webhook to ${res.delivered}/${res.results.length} channel(s).`,
+        );
+      } else {
+        const failedDetail = res.results
+          .filter((r) => r.outcome === 'FAILED')
+          .map((r) => `${r.hook_name}: ${r.error_code || 'ERR'}`)
+          .join('; ');
+        onToast(
+          lang === 'vi'
+            ? `Gửi thành công ${res.delivered}/${res.results.length} kênh (${failedDetail}).`
+            : `Delivered ${res.delivered}/${res.results.length} (${failedDetail}).`,
+        );
+      }
+    } catch (err) {
+      onToast(webhookErrorMessage(err, lang));
+    } finally {
+      setSendingWebhook(false);
+    }
+  };
+
   const handleSharePng = async () => {
     if (!pngBlob) return;
     const suffix =
@@ -884,6 +1029,67 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
                   rows={10}
                   className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-brand focus:outline-none p-3.5 text-sm text-slate-900 leading-relaxed font-sans resize-y"
                 />
+
+                {canUseWebhooks && (scenario === 'summary' || scenario === 'reminder') && (
+                  activeWebhooks.length > 0 ? (
+                    <div className="rounded-2xl border border-sky-200/90 bg-sky-50/50 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                          <Webhook className="w-3.5 h-3.5 text-brand shrink-0" />
+                          <span>
+                            {lang === 'vi' ? 'Gửi trực tiếp qua Webhook' : 'Send directly via Webhook'}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={sendingWebhook || selectedHookIds.length === 0}
+                          onClick={() => void handleSendWebhook()}
+                          className="min-h-[34px] px-3 rounded-lg bg-brand hover:bg-brand-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>
+                            {sendingWebhook
+                              ? lang === 'vi'
+                                ? 'Đang gửi...'
+                                : 'Sending...'
+                              : lang === 'vi'
+                                ? `Gửi Webhook (${selectedHookIds.length})`
+                                : `Send (${selectedHookIds.length})`}
+                          </span>
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeWebhooks.map((hook) => {
+                          const checked = selectedHookIds.includes(hook.id);
+                          return (
+                            <button
+                              key={hook.id}
+                              type="button"
+                              onClick={() => toggleWebhookSelection(hook.id)}
+                              className={`min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                                checked
+                                  ? 'border-brand bg-white text-brand shadow-2xs'
+                                  : 'border-slate-200 bg-white/70 text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              {checked && <Check className="w-3 h-3 shrink-0" />}
+                              <span className="truncate max-w-[160px]">{hook.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : !loadingWebhooks && !webhooksUnavailable ? (
+                    <p className="text-[11px] text-slate-500 flex items-center gap-1.5 px-1">
+                      <Webhook className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span>
+                        {lang === 'vi'
+                          ? 'Mẹo: Kết nối Telegram, Discord, Slack hoặc Google Chat trong Cài đặt > Quỹ để gửi 1 chạm.'
+                          : 'Tip: Connect Telegram, Discord, Slack, or Google Chat in Settings > Workspace for 1-tap sending.'}
+                      </span>
+                    </p>
+                  ) : null
+                )}
               </div>
             )}
 

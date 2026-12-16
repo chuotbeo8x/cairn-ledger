@@ -3173,5 +3173,48 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
         }),
       );
     });
+
+    it('denies all client SDK reads and writes to workspace webhook_configs, webhook_deliveries, and webhook_quota', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'workspaces/ws_1'), baseWorkspaceDoc());
+        await setDoc(doc(ctx.firestore(), 'workspaces/ws_1/webhook_configs/whk_1'), {
+          id: 'whk_1',
+          workspace_id: 'ws_1',
+          channel: 'GOOGLE_CHAT',
+          encrypted_target: 'v1.iv.cipher',
+        });
+        await setDoc(doc(ctx.firestore(), 'workspaces/ws_1/webhook_deliveries/whd_1'), {
+          id: 'whd_1',
+          hook_id: 'whk_1',
+          outcome: 'DELIVERED',
+        });
+        await setDoc(doc(ctx.firestore(), 'workspaces/ws_1/webhook_quota/2026-12-16'), {
+          day: '2026-12-16',
+          count: 1,
+        });
+      });
+
+      const ownerDb = userCtx('uid_owner');
+      const memberDb = userCtx('uid_member');
+
+      for (const db of [ownerDb, memberDb]) {
+        await assertFails(getDoc(doc(db, 'workspaces/ws_1/webhook_configs/whk_1')));
+        await assertFails(getDocs(collection(db, 'workspaces/ws_1/webhook_configs')));
+        await assertFails(
+          setDoc(doc(db, 'workspaces/ws_1/webhook_configs/whk_2'), { id: 'whk_2', channel: 'DISCORD' }),
+        );
+        await assertFails(deleteDoc(doc(db, 'workspaces/ws_1/webhook_configs/whk_1')));
+
+        await assertFails(getDoc(doc(db, 'workspaces/ws_1/webhook_deliveries/whd_1')));
+        await assertFails(
+          setDoc(doc(db, 'workspaces/ws_1/webhook_deliveries/whd_2'), { id: 'whd_2', outcome: 'DELIVERED' }),
+        );
+
+        await assertFails(getDoc(doc(db, 'workspaces/ws_1/webhook_quota/2026-12-16')));
+        await assertFails(
+          setDoc(doc(db, 'workspaces/ws_1/webhook_quota/2026-12-16'), { day: '2026-12-16', count: 0 }),
+        );
+      }
+    });
   });
 });

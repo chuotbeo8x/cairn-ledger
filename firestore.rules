@@ -1958,6 +1958,19 @@ service cloud.firestore {
           canWorkspaceWrite(workspaceId);
         allow update, delete: if false;
       }
+
+      // Workspace Outbound Webhooks (server-only via /api/webhook; never readable/writable from client SDK)
+      match /webhook_configs/{hookId} {
+        allow read, write: if false;
+      }
+
+      match /webhook_deliveries/{deliveryId} {
+        allow read, write: if false;
+      }
+
+      match /webhook_quota/{dayKey} {
+        allow read, write: if false;
+      }
     }
 
     // 3. Tokenized Public Cycle Projection (Anti-Enumeration: get ONLY for public, list/revoke for System Admin)

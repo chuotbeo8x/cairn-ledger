@@ -22,6 +22,7 @@ import {
   MAX_WEBHOOKS_PER_WORKSPACE,
   WEBHOOK_WARN_FAILURES,
   WORKSPACE_WEBHOOK_CHANNELS,
+  type GenericWebhookPayloadMode,
   type WorkspaceWebhookChannel,
   type WorkspaceWebhookDelivery,
   type WorkspaceWebhookSummary,
@@ -127,6 +128,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
   const [botToken, setBotToken] = useState('');
   const [chatId, setChatId] = useState('');
   const [threadId, setThreadId] = useState('');
+  const [payloadMode, setPayloadMode] = useState<GenericWebhookPayloadMode>('full');
   const [defaultSelected, setDefaultSelected] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState('');
@@ -188,6 +190,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
     setBotToken('');
     setChatId('');
     setThreadId('');
+    setPayloadMode('full');
     setDefaultSelected(true);
     setFormOpen(true);
   };
@@ -200,6 +203,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
     setBotToken('');
     setChatId('');
     setThreadId('');
+    setPayloadMode(hook.payload_mode ?? 'full');
     setDefaultSelected(hook.default_selected);
     setFormOpen(true);
   };
@@ -225,6 +229,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
           hookId: editingHook.id,
           name: trimmedName,
           defaultSelected,
+          ...(channel === 'GENERIC' ? { payloadMode } : {}),
           ...(hasTargetChange
             ? channel === 'TELEGRAM'
               ? { botToken: botToken.trim(), chatId: chatId.trim(), threadId: threadId.trim() }
@@ -241,6 +246,7 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
           name: trimmedName,
           channel,
           defaultSelected,
+          ...(channel === 'GENERIC' ? { payloadMode } : {}),
           ...(channel === 'TELEGRAM'
             ? { botToken: botToken.trim(), chatId: chatId.trim(), threadId: threadId.trim() }
             : { url: url.trim() }),
@@ -334,10 +340,11 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
             : `Test sent to "${hook.name}" (${res.result.latency_ms}ms).`,
         );
       } else {
+        const detail = res.result.error_detail ? ` — ${res.result.error_detail}` : '';
         onToast(
           vi
-            ? `Gửi thử tới "${hook.name}" thất bại (${res.result.error_code || 'Lỗi kết nối'}).`
-            : `Test delivery to "${hook.name}" failed (${res.result.error_code || 'Error'}).`,
+            ? `Gửi thử tới "${hook.name}" thất bại (${res.result.error_code || 'Lỗi kết nối'}${detail}).`
+            : `Test delivery to "${hook.name}" failed (${res.result.error_code || 'Error'}${detail}).`,
         );
       }
       await refreshHooks();
@@ -600,6 +607,42 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
                       placeholder={channelPlaceholder(channel)}
                       className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-900 focus:border-brand focus:outline-none"
                     />
+                    {channel === 'GENERIC' && (
+                      <div className="mt-2 space-y-1">
+                        <span className="block text-[11px] font-semibold text-slate-700">
+                          {vi ? 'Định dạng gói JSON' : 'JSON payload format'}
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPayloadMode('full')}
+                            className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold text-left transition-colors ${
+                              payloadMode === 'full'
+                                ? 'border-brand bg-white text-brand'
+                                : 'border-slate-200 bg-white/70 text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {vi ? 'Đầy đủ (text + summary)' : 'Full (text + summary)'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPayloadMode('text_only')}
+                            className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold text-left transition-colors ${
+                              payloadMode === 'text_only'
+                                ? 'border-brand bg-white text-brand'
+                                : 'border-slate-200 bg-white/70 text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {vi ? 'Tối giản { "text": "..." }' : 'Minimal { "text": "..." }'}
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-slate-500">
+                          {vi
+                            ? 'Chọn Tối giản nếu app chat nội bộ báo lỗi 400 do chỉ nhận đúng trường "text".'
+                            : 'Pick Minimal if an internal chat app rejects extra fields and only accepts { "text": "..." }.'}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
 

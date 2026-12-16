@@ -653,7 +653,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
       } else {
         const failedDetail = res.results
           .filter((r) => r.outcome === 'FAILED')
-          .map((r) => `${r.hook_name}: ${r.error_code || 'ERR'}`)
+          .map((r) => `${r.hook_name}: ${r.error_code || 'ERR'}${r.error_detail ? ` (${r.error_detail})` : ''}`)
           .join('; ');
         onToast(
           lang === 'vi'

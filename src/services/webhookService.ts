@@ -1,5 +1,6 @@
 import {
   KNOWN_WEBHOOK_ERROR_CODES,
+  type GenericWebhookPayloadMode,
   type WebhookGatewayErrorCode,
   type WorkspaceWebhookChannel,
   type WorkspaceWebhookDelivery,
@@ -88,6 +89,7 @@ export interface CreateWorkspaceWebhookInput {
   botToken?: string;
   chatId?: string;
   threadId?: string;
+  payloadMode?: GenericWebhookPayloadMode;
   defaultSelected?: boolean;
 }
 
@@ -115,6 +117,7 @@ export interface UpdateWorkspaceWebhookInput {
   botToken?: string;
   chatId?: string;
   threadId?: string;
+  payloadMode?: GenericWebhookPayloadMode;
   rotateSecret?: boolean;
 }
 

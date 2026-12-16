@@ -12,6 +12,7 @@ export type WorkspaceWebhookChannel = (typeof WORKSPACE_WEBHOOK_CHANNELS)[number
 
 export type WorkspaceWebhookStatus = 'ACTIVE' | 'PAUSED';
 export type WorkspaceWebhookScenario = 'summary' | 'reminder' | 'test';
+export type GenericWebhookPayloadMode = 'full' | 'text_only';
 
 export const MAX_WEBHOOKS_PER_WORKSPACE = 3;
 export const MAX_WEBHOOK_NAME_LEN = 60;
@@ -36,6 +37,7 @@ export interface WorkspaceWebhookSummary {
   channel: WorkspaceWebhookChannel;
   target_preview: string;
   has_secret: boolean;
+  payload_mode?: GenericWebhookPayloadMode;
   status: WorkspaceWebhookStatus;
   default_selected: boolean;
   consecutive_failures: number;
@@ -81,6 +83,7 @@ export interface WorkspaceWebhookSendItemResult {
   http_status: number | null;
   latency_ms: number;
   error_code: string;
+  error_detail?: string;
   auto_paused?: boolean;
 }
 

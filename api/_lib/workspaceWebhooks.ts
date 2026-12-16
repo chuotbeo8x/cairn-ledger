@@ -17,6 +17,7 @@ import {
   WEBHOOK_TEST_COOLDOWN_MS,
   WEBHOOK_WINDOW_LIMIT,
   WEBHOOK_WINDOW_MS,
+  type GenericWebhookPayloadMode,
   type WorkspaceWebhookChannel,
   type WorkspaceWebhookDelivery,
   type WorkspaceWebhookScenario,
@@ -35,6 +36,7 @@ import {
   generateWebhookSigningSecret,
   maskWebhookTarget,
   parseWebhookEncryptionKey,
+  type StoredUrlTarget,
   type StoredWebhookTarget,
 } from './webhookCrypto.ts';
 import { formatWebhookRequest } from './webhookFormatters.ts';
@@ -74,6 +76,7 @@ interface StoredWebhookDoc {
   target_preview: string;
   encrypted_secret: string;
   has_secret: boolean;
+  payload_mode?: GenericWebhookPayloadMode;
   status: WorkspaceWebhookStatus;
   default_selected: boolean;
   consecutive_failures: number;
@@ -122,6 +125,7 @@ function toSummary(doc: StoredWebhookDoc): WorkspaceWebhookSummary {
     channel: doc.channel,
     target_preview: doc.target_preview,
     has_secret: doc.has_secret,
+    ...(doc.channel === 'GENERIC' ? { payload_mode: doc.payload_mode ?? 'full' } : {}),
     status: doc.status,
     default_selected: doc.default_selected,
     consecutive_failures: doc.consecutive_failures,
@@ -135,6 +139,12 @@ function toSummary(doc: StoredWebhookDoc): WorkspaceWebhookSummary {
 function parseStoredWebhookDoc(id: string, data: Record<string, PlainValue>): StoredWebhookDoc | null {
   const channel = data.channel;
   if (!isWebhookChannel(channel)) return null;
+  const payloadMode: GenericWebhookPayloadMode | undefined =
+    channel === 'GENERIC'
+      ? data.payload_mode === 'text_only'
+        ? 'text_only'
+        : 'full'
+      : undefined;
   return {
     id: asString(data.id) || id,
     workspace_id: asString(data.workspace_id),
@@ -144,6 +154,7 @@ function parseStoredWebhookDoc(id: string, data: Record<string, PlainValue>): St
     target_preview: asString(data.target_preview),
     encrypted_secret: asString(data.encrypted_secret),
     has_secret: asBool(data.has_secret, Boolean(asString(data.encrypted_secret))),
+    ...(payloadMode ? { payload_mode: payloadMode } : {}),
     status: data.status === 'PAUSED' ? 'PAUSED' : 'ACTIVE',
     default_selected: asBool(data.default_selected, true),
     consecutive_failures: Math.max(0, Math.floor(asNumber(data.consecutive_failures, 0))),
@@ -389,9 +400,14 @@ async function deliverToHook(params: {
     };
   }
 
+  const effectiveTarget: StoredWebhookTarget =
+    hook.channel === 'GENERIC'
+      ? { ...(target as StoredUrlTarget), payloadMode: hook.payload_mode ?? (target as StoredUrlTarget).payloadMode ?? 'full' }
+      : target;
+
   const formatted = await formatWebhookRequest({
     channel: hook.channel,
-    target,
+    target: effectiveTarget,
     signingSecret,
     input: {
       deliveryId,
@@ -456,6 +472,7 @@ async function deliverToHook(params: {
     http_status: outcome.httpStatus,
     latency_ms: outcome.latencyMs,
     error_code: outcome.errorCode,
+    ...(outcome.errorDetail ? { error_detail: outcome.errorDetail } : {}),
     ...(autoPaused ? { auto_paused: true } : {}),
   };
 }
@@ -509,6 +526,7 @@ export async function createWebhook(ctx: WebhookActionContext): Promise<WebhookR
     botToken: ctx.body.botToken,
     chatId: ctx.body.chatId,
     threadId: ctx.body.threadId,
+    payloadMode: ctx.body.payloadMode,
   });
   if (!targetCheck.ok) {
     return webhookError(400, 'INVALID_TARGET', { reason: targetCheck.reason });
@@ -531,6 +549,13 @@ export async function createWebhook(ctx: WebhookActionContext): Promise<WebhookR
     encryptedSecret = await encryptWebhookJson({ secret: signingSecret }, encryptionKey);
   }
 
+  const payloadMode: GenericWebhookPayloadMode | undefined =
+    channel === 'GENERIC'
+      ? ctx.body.payloadMode === 'text_only'
+        ? 'text_only'
+        : 'full'
+      : undefined;
+
   const defaultSelected = ctx.body.defaultSelected !== false;
   const doc: StoredWebhookDoc = {
     id,
@@ -541,6 +566,7 @@ export async function createWebhook(ctx: WebhookActionContext): Promise<WebhookR
     target_preview: targetPreview,
     encrypted_secret: encryptedSecret,
     has_secret: Boolean(encryptedSecret),
+    ...(payloadMode ? { payload_mode: payloadMode } : {}),
     status: 'ACTIVE',
     default_selected: defaultSelected,
     consecutive_failures: 0,
@@ -621,6 +647,15 @@ export async function updateWebhook(ctx: WebhookActionContext): Promise<WebhookR
     updates.default_selected = nextDefaultSelected;
   }
 
+  let nextPayloadMode = existing.payload_mode;
+  if (
+    existing.channel === 'GENERIC' &&
+    (ctx.body.payloadMode === 'full' || ctx.body.payloadMode === 'text_only')
+  ) {
+    nextPayloadMode = ctx.body.payloadMode;
+    updates.payload_mode = nextPayloadMode;
+  }
+
   const hasTargetUpdate =
     ctx.body.url !== undefined ||
     ctx.body.botToken !== undefined ||
@@ -634,6 +669,7 @@ export async function updateWebhook(ctx: WebhookActionContext): Promise<WebhookR
       botToken: ctx.body.botToken,
       chatId: ctx.body.chatId,
       threadId: ctx.body.threadId,
+      payloadMode: nextPayloadMode,
     });
     if (!targetCheck.ok) {
       return webhookError(400, 'INVALID_TARGET', { reason: targetCheck.reason });
@@ -667,6 +703,7 @@ export async function updateWebhook(ctx: WebhookActionContext): Promise<WebhookR
     name: nextName,
     status: nextStatus,
     default_selected: nextDefaultSelected,
+    ...(nextPayloadMode ? { payload_mode: nextPayloadMode } : {}),
     target_preview: nextPreview,
     has_secret: rotatedSecret ? true : existing.has_secret,
     consecutive_failures:

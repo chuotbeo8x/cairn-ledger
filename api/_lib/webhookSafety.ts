@@ -110,6 +110,7 @@ export interface WebhookTargetInput {
   botToken?: unknown;
   chatId?: unknown;
   threadId?: unknown;
+  payloadMode?: unknown;
 }
 
 export type ValidateTargetResult =
@@ -232,7 +233,8 @@ export function validateWebhookTarget(
   if (isDisallowedHostname(host)) {
     return { ok: false, reason: 'DISALLOWED_HOST' };
   }
-  return { ok: true, target: { url: parsed.toString() } };
+  const payloadMode = input.payloadMode === 'text_only' ? 'text_only' : 'full';
+  return { ok: true, target: { url: parsed.toString(), payloadMode } };
 }
 
 /** Kiểm tra phân giải DNS của host Generic không trỏ về bất kỳ IP nội bộ nào (chống DNS rebinding). */
@@ -265,6 +267,16 @@ export interface SafeWebhookFetchResult {
   httpStatus: number | null;
   latencyMs: number;
   errorCode: string;
+  errorDetail?: string;
+}
+
+function sanitizeErrorSnippet(raw: string): string {
+  const compact = raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return compact.slice(0, 160);
 }
 
 async function readBoundedText(resp: Response, maxBytes: number): Promise<string> {
@@ -346,8 +358,15 @@ export async function safeWebhookFetch(params: {
       return { ok: false, httpStatus: resp.status, latencyMs, errorCode: 'REDIRECT_NOT_ALLOWED' };
     }
     if (!resp.ok) {
-      await readBoundedText(resp, MAX_ERROR_BODY_BYTES);
-      return { ok: false, httpStatus: resp.status, latencyMs, errorCode: `HTTP_${resp.status}` };
+      const rawBody = await readBoundedText(resp, MAX_ERROR_BODY_BYTES);
+      const errorDetail = sanitizeErrorSnippet(rawBody);
+      return {
+        ok: false,
+        httpStatus: resp.status,
+        latencyMs,
+        errorCode: `HTTP_${resp.status}`,
+        ...(errorDetail ? { errorDetail } : {}),
+      };
     }
     return { ok: true, httpStatus: resp.status, latencyMs, errorCode: '' };
   } catch (err) {

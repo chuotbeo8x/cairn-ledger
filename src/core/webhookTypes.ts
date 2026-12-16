@@ -5,6 +5,7 @@ export const WORKSPACE_WEBHOOK_CHANNELS = [
   'DISCORD',
   'SLACK',
   'GOOGLE_CHAT',
+  'SOCCHAT',
   'GENERIC',
 ] as const;
 

@@ -3,6 +3,7 @@ import {
   buildVietQrPayload,
   computeCrc16Ccitt,
   findBankByBin,
+  isEwalletBin,
   parseVietQrPayload,
   renderQrDataUrl,
   renderQrSvg,
@@ -88,5 +89,23 @@ describe('vietqr core (EMVCo / NAPAS 247)', () => {
     expect(svg).toContain('<svg');
     const dataUrl = await renderQrDataUrl(payload, 200);
     expect(dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+  });
+
+  it('supports Ví VNPAY (BIN 971015, phone number as account) like the app receive QR', () => {
+    const wallet = findBankByBin('971015');
+    expect(wallet?.name).toBe('Ví VNPAY');
+    expect(isEwalletBin('971015')).toBe(true);
+    expect(isEwalletBin('970436')).toBe(false);
+
+    // Số điện thoại tổng hợp, không dùng dữ liệu thật.
+    const payload = buildVietQrPayload({ bankBin: '971015', accountNumber: '0900000001', amount: 500000 });
+    expect(payload).toContain('0010A000000727');
+    expect(payload).toContain('01240006971015011009000000010208QRIBFTTA');
+    expect(payload).toContain('5406500000');
+    expect(payload.slice(-4)).toBe(computeCrc16Ccitt(payload.slice(0, -4)));
+
+    const parsed = parseVietQrPayload(payload);
+    expect(parsed.bankBin).toBe('971015');
+    expect(parsed.accountNumber).toBe('0900000001');
   });
 });

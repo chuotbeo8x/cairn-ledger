@@ -20,7 +20,49 @@ import {
   getEffectiveWorkspaceRole,
   maskBankAccount,
 } from '../core/ledgerMath.ts';
-import { findBankByBin, VIETNAM_BANKS } from '../core/vietqr.ts';
+import {
+  DEFAULT_BANK_BIN,
+  DEFAULT_EWALLET_BIN,
+  findBankByBin,
+  isEwalletBin,
+  VIETNAM_BANKS,
+  VIETNAM_EWALLETS,
+} from '../core/vietqr.ts';
+
+/** Danh mục ngân hàng hoặc ví điện tử (VietQR) tương ứng với loại tài khoản. */
+function directoryForType(type: AccountType) {
+  return type === 'EWALLET' ? VIETNAM_EWALLETS : VIETNAM_BANKS;
+}
+
+/** Giá trị chọn "Ví khác" – ví chưa hỗ trợ VietQR (MoMo, ZaloPay...), lưu bank_bin rỗng và không tạo QR. */
+const OTHER_WALLET = 'OTHER_WALLET';
+
+/** BIN hợp lệ cho loại tài khoản; nếu BIN hiện tại không thuộc danh mục thì dùng mặc định. */
+function resolveBinForType(type: AccountType, bin: string): string {
+  if (type === 'EWALLET') return isEwalletBin(bin) || bin === OTHER_WALLET ? bin : DEFAULT_EWALLET_BIN;
+  return VIETNAM_BANKS.some((b) => b.bin === bin) ? bin : DEFAULT_BANK_BIN;
+}
+
+/** BIN thực sự lưu vào Firestore (rỗng với tiền mặt hoặc ví khác). */
+function binToSave(type: AccountType, bin: string): string {
+  if (type === 'CASH') return '';
+  const resolved = resolveBinForType(type, bin);
+  return resolved === OTHER_WALLET ? '' : resolved;
+}
+
+function directoryOptions(type: AccountType, lang: 'vi' | 'en') {
+  const options = directoryForType(type).map((b) => ({
+    value: b.bin,
+    label: b.shortName.toLowerCase() === b.name.toLowerCase() ? b.shortName : `${b.shortName} · ${b.name}`,
+  }));
+  if (type === 'EWALLET') {
+    options.push({
+      value: OTHER_WALLET,
+      label: lang === 'vi' ? 'Ví khác (không tạo QR)' : 'Other wallet (no QR)',
+    });
+  }
+  return options;
+}
 import {
   addFund,
   addPaymentAccount,
@@ -289,14 +331,15 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
     e.preventDefault();
     if (!actorMember || !accName.trim()) return;
     setBusy(true);
-    const bank = VIETNAM_BANKS.find((b) => b.bin === bankBin);
+    const effectiveBin = binToSave(accType, bankBin);
+    const bank = effectiveBin ? findBankByBin(effectiveBin) : undefined;
     try {
       await addPaymentAccount({
         workspaceId: workspace.id,
         name: accName,
         accountType: accType,
-        bankBin: accType === 'BANK' ? bankBin : '',
-        bankName: accType === 'BANK' ? bank?.name || bankBin : accType,
+        bankBin: effectiveBin,
+        bankName: effectiveBin ? bank?.name || effectiveBin : accType,
         accountNumber: accNo,
         accountHolder: accHolder || actorMember.display_name.toUpperCase(),
         openingBalance: openingBal,
@@ -319,7 +362,11 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   const startEditAccount = (a: PaymentAccount) => {
     setEditingAccId(a.id);
     setEditAccName(a.name);
-    setEditAccBankBin(a.bank_bin || '970436');
+    setEditAccBankBin(
+      a.account_type === 'EWALLET' && !a.bank_bin
+        ? OTHER_WALLET
+        : resolveBinForType(a.account_type, a.bank_bin || ''),
+    );
     setEditAccNo(a.account_number || '');
     setEditAccHolder(a.account_holder || '');
     setEditAccOpeningBal(a.opening_balance);
@@ -329,14 +376,19 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   const handleSaveAccount = async (a: PaymentAccount) => {
     if (!actorMember || !editAccName.trim()) return;
     setBusy(true);
-    const bank = VIETNAM_BANKS.find((b) => b.bin === editAccBankBin);
+    const effectiveBin = binToSave(a.account_type, editAccBankBin);
+    const bank = effectiveBin ? findBankByBin(effectiveBin) : undefined;
     try {
       await updatePaymentAccount({
         workspaceId: workspace.id,
         account: a,
         name: editAccName,
-        bankBin: a.account_type === 'BANK' ? editAccBankBin : '',
-        bankName: a.account_type === 'BANK' ? bank?.name || editAccBankBin : a.account_type,
+        bankBin: effectiveBin,
+        bankName: effectiveBin
+          ? bank?.name || effectiveBin
+          : a.account_type === 'EWALLET' && a.bank_name && !isEwalletBin(a.bank_bin)
+            ? a.bank_name
+            : a.account_type,
         accountNumber: editAccNo,
         accountHolder: editAccHolder,
         openingBalance: editAccOpeningBal,
@@ -777,11 +829,17 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                         className="sm:col-span-4 h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
                       />
                     </div>
-                    {a.account_type === 'BANK' && (
+                    {a.account_type !== 'CASH' && (
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-medium text-slate-500">
-                            {lang === 'vi' ? 'Thông tin ngân hàng (VietQR)' : 'Bank details (VietQR)'}
+                            {a.account_type === 'EWALLET'
+                              ? lang === 'vi'
+                                ? 'Thông tin ví điện tử (VietQR)'
+                                : 'E-wallet details (VietQR)'
+                              : lang === 'vi'
+                                ? 'Thông tin ngân hàng (VietQR)'
+                                : 'Bank details (VietQR)'}
                           </span>
                           <button
                             type="button"
@@ -795,23 +853,26 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           <AppSelect
-                            value={editAccBankBin}
+                            value={resolveBinForType(a.account_type, editAccBankBin)}
                             onChange={setEditAccBankBin}
                             searchable
                             className="h-9 rounded-lg"
-                            options={VIETNAM_BANKS.map((b) => ({
-                              value: b.bin,
-                              label:
-                                b.shortName.toLowerCase() === b.name.toLowerCase()
-                                  ? b.shortName
-                                  : `${b.shortName} · ${b.name}`,
-                            }))}
+                            options={directoryOptions(a.account_type, lang)}
                           />
                           <input
                             type="text"
+                            inputMode={a.account_type === 'EWALLET' ? 'tel' : undefined}
                             value={editAccNo}
                             onChange={(e) => setEditAccNo(e.target.value)}
-                            placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account No'}
+                            placeholder={
+                              a.account_type === 'EWALLET'
+                                ? lang === 'vi'
+                                  ? 'Số điện thoại ví'
+                                  : 'Wallet phone number'
+                                : lang === 'vi'
+                                  ? 'Số tài khoản'
+                                  : 'Account No'
+                            }
                             className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-mono"
                           />
                           <input
@@ -897,7 +958,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        {a.account_type === 'BANK' && a.account_number && (
+                        {a.account_type !== 'CASH' && a.bank_bin && a.account_number && (
                           <button
                             type="button"
                             onClick={() => setQrPreviewAcc(qrPreviewAcc?.id === a.id ? null : a)}
@@ -1005,11 +1066,17 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                 />
               </div>
 
-              {accType === 'BANK' && (
+              {accType !== 'CASH' && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-slate-500">
-                      {lang === 'vi' ? 'Ngân hàng & Số tài khoản (tạo mã VietQR)' : 'Bank & Account Number (for VietQR)'}
+                      {accType === 'EWALLET'
+                        ? lang === 'vi'
+                          ? 'Ví điện tử & Số điện thoại ví (tạo mã VietQR)'
+                          : 'E-wallet & Wallet phone (for VietQR)'
+                        : lang === 'vi'
+                          ? 'Ngân hàng & Số tài khoản (tạo mã VietQR)'
+                          : 'Bank & Account Number (for VietQR)'}
                     </span>
                     <button
                       type="button"
@@ -1023,22 +1090,25 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <AppSelect
-                      value={bankBin}
+                      value={resolveBinForType(accType, bankBin)}
                       onChange={setBankBin}
                       searchable
-                      options={VIETNAM_BANKS.map((b) => ({
-                        value: b.bin,
-                        label:
-                          b.shortName.toLowerCase() === b.name.toLowerCase()
-                            ? b.shortName
-                            : `${b.shortName} · ${b.name}`,
-                      }))}
+                      options={directoryOptions(accType, lang)}
                     />
                     <input
                       type="text"
+                      inputMode={accType === 'EWALLET' ? 'tel' : undefined}
                       value={accNo}
                       onChange={(e) => setAccNo(e.target.value)}
-                      placeholder={lang === 'vi' ? 'Số tài khoản' : 'Account Number'}
+                      placeholder={
+                        accType === 'EWALLET'
+                          ? lang === 'vi'
+                            ? 'Số điện thoại ví (VD: 09xxxxxxxx)'
+                            : 'Wallet phone number'
+                          : lang === 'vi'
+                            ? 'Số tài khoản'
+                            : 'Account Number'
+                      }
                       className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-mono"
                     />
                     <input
@@ -1157,15 +1227,21 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
         lang={lang}
         onDecoded={(parsed) => {
           const matchedBank = findBankByBin(parsed.bankBin);
+          const isWallet = isEwalletBin(matchedBank?.bin);
           if (bankQrTarget === 'edit') {
-            if (matchedBank) setEditAccBankBin(matchedBank.bin);
+            const editingAcc = accounts.find((acc) => acc.id === editingAccId);
+            const typeMatches = !editingAcc || (editingAcc.account_type === 'EWALLET') === isWallet;
+            if (matchedBank && typeMatches) setEditAccBankBin(matchedBank.bin);
             if (parsed.accountNumber) setEditAccNo(parsed.accountNumber);
             if (parsed.accountName && !editAccHolder.trim()) setEditAccHolder(parsed.accountName.toUpperCase());
           } else {
-            if (matchedBank) setBankBin(matchedBank.bin);
+            if (matchedBank) {
+              setAccType(isWallet ? 'EWALLET' : 'BANK');
+              setBankBin(matchedBank.bin);
+            }
             if (parsed.accountNumber) setAccNo(parsed.accountNumber);
             if (parsed.accountName && !accHolder.trim()) setAccHolder(parsed.accountName.toUpperCase());
-            if (!accName.trim() && matchedBank) setAccName(`TK ${matchedBank.name}`);
+            if (!accName.trim() && matchedBank) setAccName(isWallet ? matchedBank.name : `TK ${matchedBank.name}`);
           }
           onToast(
             lang === 'vi'

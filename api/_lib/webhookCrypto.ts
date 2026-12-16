@@ -196,6 +196,9 @@ export function maskWebhookTarget(
       const hasThread = parsed.searchParams.has('threadKey');
       return `Google Chat · spaces/${spacePart}/***${hasThread ? ' (thread)' : ''}`;
     }
+    if (channel === 'SOCCHAT') {
+      return `SocChat · ${parsed.host}/***`;
+    }
     const cleanPath =
       parsed.pathname.length > 24
         ? `${parsed.pathname.slice(0, 16)}…${parsed.pathname.slice(-5)}`

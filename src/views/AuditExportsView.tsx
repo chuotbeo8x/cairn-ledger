@@ -1,3 +1,4 @@
+import { pickQrAccount } from '../core/qrAccount.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
@@ -314,7 +315,7 @@ export const AuditExportsView: React.FC<AuditExportsViewProps> = ({
     if (!cycle) return;
     setBusyExport('png');
     try {
-      const bankAcc = accounts.find((a) => a.account_type === 'BANK') || accounts[0];
+      const bankAcc = pickQrAccount(accounts);
       const blob = await renderSettlementCardPng({
         workspaceName: workspace.name,
         cycleName: cycle.name,

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Download, Eye, EyeOff, Lock, X } from 'lucide-react';
-import { buildVietQrPayload, findBankByBin, renderQrDataUrl } from '../core/vietqr.ts';
+import { buildVietQrPayload, findBankByBin, isEwalletBin, renderQrDataUrl } from '../core/vietqr.ts';
 import {
   formatCurrency,
   isGlobalPrivacyDisplayMaskEnabled,
@@ -58,6 +58,7 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
 
   const bank = findBankByBin(bankBin);
   const resolvedBank = bankName || bank?.name || bankBin;
+  const isWallet = isEwalletBin(bankBin);
 
   useEffect(() => {
     let active = true;
@@ -122,7 +123,14 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
           </span>
           {!compact && (
             <span className="text-[11px] text-slate-400 hidden sm:inline">
-              · {lang === 'vi' ? 'Quét bằng app ngân hàng' : 'Scan with banking app'}
+              ·{' '}
+              {isWallet
+                ? lang === 'vi'
+                  ? 'Quét bằng app ngân hàng hoặc ví'
+                  : 'Scan with banking or wallet app'
+                : lang === 'vi'
+                  ? 'Quét bằng app ngân hàng'
+                  : 'Scan with banking app'}
             </span>
           )}
         </div>
@@ -220,7 +228,15 @@ export const VietQrCard: React.FC<VietQrCardProps> = ({
 
           <div className="flex items-center justify-between gap-2 py-1.5">
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] text-slate-400">{lang === 'vi' ? 'Số tài khoản' : 'Account'}</div>
+              <div className="text-[11px] text-slate-400">
+                {isWallet
+                  ? lang === 'vi'
+                    ? 'Số ví (SĐT)'
+                    : 'Wallet (phone)'
+                  : lang === 'vi'
+                    ? 'Số tài khoản'
+                    : 'Account'}
+              </div>
               <div className="font-mono font-bold text-slate-900 break-all">
                 {accountNumber ? maskBankAccount(accountNumber) : '—'}
               </div>

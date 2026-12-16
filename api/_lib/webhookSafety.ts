@@ -229,6 +229,14 @@ export function validateWebhookTarget(
     };
   }
 
+  if (channel === 'SOCCHAT') {
+    // SocChat (VNPAY) – URL webhook nhóm, ví dụ https://webhook-socchat.vnpay.vn/api/v2/...
+    if (isDisallowedHostname(host)) {
+      return { ok: false, reason: 'DISALLOWED_HOST' };
+    }
+    return { ok: true, target: { url: parsed.toString() } };
+  }
+
   // GENERIC HTTPS
   if (isDisallowedHostname(host)) {
     return { ok: false, reason: 'DISALLOWED_HOST' };

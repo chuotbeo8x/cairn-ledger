@@ -7,6 +7,7 @@ import {
   isWorkspaceWebhookEligible,
   MAX_WEBHOOK_MESSAGE_LEN,
   MAX_WEBHOOK_NAME_LEN,
+  MAX_WEBHOOK_TEMPLATE_LEN,
   MAX_WEBHOOKS_PER_WORKSPACE,
   WEBHOOK_CONFIGS_SUBCOLLECTION,
   WEBHOOK_DAILY_LIMIT,
@@ -40,7 +41,12 @@ import {
   type StoredWebhookTarget,
 } from './webhookCrypto.ts';
 import { formatWebhookRequest } from './webhookFormatters.ts';
-import { safeWebhookFetch, validateWebhookTarget, type DnsLookupFn } from './webhookSafety.ts';
+import {
+  safeWebhookFetch,
+  validateCustomJsonTemplate,
+  validateWebhookTarget,
+  type DnsLookupFn,
+} from './webhookSafety.ts';
 
 export interface WebhookResult {
   status: number;
@@ -77,6 +83,7 @@ interface StoredWebhookDoc {
   encrypted_secret: string;
   has_secret: boolean;
   payload_mode?: GenericWebhookPayloadMode;
+  custom_template?: string;
   status: WorkspaceWebhookStatus;
   default_selected: boolean;
   consecutive_failures: number;
@@ -117,6 +124,12 @@ function shortId(prefix: string, nowMs: number): string {
   return `${prefix}_${nowMs.toString(36)}_${rand}`;
 }
 
+function parsePayloadMode(raw: unknown): GenericWebhookPayloadMode {
+  if (raw === 'text_only') return 'text_only';
+  if (raw === 'custom_template') return 'custom_template';
+  return 'full';
+}
+
 function toSummary(doc: StoredWebhookDoc): WorkspaceWebhookSummary {
   return {
     id: doc.id,
@@ -125,7 +138,12 @@ function toSummary(doc: StoredWebhookDoc): WorkspaceWebhookSummary {
     channel: doc.channel,
     target_preview: doc.target_preview,
     has_secret: doc.has_secret,
-    ...(doc.channel === 'GENERIC' ? { payload_mode: doc.payload_mode ?? 'full' } : {}),
+    ...(doc.channel === 'GENERIC'
+      ? {
+          payload_mode: doc.payload_mode ?? 'full',
+          ...(doc.custom_template ? { custom_template: doc.custom_template } : {}),
+        }
+      : {}),
     status: doc.status,
     default_selected: doc.default_selected,
     consecutive_failures: doc.consecutive_failures,
@@ -140,11 +158,8 @@ function parseStoredWebhookDoc(id: string, data: Record<string, PlainValue>): St
   const channel = data.channel;
   if (!isWebhookChannel(channel)) return null;
   const payloadMode: GenericWebhookPayloadMode | undefined =
-    channel === 'GENERIC'
-      ? data.payload_mode === 'text_only'
-        ? 'text_only'
-        : 'full'
-      : undefined;
+    channel === 'GENERIC' ? parsePayloadMode(data.payload_mode) : undefined;
+  const customTemplate = channel === 'GENERIC' ? asString(data.custom_template) : '';
   return {
     id: asString(data.id) || id,
     workspace_id: asString(data.workspace_id),
@@ -155,6 +170,7 @@ function parseStoredWebhookDoc(id: string, data: Record<string, PlainValue>): St
     encrypted_secret: asString(data.encrypted_secret),
     has_secret: asBool(data.has_secret, Boolean(asString(data.encrypted_secret))),
     ...(payloadMode ? { payload_mode: payloadMode } : {}),
+    ...(customTemplate ? { custom_template: customTemplate } : {}),
     status: data.status === 'PAUSED' ? 'PAUSED' : 'ACTIVE',
     default_selected: asBool(data.default_selected, true),
     consecutive_failures: Math.max(0, Math.floor(asNumber(data.consecutive_failures, 0))),
@@ -402,7 +418,11 @@ async function deliverToHook(params: {
 
   const effectiveTarget: StoredWebhookTarget =
     hook.channel === 'GENERIC'
-      ? { ...(target as StoredUrlTarget), payloadMode: hook.payload_mode ?? (target as StoredUrlTarget).payloadMode ?? 'full' }
+      ? {
+          ...(target as StoredUrlTarget),
+          payloadMode: hook.payload_mode ?? (target as StoredUrlTarget).payloadMode ?? 'full',
+          ...(hook.custom_template ? { customTemplate: hook.custom_template } : {}),
+        }
       : target;
 
   const formatted = await formatWebhookRequest({
@@ -532,6 +552,17 @@ export async function createWebhook(ctx: WebhookActionContext): Promise<WebhookR
     return webhookError(400, 'INVALID_TARGET', { reason: targetCheck.reason });
   }
 
+  const payloadMode: GenericWebhookPayloadMode | undefined =
+    channel === 'GENERIC' ? parsePayloadMode(ctx.body.payloadMode) : undefined;
+  let customTemplate = '';
+  if (channel === 'GENERIC' && payloadMode === 'custom_template') {
+    const tplCheck = validateCustomJsonTemplate(ctx.body.customTemplate, MAX_WEBHOOK_TEMPLATE_LEN);
+    if (!tplCheck.ok) {
+      return webhookError(400, 'INVALID_TEMPLATE', { reason: tplCheck.reason });
+    }
+    customTemplate = tplCheck.template;
+  }
+
   const existing = await listWorkspaceHooks(ctx.firestore, ws.id);
   if (existing.length >= MAX_WEBHOOKS_PER_WORKSPACE) {
     return webhookError(400, 'WEBHOOK_LIMIT_REACHED');
@@ -549,13 +580,6 @@ export async function createWebhook(ctx: WebhookActionContext): Promise<WebhookR
     encryptedSecret = await encryptWebhookJson({ secret: signingSecret }, encryptionKey);
   }
 
-  const payloadMode: GenericWebhookPayloadMode | undefined =
-    channel === 'GENERIC'
-      ? ctx.body.payloadMode === 'text_only'
-        ? 'text_only'
-        : 'full'
-      : undefined;
-
   const defaultSelected = ctx.body.defaultSelected !== false;
   const doc: StoredWebhookDoc = {
     id,
@@ -567,6 +591,7 @@ export async function createWebhook(ctx: WebhookActionContext): Promise<WebhookR
     encrypted_secret: encryptedSecret,
     has_secret: Boolean(encryptedSecret),
     ...(payloadMode ? { payload_mode: payloadMode } : {}),
+    ...(customTemplate ? { custom_template: customTemplate } : {}),
     status: 'ACTIVE',
     default_selected: defaultSelected,
     consecutive_failures: 0,
@@ -648,12 +673,32 @@ export async function updateWebhook(ctx: WebhookActionContext): Promise<WebhookR
   }
 
   let nextPayloadMode = existing.payload_mode;
-  if (
-    existing.channel === 'GENERIC' &&
-    (ctx.body.payloadMode === 'full' || ctx.body.payloadMode === 'text_only')
-  ) {
-    nextPayloadMode = ctx.body.payloadMode;
-    updates.payload_mode = nextPayloadMode;
+  let nextCustomTemplate = existing.custom_template ?? '';
+  if (existing.channel === 'GENERIC') {
+    if (
+      ctx.body.payloadMode === 'full' ||
+      ctx.body.payloadMode === 'text_only' ||
+      ctx.body.payloadMode === 'custom_template'
+    ) {
+      nextPayloadMode = ctx.body.payloadMode;
+      updates.payload_mode = nextPayloadMode;
+    }
+    if (ctx.body.customTemplate !== undefined || nextPayloadMode === 'custom_template') {
+      const candidateTemplate =
+        ctx.body.customTemplate !== undefined ? ctx.body.customTemplate : nextCustomTemplate;
+      if (nextPayloadMode === 'custom_template') {
+        const tplCheck = validateCustomJsonTemplate(candidateTemplate, MAX_WEBHOOK_TEMPLATE_LEN);
+        if (!tplCheck.ok) {
+          return webhookError(400, 'INVALID_TEMPLATE', { reason: tplCheck.reason });
+        }
+        nextCustomTemplate = tplCheck.template;
+        updates.custom_template = nextCustomTemplate;
+      } else if (ctx.body.customTemplate !== undefined) {
+        const rawTpl = asString(ctx.body.customTemplate);
+        nextCustomTemplate = rawTpl.slice(0, MAX_WEBHOOK_TEMPLATE_LEN);
+        updates.custom_template = nextCustomTemplate;
+      }
+    }
   }
 
   const hasTargetUpdate =
@@ -704,6 +749,7 @@ export async function updateWebhook(ctx: WebhookActionContext): Promise<WebhookR
     status: nextStatus,
     default_selected: nextDefaultSelected,
     ...(nextPayloadMode ? { payload_mode: nextPayloadMode } : {}),
+    ...(nextCustomTemplate ? { custom_template: nextCustomTemplate } : {}),
     target_preview: nextPreview,
     has_secret: rotatedSecret ? true : existing.has_secret,
     consecutive_failures:

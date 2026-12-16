@@ -270,11 +270,42 @@ describe('webhookFormatters', () => {
       url: 'https://hooks.example.com/chat',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
-      fetchImpl: async () => new Response('{"error":"field text is required"}', { status: 400 }),
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            requestId: null,
+            success: false,
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Request validation failed',
+              details: [{ field: 'clientMessageId', message: 'must not be blank' }],
+            },
+          }),
+          { status: 400 },
+        ),
       dnsLookup: async () => ['93.184.216.34'],
     });
     expect(err400.ok).toBe(false);
     expect(err400.errorCode).toBe('HTTP_400');
-    expect(err400.errorDetail).toContain('field text is required');
+    expect(err400.errorDetail).toContain('VALIDATION_ERROR');
+    expect(err400.errorDetail).toContain('clientMessageId');
+
+    const tplReq = await formatWebhookRequest({
+      channel: 'GENERIC',
+      target: {
+        url: 'https://hooks.example.com/chat',
+        payloadMode: 'custom_template',
+        customTemplate: JSON.stringify({
+          clientMsgId: '{{uuid}}',
+          sentAt: '{{timestamp_ms}}',
+          payload: { title: '{{title}}', body: '{{message}}' },
+        }),
+      },
+      input: baseInput,
+    });
+    const tplBody = JSON.parse(tplReq.body);
+    expect(tplBody.clientMsgId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(tplBody.sentAt).toBe(baseInput.nowMs);
+    expect(tplBody.payload.body).toBe(baseInput.message);
   });
 });

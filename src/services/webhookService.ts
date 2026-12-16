@@ -90,6 +90,7 @@ export interface CreateWorkspaceWebhookInput {
   chatId?: string;
   threadId?: string;
   payloadMode?: GenericWebhookPayloadMode;
+  customTemplate?: string;
   defaultSelected?: boolean;
 }
 
@@ -118,6 +119,7 @@ export interface UpdateWorkspaceWebhookInput {
   chatId?: string;
   threadId?: string;
   payloadMode?: GenericWebhookPayloadMode;
+  customTemplate?: string;
   rotateSecret?: boolean;
 }
 
@@ -201,6 +203,10 @@ export function webhookErrorMessage(error: unknown, lang: Lang): string {
       return vi ? 'Máy chủ chưa bật khóa mã hóa webhook (WEBHOOK_ENCRYPTION_KEY).' : 'Server webhook encryption key is not configured yet.';
     case 'INVALID_NAME':
       return vi ? 'Tên kênh không hợp lệ (1–60 ký tự).' : 'Channel name must be 1–60 characters.';
+    case 'INVALID_TEMPLATE':
+      return vi
+        ? 'Mẫu JSON tùy chỉnh không hợp lệ (phải là đối tượng JSON đúng cú pháp, tối đa 1.500 ký tự).'
+        : 'Custom JSON template must be a valid JSON object (max 1,500 chars).';
     case 'INVALID_TARGET':
       if (error.reason === 'INVALID_TELEGRAM_TOKEN') {
         return vi ? 'Bot Token Telegram không đúng định dạng (ví dụ 123456:ABC...).' : 'Invalid Telegram Bot Token format.';

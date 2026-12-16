@@ -233,8 +233,56 @@ export function validateWebhookTarget(
   if (isDisallowedHostname(host)) {
     return { ok: false, reason: 'DISALLOWED_HOST' };
   }
-  const payloadMode = input.payloadMode === 'text_only' ? 'text_only' : 'full';
+  const payloadMode =
+    input.payloadMode === 'text_only'
+      ? 'text_only'
+      : input.payloadMode === 'custom_template'
+        ? 'custom_template'
+        : 'full';
   return { ok: true, target: { url: parsed.toString(), payloadMode } };
+}
+
+function measureJsonDepth(node: unknown, depth = 0): number {
+  if (depth > 6) return depth;
+  if (Array.isArray(node)) {
+    let max = depth + 1;
+    for (const item of node) {
+      max = Math.max(max, measureJsonDepth(item, depth + 1));
+    }
+    return max;
+  }
+  if (node && typeof node === 'object') {
+    let max = depth + 1;
+    for (const val of Object.values(node as Record<string, unknown>)) {
+      max = Math.max(max, measureJsonDepth(val, depth + 1));
+    }
+    return max;
+  }
+  return depth;
+}
+
+/** Xác thực mẫu JSON tùy chỉnh cho kênh Generic (object JSON hợp lệ, <= 1500 ký tự, sâu <= 5 tầng). */
+export function validateCustomJsonTemplate(
+  raw: unknown,
+  maxLen = 1500,
+): { ok: true; template: string } | { ok: false; reason: string } {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text || text.length > maxLen) {
+    return { ok: false, reason: 'INVALID_TEMPLATE_LENGTH' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: 'INVALID_JSON' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, reason: 'TEMPLATE_MUST_BE_OBJECT' };
+  }
+  if (measureJsonDepth(parsed) > 5) {
+    return { ok: false, reason: 'TEMPLATE_TOO_DEEP' };
+  }
+  return { ok: true, template: text };
 }
 
 /** Kiểm tra phân giải DNS của host Generic không trỏ về bất kỳ IP nội bộ nào (chống DNS rebinding). */
@@ -271,12 +319,34 @@ export interface SafeWebhookFetchResult {
 }
 
 function sanitizeErrorSnippet(raw: string): string {
-  const compact = raw
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const errObj =
+      parsed && typeof parsed.error === 'object' && parsed.error !== null
+        ? (parsed.error as Record<string, unknown>)
+        : parsed;
+    if (errObj && ('details' in errObj || 'message' in errObj || 'code' in errObj)) {
+      const parts: string[] = [];
+      if (typeof errObj.code === 'string' && errObj.code) parts.push(errObj.code);
+      if (typeof errObj.message === 'string' && errObj.message) parts.push(errObj.message);
+      if (errObj.details !== undefined && errObj.details !== null) {
+        parts.push(`details: ${JSON.stringify(errObj.details)}`);
+      }
+      if (parts.length > 0) {
+        return parts.join(' | ').slice(0, 500);
+      }
+    }
+  } catch {
+    // Non-JSON response body: fallback to cleaned text
+  }
+  const compact = trimmed
     .replace(/<[^>]+>/g, ' ')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
-  return compact.slice(0, 160);
+  return compact.slice(0, 500);
 }
 
 async function readBoundedText(resp: Response, maxBytes: number): Promise<string> {

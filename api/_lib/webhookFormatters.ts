@@ -165,33 +165,74 @@ export async function formatWebhookRequest(params: {
     };
   }
 
-  // GENERIC HTTPS (JSON v1 + HMAC-SHA256, hỗ trợ cả chế độ tối giản { text } cho chat nội bộ)
-  const { url, payloadMode } = target as StoredUrlTarget;
+  // GENERIC HTTPS (JSON v1 + HMAC-SHA256, hỗ trợ tối giản { text } hoặc mẫu JSON tùy chỉnh)
+  const { url, payloadMode, customTemplate } = target as StoredUrlTarget;
   const eventName = genericEventName(input.scenario);
   const timestampSec = Math.floor(input.nowMs / 1000);
+  const isoTime = new Date(input.nowMs).toISOString();
   const formattedText = truncateText(`${title}\n\n${input.message}\n\n(${footerText})`, 4096);
-  const bodyObj =
-    payloadMode === 'text_only'
-      ? { text: formattedText }
-      : {
-          schema_version: '1.0',
-          delivery_id: input.deliveryId,
-          event: eventName,
-          occurred_at: new Date(input.nowMs).toISOString(),
-          workspace: {
-            id: input.workspaceId,
-            name: input.workspaceName,
-            mode: input.workspaceMode,
-          },
-          actor: {
-            display_name: input.actorName,
-          },
-          scenario: input.scenario,
-          text: formattedText,
-          content: formattedText,
-          message: input.message,
-          summary: input.summary ?? null,
-        };
+
+  const renderTemplateNode = (node: unknown, vars: Record<string, string | number>): unknown => {
+    if (typeof node === 'string') {
+      if (node === '{{timestamp_ms}}') return vars.timestamp_ms;
+      return node.replace(/\{\{([a-z_]+)\}\}/g, (full, key: string) =>
+        key in vars ? String(vars[key]) : full,
+      );
+    }
+    if (Array.isArray(node)) {
+      return node.map((item) => renderTemplateNode(item, vars));
+    }
+    if (node && typeof node === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        out[k] = renderTemplateNode(v, vars);
+      }
+      return out;
+    }
+    return node;
+  };
+
+  let bodyObj: unknown;
+  if (payloadMode === 'custom_template' && customTemplate) {
+    const vars: Record<string, string | number> = {
+      text: formattedText,
+      message: input.message,
+      title,
+      delivery_id: input.deliveryId,
+      uuid: crypto.randomUUID(),
+      timestamp: isoTime,
+      timestamp_ms: input.nowMs,
+      workspace_name: input.workspaceName,
+      actor_name: input.actorName,
+    };
+    try {
+      bodyObj = renderTemplateNode(JSON.parse(customTemplate), vars);
+    } catch {
+      bodyObj = { text: formattedText };
+    }
+  } else if (payloadMode === 'text_only') {
+    bodyObj = { text: formattedText };
+  } else {
+    bodyObj = {
+      schema_version: '1.0',
+      delivery_id: input.deliveryId,
+      event: eventName,
+      occurred_at: isoTime,
+      workspace: {
+        id: input.workspaceId,
+        name: input.workspaceName,
+        mode: input.workspaceMode,
+      },
+      actor: {
+        display_name: input.actorName,
+      },
+      scenario: input.scenario,
+      text: formattedText,
+      content: formattedText,
+      message: input.message,
+      summary: input.summary ?? null,
+    };
+  }
   const rawBody = JSON.stringify(bodyObj);
   const headers: Record<string, string> = {
     ...baseHeaders,

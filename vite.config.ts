@@ -57,7 +57,8 @@ export default defineConfig(({ mode }) => {
         workbox: {
           // Hiện thông báo chung gửi từ /ghost (tính năng F).
           importScripts: ['push-sw.js'],
-          navigateFallbackDenylist: [/^\/api\//],
+          // /__/auth & /__/firebase được proxy sang Firebase (authDomain = fundhub.cc) – không trả index.html.
+          navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           // Skip precaching heavy or secondary on-demand chunks so initial PWA install stays lean
           globIgnores: [

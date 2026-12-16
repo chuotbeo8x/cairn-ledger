@@ -165,27 +165,33 @@ export async function formatWebhookRequest(params: {
     };
   }
 
-  // GENERIC HTTPS (JSON v1 + HMAC-SHA256)
-  const { url } = target as StoredUrlTarget;
+  // GENERIC HTTPS (JSON v1 + HMAC-SHA256, hỗ trợ cả chế độ tối giản { text } cho chat nội bộ)
+  const { url, payloadMode } = target as StoredUrlTarget;
   const eventName = genericEventName(input.scenario);
   const timestampSec = Math.floor(input.nowMs / 1000);
-  const bodyObj = {
-    schema_version: '1.0',
-    delivery_id: input.deliveryId,
-    event: eventName,
-    occurred_at: new Date(input.nowMs).toISOString(),
-    workspace: {
-      id: input.workspaceId,
-      name: input.workspaceName,
-      mode: input.workspaceMode,
-    },
-    actor: {
-      display_name: input.actorName,
-    },
-    scenario: input.scenario,
-    message: input.message,
-    summary: input.summary ?? null,
-  };
+  const formattedText = truncateText(`${title}\n\n${input.message}\n\n(${footerText})`, 4096);
+  const bodyObj =
+    payloadMode === 'text_only'
+      ? { text: formattedText }
+      : {
+          schema_version: '1.0',
+          delivery_id: input.deliveryId,
+          event: eventName,
+          occurred_at: new Date(input.nowMs).toISOString(),
+          workspace: {
+            id: input.workspaceId,
+            name: input.workspaceName,
+            mode: input.workspaceMode,
+          },
+          actor: {
+            display_name: input.actorName,
+          },
+          scenario: input.scenario,
+          text: formattedText,
+          content: formattedText,
+          message: input.message,
+          summary: input.summary ?? null,
+        };
   const rawBody = JSON.stringify(bodyObj);
   const headers: Record<string, string> = {
     ...baseHeaders,

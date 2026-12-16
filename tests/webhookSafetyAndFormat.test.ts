@@ -244,7 +244,7 @@ describe('webhookFormatters', () => {
 
     const genericReq = await formatWebhookRequest({
       channel: 'GENERIC',
-      target: { url: 'https://hooks.example.com/fundhub' },
+      target: { url: 'https://hooks.example.com/fundhub', payloadMode: 'full' },
       signingSecret: 'whsec_test_secret',
       input: baseInput,
     });
@@ -254,5 +254,27 @@ describe('webhookFormatters', () => {
     expect(genericReq.headers['X-FundHub-Signature-256']).toMatch(/^sha256=[0-9a-f]{64}$/);
     const genericBody = JSON.parse(genericReq.body);
     expect(genericBody.summary.debtors_count).toBe(2);
+    expect(genericBody.text).toContain('Nhắc đóng quỹ');
+    expect(genericBody.content).toBe(genericBody.text);
+
+    const minimalReq = await formatWebhookRequest({
+      channel: 'GENERIC',
+      target: { url: 'https://hooks.example.com/chat', payloadMode: 'text_only' },
+      input: baseInput,
+    });
+    const minimalBody = JSON.parse(minimalReq.body);
+    expect(Object.keys(minimalBody)).toEqual(['text']);
+    expect(minimalBody.text).toContain('Còn 2 người chưa đóng quỹ');
+
+    const err400 = await safeWebhookFetch({
+      url: 'https://hooks.example.com/chat',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      fetchImpl: async () => new Response('{"error":"field text is required"}', { status: 400 }),
+      dnsLookup: async () => ['93.184.216.34'],
+    });
+    expect(err400.ok).toBe(false);
+    expect(err400.errorCode).toBe('HTTP_400');
+    expect(err400.errorDetail).toContain('field text is required');
   });
 });

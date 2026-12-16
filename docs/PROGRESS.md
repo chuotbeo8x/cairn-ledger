@@ -5,11 +5,14 @@
 - Tự động sao lưu dữ liệu (JSON) lên Google Drive: code xong (PR #21), cùng chờ `VITE_GOOGLE_DRIVE_CLIENT_ID` để nghiệm thu với Drive thật.
 
 ## Việc tiếp theo
+- Thực hiện rà soát các luồng còn lại theo lộ trình 8 đợt tại `docs/AUDIT_PLAN.md` (ưu tiên Đợt 1: Thu quỹ & Đối soát sao kê ngân hàng).
+- Triển khai luật Firestore mới (`npm run deploy:firestore`) cho bản sửa Thu / Chi định kỳ (`9404d42`) để kích hoạt mở rộng quyền sửa `recurring_rules`, theo dõi `last_run_cycle_id` và khóa ghi khi quỹ đã lưu trữ.
 - Sau khi gộp PR sửa 4 lỗi tiền: triển khai luật Firestore mới, rồi chạy `scripts/backfillSystemKind.mjs` (chạy thử trước, sao lưu rồi mới `--apply`).
 - Bản APK Android cho sao lưu hóa đơn và tự động sao lưu dữ liệu (đăng nhập Google gốc trên Android).
 - Gửi Google xác minh thương hiệu trước khi mở sao lưu Drive cho mọi người.
 
 ## Đã xong
+- 2026-12-16 · Rà soát & sửa toàn diện luồng Thu / Chi định kỳ (Đợt 0, commit `9404d42`): kết nối khoản thu định kỳ (`contribution_requests`) tới Tổng quan, `ShareSheetModal`, `shareTemplates`, `PublicCyclePage`, `SettlementRolloverView` và nav badges; thực thi nguyên tử kèm kiểm tra tranh chấp đồng thời, sinh mã CK duy nhất khi chạy nhiều đợt (`T12 D2 M01`), giữ ngày 31 cuối tháng và theo dõi `PER_CYCLE` qua `last_run_cycle_id`; nâng cấp `RecurringRulesView` (cô lập state theo workspace, sửa đủ trường, `askConfirm`, `confirmPoolOverdraft`, CTA sau khi chạy thu quỹ); cập nhật gộp thành viên, backup/seed, `firestore.rules`, bổ sung 12 test trong `tests/recurringRules.test.tsx` và test rules trong `tests/rules/firestoreRules.spec.ts`. Cần chạy `npm run deploy:firestore` để áp dụng luật mới lên production.
 - 2026-12-16 · Thông báo qua Webhook theo Quỹ (bắn thủ công, Phạm vi A): Chủ quỹ / Quản trị của quỹ Nhóm và Tổ chức cấu hình tối đa 3 kênh (Telegram Bot, Discord, Slack, Google Chat, Generic HTTPS JSON + HMAC-SHA256) trong Cài đặt > Quỹ (`WorkspaceWebhooksCard`), gửi thử và xem lịch sử 20 lần gần nhất; bắn thủ công Tổng kết quỹ / Nhắc đóng quỹ trực tiếp từ `ShareSheetModal` (chặn gửi link `#m=` cá nhân, có giới hạn 10 lần/10 phút và 30 lần/ngày, tự ngắt sau 10 lỗi liên tiếp). Cần đặt `WEBHOOK_ENCRYPTION_KEY` trên Vercel và deploy luật Firestore. Đặc tả: `docs/features/thong-bao-webhook-quy.md`.
 - 2026-12-15 · Hoàn tất rà soát & gia cố toàn dự án 4 đợt (PR #43, #44, #45 và Đợt 4):
   - Đợt 1 (PR #43): khóa bất biến bản nháp khôi phục (`restoring: true`), truy vấn/hoàn tác giao dịch khôi phục, mã kết chuyển kỳ cố định, liên kết hóa đơn Drive khi khôi phục, và đối chiếu tổng số dư.

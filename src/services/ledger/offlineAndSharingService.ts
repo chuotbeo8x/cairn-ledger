@@ -1,3 +1,4 @@
+import { pickQrAccount } from "../../core/qrAccount.ts";
 import {
   deleteDoc,
   doc,
@@ -321,7 +322,7 @@ export async function publishPublicCycleProjection(
         ).catch(() => []));
 
   const metrics = computeCycleMetrics(params.cycle, params.members, params.transactions);
-  const bankAcc = params.accounts.find((a) => a.account_type === 'BANK') || params.accounts[0];
+  const bankAcc = pickQrAccount(params.accounts);
   const memberMap = new Map(params.members.map((m) => [m.id, m]));
   const formatPublicMemberName = (memberId: string, fallback = 'Thành viên'): string => {
     if (memberId === SYSTEM_POOL_ID) return 'Quỹ chung';

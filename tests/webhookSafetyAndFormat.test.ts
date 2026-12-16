@@ -308,4 +308,34 @@ describe('webhookFormatters', () => {
     expect(tplBody.sentAt).toBe(baseInput.nowMs);
     expect(tplBody.payload.body).toBe(baseInput.message);
   });
+
+  it('validates, masks and formats the dedicated SocChat channel', async () => {
+    const socUrl = ['https://webhook-socchat.vnpay.vn', 'api', 'v2', 'webhooks', 'abc123', 'tok456'].join('/');
+    const validated = validateWebhookTarget('SOCCHAT', { url: socUrl });
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.target).toEqual({ url: socUrl });
+    }
+    expect(validateWebhookTarget('SOCCHAT', { url: 'http://webhook-socchat.vnpay.vn/api/v2/x' }).ok).toBe(false);
+    expect(validateWebhookTarget('SOCCHAT', { url: 'https://10.0.0.5/api/v2/x' }).ok).toBe(false);
+
+    const mask = maskWebhookTarget('SOCCHAT', { url: socUrl });
+    expect(mask).toBe('SocChat · webhook-socchat.vnpay.vn/***');
+    expect(mask).not.toContain('tok456');
+
+    const req1 = await formatWebhookRequest({ channel: 'SOCCHAT', target: { url: socUrl }, input: baseInput });
+    const req2 = await formatWebhookRequest({ channel: 'SOCCHAT', target: { url: socUrl }, input: baseInput });
+    expect(req1.url).toBe(socUrl);
+    expect(req1.skipDnsCheck).toBe(false);
+    expect(req1.headers['X-FundHub-Signature-256']).toBeUndefined();
+    const body1 = JSON.parse(req1.body);
+    const body2 = JSON.parse(req2.body);
+    expect(Object.keys(body1).sort()).toEqual(['clientMessageId', 'content', 'text']);
+    expect(body1.clientMessageId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(body1.clientMessageId).not.toBe(body2.clientMessageId);
+    expect(body1.text).toBe(body1.content);
+    expect(body1.text.startsWith('Nhắc đóng quỹ · Quỹ Cầu Lông <T3>')).toBe(true);
+    expect(body1.text).toContain(baseInput.message);
+    expect(body1.text).toContain('FundHub · Gửi bởi Minh Anh');
+  });
 });

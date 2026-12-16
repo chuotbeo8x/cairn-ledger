@@ -46,8 +46,23 @@ export const VIETNAM_BANKS: BankDirectoryEntry[] = [
   { bin: '970458', shortName: 'UOB', name: 'UOB Vietnam' },
 ];
 
+/**
+ * Ví điện tử có mã "QR nhận tiền" theo chuẩn VietQR / NAPAS 247 (Tag 38 GUID A000000727, QRIBFTTA).
+ * Ví VNPAY: BIN 971015, số tài khoản thụ hưởng chính là số điện thoại đăng ký ví.
+ */
+export const VIETNAM_EWALLETS: BankDirectoryEntry[] = [
+  { bin: '971015', shortName: 'VNPAY', name: 'Ví VNPAY' },
+];
+
+export const DEFAULT_BANK_BIN = '970436';
+export const DEFAULT_EWALLET_BIN = '971015';
+
+export function isEwalletBin(bin: string | undefined | null): boolean {
+  return !!bin && VIETNAM_EWALLETS.some((w) => w.bin === bin);
+}
+
 export function findBankByBin(bin: string): BankDirectoryEntry | undefined {
-  return VIETNAM_BANKS.find((b) => b.bin === bin);
+  return VIETNAM_BANKS.find((b) => b.bin === bin) ?? VIETNAM_EWALLETS.find((w) => w.bin === bin);
 }
 
 function tlv(tag: string, value: string): string {

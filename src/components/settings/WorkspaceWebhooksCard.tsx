@@ -53,6 +53,7 @@ const CHANNEL_LABELS: Record<WorkspaceWebhookChannel, { vi: string; en: string }
   DISCORD: { vi: 'Discord', en: 'Discord' },
   SLACK: { vi: 'Slack', en: 'Slack' },
   GOOGLE_CHAT: { vi: 'Google Chat', en: 'Google Chat' },
+  SOCCHAT: { vi: 'SocChat', en: 'SocChat' },
   GENERIC: { vi: 'Custom JSON', en: 'Custom JSON' },
 };
 
@@ -64,6 +65,7 @@ function channelPlaceholder(channel: WorkspaceWebhookChannel): string {
   if (channel === 'DISCORD') return 'https://discord.com/api/webhooks/123456.../token...';
   if (channel === 'SLACK') return 'https://hooks.slack.com/services/T000/B000/XXX';
   if (channel === 'GOOGLE_CHAT') return 'https://chat.googleapis.com/v1/spaces/.../messages?key=...&token=...';
+  if (channel === 'SOCCHAT') return 'https://webhook-socchat.vnpay.vn/api/v2/...';
   return 'https://your-server.example.com/fundhub-webhook';
 }
 
@@ -78,6 +80,11 @@ function channelHint(channel: WorkspaceWebhookChannel, lang: Lang): string {
     return vi
       ? 'Mở Space trên Google Chat → Apps & integrations → Webhooks → Add webhook rồi dán đường dẫn vào đây.'
       : 'Open your Google Chat Space → Apps & integrations → Webhooks → Add webhook and paste the URL here.';
+  }
+  if (channel === 'SOCCHAT') {
+    return vi
+      ? 'Mở nhóm SocChat → Webhook → + Thêm Webhook → Lưu, rồi chép URL dán vào đây. FundHub tự gửi đúng định dạng SocChat (clientMessageId + text).'
+      : 'Open your SocChat group → Webhook → + Add Webhook → Save, then paste the URL here. FundHub sends the SocChat format (clientMessageId + text) automatically.';
   }
   if (channel === 'DISCORD') {
     return vi
@@ -442,8 +449,8 @@ export const WorkspaceWebhooksCard: React.FC<WorkspaceWebhooksCardProps> = ({
           </div>
           <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
             {vi
-              ? 'Gửi nhanh tổng kết quỹ hoặc nhắc đóng quỹ từ Hộp Chia sẻ vào Telegram, Discord, Slack, Google Chat hoặc webhook JSON.'
-              : 'Manually send fund summaries & reminders from Share Sheet to Telegram, Discord, Slack, Google Chat, or JSON webhooks.'}
+              ? 'Gửi nhanh tổng kết quỹ hoặc nhắc đóng quỹ từ Hộp Chia sẻ vào Telegram, Discord, Slack, Google Chat, SocChat hoặc webhook JSON.'
+              : 'Manually send fund summaries & reminders from Share Sheet to Telegram, Discord, Slack, Google Chat, SocChat, or JSON webhooks.'}
           </p>
         </div>
 

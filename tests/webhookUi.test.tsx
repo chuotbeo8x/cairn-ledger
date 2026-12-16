@@ -203,6 +203,36 @@ describe('WorkspaceWebhooksCard', () => {
       expect(webhookServiceMocks.deleteWorkspaceWebhook).toHaveBeenCalledWith('ws_group_1', SAMPLE_HOOK.id);
     });
   });
+
+  it('creates a dedicated SocChat webhook with only a URL (no JSON template needed)', async () => {
+    const onToast = vi.fn();
+    webhookServiceMocks.createWorkspaceWebhook.mockResolvedValue({
+      webhook: { ...SAMPLE_HOOK, id: 'whk_soc', channel: 'SOCCHAT', name: 'SocChat Quỹ', target_preview: 'SocChat · webhook-socchat.vnpay.vn/***' },
+    });
+
+    render(<WorkspaceWebhooksCard workspace={BASE_GROUP_WS} canManage lang="vi" onToast={onToast} />);
+    await waitFor(() => expect(webhookServiceMocks.listWorkspaceWebhooks).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: /Thêm kênh/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'SocChat' }));
+    expect(screen.getByText(/Mở nhóm SocChat/i)).toBeTruthy();
+    expect(screen.queryByText(/Mẫu JSON tùy chỉnh/i)).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText(/Nhóm Cầu Lông/i), { target: { value: 'SocChat Quỹ' } });
+    fireEvent.change(screen.getByPlaceholderText(/webhook-socchat\.vnpay\.vn/i), {
+      target: { value: 'https://webhook-socchat.vnpay.vn/api/v2/hooks/abc' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Lưu kênh/i }));
+
+    await waitFor(() => {
+      expect(webhookServiceMocks.createWorkspaceWebhook).toHaveBeenCalledWith(
+        expect.objectContaining({ channel: 'SOCCHAT', name: 'SocChat Quỹ' }),
+      );
+    });
+    const call = webhookServiceMocks.createWorkspaceWebhook.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(call.payloadMode).toBeUndefined();
+    expect(call.customTemplate).toBeUndefined();
+  });
 });
 
 describe('ShareSheetModal manual webhook integration', () => {

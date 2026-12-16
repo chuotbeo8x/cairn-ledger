@@ -1,3 +1,4 @@
+import { pickQrAccount } from '../core/qrAccount.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock.ts';
 import { useEscapeKey } from '../hooks/useEscapeKey.ts';
@@ -194,7 +195,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   );
 
   const bankAcc = useMemo(
-    () => accounts.find((a) => a.account_type === 'BANK') || accounts[0],
+    () => pickQrAccount(accounts),
     [accounts],
   );
 

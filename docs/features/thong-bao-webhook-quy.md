@@ -3,12 +3,12 @@
 Duyệt ngày 16/12/2026.
 
 ## Mục tiêu
-Cho phép Chủ quỹ / Quản trị (`OWNER`, `ADMIN`) của quỹ **Nhóm (`GROUP`)** và **Tổ chức (`ORGANIZATION`)** gửi nhanh **Báo cáo tổng kết quỹ** hoặc **Nhắc đóng quỹ** từ Hộp Chia sẻ thẳng tới nhóm chat (**Telegram, Discord, Slack, Google Chat**) hoặc **Generic HTTPS Webhook (JSON + HMAC-SHA256)** chỉ bằng một chạm, không cần chép dán thủ công.
+Cho phép Chủ quỹ / Quản trị (`OWNER`, `ADMIN`) của quỹ **Nhóm (`GROUP`)** và **Tổ chức (`ORGANIZATION`)** gửi nhanh **Báo cáo tổng kết quỹ** hoặc **Nhắc đóng quỹ** từ Hộp Chia sẻ thẳng tới nhóm chat (**Telegram, Discord, Slack, Google Chat, SocChat**) hoặc **Generic HTTPS Webhook (JSON + HMAC-SHA256)** chỉ bằng một chạm, không cần chép dán thủ công.
 
 ## Bản này có
 - **Cài đặt > Quỹ (`WorkspaceSettingsTab`)**: thẻ **Kênh thông báo Webhook** (chỉ hiện cho `OWNER` / `ADMIN` ở quỹ Nhóm & Tổ chức; chế độ Lưu trên máy hiện ghi chú cần đồng bộ đám mây).
   - Tối đa **3 kênh / quỹ**.
-  - 5 loại kênh: **Telegram Bot**, **Discord**, **Slack**, **Google Chat**, **Generic HTTPS (JSON + HMAC-SHA256)**.
+  - 6 loại kênh: **Telegram Bot**, **Discord**, **Slack**, **Google Chat**, **SocChat (VNPAY)** — tự gửi `{ clientMessageId: <UUID>, text, content }`, **Generic HTTPS (JSON + HMAC-SHA256)**.
   - Thao tác: Thêm, Sửa, Bật/Tắt (`ACTIVE`/`PAUSED`), Xóa (xác nhận qua `askConfirm`), **Gửi thử (Test)**, và xem **20 lần gửi gần nhất**.
 - **Hộp Chia sẻ (`ShareSheetModal`)**: ở tab **Tin nhắn**, khi chọn kịch bản **Tổng kết quỹ (`summary`)** hoặc **Nhắc đóng quỹ (`reminder`)**, Chủ quỹ / Quản trị có thể tích chọn các kênh đang bật và bấm **Gửi Webhook** (có hộp xác nhận trước khi gửi).
   - Kịch bản **Gửi riêng 1-1 (`member`)** không hiện nút gửi webhook nhóm để tránh vô tình làm lộ link `#m=claim_token` của một thành viên vào nhóm chung.

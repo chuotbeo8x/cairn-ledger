@@ -165,6 +165,18 @@ export async function formatWebhookRequest(params: {
     };
   }
 
+  if (channel === 'SOCCHAT') {
+    const { url } = target as StoredUrlTarget;
+    // SocChat bắt buộc clientMessageId (chống trùng) + text; content giữ để tương thích phiên bản API cũ.
+    const text = truncateText(`${title}\n\n${input.message}\n\n(${footerText})`, 4096);
+    return {
+      url,
+      headers: baseHeaders,
+      body: JSON.stringify({ clientMessageId: crypto.randomUUID(), text, content: text }),
+      skipDnsCheck: false,
+    };
+  }
+
   // GENERIC HTTPS (JSON v1 + HMAC-SHA256, hỗ trợ tối giản { text } hoặc mẫu JSON tùy chỉnh)
   const { url, payloadMode, customTemplate } = target as StoredUrlTarget;
   const eventName = genericEventName(input.scenario);

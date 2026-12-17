@@ -32,7 +32,7 @@ test.describe('Mobile & Cross-Flow UI Matrix E2E (Local Mode)', () => {
     await page.locator('#create-fund-name').fill('Quỹ Du Lịch Matrix');
     await page.getByRole('button', { name: 'Tạo quỹ ngay' }).click();
 
-    await expect(page.getByText('Quỹ Du Lịch Matrix').first()).toBeVisible();
+    await expect(page.locator('main').getByRole('heading', { level: 2, name: 'Quỹ Du Lịch Matrix' })).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     // 3. Navigate to Members tab & verify AddMemberSheet (Single + Save & Add Another + Bulk)

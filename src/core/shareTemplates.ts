@@ -76,24 +76,56 @@ function shortenCycleLabel(cycleName: string | undefined, lang: Lang): string {
   return trimmed.replace(/^(?:chu\s*kỳ|kỳ|cycle)\s+/i, '').trim();
 }
 
+function titleAlreadyMentionsCycle(title: string, shortCycle: string): boolean {
+  if (!shortCycle || shortCycle === 'nợ kỳ trước' || shortCycle === 'prev cycle') return false;
+  const tMatch = /^T(\d{2})(?:\/(\d{4}))?$/i.exec(shortCycle);
+  if (tMatch) {
+    const monthNum = String(Number(tMatch[1]));
+    const monthOpt = `0?${monthNum}`;
+    const year = tMatch[2];
+    if (year) {
+      const reWithYear = new RegExp(`(?:tháng\\s*${monthOpt}\\/${year}|\\bt${monthOpt}\\/${year})\\b`, 'i');
+      return reWithYear.test(title);
+    }
+    const reMonthOnly = new RegExp(`(?:tháng\\s*${monthOpt}(?!\\d)|\\bt${monthOpt}(?!\\d))`, 'i');
+    return reMonthOnly.test(title);
+  }
+  return title.toLocaleLowerCase().includes(shortCycle.toLocaleLowerCase());
+}
+
 function cleanContributionTitle(title: string, hasCarriedCycle: boolean, lang: Lang): string {
   const raw = (title || '').trim() || (lang === 'vi' ? 'Đợt thu quỹ' : 'Contribution');
-  if (!hasCarriedCycle) return raw;
-  const stripped = raw.replace(/\s*\(\d{4}-\d{2}-\d{2}\)$/, '').trim();
-  return stripped || raw;
+  if (hasCarriedCycle) {
+    const stripped = raw.replace(/\s*\(\d{4}-\d{2}-\d{2}\)$/, '').trim();
+    return stripped || raw;
+  }
+  return raw.replace(/\((\d{4})-(\d{2})-(\d{2})\)/g, '($3/$2/$1)');
+}
+
+function resolveItemTitleAndCycle(
+  item: ShareUnpaidContributionItem,
+  lang: Lang,
+): { title: string; cycleSuffix: string; key: string; baseLabel: string } {
+  const rawShortCycle = shortenCycleLabel(item.carried_from_cycle_name, lang);
+  const title = cleanContributionTitle(item.title, Boolean(rawShortCycle), lang);
+  const cycleSuffix =
+    rawShortCycle && !titleAlreadyMentionsCycle(title, rawShortCycle) ? rawShortCycle : '';
+  const key = `${title.toLocaleLowerCase()}||${cycleSuffix.toLocaleLowerCase()}`;
+  const baseLabel = cycleSuffix ? `${title} (${cycleSuffix})` : title;
+  return { title, cycleSuffix, key, baseLabel };
 }
 
 function formatContributionItemLabel(
   item: ShareUnpaidContributionItem,
   lang: Lang,
 ): string {
-  const shortCycle = shortenCycleLabel(item.carried_from_cycle_name, lang);
-  const title = cleanContributionTitle(item.title, Boolean(shortCycle), lang);
-  return shortCycle ? `${title} (${shortCycle})` : title;
+  return resolveItemTitleAndCycle(item, lang).baseLabel;
 }
 
 interface GroupedUnpaidContribution {
   key: string;
+  title: string;
+  cycleSuffix: string;
   label: string;
   count: number;
   totalAmount: number;
@@ -104,12 +136,13 @@ function groupUnpaidItems(
   lang: Lang,
 ): GroupedUnpaidContribution[] {
   const valid = (items || []).filter((it) => it.remaining_amount > 0);
-  const groups = new Map<string, { title: string; shortCycle: string; count: number; totalAmount: number }>();
+  const groups = new Map<
+    string,
+    { title: string; cycleSuffix: string; count: number; totalAmount: number }
+  >();
 
   for (const it of valid) {
-    const shortCycle = shortenCycleLabel(it.carried_from_cycle_name, lang);
-    const title = cleanContributionTitle(it.title, Boolean(shortCycle), lang);
-    const key = `${title.toLocaleLowerCase()}||${shortCycle.toLocaleLowerCase()}`;
+    const { title, cycleSuffix, key } = resolveItemTitleAndCycle(it, lang);
     const existing = groups.get(key);
     if (existing) {
       existing.count += 1;
@@ -117,7 +150,7 @@ function groupUnpaidItems(
     } else {
       groups.set(key, {
         title,
-        shortCycle,
+        cycleSuffix,
         count: 1,
         totalAmount: it.remaining_amount,
       });
@@ -126,99 +159,122 @@ function groupUnpaidItems(
 
   return Array.from(groups.entries()).map(([key, g]) => {
     const countSuffix = g.count > 1 ? ` ×${g.count}` : '';
-    const cycleSuffix = g.shortCycle ? ` (${g.shortCycle})` : '';
+    const cyclePart = g.cycleSuffix ? ` (${g.cycleSuffix})` : '';
     return {
       key,
-      label: `${g.title}${countSuffix}${cycleSuffix}`,
+      title: g.title,
+      cycleSuffix: g.cycleSuffix,
+      label: `${g.title}${countSuffix}${cyclePart}`,
       count: g.count,
       totalAmount: g.totalAmount,
     };
   });
 }
 
-function buildReminderRoundStats(
+function buildIndexedRoundDirectory(
   debtors: ShareMemberItem[],
   lang: Lang,
-): Array<{ label: string; memberCount: number }> {
-  const roundStats = new Map<string, { label: string; memberIds: Set<string> }>();
+): {
+  rounds: Array<{ index: number; key: string; label: string; uniformAmount: number | null }>;
+  indexByKey: Map<string, number>;
+} {
+  const map = new Map<
+    string,
+    { index: number; label: string; minAmt: number; maxAmt: number }
+  >();
+
   for (const d of debtors) {
     for (const it of d.unpaid_contribution_items || []) {
       if (it.remaining_amount <= 0) continue;
-      const shortCycle = shortenCycleLabel(it.carried_from_cycle_name, lang);
-      const title = cleanContributionTitle(it.title, Boolean(shortCycle), lang);
-      const key = `${title.toLocaleLowerCase()}||${shortCycle.toLocaleLowerCase()}`;
-      const label = shortCycle ? `${title} (${shortCycle})` : title;
-      const existing = roundStats.get(key);
+      const { key, baseLabel } = resolveItemTitleAndCycle(it, lang);
+      const existing = map.get(key);
       if (existing) {
-        existing.memberIds.add(d.member_id);
+        existing.minAmt = Math.min(existing.minAmt, it.remaining_amount);
+        existing.maxAmt = Math.max(existing.maxAmt, it.remaining_amount);
       } else {
-        roundStats.set(key, { label, memberIds: new Set([d.member_id]) });
+        map.set(key, {
+          index: map.size + 1,
+          label: baseLabel,
+          minAmt: it.remaining_amount,
+          maxAmt: it.remaining_amount,
+        });
       }
     }
   }
-  return Array.from(roundStats.values()).map((entry) => ({
-    label: entry.label,
-    memberCount: entry.memberIds.size,
-  }));
+
+  const indexByKey = new Map<string, number>();
+  const rounds = Array.from(map.entries()).map(([key, entry]) => {
+    indexByKey.set(key, entry.index);
+    return {
+      index: entry.index,
+      key,
+      label: entry.label,
+      uniformAmount: entry.minAmt === entry.maxAmt ? entry.minAmt : null,
+    };
+  });
+
+  return { rounds, indexByKey };
 }
 
 function appendDebtorReminderBody(params: {
   lines: string[];
   debtors: ShareMemberItem[];
-  useSummaryLayout: boolean;
+  useIndexedSummaryLayout: boolean;
   currency: string;
   lang: Lang;
 }): void {
-  const { lines, debtors, useSummaryLayout, currency, lang } = params;
+  const { lines, debtors, useIndexedSummaryLayout, currency, lang } = params;
   const isVi = lang === 'vi';
   const refLabel = isVi ? 'ND' : 'Ref';
   const getDue = (m: ShareMemberItem) => getMemberAmountDue(m.net_position, m.unpaid_contribution_due);
-  const validCount = (m: ShareMemberItem) =>
-    (m.unpaid_contribution_items || []).filter((it) => it.remaining_amount > 0).length;
 
-  if (useSummaryLayout) {
-    const statList = buildReminderRoundStats(debtors, lang);
-    if (statList.length > 0) {
+  if (useIndexedSummaryLayout) {
+    const { rounds, indexByKey } = buildIndexedRoundDirectory(debtors, lang);
+    if (rounds.length > 0) {
       lines.push(isVi ? 'Các đợt chưa hoàn tất:' : 'Unpaid rounds:');
-      for (const stat of statList.slice(0, 4)) {
-        const unit = isVi ? 'người' : stat.memberCount === 1 ? 'member' : 'members';
-        lines.push(`- ${stat.label} · ${stat.memberCount} ${unit}`);
-      }
-      if (statList.length > 4) {
-        lines.push(
-          isVi ? `- +${statList.length - 4} đợt khác` : `- +${statList.length - 4} more rounds`,
-        );
+      for (const r of rounds) {
+        const amtPart = r.uniformAmount !== null ? `: ${fmtAmt(r.uniformAmount, currency)}` : '';
+        lines.push(`(${r.index}) ${r.label}${amtPart}`);
       }
       lines.push('');
     }
-    lines.push(isVi ? 'Chi tiết theo thành viên:' : 'By member:');
+    lines.push(isVi ? 'Cần chuyển khoản:' : 'By member:');
     debtors.forEach((d, idx) => {
-      const count = validCount(d);
-      const countLabel = isVi
-        ? `${count} đợt`
-        : `${count} ${count === 1 ? 'round' : 'rounds'}`;
-      const suffix =
-        count > 0
-          ? `(${countLabel} · ${refLabel}: ${d.reference_code})`
-          : `(${refLabel}: ${d.reference_code})`;
-      lines.push(`${idx + 1}. ${d.display_name}: ${fmtAmt(getDue(d), currency)} ${suffix}`);
+      const grouped = groupUnpaidItems(d.unpaid_contribution_items, lang);
+      if (grouped.length > 0) {
+        const tags = grouped
+          .map((g) => {
+            const roundIdx = indexByKey.get(g.key);
+            if (!roundIdx) return '';
+            return g.count > 1 ? `(${roundIdx})×${g.count}` : `(${roundIdx})`;
+          })
+          .filter(Boolean)
+          .join('');
+        const prefix = isVi ? 'thiếu' : 'unpaid';
+        lines.push(
+          `${idx + 1}. ${d.display_name}: ${fmtAmt(getDue(d), currency)} (${prefix} ${tags} · ${refLabel}: ${d.reference_code})`,
+        );
+      } else {
+        lines.push(
+          `${idx + 1}. ${d.display_name}: ${fmtAmt(getDue(d), currency)} (${refLabel}: ${d.reference_code})`,
+        );
+      }
     });
     return;
   }
 
-  let detailedIdx = 0;
-  for (const d of debtors) {
+  debtors.forEach((d, idx) => {
     const grouped = groupUnpaidItems(d.unpaid_contribution_items, lang);
     if (grouped.length > 0) {
-      detailedIdx += 1;
+      if (idx > 0) lines.push('');
       lines.push(
-        `${detailedIdx}. ${d.display_name} — ${fmtAmt(getDue(d), currency)} (${refLabel}: ${d.reference_code})`,
+        `${idx + 1}. ${d.display_name} — ${fmtAmt(getDue(d), currency)} (${refLabel}: ${d.reference_code})`,
       );
-      for (const g of grouped.slice(0, 3)) {
+      for (const g of grouped.slice(0, 5)) {
         lines.push(`   - ${g.label}: ${fmtAmt(g.totalAmount, currency)}`);
       }
-      if (grouped.length > 3) {
-        const rest = grouped.slice(3);
+      if (grouped.length > 5) {
+        const rest = grouped.slice(5);
         const restCount = rest.reduce((s, r) => s + r.count, 0);
         const restAmount = rest.reduce((s, r) => s + r.totalAmount, 0);
         lines.push(
@@ -232,7 +288,7 @@ function appendDebtorReminderBody(params: {
         `• ${d.display_name}: ${fmtAmt(getDue(d), currency)} (${refLabel}: ${d.reference_code})`,
       );
     }
-  }
+  });
 }
 
 export function buildGroupReportMessage(params: {
@@ -391,7 +447,7 @@ export function buildReminderMessage(params: {
   const validItemCount = (m: ShareMemberItem) =>
     (m.unpaid_contribution_items || []).filter((it) => it.remaining_amount > 0).length;
   const maxRoundsPerMember = debtors.reduce((max, d) => Math.max(max, validItemCount(d)), 0);
-  const useSummaryLayout = debtors.length >= 4 && maxRoundsPerMember >= 3;
+  const useIndexedSummaryLayout = debtors.length >= 10 && maxRoundsPerMember >= 4;
   const shortHeaderCycle = shortenCycleLabel(cycleName, lang) || cycleName;
 
   const lines: string[] = [];
@@ -412,7 +468,13 @@ export function buildReminderMessage(params: {
       `Còn ${debtors.length} thành viên cần hoàn tất · Tổng: ${fmtAmt(totalOutstanding, currency)}`,
     );
     lines.push('');
-    appendDebtorReminderBody({ lines, debtors, useSummaryLayout, currency, lang });
+    appendDebtorReminderBody({
+      lines,
+      debtors,
+      useIndexedSummaryLayout,
+      currency,
+      lang,
+    });
 
     if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
       lines.push('');
@@ -440,7 +502,13 @@ export function buildReminderMessage(params: {
       `${debtors.length} member(s) remaining · Total: ${fmtAmt(totalOutstanding, currency)}`,
     );
     lines.push('');
-    appendDebtorReminderBody({ lines, debtors, useSummaryLayout, currency, lang });
+    appendDebtorReminderBody({
+      lines,
+      debtors,
+      useIndexedSummaryLayout,
+      currency,
+      lang,
+    });
 
     if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
       lines.push('');

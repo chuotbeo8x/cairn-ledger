@@ -775,7 +775,7 @@ describe('End-to-end reminders & sharing with recurring contribution calls', () 
 
     const reminderArea = screen.getByRole('textbox') as HTMLTextAreaElement;
     expect(reminderArea.value).toContain('1. Bình — 600.000 ₫ (ND: T11 D1 M02)');
-    expect(reminderArea.value).toContain('   - Quỹ tháng 11 (T11): 300.000 ₫');
+    expect(reminderArea.value).toContain('   - Quỹ tháng 11: 300.000 ₫');
     expect(reminderArea.value).toContain('   - Quỹ tháng 12: 300.000 ₫');
 
     rerender(
@@ -800,7 +800,7 @@ describe('End-to-end reminders & sharing with recurring contribution calls', () 
     );
 
     const memberArea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    expect(memberArea.value).toContain('  - Quỹ tháng 11 (T11): 300.000 ₫ (ND: T11 D1 M02)');
+    expect(memberArea.value).toContain('  - Quỹ tháng 11: 300.000 ₫ (ND: T11 D1 M02)');
     expect(memberArea.value).toContain('  - Quỹ tháng 12: 300.000 ₫ (ND: T12 D1 M02)');
 
     // Fallback when `cycles` prop is omitted

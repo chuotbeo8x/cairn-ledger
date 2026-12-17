@@ -601,4 +601,215 @@ describe('MembersSubGroupsView & MemberSplitGrid multi-group UI', () => {
       }),
     ).toBe(false);
   });
+
+  it('resets sgLeaderId and forms on workspace switch and enforces archived guards on MembersSubGroupsView & service', async () => {
+    const ws1 = makeWorkspace({ id: 'ws_1', name: 'Quỹ 1' });
+    const ws2 = makeWorkspace({ id: 'ws_2', name: 'Quỹ 2', archived: false });
+    const owner1 = makeMember('m_ws1', 'Trưởng Nhóm 1', { workspace_id: 'ws_1', base_role: 'OWNER' });
+    const owner2 = makeMember('m_ws2', 'Trưởng Nhóm 2', { workspace_id: 'ws_2', base_role: 'OWNER' });
+
+    const { rerender } = render(
+      <MembersSubGroupsView
+        workspace={ws1}
+        cycle={undefined}
+        members={[owner1]}
+        subGroups={[]}
+        transactions={[]}
+        contributionRequests={[]}
+        settlementItems={[]}
+        actorMember={owner1}
+        lang="vi"
+        onOpenPublicRoute={() => {}}
+        onToast={() => {}}
+      />,
+    );
+
+    // Switch to ws_2 -> sgLeaderId resets to owner2, creating subgroup saves leader_member_id='m_ws2'
+    rerender(
+      <MembersSubGroupsView
+        workspace={ws2}
+        cycle={undefined}
+        members={[owner2]}
+        subGroups={[]}
+        transactions={[]}
+        contributionRequests={[]}
+        settlementItems={[]}
+        actorMember={owner2}
+        lang="vi"
+        onOpenPublicRoute={() => {}}
+        onToast={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo nhóm' }));
+    fireEvent.change(screen.getByPlaceholderText(/Tên phòng ban/), { target: { value: 'Tổ Hậu Cần' } });
+    fireEvent.click(screen.getByRole('button', { name: /Lưu nhóm/ }));
+
+    await waitFor(() => {
+      const created = Array.from(store.entries()).find(([k]) => k.startsWith('workspaces/ws_2/sub_groups/'));
+      expect(created?.[1]).toMatchObject({
+        name: 'Tổ Hậu Cần',
+        leader_member_id: 'm_ws2',
+      });
+    });
+
+    // Archived workspace renders banner, hides mutating CTAs, and service blocks writes
+    const archivedWs = makeWorkspace({ id: 'ws_2', archived: true });
+    rerender(
+      <MembersSubGroupsView
+        workspace={archivedWs}
+        cycle={undefined}
+        members={[owner2]}
+        subGroups={[]}
+        transactions={[]}
+        contributionRequests={[]}
+        settlementItems={[]}
+        actorMember={owner2}
+        lang="vi"
+        onOpenPublicRoute={() => {}}
+        onToast={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole('status').textContent).toContain('Quỹ này đã được lưu trữ');
+    expect(screen.queryByRole('button', { name: /Thêm thành viên/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tạo nhóm' })).toBeNull();
+
+    await expect(
+      addWorkspaceMember({
+        workspaceId: 'ws_2',
+        workspace: archivedWs,
+        displayName: 'New Member',
+        memberKind: 'VIRTUAL_INDIVIDUAL',
+        baseRole: 'MEMBER',
+        defaultWeight: 1,
+        sponsoredByMemberId: '',
+        actor: owner2,
+      }),
+    ).rejects.toThrow(/lưu trữ/);
+  });
+
+  it('opens AddMemberSheet bottom-sheet, supports Save & Add Another with presets and Save', async () => {
+    const ws = makeWorkspace({ id: 'ws_sheet', name: 'Quỹ Du Lịch' });
+    const owner = makeMember('m_owner', 'An', { workspace_id: 'ws_sheet', base_role: 'OWNER' });
+    const sgA = makeSubGroup('sg_a', 'Team Sáng');
+    const sgB = makeSubGroup('sg_b', 'Team Tối');
+    const toasts: string[] = [];
+
+    render(
+      <MembersSubGroupsView
+        workspace={ws}
+        cycle={undefined}
+        members={[owner]}
+        subGroups={[sgA, sgB]}
+        transactions={[]}
+        contributionRequests={[]}
+        settlementItems={[]}
+        actorMember={owner}
+        lang="vi"
+        onOpenPublicRoute={() => {}}
+        onToast={(msg) => toasts.push(msg)}
+      />,
+    );
+
+    const addBtns = screen.getAllByRole('button', { name: 'Thêm' });
+    fireEvent.click(addBtns[0]);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm thành viên' });
+    const modal = within(dialog);
+
+    // Quick-tap sub-group pill & Save & Add Another
+    fireEvent.click(modal.getByRole('button', { name: 'Team Sáng' }));
+    const nameInput = modal.getByLabelText('Tên hiển thị') as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: 'Dũng' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Lưu & thêm tiếp' }));
+
+    await waitFor(() => {
+      expect(modal.getByText('Đã thêm (1)')).toBeTruthy();
+    });
+    expect(modal.getByText('Dũng')).toBeTruthy();
+    expect(nameInput.value).toBe('');
+    expect(screen.getByRole('dialog', { name: 'Thêm thành viên' })).toBeTruthy();
+
+    const dungEntry = Array.from(store.entries()).find(
+      ([k, v]) => k.startsWith('workspaces/ws_sheet/members/') && v.display_name === 'Dũng',
+    );
+    expect(dungEntry?.[1]).toMatchObject({
+      display_name: 'Dũng',
+      sub_group_id: 'sg_a',
+      default_weight: 1,
+    });
+
+    // Open Advanced options, pick 1.5 share preset, add second group pill + Hà and Save (closes dialog)
+    fireEvent.click(modal.getByRole('button', { name: 'Tùy chọn nâng cao' }));
+    fireEvent.click(modal.getByRole('button', { name: '1.5' }));
+    fireEvent.click(modal.getByRole('button', { name: 'Team Tối' }));
+    fireEvent.change(nameInput, { target: { value: 'Hà' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Lưu' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Thêm thành viên' })).toBeNull();
+    });
+
+    const haEntry = Array.from(store.entries()).find(
+      ([k, v]) => k.startsWith('workspaces/ws_sheet/members/') && v.display_name === 'Hà',
+    );
+    expect(haEntry?.[1]).toMatchObject({
+      display_name: 'Hà',
+      default_weight: 1.5,
+      sub_group_id: 'sg_a',
+      sub_group_ids: ['sg_a', 'sg_b'],
+    });
+    expect(toasts).toHaveLength(2);
+  });
+
+  it('supports bulk adding deduplicated member names with shared sub-group pills', async () => {
+    const ws = makeWorkspace({ id: 'ws_bulk', name: 'Quỹ Team' });
+    const owner = makeMember('m_owner', 'An', { workspace_id: 'ws_bulk', base_role: 'OWNER' });
+    const sgB = makeSubGroup('sg_b', 'Team Tối');
+    const toasts: string[] = [];
+
+    render(
+      <MembersSubGroupsView
+        workspace={ws}
+        cycle={undefined}
+        members={[owner]}
+        subGroups={[sgB]}
+        transactions={[]}
+        contributionRequests={[]}
+        settlementItems={[]}
+        actorMember={owner}
+        lang="vi"
+        onOpenPublicRoute={() => {}}
+        onToast={(msg) => toasts.push(msg)}
+      />,
+    );
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Thêm' })[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm thành viên' });
+    const modal = within(dialog);
+
+    fireEvent.click(modal.getByRole('tab', { name: 'Thêm nhiều người' }));
+    fireEvent.click(modal.getByRole('button', { name: 'Team Tối' }));
+
+    const textarea = modal.getByLabelText(/Danh sách tên/);
+    fireEvent.change(textarea, { target: { value: 'Minh, Lan\nHùng\nminh' } });
+
+    const submitBtn = modal.getByRole('button', { name: 'Thêm 3 thành viên' });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Thêm thành viên' })).toBeNull();
+    });
+
+    const createdMembers = Array.from(store.entries())
+      .filter(([k]) => k.startsWith('workspaces/ws_bulk/members/'))
+      .map(([, v]) => v);
+    expect(createdMembers.map((m) => m.display_name)).toEqual(['Minh', 'Lan', 'Hùng']);
+    for (const member of createdMembers) {
+      expect(member.sub_group_id).toBe('sg_b');
+      expect(member.member_kind).toBe('VIRTUAL_INDIVIDUAL');
+    }
+    expect(toasts).toContain('Đã thêm 3 thành viên vào sổ quỹ.');
+  });
 });

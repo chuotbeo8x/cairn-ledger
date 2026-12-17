@@ -116,7 +116,14 @@ async function resolveWorkspaceContributionRequests(
   return snap.docs.map((d) => d.data() as ContributionRequest);
 }
 
+function assertActiveWorkspaceForCycle(workspace?: Pick<Workspace, 'archived'>): void {
+  if (workspace?.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể thay đổi kỳ quỹ hoặc quyết toán.');
+  }
+}
+
 export async function createNewCycle(params: NewCycleInput & { actor: WorkspaceMember }): Promise<Cycle> {
+  assertActiveWorkspaceForCycle(params.workspace);
   // Luôn kiểm tra: kết chuyển kỳ đã có đường ghi riêng (executeInterCycleRollover) nên không cần bỏ qua bước này.
   const existingCyclesSnap = await getDocs(
     query(collection(db, 'workspaces', params.workspace.id, 'cycles'), where('workspace_id', '==', params.workspace.id)),
@@ -168,6 +175,7 @@ export async function createNewCycle(params: NewCycleInput & { actor: WorkspaceM
 
 export async function updateCycleDetails(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   cycle: Cycle;
   name: string;
   settlementMode: SettlementMode;
@@ -175,6 +183,7 @@ export async function updateCycleDetails(params: {
   endDate: string;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForCycle(params.workspace);
   if (params.cycle.status === 'CLOSED') {
     throw new Error('Kỳ quỹ đã khóa sổ không thể chỉnh sửa.');
   }
@@ -235,6 +244,7 @@ export async function transitionCycleState(params: {
   transactions?: LedgerTransaction[];
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForCycle(params.workspace);
   const cycleRef = doc(db, 'workspaces', params.workspace.id, 'cycles', params.cycle.id);
   const now = nowIso();
 
@@ -518,6 +528,7 @@ export async function confirmSettlementItemPaid(
     defaultAccountId: string;
   },
 ): Promise<void> {
+  assertActiveWorkspaceForCycle(ctx?.workspace);
   if (item.status === 'PAID') return;
   const itemRef = doc(db, 'workspaces', workspaceId, 'settlement_items', item.id);
   const alreadyPaidMessage = 'Lệnh quyết toán này đã được xác nhận trước đó.';
@@ -590,6 +601,7 @@ export async function undoPaidSettlementSync(params: {
   transactions: LedgerTransaction[];
   actor: WorkspaceMember;
 }): Promise<{ reversedCount: number; pendingApproval: boolean }> {
+  assertActiveWorkspaceForCycle(params.workspace);
   const activeSynced = findActiveSettlementSyncTransactions(params.item, params.transactions);
   if (activeSynced.length === 0) {
     return { reversedCount: 0, pendingApproval: false };
@@ -720,7 +732,9 @@ export async function undoPaidSettlementSync(params: {
 export async function deleteSettlementItem(
   workspaceId: string,
   itemId: string,
+  workspace?: Pick<Workspace, 'archived'>,
 ): Promise<void> {
+  assertActiveWorkspaceForCycle(workspace);
   await deleteDoc(doc(db, 'workspaces', workspaceId, 'settlement_items', itemId));
 }
 
@@ -738,6 +752,7 @@ export async function createSingleRefundSettlementItem(params: {
   existingItems: SettlementItem[];
   actor: WorkspaceMember;
 }): Promise<SettlementItem | null> {
+  assertActiveWorkspaceForCycle(params.workspace);
   if (params.cycle.status === 'CLOSED') {
     throw new Error('Kỳ quỹ đã khóa sổ không thể tạo lệnh hoàn tiền.');
   }
@@ -805,6 +820,7 @@ export async function syncCycleOpeningBalance(params: {
   defaultAccountId: string;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForCycle(params.workspace);
   const { workspace, cycle, sourceCycle, members, transactions, defaultFundId, defaultAccountId, actor } = params;
   // Danh sách trên màn hình thường chỉ có kỳ đang xem: thiếu giao dịch kỳ trước thì đọc lại từ máy chủ.
   let sourceTxs = transactions.filter((tx) => tx.cycle_id === sourceCycle.id);
@@ -905,6 +921,7 @@ export async function executeInterCycleRollover(params: {
   /** Phiếu thu quỹ hiện có; bỏ trống thì tự tải theo kỳ nguồn. */
   contributionRequests?: ContributionRequest[];
 }): Promise<Cycle> {
+  assertActiveWorkspaceForCycle(params.workspace);
   const lockedMessage = `Kỳ quỹ "${params.sourceCycle.name}" đã khóa sổ trước đó nên không thể kết chuyển lại.`;
   if (params.sourceCycle.status === 'CLOSED') {
     throw new Error(lockedMessage);
@@ -1126,6 +1143,7 @@ export async function settleOverdueDebt(
     paymentAccountId?: string;
   },
 ): Promise<void> {
+  assertActiveWorkspaceForCycle(ledgerCtx?.workspace);
   if (debt.status === 'SETTLED') return;
   const activeCycle = ledgerCtx?.activeCycle;
   if (!ledgerCtx || !activeCycle || activeCycle.status !== 'OPEN') {

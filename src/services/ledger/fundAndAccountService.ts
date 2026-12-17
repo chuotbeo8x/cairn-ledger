@@ -10,6 +10,7 @@ import {
   FundPermission,
   FundRole,
   PaymentAccount,
+  Workspace,
   WorkspaceMember,
 } from "../../types/ledger.ts";
 import {
@@ -21,14 +22,22 @@ import {
   nowIso,
 } from "./shared.ts";
 
+function assertActiveWorkspaceForFundCatalog(workspace?: Pick<Workspace, 'archived'>): void {
+  if (workspace?.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể thay đổi danh mục quỹ, tài khoản hoặc phân quyền.');
+  }
+}
+
 export async function addFund(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   name: string;
   code: string;
   budgetCap: number;
   subGroupId: string;
   actor: WorkspaceMember;
 }): Promise<Fund> {
+  assertActiveWorkspaceForFundCatalog(params.workspace);
   const id = generateId('fnd');
   const fund: Fund = {
     id,
@@ -59,6 +68,7 @@ export async function addFund(params: {
 
 export async function updateFundProfile(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   fund: Fund;
   name: string;
   code: string;
@@ -67,6 +77,7 @@ export async function updateFundProfile(params: {
   isActive: boolean;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForFundCatalog(params.workspace);
   const cleanName = params.name.trim().slice(0, 120);
   const cleanCode = params.code.trim().toUpperCase().slice(0, 24) || params.fund.code;
   const cleanCap = Math.max(0, Math.round(Number(params.budgetCap) || 0));
@@ -97,9 +108,11 @@ export async function updateFundProfile(params: {
 
 export async function deleteFund(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   fund: Fund;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForFundCatalog(params.workspace);
   const path = `workspaces/${params.workspaceId}/funds/${params.fund.id}`;
   try {
     const [inTxFrom, inTxTo, inRule, inReq] = await Promise.all([
@@ -134,6 +147,7 @@ export async function deleteFund(params: {
 
 export async function addPaymentAccount(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   name: string;
   accountType: 'CASH' | 'BANK' | 'EWALLET';
   bankBin: string;
@@ -144,6 +158,7 @@ export async function addPaymentAccount(params: {
   currency: string;
   actor: WorkspaceMember;
 }): Promise<PaymentAccount> {
+  assertActiveWorkspaceForFundCatalog(params.workspace);
   const id = generateId('acc');
   const acc: PaymentAccount = {
     id,
@@ -177,6 +192,7 @@ export async function addPaymentAccount(params: {
 
 export async function updatePaymentAccount(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   account: PaymentAccount;
   name: string;
   bankBin: string;
@@ -186,6 +202,7 @@ export async function updatePaymentAccount(params: {
   openingBalance: number;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForFundCatalog(params.workspace);
   const cleanName = params.name.trim().slice(0, 120);
   if (!cleanName) throw new Error('Tên tài khoản không được để trống.');
   const path = `workspaces/${params.workspaceId}/payment_accounts/${params.account.id}`;
@@ -215,9 +232,11 @@ export async function updatePaymentAccount(params: {
 
 export async function deletePaymentAccount(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   account: PaymentAccount;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForFundCatalog(params.workspace);
   const path = `workspaces/${params.workspaceId}/payment_accounts/${params.account.id}`;
   try {
     const [inTxFrom, inTxTo, inRule, inUnmatched] = await Promise.all([
@@ -252,11 +271,13 @@ export async function deletePaymentAccount(params: {
 
 export async function upsertFundPermission(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   fundId: string;
   memberId: string;
   role: FundRole;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForFundCatalog(params.workspace);
   const id = `${params.fundId}_${params.memberId}`.slice(0, 120);
   const perm: FundPermission = {
     id,
@@ -284,9 +305,11 @@ export async function upsertFundPermission(params: {
 
 export async function deleteFundPermission(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   permission: FundPermission;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForFundCatalog(params.workspace);
   const path = `workspaces/${params.workspaceId}/fund_permissions/${params.permission.id}`;
   try {
     await deleteDoc(doc(db, 'workspaces', params.workspaceId, 'fund_permissions', params.permission.id));

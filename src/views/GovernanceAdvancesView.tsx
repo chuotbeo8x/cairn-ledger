@@ -11,8 +11,17 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { computeCycleMetrics, formatCurrency, formatDate } from '../core/ledgerMath.ts';
-import { reviewPendingTransaction } from '../services/ledger/transactionService.ts';
+import {
+  computeCycleMetrics,
+  formatCurrency,
+  formatDate,
+  getEffectiveWorkspaceRole,
+} from '../core/ledgerMath.ts';
+import {
+  canActorEditPendingTransaction,
+  canActorReviewPendingTransaction,
+  reviewPendingTransaction,
+} from '../services/ledger/transactionService.ts';
 import { updateWorkspaceSettings } from '../services/ledger/userAndWorkspaceService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
@@ -45,8 +54,9 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
 }) => {
   const t = useDict(lang);
   const [busyId, setBusyId] = useState('');
-  const canManageWorkspace =
-    actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN';
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const canManageWorkspace = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
+  const canWrite = effectiveRole !== 'VIEWER' && !workspace.archived;
   const isReadOnlyPolicy = !canManageWorkspace || workspace.archived;
 
   const metrics = computeCycleMetrics(cycle, members, transactions);
@@ -57,7 +67,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
     id === SYSTEM_POOL_ID ? t.common.pool : members.find((m) => m.id === id)?.display_name ?? id;
 
   const handleReview = async (tx: LedgerTransaction, decision: 'APPROVED' | 'REJECTED') => {
-    if (!actorMember) return;
+    if (!actorMember || workspace.archived) return;
     setBusyId(tx.id);
     try {
       await reviewPendingTransaction({
@@ -103,6 +113,16 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {workspace.archived && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium"
+        >
+          {lang === 'vi'
+            ? 'Quỹ này đã được lưu trữ (chỉ đọc). Không thể duyệt, chỉnh sửa giao dịch hay hoàn ứng.'
+            : 'This workspace is archived (read-only). Approvals, edits, and advance settlements are disabled.'}
+        </div>
+      )}
       {/* Pending Approval Queue */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -126,12 +146,25 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
               workspace.mode === 'ORGANIZATION' && actorMember?.id === tx.created_by_member_id;
             const isMultiUserOrg =
               workspace.mode === 'ORGANIZATION' && (workspace.member_uids?.length ?? 1) > 1;
-            const canApproveRole =
-              actorMember?.base_role === 'OWNER' ||
-              actorMember?.base_role === 'ADMIN' ||
-              actorMember?.base_role === 'APPROVER';
             const makerCheckerBlocked = isSelfMakerOrg && isMultiUserOrg;
-            const canReview = canApproveRole && !makerCheckerBlocked;
+            const canReview = canActorReviewPendingTransaction({
+              workspace,
+              actorMember,
+              tx,
+              fundPermissions,
+              cycleStatus: cycle?.status,
+            });
+            const canEdit = Boolean(
+              onEditPendingTx &&
+                cycle?.status === 'OPEN' &&
+                canActorEditPendingTransaction({
+                  workspace,
+                  actorMember,
+                  tx,
+                  fundPermissions,
+                  cycleStatus: cycle?.status,
+                }),
+            );
             return (
               <div key={tx.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -159,7 +192,7 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                  {onEditPendingTx && cycle?.status === 'OPEN' && (
+                  {canEdit && onEditPendingTx && (
                     <button
                       type="button"
                       disabled={busyId === tx.id}
@@ -254,8 +287,11 @@ export const GovernanceAdvancesView: React.FC<GovernanceAdvancesViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  disabled={cycle?.status !== 'OPEN'}
-                  onClick={() => onSettleAdvance(adv)}
+                  disabled={cycle?.status !== 'OPEN' || !canWrite}
+                  onClick={() => {
+                    if (!canWrite) return;
+                    onSettleAdvance(adv);
+                  }}
                   className="min-h-[40px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40 shrink-0"
                 >
                   {lang === 'vi' ? 'Hoàn ứng ngay' : 'Settle Advance'}

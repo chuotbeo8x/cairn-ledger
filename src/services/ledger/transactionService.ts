@@ -9,6 +9,7 @@ import {
 } from "../../lib/dataStore.ts";
 import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
 import {
+  ContributionRequest,
   Cycle,
   FundPermission,
   LedgerTransaction,
@@ -34,6 +35,19 @@ import {
   nowIso,
   requireUid,
 } from "./shared.ts";
+
+/**
+ * Extracts a linked ContributionRequest ID from a CONTRIBUTION transaction's notes
+ * (supports both manual/webhook notes and unmatched allocation tags).
+ */
+export function extractContributionRequestIdFromNotes(notes?: string): string {
+  const raw = (notes || '').trim();
+  if (!raw) return '';
+  const tagMatch = raw.match(/\[CONTRIB_REQ:([a-zA-Z0-9_-]+)\]/);
+  if (tagMatch?.[1]) return tagMatch[1];
+  const noteMatch = raw.match(/Xác nhận thu từ yêu cầu\s+([a-zA-Z0-9_-]+)/);
+  return noteMatch?.[1] || '';
+}
 
 /**
  * Validates integer split allocation: EXACT_AMOUNT must match `baseAmt` to the cent,
@@ -366,6 +380,9 @@ export async function commitLedgerEntries(options: {
   extraWrites?: (transaction: LedgerTransactionHandle, committedTxs: LedgerTransaction[]) => void;
 }): Promise<LedgerTransaction[]> {
   const workspace = options.workspace;
+  if (workspace.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể ghi thêm giao dịch mới.');
+  }
   if (options.entries.some((e) => e.workspace.id !== workspace.id)) {
     throw new Error('Các bút toán ghi cùng lúc phải thuộc cùng một quỹ.');
   }
@@ -434,6 +451,14 @@ export async function commitLedgerEntries(options: {
         }
       >();
       const touchedLockParents = new Set<string>();
+      const contribReqLive = new Map<
+        string,
+        { ref: ReturnType<typeof doc>; expected: number; paid: number }
+      >();
+      const contribReqPatches = new Map<
+        string,
+        { ref: ReturnType<typeof doc>; paid_amount: number; status: ContributionRequest['status'] }
+      >();
       const parentTypes: Array<TxType | ''> = [];
       for (const entry of prepared) {
         let detectedParentType: TxType | '' = '';
@@ -513,6 +538,45 @@ export async function commitLedgerEntries(options: {
               amount: entry.baseAmt,
             });
             batchAllByParent.set(parentData.id, effectivePrior + entry.baseAmt);
+          }
+
+          if (
+            entry.params.txType === "REFUND" &&
+            !entry.needsApproval &&
+            !existingByTxId.has(entry.txId) &&
+            parentData.tx_type === "CONTRIBUTION"
+          ) {
+            const actorRole = getEffectiveWorkspaceRole(workspace, entry.params.actorMember);
+            if (actorRole === "OWNER" || actorRole === "ADMIN") {
+              const reqId = extractContributionRequestIdFromNotes(parentData.notes);
+              if (reqId) {
+                let state = contribReqLive.get(reqId);
+                if (!state) {
+                  const reqRef = doc(db, "workspaces", workspace.id, "contribution_requests", reqId);
+                  const reqSnap = await transaction.get(reqRef);
+                  if (reqSnap.exists()) {
+                    const reqData = reqSnap.data() as ContributionRequest;
+                    state = {
+                      ref: reqRef,
+                      expected: Math.max(0, Math.round(reqData.expected_amount)),
+                      paid: Math.max(0, Math.round(reqData.paid_amount)),
+                    };
+                    contribReqLive.set(reqId, state);
+                  }
+                }
+                if (state) {
+                  const nextPaid = Math.max(0, state.paid - entry.baseAmt);
+                  state.paid = nextPaid;
+                  const nextStatus: ContributionRequest["status"] =
+                    nextPaid >= state.expected ? "PAID" : nextPaid > 0 ? "PARTIAL" : "UNPAID";
+                  contribReqPatches.set(reqId, {
+                    ref: state.ref,
+                    paid_amount: nextPaid,
+                    status: nextStatus,
+                  });
+                }
+              }
+            }
           }
         }
         parentTypes.push(detectedParentType);
@@ -636,6 +700,12 @@ export async function commitLedgerEntries(options: {
           updated_at: now,
         });
       }
+      for (const patch of contribReqPatches.values()) {
+        transaction.update(patch.ref, {
+          paid_amount: patch.paid_amount,
+          status: patch.status,
+        });
+      }
       options.extraWrites?.(transaction, txs);
       return txs;
     });
@@ -691,6 +761,73 @@ export function doesTransactionRequireApproval(params: {
   return false;
 }
 
+export function canActorReviewPendingTransaction(params: {
+  workspace?: Workspace;
+  actorMember?: WorkspaceMember;
+  tx: LedgerTransaction;
+  fundPermissions?: FundPermission[];
+  cycleStatus?: Cycle['status'];
+}): boolean {
+  if (!params.actorMember || params.workspace?.archived || params.cycleStatus === 'CLOSED') {
+    return false;
+  }
+  if (params.tx.status !== 'PENDING') return false;
+  if (
+    params.workspace?.mode === 'ORGANIZATION' &&
+    (params.workspace.member_uids?.length ?? 1) > 1 &&
+    params.actorMember.id === params.tx.created_by_member_id
+  ) {
+    return false;
+  }
+  try {
+    assertFundPermissionForAction({
+      workspace: params.workspace,
+      actorMember: params.actorMember,
+      fundId: params.tx.fund_id,
+      txType: params.tx.tx_type,
+      fundPermissions: params.fundPermissions,
+      action: 'APPROVE',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function canActorEditPendingTransaction(params: {
+  workspace?: Workspace;
+  actorMember?: WorkspaceMember;
+  tx: LedgerTransaction;
+  fundPermissions?: FundPermission[];
+  cycleStatus?: Cycle['status'];
+}): boolean {
+  if (!params.actorMember || params.workspace?.archived || params.cycleStatus === 'CLOSED') {
+    return false;
+  }
+  if (params.tx.status !== 'PENDING') return false;
+  const wsRole = getEffectiveWorkspaceRole(params.workspace, params.actorMember);
+  if (
+    wsRole !== 'OWNER' &&
+    wsRole !== 'ADMIN' &&
+    params.tx.created_by_member_id !== params.actorMember.id
+  ) {
+    return false;
+  }
+  try {
+    assertFundPermissionForAction({
+      workspace: params.workspace,
+      actorMember: params.actorMember,
+      fundId: params.tx.fund_id,
+      txType: params.tx.tx_type,
+      fundPermissions: params.fundPermissions,
+      action: 'CREATE',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function reviewPendingTransaction(params: {
   workspaceId: string;
   workspace?: Workspace;
@@ -699,8 +836,18 @@ export async function reviewPendingTransaction(params: {
   approver: WorkspaceMember;
   fundPermissions?: FundPermission[];
 }): Promise<void> {
+  if (params.workspace?.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể duyệt hoặc từ chối giao dịch.');
+  }
   if (params.tx.status !== 'PENDING') {
     throw new Error('Chỉ có thể duyệt hoặc từ chối giao dịch đang chờ duyệt.');
+  }
+  if (
+    params.workspace?.mode === 'ORGANIZATION' &&
+    (params.workspace.member_uids?.length ?? 1) > 1 &&
+    params.approver.id === params.tx.created_by_member_id
+  ) {
+    throw new Error('Bạn là người tạo đề nghị này nên cần một người duyệt khác xác nhận.');
   }
   assertFundPermissionForAction({
     workspace: params.workspace,
@@ -783,6 +930,11 @@ export async function reviewPendingTransaction(params: {
         let lockApproved = 0;
         let nextApproved = 0;
         let nextTotal = 0;
+        let contribReqPatch: {
+          ref: ReturnType<typeof doc>;
+          paid_amount: number;
+          status: ContributionRequest['status'];
+        } | null = null;
 
         if (params.decision === 'APPROVED' && liveIsCapped) {
           if (!parentSnap || !parentSnap.exists()) {
@@ -811,10 +963,41 @@ export async function reviewPendingTransaction(params: {
             parentData.base_amount,
             Math.max(lockTotal, nextApproved, priorTotals.all + liveTx.base_amount),
           );
+
+          if (liveTx.tx_type === 'REFUND' && parentData.tx_type === 'CONTRIBUTION') {
+            const approverRole = getEffectiveWorkspaceRole(params.workspace, params.approver);
+            if (approverRole === 'OWNER' || approverRole === 'ADMIN') {
+              const reqId = extractContributionRequestIdFromNotes(parentData.notes);
+              if (reqId) {
+                const reqRef = doc(db, 'workspaces', params.workspaceId, 'contribution_requests', reqId);
+                const reqSnap = await transaction.get(reqRef);
+                if (reqSnap.exists()) {
+                  const liveReq = reqSnap.data() as ContributionRequest;
+                  const nextPaid = Math.max(0, Math.round(liveReq.paid_amount) - liveTx.base_amount);
+                  contribReqPatch = {
+                    ref: reqRef,
+                    paid_amount: nextPaid,
+                    status:
+                      nextPaid >= Math.round(liveReq.expected_amount)
+                        ? 'PAID'
+                        : nextPaid > 0
+                          ? 'PARTIAL'
+                          : 'UNPAID',
+                  };
+                }
+              }
+            }
+          }
         }
 
         transaction.update(txRef, statusPatch);
         transaction.set(auditDocRef, auditLog);
+        if (contribReqPatch) {
+          transaction.update(contribReqPatch.ref, {
+            paid_amount: contribReqPatch.paid_amount,
+            status: contribReqPatch.status,
+          });
+        }
 
         if (params.decision === 'APPROVED' && liveIsCapped && reversalLockRef && !isLegacyLock) {
           if (!reversalSnap?.exists()) {
@@ -905,8 +1088,19 @@ export async function updatePendingTransaction(params: {
   occurredAt?: string;
   fundPermissions?: FundPermission[];
 }): Promise<void> {
+  if (params.workspace.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể chỉnh sửa giao dịch.');
+  }
   if (params.tx.status !== 'PENDING') {
     throw new Error('Chỉ có thể chỉnh sửa giao dịch khi còn ở trạng thái Chờ duyệt.');
+  }
+  const wsRole = getEffectiveWorkspaceRole(params.workspace, params.actorMember);
+  if (
+    wsRole !== 'OWNER' &&
+    wsRole !== 'ADMIN' &&
+    params.tx.created_by_member_id !== params.actorMember.id
+  ) {
+    throw new Error('Chỉ người tạo hoặc Quản trị viên mới có quyền chỉnh sửa giao dịch đang chờ duyệt.');
   }
   assertFundPermissionForAction({
     workspace: params.workspace,

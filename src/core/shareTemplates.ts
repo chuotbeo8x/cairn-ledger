@@ -1,6 +1,13 @@
 import { CycleStatus, Lang, PublicTransferSummary } from '../types/ledger.ts';
 import { formatCurrency, getMemberAmountDue } from './ledgerMath.ts';
 
+export interface ShareUnpaidContributionItem {
+  title: string;
+  remaining_amount: number;
+  reference_code: string;
+  carried_from_cycle_name?: string;
+}
+
 export interface ShareMemberItem {
   member_id: string;
   display_name: string;
@@ -9,6 +16,7 @@ export interface ShareMemberItem {
   expense_shares: number;
   net_position: number;
   unpaid_contribution_due?: number;
+  unpaid_contribution_items?: ShareUnpaidContributionItem[];
   reference_code: string;
   claim_token?: string;
   member_kind?: string;
@@ -49,6 +57,50 @@ export function formatCycleStatusFriendly(status: CycleStatus, lang: Lang): stri
 
 function fmtAmt(amount: number, currency: string, signed = false): string {
   return formatCurrency(amount, currency, signed, { bypassPrivacy: true });
+}
+
+function formatCarriedTag(
+  carriedFromCycleName: string | undefined,
+  lang: Lang,
+  compact: boolean,
+): string {
+  const trimmed = (carriedFromCycleName || '').trim();
+  if (!trimmed) return '';
+  if (lang === 'vi') {
+    if (compact && trimmed.toLowerCase() === 'kỳ trước') {
+      return ' (nợ kỳ trước)';
+    }
+    return ` (nợ từ ${trimmed})`;
+  }
+  return ` (carried from ${trimmed})`;
+}
+
+function formatContributionItemLabel(
+  item: ShareUnpaidContributionItem,
+  lang: Lang,
+  compact: boolean,
+): string {
+  const title = (item.title || '').trim() || (lang === 'vi' ? 'Đợt thu quỹ' : 'Contribution');
+  return `${title}${formatCarriedTag(item.carried_from_cycle_name, lang, compact)}`;
+}
+
+function formatReminderContributionSummary(
+  items: ShareUnpaidContributionItem[] | undefined,
+  currency: string,
+  lang: Lang,
+): string {
+  const valid = (items || []).filter((it) => it.remaining_amount > 0);
+  if (valid.length === 0) return '';
+  const visible = valid.slice(0, 3);
+  const overflow = valid.length - visible.length;
+  const parts = visible.map(
+    (it) => `${formatContributionItemLabel(it, lang, true)}: ${fmtAmt(it.remaining_amount, currency)}`,
+  );
+  let summary = parts.join('; ');
+  if (overflow > 0) {
+    summary += lang === 'vi' ? ` và +${overflow} đợt khác` : ` +${overflow} more`;
+  }
+  return ` [${summary}]`;
 }
 
 export function buildGroupReportMessage(params: {
@@ -223,7 +275,8 @@ export function buildReminderMessage(params: {
     );
     lines.push('');
     for (const d of debtors) {
-      lines.push(`• ${d.display_name}: ${fmtAmt(getDue(d), currency)} (ND: ${d.reference_code})`);
+      const detail = formatReminderContributionSummary(d.unpaid_contribution_items, currency, lang);
+      lines.push(`• ${d.display_name}: ${fmtAmt(getDue(d), currency)}${detail} (ND: ${d.reference_code})`);
     }
 
     if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
@@ -253,7 +306,8 @@ export function buildReminderMessage(params: {
     );
     lines.push('');
     for (const d of debtors) {
-      lines.push(`• ${d.display_name}: ${fmtAmt(getDue(d), currency)} (Ref: ${d.reference_code})`);
+      const detail = formatReminderContributionSummary(d.unpaid_contribution_items, currency, lang);
+      lines.push(`• ${d.display_name}: ${fmtAmt(getDue(d), currency)}${detail} (Ref: ${d.reference_code})`);
     }
 
     if (bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
@@ -285,6 +339,8 @@ export function buildPersonalMemberMessage(params: {
   const { workspaceName, cycleName, cycleStatus, currency, member, bank, personalUrl, lang } = params;
   const paidTotal = member.contributions_paid + member.p2p_paid;
   const amountDue = getMemberAmountDue(member.net_position, member.unpaid_contribution_due);
+  const unpaidItems = (member.unpaid_contribution_items || []).filter((it) => it.remaining_amount > 0);
+  const hasBankBlock = Boolean(amountDue > 0 && bank && bank.accountNumber && cycleStatus !== 'CLOSED');
   const isClaimable = Boolean(member.claim_token && member.member_kind && member.member_kind !== 'REAL');
 
   const lines: string[] = [];
@@ -300,13 +356,23 @@ export function buildPersonalMemberMessage(params: {
           ? `• Cần đóng thêm: ${fmtAmt(amountDue, currency)}`
           : `• Cần đóng (đợt thu quỹ): ${fmtAmt(amountDue, currency)}`,
       );
+      for (const it of unpaidItems) {
+        const showRef = Boolean(
+          it.reference_code &&
+            (unpaidItems.length >= 2 || !hasBankBlock || it.reference_code !== member.reference_code),
+        );
+        const refSuffix = showRef ? ` (ND: ${it.reference_code})` : '';
+        lines.push(
+          `  - ${formatContributionItemLabel(it, lang, false)}: ${fmtAmt(it.remaining_amount, currency)}${refSuffix}`,
+        );
+      }
     } else if (member.net_position > 0) {
       lines.push(`• Số dư đang có (được hoàn lại): ${fmtAmt(member.net_position, currency, true)}`);
     } else {
       lines.push('• Trạng thái: Đã cân bằng, không cần đóng thêm.');
     }
 
-    if (amountDue > 0 && bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
+    if (hasBankBlock && bank) {
       lines.push('');
       lines.push(`Thông tin chuyển khoản:`);
       lines.push(`• ${bank.bankName} · STK: ${bank.accountNumber}`);
@@ -338,13 +404,23 @@ export function buildPersonalMemberMessage(params: {
           ? `• Remaining Due: ${fmtAmt(amountDue, currency)}`
           : `• Contribution Due: ${fmtAmt(amountDue, currency)}`,
       );
+      for (const it of unpaidItems) {
+        const showRef = Boolean(
+          it.reference_code &&
+            (unpaidItems.length >= 2 || !hasBankBlock || it.reference_code !== member.reference_code),
+        );
+        const refSuffix = showRef ? ` (Ref: ${it.reference_code})` : '';
+        lines.push(
+          `  - ${formatContributionItemLabel(it, lang, false)}: ${fmtAmt(it.remaining_amount, currency)}${refSuffix}`,
+        );
+      }
     } else if (member.net_position > 0) {
       lines.push(`• Credit / Refundable: ${fmtAmt(member.net_position, currency, true)}`);
     } else {
       lines.push('• Status: Settled (0 due).');
     }
 
-    if (amountDue > 0 && bank && bank.accountNumber && cycleStatus !== 'CLOSED') {
+    if (hasBankBlock && bank) {
       lines.push('');
       lines.push(`Bank: ${bank.bankName} · ${bank.accountNumber}`);
       if (bank.accountHolder) lines.push(`Holder: ${bank.accountHolder}`);

@@ -694,34 +694,44 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
         <div className="lg:col-span-8 space-y-5">
           {/* Member Transactions */}
           <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 space-y-3">
+            <div className="px-3.5 py-3.5 sm:px-5 sm:py-4 border-b border-slate-200 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
                   {lang === 'vi' ? 'Lịch sử giao dịch liên quan' : 'Member Transaction History'}
                 </h3>
-                <span className="font-mono text-xs text-slate-500">
+                <span className="font-mono text-xs text-slate-500 shrink-0 whitespace-nowrap">
                   {relatedTransactions.length} {lang === 'vi' ? 'giao dịch' : 'entries'}
                 </span>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder={lang === 'vi' ? 'Tìm theo nội dung hoặc mã #...' : 'Search entries...'}
-                    className="w-full h-9 pl-8 pr-3 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
+                    className="w-full h-10 sm:h-9 pl-8 pr-8 rounded-xl border border-slate-200 text-base sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand/30"
                   />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch('')}
+                      aria-label={lang === 'vi' ? 'Xóa tìm kiếm' : 'Clear search'}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 inline-flex items-center justify-center"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
-                <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-xl overflow-x-auto">
+                <div className="grid grid-cols-4 sm:flex sm:items-center gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
                   {(['ALL', 'CONTRIBUTION', 'EXPENSE', 'REFUND'] as const).map((opt) => (
                     <button
                       key={opt}
                       type="button"
                       onClick={() => setTxFilter(opt)}
-                      className={`min-h-[38px] sm:min-h-[34px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                      className={`min-h-[36px] sm:min-h-[34px] px-1.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold truncate text-center whitespace-nowrap transition-colors ${
                         txFilter === opt
                           ? 'bg-white text-slate-900 shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -774,42 +784,14 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                   return (
                     <div
                       key={tx.id}
-                      className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/60"
+                      className="px-3.5 py-3 sm:px-5 sm:py-3 space-y-1.5 hover:bg-slate-50/60"
                     >
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900 truncate">{tx.title}</div>
-                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 mt-0.5">
-                          <span className="font-mono">#{tx.server_seq}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{t.txTypes[tx.tx_type]}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
-                          <span aria-hidden="true">·</span>
-                          <span
-                            className={`font-semibold ${
-                              tx.status === 'APPROVED'
-                                ? 'text-emerald-700'
-                                : tx.status === 'PENDING'
-                                  ? 'text-amber-700'
-                                  : 'text-red-600'
-                            }`}
-                          >
-                            {tx.status === 'APPROVED'
-                              ? t.common.approved
-                              : tx.status === 'PENDING'
-                                ? t.common.pendingApproval
-                                : t.common.rejected}
-                          </span>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 text-sm font-semibold text-slate-900 leading-snug line-clamp-2 sm:truncate">
+                          {tx.title}
                         </div>
-                        {roleHints.length > 0 && (
-                          <div className="text-[11px] text-slate-600 mt-0.5">
-                            {roleHints.join(' · ')}
-                          </div>
-                        )}
-                      </div>
-                      <div className="text-right shrink-0">
                         <div
-                          className={`font-mono text-sm font-semibold tabular-nums ${
+                          className={`shrink-0 text-right font-mono text-sm font-bold tabular-nums whitespace-nowrap ${
                             isInflow ? 'text-emerald-700' : 'text-slate-900'
                           }`}
                         >
@@ -817,6 +799,35 @@ export const MemberProfilePanel: React.FC<MemberProfilePanelProps> = ({
                           {formatCurrency(tx.base_amount, workspace.base_currency)}
                         </div>
                       </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                        <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500">
+                          <span className="font-mono">#{tx.server_seq}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{t.txTypes[tx.tx_type]}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">{formatDate(tx.occurred_at)}</span>
+                        </div>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+                            tx.status === 'APPROVED'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : tx.status === 'PENDING'
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-red-50 text-red-600'
+                          }`}
+                        >
+                          {tx.status === 'APPROVED'
+                            ? t.common.approved
+                            : tx.status === 'PENDING'
+                              ? t.common.pendingApproval
+                              : t.common.rejected}
+                        </span>
+                      </div>
+                      {roleHints.length > 0 && (
+                        <div className="text-xs text-slate-600 tabular-nums">
+                          {roleHints.join(' · ')}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

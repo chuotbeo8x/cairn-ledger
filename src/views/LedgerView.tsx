@@ -44,7 +44,11 @@ import {
   groupTransactionsByDate,
   sortTransactionsByDateDesc,
 } from '../core/ledgerDateGroups.ts';
-import { reviewPendingTransaction } from '../services/ledger/transactionService.ts';
+import {
+  canActorEditPendingTransaction,
+  canActorReviewPendingTransaction,
+  reviewPendingTransaction,
+} from '../services/ledger/transactionService.ts';
 import { useDict } from '../i18n/translations.ts';
 import { AppSelect } from '../components/AppSelect.tsx';
 import { LedgerCardView, type ParentCounterStatus } from '../components/LedgerCardView.tsx';
@@ -165,6 +169,12 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   useEffect(() => {
     setMemberFilter('ALL');
     setFundFilter('ALL');
+    setExpandedId(null);
+  }, [workspace.id]);
+
+  useEffect(() => {
+    setMemberFilter('ALL');
+    setFundFilter('ALL');
     setDatePreset('ALL');
     setDateFrom('');
     setDateTo('');
@@ -281,9 +291,12 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
     [parentCounterSummaryById],
   );
 
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
+  const canCreateTx = !workspace.archived && cycle?.status === 'OPEN' && effectiveRole !== 'VIEWER';
+
   const canActorCreateCounterTx = useCallback(
     (tx: LedgerTransaction, counterTxType: TxType): boolean => {
-      if (!actorMember) return false;
+      if (!actorMember || workspace.archived) return false;
       const wsRole = getEffectiveWorkspaceRole(workspace, actorMember);
       if (wsRole === 'OWNER' || wsRole === 'ADMIN') return true;
       if (wsRole === 'VIEWER') return false;
@@ -351,43 +364,31 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
   );
 
   const canApprovePendingTx = useCallback(
-    (tx: LedgerTransaction): boolean => {
-      if (tx.status !== 'PENDING' || !cycle || cycle.status === 'CLOSED' || !actorMember) return false;
-      const role = getEffectiveWorkspaceRole(workspace, actorMember);
-      if (workspace.mode === 'ORGANIZATION' && workspace.member_uids.length > 1 && tx.created_by_uid === actorMember.user_id) {
-        return false;
-      }
-      if (role === 'OWNER' || role === 'ADMIN') return true;
-      if (!tx.fund_id) return role === 'APPROVER';
-      const matched = fundPermissions.find(
-        (fp) => fp.fund_id === tx.fund_id && fp.member_id === actorMember.id,
-      );
-      if (role === 'APPROVER') {
-        return !matched || matched.role === 'APPROVER' || matched.role === 'TREASURER';
-      }
-      if (role === 'MEMBER') {
-        return matched?.role === 'APPROVER';
-      }
-      return false;
-    },
-    [workspace, cycle, actorMember, fundPermissions],
+    (tx: LedgerTransaction): boolean =>
+      canActorReviewPendingTransaction({
+        workspace,
+        actorMember,
+        tx,
+        fundPermissions,
+        cycleStatus: cycle?.status,
+      }),
+    [workspace, cycle?.status, actorMember, fundPermissions],
   );
 
   const canEditPendingTx = useCallback(
-    (tx: LedgerTransaction): boolean => {
-      if (tx.status !== 'PENDING' || !cycle || cycle.status === 'CLOSED' || !actorMember) return false;
-      const role = getEffectiveWorkspaceRole(workspace, actorMember);
-      if (role === 'OWNER' || role === 'ADMIN') return true;
-      if (role === 'APPROVER' || role === 'MEMBER') {
-        return tx.created_by_uid === actorMember.user_id;
-      }
-      return false;
-    },
-    [workspace, cycle, actorMember],
+    (tx: LedgerTransaction): boolean =>
+      canActorEditPendingTransaction({
+        workspace,
+        actorMember,
+        tx,
+        fundPermissions,
+        cycleStatus: cycle?.status,
+      }),
+    [workspace, cycle?.status, actorMember, fundPermissions],
   );
 
   const handleReviewPending = async (tx: LedgerTransaction, decision: 'APPROVED' | 'REJECTED') => {
-    if (reviewingId || !actorMember) return;
+    if (reviewingId || !actorMember || workspace.archived) return;
     setReviewingId(tx.id);
     try {
       await reviewPendingTransaction({
@@ -719,6 +720,16 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
 
   return (
     <div className="space-y-4">
+      {workspace.archived && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium"
+        >
+          {lang === 'vi'
+            ? 'Quỹ này đã được lưu trữ (chỉ đọc). Không thể ghi, sửa, duyệt hay hoàn tác giao dịch.'
+            : 'This workspace is archived (read-only). Creating, editing, approving, or reversing transactions is disabled.'}
+        </div>
+      )}
       {/* Compact Search, Filter & View Controls */}
       <div className="bg-white border border-slate-200/95 shadow-xs rounded-2xl p-3.5 sm:p-4 space-y-2.5 sm:space-y-3">
         <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
@@ -1544,7 +1555,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                     >
                       {lang === 'vi' ? 'Xóa bộ lọc' : 'Reset Filters'}
                     </button>
-                  ) : (
+                  ) : canCreateTx ? (
                     <button
                       type="button"
                       onClick={onOpenComposer}
@@ -1552,7 +1563,7 @@ export const LedgerView: React.FC<LedgerViewProps> = React.memo(({
                     >
                       {t.common.logFirstEntry}
                     </button>
-                  )}
+                  ) : null}
                 </td>
               </tr>
             )}

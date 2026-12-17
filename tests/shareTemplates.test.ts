@@ -162,4 +162,236 @@ describe('shareTemplates Zalo/Messenger sharing helpers', () => {
     expect(creditorClosedMsg).toContain('Credit / Refundable:');
     expect(creditorClosedMsg).not.toContain('777888');
   });
+
+  it('lists unpaid contribution rounds in personal and group reminder messages (vi & en)', () => {
+    const memberWithTwoRounds = makeShareMember('m_2', 0, {
+      display_name: 'Bình',
+      unpaid_contribution_due: 600_000,
+      reference_code: 'T11 D1 M02',
+      unpaid_contribution_items: [
+        {
+          title: 'Quỹ tháng 11',
+          remaining_amount: 300_000,
+          reference_code: 'T11 D1 M02',
+          carried_from_cycle_name: 'Tháng 11',
+        },
+        {
+          title: 'Quỹ tháng 12',
+          remaining_amount: 300_000,
+          reference_code: 'T12 D1 M02',
+        },
+      ],
+    });
+
+    const personalVi = buildPersonalMemberMessage({
+      workspaceName: 'CLB Cầu Lông',
+      cycleName: 'Tháng 12/2026',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      member: memberWithTwoRounds,
+      bank: { bankName: 'VCB', accountNumber: '123456', accountHolder: 'AN' },
+      personalUrl: 'https://fundhub.app/p/pub_1',
+      lang: 'vi',
+    });
+    expect(personalVi).toContain('• Cần đóng (đợt thu quỹ): 600.000 ₫');
+    expect(personalVi).toContain('  - Quỹ tháng 11 (nợ từ Tháng 11): 300.000 ₫ (ND: T11 D1 M02)');
+    expect(personalVi).toContain('  - Quỹ tháng 12: 300.000 ₫ (ND: T12 D1 M02)');
+
+    const reminderVi = buildReminderMessage({
+      workspaceName: 'CLB Cầu Lông',
+      cycleName: 'Tháng 12/2026',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      members: [
+        memberWithTwoRounds,
+        makeShareMember('m_fallback', 0, {
+          display_name: 'Chi',
+          unpaid_contribution_due: 200_000,
+          reference_code: 'T11 D2 M03',
+          unpaid_contribution_items: [
+            {
+              title: 'Quỹ T11',
+              remaining_amount: 200_000,
+              reference_code: 'T11 D2 M03',
+              carried_from_cycle_name: 'kỳ trước',
+            },
+          ],
+        }),
+      ],
+      publicUrl: 'https://fundhub.app/p/pub_1',
+      lang: 'vi',
+    });
+    expect(reminderVi).toContain(
+      '• Bình: 600.000 ₫ [Quỹ tháng 11 (nợ từ Tháng 11): 300.000 ₫; Quỹ tháng 12: 300.000 ₫] (ND: T11 D1 M02)',
+    );
+    expect(reminderVi).toContain('• Chi: 200.000 ₫ [Quỹ T11 (nợ kỳ trước): 200.000 ₫] (ND: T11 D2 M03)');
+
+    const memberEn = makeShareMember('m_2', 0, {
+      display_name: 'Binh',
+      unpaid_contribution_due: 600_000,
+      reference_code: 'T11 D1 M02',
+      unpaid_contribution_items: [
+        {
+          title: 'Nov Fund',
+          remaining_amount: 300_000,
+          reference_code: 'T11 D1 M02',
+          carried_from_cycle_name: 'Nov',
+        },
+        {
+          title: 'Dec Fund',
+          remaining_amount: 300_000,
+          reference_code: 'T12 D1 M02',
+        },
+      ],
+    });
+
+    const personalEn = buildPersonalMemberMessage({
+      workspaceName: 'Badminton Club',
+      cycleName: 'Dec 2026',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      member: memberEn,
+      bank: { bankName: 'VCB', accountNumber: '123456', accountHolder: 'AN' },
+      personalUrl: 'https://fundhub.app/p/pub_1',
+      lang: 'en',
+    });
+    expect(personalEn).toContain('• Contribution Due: 600.000 ₫');
+    expect(personalEn).toContain('  - Nov Fund (carried from Nov): 300.000 ₫ (Ref: T11 D1 M02)');
+    expect(personalEn).toContain('  - Dec Fund: 300.000 ₫ (Ref: T12 D1 M02)');
+
+    const reminderEn = buildReminderMessage({
+      workspaceName: 'Badminton Club',
+      cycleName: 'Dec 2026',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      members: [memberEn],
+      publicUrl: 'https://fundhub.app/p/pub_1',
+      lang: 'en',
+    });
+    expect(reminderEn).toContain(
+      '• Binh: 600.000 ₫ [Nov Fund (carried from Nov): 300.000 ₫; Dec Fund: 300.000 ₫] (Ref: T11 D1 M02)',
+    );
+  });
+
+  it('avoids redundant ref for single round when bank section matches, and truncates >3 items in group reminder', () => {
+    const singleRoundSameRef = makeShareMember('m_1', 0, {
+      display_name: 'An',
+      unpaid_contribution_due: 500_000,
+      reference_code: 'T12 M01',
+      unpaid_contribution_items: [
+        {
+          title: 'Quỹ tháng 12',
+          remaining_amount: 500_000,
+          reference_code: 'T12 M01',
+        },
+      ],
+    });
+    const personalSingleSame = buildPersonalMemberMessage({
+      workspaceName: 'Club',
+      cycleName: 'T12',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      member: singleRoundSameRef,
+      bank: { bankName: 'VCB', accountNumber: '123456', accountHolder: 'AN' },
+      personalUrl: '',
+      lang: 'vi',
+    });
+    expect(personalSingleSame).toContain('  - Quỹ tháng 12: 500.000 ₫\n');
+    expect(personalSingleSame).toContain('• Nội dung CK: T12 M01');
+
+    const singleRoundDiffRef = makeShareMember('m_1b', 0, {
+      display_name: 'An',
+      unpaid_contribution_due: 500_000,
+      reference_code: 'T12 M01',
+      unpaid_contribution_items: [
+        {
+          title: 'Quỹ tháng 12',
+          remaining_amount: 500_000,
+          reference_code: 'T12 D2 M01',
+        },
+      ],
+    });
+    const personalSingleDiff = buildPersonalMemberMessage({
+      workspaceName: 'Club',
+      cycleName: 'T12',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      member: singleRoundDiffRef,
+      bank: { bankName: 'VCB', accountNumber: '123456', accountHolder: 'AN' },
+      personalUrl: '',
+      lang: 'vi',
+    });
+    expect(personalSingleDiff).toContain('  - Quỹ tháng 12: 500.000 ₫ (ND: T12 D2 M01)');
+
+    const fiveRoundsMember = makeShareMember('m_many', 0, {
+      display_name: 'Dũng',
+      unpaid_contribution_due: 500_000,
+      reference_code: 'T12 M04',
+      unpaid_contribution_items: [
+        { title: 'Đợt 1', remaining_amount: 100_000, reference_code: 'D1' },
+        { title: 'Đợt 2', remaining_amount: 100_000, reference_code: 'D2' },
+        { title: 'Đợt 3', remaining_amount: 100_000, reference_code: 'D3' },
+        { title: 'Đợt 4', remaining_amount: 100_000, reference_code: 'D4' },
+        { title: 'Đợt 5', remaining_amount: 100_000, reference_code: 'D5' },
+      ],
+    });
+
+    const reminderOverflowVi = buildReminderMessage({
+      workspaceName: 'Club',
+      cycleName: 'T12',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      members: [fiveRoundsMember],
+      publicUrl: '',
+      lang: 'vi',
+    });
+    expect(reminderOverflowVi).toContain(
+      '• Dũng: 500.000 ₫ [Đợt 1: 100.000 ₫; Đợt 2: 100.000 ₫; Đợt 3: 100.000 ₫ và +2 đợt khác] (ND: T12 M04)',
+    );
+    expect(reminderOverflowVi).not.toContain('Đợt 4');
+
+    const reminderOverflowEn = buildReminderMessage({
+      workspaceName: 'Club',
+      cycleName: 'Dec',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      members: [fiveRoundsMember],
+      publicUrl: '',
+      lang: 'en',
+    });
+    expect(reminderOverflowEn).toContain(
+      '• Dũng: 500.000 ₫ [Đợt 1: 100.000 ₫; Đợt 2: 100.000 ₫; Đợt 3: 100.000 ₫ +2 more] (Ref: T12 M04)',
+    );
+  });
+
+  it('preserves legacy format when member only has expense debt without contribution items', () => {
+    const expenseDebtor = makeShareMember('m_exp', -250_000, {
+      display_name: 'Hà',
+      reference_code: 'T12 M05',
+    });
+
+    const reminderVi = buildReminderMessage({
+      workspaceName: 'Club',
+      cycleName: 'T12',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      members: [expenseDebtor],
+      publicUrl: '',
+      lang: 'vi',
+    });
+    expect(reminderVi).toContain('• Hà: 250.000 ₫ (ND: T12 M05)');
+    expect(reminderVi).not.toContain('[');
+
+    const personalVi = buildPersonalMemberMessage({
+      workspaceName: 'Club',
+      cycleName: 'T12',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      member: expenseDebtor,
+      personalUrl: '',
+      lang: 'vi',
+    });
+    expect(personalVi).toContain('• Cần đóng thêm: 250.000 ₫');
+    expect(personalVi).not.toContain('  - ');
+  });
 });

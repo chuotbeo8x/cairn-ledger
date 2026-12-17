@@ -181,7 +181,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     [transactions, cycle],
   );
   const recentTxs = useMemo(() => cycleTxs.slice(0, 6), [cycleTxs]);
-  const currentYearSuffix = `/${new Date().getFullYear()}`;
+  const [currentYearSuffix] = useState(() => `/${new Date().getFullYear()}`);
   const fundNameById = useMemo(
     () => (funds.length > 1 ? new Map(funds.map((f) => [f.id, f.name])) : null),
     [funds],

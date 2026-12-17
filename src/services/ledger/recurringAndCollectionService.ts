@@ -54,7 +54,7 @@ import {
   commitBatchOperations,
   nowIso,
 } from "./shared.ts";
-import { commitLedgerEntries, LedgerGuardError, postLedgerTransaction } from "./transactionService.ts";
+import { commitLedgerEntries, LedgerGuardError } from "./transactionService.ts";
 
 // ==========================================
 // RECURRING RULES (THU / CHI ĐỊNH KỲ)
@@ -682,6 +682,9 @@ export async function issueContributionCall(params: {
   if (params.workspace.archived) {
     throw new Error('Quỹ đã lưu trữ nên không thể phát hành đợt thu quỹ mới.');
   }
+  if (params.cycle.status !== 'OPEN') {
+    throw new Error('Kỳ quỹ không ở trạng thái Đang mở nên không thể phát hành đợt thu quỹ mới.');
+  }
   const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
   if (activeMembers.length === 0) {
     throw new Error('Chưa có thành viên đang hoạt động để phát hành đợt thu quỹ.');
@@ -747,23 +750,52 @@ export async function markContributionRequestStatus(params: {
   actor: WorkspaceMember;
   extraNote?: string;
 }): Promise<ContributionRequest | undefined> {
+  if (params.workspace.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể cập nhật trạng thái phiếu thu.');
+  }
+  if (params.cycle.status !== 'OPEN') {
+    throw new Error('Kỳ quỹ không ở trạng thái Đang mở nên không thể cập nhật trạng thái phiếu thu.');
+  }
   const reqRef = doc(db, 'workspaces', params.workspace.id, 'contribution_requests', params.req.id);
   if (params.newStatus === 'VERIFYING') {
-    await updateDoc(reqRef, { status: 'VERIFYING' });
-    return { ...params.req, status: 'VERIFYING' };
+    return runTransaction(db, async (transaction) => {
+      const reqSnap = await transaction.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new LedgerGuardError('Không tìm thấy yêu cầu đóng quỹ.');
+      }
+      const liveReq = reqSnap.data() as ContributionRequest;
+      if (liveReq.status === 'PAID') {
+        throw new LedgerGuardError('Yêu cầu đóng quỹ này đã được xác nhận thu đủ trước đó.');
+      }
+      if (liveReq.status === 'VERIFYING') {
+        return liveReq;
+      }
+      transaction.update(reqRef, { status: 'VERIFYING' });
+      return { ...liveReq, status: 'VERIFYING' };
+    });
   }
 
-  const remaining = Math.max(0, params.req.expected_amount - params.req.paid_amount);
+  const remaining = Math.max(0, Math.round(params.req.expected_amount) - Math.round(params.req.paid_amount));
   const delta = params.paidDelta !== undefined ? Math.max(0, Math.round(params.paidDelta)) : remaining;
   if (delta <= 0) {
-    const newPaid = params.req.paid_amount;
-    const finalStatus: ContributionRequest['status'] =
-      newPaid >= params.req.expected_amount ? 'PAID' : 'PARTIAL';
-    await updateDoc(reqRef, {
-      paid_amount: newPaid,
-      status: finalStatus,
+    return runTransaction(db, async (transaction) => {
+      const reqSnap = await transaction.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new LedgerGuardError('Không tìm thấy yêu cầu đóng quỹ.');
+      }
+      const liveReq = reqSnap.data() as ContributionRequest;
+      if (liveReq.status === 'PAID') {
+        return liveReq;
+      }
+      const newPaid = liveReq.paid_amount;
+      const finalStatus: ContributionRequest['status'] =
+        newPaid >= liveReq.expected_amount ? 'PAID' : 'PARTIAL';
+      transaction.update(reqRef, {
+        paid_amount: newPaid,
+        status: finalStatus,
+      });
+      return { ...liveReq, paid_amount: newPaid, status: finalStatus };
     });
-    return { ...params.req, paid_amount: newPaid, status: finalStatus };
   }
 
   const baseNote = `Xác nhận thu từ yêu cầu ${params.req.id}`;
@@ -796,7 +828,17 @@ export async function markContributionRequestStatus(params: {
     ],
     guard: async (transaction) => {
       const reqSnap = await transaction.get(reqRef);
-      const liveReq = reqSnap.exists() ? (reqSnap.data() as ContributionRequest) : params.req;
+      if (!reqSnap.exists()) {
+        throw new LedgerGuardError('Không tìm thấy yêu cầu đóng quỹ.');
+      }
+      const liveReq = reqSnap.data() as ContributionRequest;
+      const liveRemaining = Math.max(0, Math.round(liveReq.expected_amount) - Math.round(liveReq.paid_amount));
+      if (liveReq.status === 'PAID' || liveRemaining <= 0) {
+        throw new LedgerGuardError('Yêu cầu đóng quỹ này đã được xác nhận thu đủ trước đó.');
+      }
+      if (params.paidDelta === undefined && delta > liveRemaining) {
+        throw new LedgerGuardError('Số tiền còn lại của yêu cầu đóng quỹ đã thay đổi. Vui lòng tải lại trước khi xác nhận.');
+      }
       newPaid = liveReq.paid_amount + delta;
       finalStatus = newPaid >= liveReq.expected_amount ? 'PAID' : 'PARTIAL';
     },
@@ -817,7 +859,11 @@ export async function markContributionRequestStatus(params: {
 export async function resolveHistoricalContributionRequests(
   workspaceId: string,
   reqIds: string[],
+  workspace?: Pick<Workspace, 'archived'>,
 ): Promise<number> {
+  if (workspace?.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể đóng yêu cầu kỳ cũ.');
+  }
   if (reqIds.length === 0) return 0;
   let updated = 0;
   const CHUNK = 400;
@@ -931,6 +977,9 @@ export async function ingestBankWebhook(params: {
   updatedRequest?: ContributionRequest;
   createdUnmatched?: UnmatchedIncoming;
 }> {
+  if (params.workspace.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể nhập sao kê hoặc đối soát ngân hàng.');
+  }
   const cleanExtId = params.externalTxId.trim().slice(0, 128);
   const extTag = `[BANK_EXT:${cleanExtId}]`;
   if (
@@ -1104,6 +1153,9 @@ export async function allocateUnmatchedIncoming(params: {
   contributionRequests: ContributionRequest[];
   actor: WorkspaceMember;
 }): Promise<void> {
+  if (params.workspace.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể phân bổ sao kê ngân hàng.');
+  }
   const actorRole = getEffectiveWorkspaceRole(params.workspace, params.actor);
   if (actorRole !== 'OWNER' && actorRole !== 'ADMIN') {
     throw new Error('Chỉ Chủ quỹ hoặc Quản trị viên mới có quyền phân bổ sao kê chưa khớp.');
@@ -1115,47 +1167,84 @@ export async function allocateUnmatchedIncoming(params: {
   if (sum !== params.item.amount) {
     throw new Error(`Tổng phân bổ (${sum}) phải bằng đúng số tiền giao dịch ngân hàng (${params.item.amount}).`);
   }
-  const paidByRequestId = new Map<string, number>();
-  for (const r of params.contributionRequests) {
-    paidByRequestId.set(r.id, r.paid_amount);
+  const validAllocations = params.allocations
+    .map((a) => ({ ...a, cleanAmt: Math.round(a.amount) }))
+    .filter((a) => a.cleanAmt > 0);
+  if (validAllocations.length === 0) {
+    throw new Error('Chưa có dòng phân bổ hợp lệ.');
   }
-  for (const alloc of params.allocations) {
-    const cleanAmt = Math.round(alloc.amount);
-    if (cleanAmt <= 0) continue;
-    await postLedgerTransaction({
+
+  const unmatchedRef = doc(db, 'workspaces', params.workspace.id, 'unmatched_incoming', params.item.id);
+  const reqPatches = new Map<
+    string,
+    { ref: ReturnType<typeof doc>; paid_amount: number; status: ContributionRequest['status'] }
+  >();
+
+  await commitLedgerEntries({
+    workspace: params.workspace,
+    entries: validAllocations.map((alloc) => ({
       workspace: params.workspace,
       cycle: params.cycle,
       actorMember: params.actor,
-      txType: 'CONTRIBUTION',
+      txType: 'CONTRIBUTION' as const,
       title: `Phân bổ sao kê ${params.item.provider}: ${params.item.sender_name}`,
-      notes: `Ref ngân hàng ${params.item.external_tx_id} · "${params.item.transfer_content}"`,
+      notes: `${alloc.request_id ? `[CONTRIB_REQ:${alloc.request_id}] ` : ''}Ref ngân hàng ${params.item.external_tx_id} · "${params.item.transfer_content}"`,
       payerMemberId: alloc.member_id,
       fundId: params.fundId,
       paymentAccountId: params.item.payment_account_id,
-      originalAmount: cleanAmt,
+      originalAmount: alloc.cleanAmt,
       originalCurrency: params.workspace.base_currency,
       exchangeRate: 1,
-      baseAmount: cleanAmt,
-      splitMode: 'NONE',
+      baseAmount: alloc.cleanAmt,
+      splitMode: 'NONE' as const,
       splits: [],
       forceApproved: true,
-    });
-    if (alloc.request_id) {
-      const req = params.contributionRequests.find((r) => r.id === alloc.request_id);
-      if (req) {
-        const currentPaid = paidByRequestId.get(req.id) ?? req.paid_amount;
-        const newPaid = currentPaid + cleanAmt;
-        paidByRequestId.set(req.id, newPaid);
-        await updateDoc(doc(db, 'workspaces', params.workspace.id, 'contribution_requests', req.id), {
-          paid_amount: newPaid,
-          status: newPaid >= req.expected_amount ? 'PAID' : 'PARTIAL',
+    })),
+    guard: async (transaction) => {
+      const unmatchedSnap = await transaction.get(unmatchedRef);
+      if (!unmatchedSnap.exists() || (unmatchedSnap.data() as UnmatchedIncoming).status !== 'UNMATCHED') {
+        throw new LedgerGuardError('Khoản chuyển khoản này đã được phân bổ trước đó.');
+      }
+
+      const uniqueReqIds = Array.from(
+        new Set(validAllocations.map((a) => a.request_id).filter((id): id is string => Boolean(id))),
+      );
+      const liveReqs = new Map<string, { ref: ReturnType<typeof doc>; data: ContributionRequest }>();
+      for (const reqId of uniqueReqIds) {
+        const ref = doc(db, 'workspaces', params.workspace.id, 'contribution_requests', reqId);
+        const snap = await transaction.get(ref);
+        if (!snap.exists()) {
+          throw new LedgerGuardError('Không tìm thấy yêu cầu đóng quỹ được chọn để phân bổ.');
+        }
+        liveReqs.set(reqId, { ref, data: snap.data() as ContributionRequest });
+      }
+
+      for (const alloc of validAllocations) {
+        if (!alloc.request_id) continue;
+        const entry = liveReqs.get(alloc.request_id);
+        if (!entry) continue;
+        const existingPatch = reqPatches.get(alloc.request_id);
+        const basePaid = existingPatch ? existingPatch.paid_amount : entry.data.paid_amount;
+        const nextPaid = basePaid + alloc.cleanAmt;
+        reqPatches.set(alloc.request_id, {
+          ref: entry.ref,
+          paid_amount: nextPaid,
+          status: nextPaid >= entry.data.expected_amount ? 'PAID' : 'PARTIAL',
         });
       }
-    }
-  }
-  await updateDoc(doc(db, 'workspaces', params.workspace.id, 'unmatched_incoming', params.item.id), {
-    status: 'ALLOCATED',
-    allocated_at: nowIso(),
+    },
+    extraWrites: (transaction) => {
+      for (const patch of reqPatches.values()) {
+        transaction.update(patch.ref, {
+          paid_amount: patch.paid_amount,
+          status: patch.status,
+        });
+      }
+      transaction.update(unmatchedRef, {
+        status: 'ALLOCATED',
+        allocated_at: nowIso(),
+      });
+    },
   });
 }
 

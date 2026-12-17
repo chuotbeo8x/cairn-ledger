@@ -122,7 +122,10 @@ vi.mock('../src/lib/dataStore.ts', () => ({
   },
 }));
 
-import { flushOfflineQueueToServer } from '../src/services/ledger/offlineAndSharingService';
+import {
+  flushOfflineQueueToServer,
+  resolveQuarantinedItem,
+} from '../src/services/ledger/offlineAndSharingService';
 import { OfflineSyncView } from '../src/views/OfflineSyncView';
 
 const ws: Workspace = {
@@ -295,5 +298,67 @@ describe('Offline queue idempotent client_tx_id sync & partial rejection reporti
     expect(queuedItems.has('off_bad_2')).toBe(true);
     expect(queuedItems.has('off_good_1')).toBe(false);
     expect(queuedItems.has('off_good_3')).toBe(false);
+  });
+
+  it('blocks flushOfflineQueueToServer, resolveQuarantinedItem, and OfflineSyncView actions when workspace is archived', async () => {
+    const archivedWs: Workspace = { ...ws, archived: true };
+    const queued = makeQueuedTx({ client_tx_id: 'off_arch_1' });
+    const quarantined = {
+      id: 'q_1',
+      workspace_id: ws.id,
+      target_cycle_id: 'cyc_closed',
+      client_tx_id: 'off_q_1',
+      title: 'Chi bị lệch kỳ',
+      tx_type: 'EXPENSE',
+      base_amount: 50000,
+      payer_member_id: 'SYSTEM_POOL',
+      fund_id: 'f_1',
+      payment_account_id: 'acc_1',
+      reason: 'Kỳ đã khóa',
+      status: 'QUARANTINED' as const,
+      created_at: '2026-12-10T10:00:00Z',
+    };
+
+    await expect(
+      flushOfflineQueueToServer({
+        workspace: archivedWs,
+        cycles: [openCycle],
+        queue: [queued],
+        actor: owner,
+      }),
+    ).rejects.toThrow(/lưu trữ/);
+
+    await expect(
+      resolveQuarantinedItem({
+        workspace: archivedWs,
+        quarantined,
+        action: 'DISCARD',
+        members: [owner],
+        actor: owner,
+      }),
+    ).rejects.toThrow(/lưu trữ/);
+
+    render(
+      <OfflineSyncView
+        workspace={archivedWs}
+        cycles={[openCycle]}
+        members={[owner]}
+        offlineQueue={[queued]}
+        syncQuarantine={[quarantined]}
+        actorMember={owner}
+        simulatedOffline={false}
+        onToggleSimulatedOffline={vi.fn()}
+        onRefreshQueue={vi.fn()}
+        onOpenComposer={vi.fn()}
+        lang="vi"
+        onToast={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('status').textContent).toContain('Quỹ này đã được lưu trữ');
+    expect(screen.queryByRole('button', { name: /\+ Ghi giao dịch/ })).toBeNull();
+    expect((screen.getByRole('button', { name: /Đồng bộ ngay/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /Chuyển sang/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /Hủy bỏ/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -10,6 +10,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit && oxlint src api tests && eslint --config eslint.config.js firestore.rules",
     "test": "vitest run --exclude tests/rules/** --exclude tests/e2e/**",
+    "test:matrix": "vitest run tests/matrix",
     "test:rules": "node scripts/runFirestoreRulesTests.mjs",
     "test:e2e": "playwright test",
     "test:all": "npm run lint && npm test && npm run test:rules && npm run build && npm run test:e2e",

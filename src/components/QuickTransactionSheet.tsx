@@ -489,6 +489,14 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
   const handleQuickSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+    if (workspace.archived) {
+      setError(
+        lang === 'vi'
+          ? 'Quỹ đã lưu trữ nên không thể ghi giao dịch mới.'
+          : 'This workspace is archived and read-only.',
+      );
+      return;
+    }
     if (!cycle) {
       setError(lang === 'vi' ? 'Chưa có chu kỳ mở.' : 'No open cycle.');
       return;
@@ -682,7 +690,7 @@ export const QuickTransactionSheet: React.FC<QuickTransactionSheetProps> = ({
     onOpenChange(false);
   }
 
-  if (hideDockedBar) return null;
+  if (hideDockedBar || workspace.archived) return null;
 
   return (
     <>

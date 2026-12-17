@@ -66,13 +66,14 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
   const platform = PlatformBridge.getPlatformInfo();
   const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
   const isAdminRole = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
+  const isArchived = Boolean(workspace.archived);
 
   const workspaceQueue = offlineQueue.filter((q) => q.workspace_id === workspace.id);
   const activeQuarantine = syncQuarantine.filter((q) => q.status === 'QUARANTINED');
   const openCycles = cycles.filter((c) => c.status === 'OPEN');
 
   const handleFlush = async () => {
-    if (syncing || !actorMember || workspaceQueue.length === 0) return;
+    if (syncing || isArchived || !actorMember || workspaceQueue.length === 0) return;
     if (simulatedOffline) {
       onToast(
         lang === 'vi'
@@ -113,6 +114,16 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {isArchived && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium"
+        >
+          {lang === 'vi'
+            ? 'Quỹ này đã được lưu trữ (chỉ đọc). Không thể ghi, đồng bộ hay xử lý hàng chờ ngoại tuyến.'
+            : 'This workspace is archived (read-only). Recording, syncing, or resolving offline entries is disabled.'}
+        </div>
+      )}
       {/* Offline Mode & Local Queue */}
       <section className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -160,18 +171,20 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenComposer}
-            className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            {lang === 'vi' ? '+ Ghi giao dịch' : '+ Record Entry'}
-          </button>
+          {!isArchived && (
+            <button
+              type="button"
+              onClick={onOpenComposer}
+              className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {lang === 'vi' ? '+ Ghi giao dịch' : '+ Record Entry'}
+            </button>
+          )}
 
           <button
             type="button"
             onClick={handleFlush}
-            disabled={syncing || workspaceQueue.length === 0 || simulatedOffline}
+            disabled={syncing || isArchived || workspaceQueue.length === 0 || simulatedOffline}
             className="min-h-[44px] px-4 rounded-xl bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40 inline-flex items-center gap-1.5"
           >
             <CloudUpload className="w-4 h-4" />
@@ -296,9 +309,9 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                   {openCycles[0] && (
                     <button
                       type="button"
-                      disabled={busyId === q.id}
+                      disabled={busyId === q.id || isArchived}
                       onClick={async () => {
-                        if (busyId || !actorMember) return;
+                        if (busyId || isArchived || !actorMember) return;
                         setBusyId(q.id);
                         try {
                           await resolveQuarantinedItem({
@@ -331,9 +344,9 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
                   {isAdminRole && origCycle && origCycle.status === 'SETTLING' && (
                     <button
                       type="button"
-                      disabled={busyId === q.id}
+                      disabled={busyId === q.id || isArchived}
                       onClick={async () => {
-                        if (busyId || !actorMember) return;
+                        if (busyId || isArchived || !actorMember) return;
                         setBusyId(q.id);
                         try {
                           await transitionCycleState({
@@ -366,9 +379,9 @@ export const OfflineSyncView: React.FC<OfflineSyncViewProps> = ({
 
                   <button
                     type="button"
-                    disabled={busyId === q.id}
+                    disabled={busyId === q.id || isArchived}
                     onClick={async () => {
-                      if (busyId || !actorMember) return;
+                      if (busyId || isArchived || !actorMember) return;
                       setBusyId(q.id);
                       try {
                         await resolveQuarantinedItem({

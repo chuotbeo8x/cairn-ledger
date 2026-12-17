@@ -79,6 +79,9 @@ export async function flushOfflineQueueToServer(params: {
   queue: OfflineQueuedTx[];
   actor: WorkspaceMember;
 }): Promise<{ synced: number; quarantined: number; failed: OfflineQueueFailure[] }> {
+  if (params.workspace.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể đồng bộ hàng chờ ngoại tuyến.');
+  }
   let synced = 0;
   let quarantined = 0;
   const failed: OfflineQueueFailure[] = [];
@@ -189,6 +192,9 @@ export async function resolveQuarantinedItem(params: {
   members: WorkspaceMember[];
   actor: WorkspaceMember;
 }): Promise<void> {
+  if (params.workspace.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể xử lý giao dịch ngoại tuyến.');
+  }
   if (params.action === 'MOVE_TO_CYCLE' && params.targetOpenCycle) {
     const qTxType = (params.quarantined.tx_type as TxType) || 'EXPENSE';
     let parsedMeta: Partial<OfflineQueuedTx> | null = null;

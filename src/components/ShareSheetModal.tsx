@@ -83,6 +83,7 @@ export interface ShareSheetModalProps {
   onClose: () => void;
   workspace: Workspace;
   cycle: Cycle | undefined;
+  cycles?: Cycle[];
   actorMember?: WorkspaceMember;
   members: WorkspaceMember[];
   accounts: PaymentAccount[];
@@ -103,6 +104,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
   onClose,
   workspace,
   cycle,
+  cycles,
   actorMember,
   members,
   accounts,
@@ -206,11 +208,37 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
     [cycle, members, contributionRequests],
   );
 
+  const cycleNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of cycles || []) {
+      map.set(c.id, c.name);
+    }
+    if (cycle && !map.has(cycle.id)) {
+      map.set(cycle.id, cycle.name);
+    }
+    return map;
+  }, [cycles, cycle]);
+
   const memberItems: ShareMemberItem[] = useMemo(() => {
     const map = new Map(members.map((m) => [m.id, m]));
     return metrics.member_positions.map((pos) => {
       const m = map.get(pos.member_id);
       const contribInfo = contribDueMap.get(pos.member_id);
+      const unpaidContributionItems =
+        contribInfo && contribInfo.items.length > 0
+          ? contribInfo.items.map((item) => ({
+              title: item.title,
+              remaining_amount: item.remainingAmount,
+              reference_code: item.referenceCode,
+              ...(item.carriedFromCycleId
+                ? {
+                    carried_from_cycle_name:
+                      cycleNameById.get(item.carriedFromCycleId) ||
+                      (lang === 'vi' ? 'kỳ trước' : 'previous cycle'),
+                  }
+                : {}),
+            }))
+          : undefined;
       return {
         member_id: pos.member_id,
         display_name: privacyMasked ? maskMemberName(pos.display_name) : pos.display_name,
@@ -219,13 +247,14 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
         expense_shares: pos.expense_shares,
         net_position: pos.net_position,
         unpaid_contribution_due: contribInfo?.unpaidAmount || 0,
+        ...(unpaidContributionItems ? { unpaid_contribution_items: unpaidContributionItems } : {}),
         reference_code:
           contribInfo?.referenceCode || `${cycle?.code || 'QUY'} ${pos.member_id.slice(-4).toUpperCase()}`,
         claim_token: m?.claim_token || '',
         member_kind: pos.member_kind,
       };
     });
-  }, [metrics.member_positions, members, contribDueMap, cycle, privacyMasked]);
+  }, [metrics.member_positions, members, contribDueMap, cycleNameById, lang, cycle, privacyMasked]);
 
   const rawMemberNameMap = useMemo(() => {
     const map = new Map<string, string>();

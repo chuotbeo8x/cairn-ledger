@@ -1726,10 +1726,20 @@ export function computeContributionRequestDueDate(
   return target;
 }
 
+export interface UnpaidContributionItem {
+  id: string;
+  title: string;
+  remainingAmount: number;
+  referenceCode: string;
+  carriedFromCycleId?: string;
+  dueDate?: string;
+}
+
 export interface UnpaidContributionSummary {
   unpaidAmount: number;
   unpaidCount: number;
   referenceCode: string;
+  items: UnpaidContributionItem[];
 }
 
 /**
@@ -1746,12 +1756,22 @@ export function computeUnpaidContributionSummary(params: {
   const resolveMember = createMemberIdResolver(params.members);
   const unpaidRefByMember = new Map<string, string>();
   const anyRefByMember = new Map<string, string>();
+  const rawItemsByMember = new Map<
+    string,
+    Array<{ item: UnpaidContributionItem; createdAt: string; index: number }>
+  >();
+  let itemSeq = 0;
 
   for (const req of params.contributionRequests) {
     if (req.cycle_id !== params.cycle.id) continue;
     const memberId = resolveMember(req.member_id);
     if (!memberId) continue;
-    const existing = map.get(memberId) || { unpaidAmount: 0, unpaidCount: 0, referenceCode: '' };
+    const existing = map.get(memberId) || {
+      unpaidAmount: 0,
+      unpaidCount: 0,
+      referenceCode: '',
+      items: [],
+    };
     if (req.reference_code && !anyRefByMember.has(memberId)) {
       anyRefByMember.set(memberId, req.reference_code);
     }
@@ -1760,6 +1780,24 @@ export function computeUnpaidContributionSummary(params: {
       if (remaining > 0) {
         existing.unpaidAmount += remaining;
         existing.unpaidCount += 1;
+        const carriedFromCycleId =
+          req.carried_from_cycle_id && req.carried_from_cycle_id !== req.cycle_id
+            ? req.carried_from_cycle_id
+            : undefined;
+        const list = rawItemsByMember.get(memberId) || [];
+        list.push({
+          item: {
+            id: req.id,
+            title: (req.title || '').trim(),
+            remainingAmount: remaining,
+            referenceCode: req.reference_code || '',
+            ...(carriedFromCycleId ? { carriedFromCycleId } : {}),
+            ...(req.due_date ? { dueDate: req.due_date } : {}),
+          },
+          createdAt: req.created_at || '',
+          index: itemSeq++,
+        });
+        rawItemsByMember.set(memberId, list);
       }
       if (req.reference_code && !unpaidRefByMember.has(memberId)) {
         unpaidRefByMember.set(memberId, req.reference_code);
@@ -1770,6 +1808,27 @@ export function computeUnpaidContributionSummary(params: {
 
   for (const [memberId, entry] of map.entries()) {
     entry.referenceCode = unpaidRefByMember.get(memberId) || anyRefByMember.get(memberId) || '';
+    const rawItems = rawItemsByMember.get(memberId);
+    if (rawItems && rawItems.length > 0) {
+      rawItems.sort((a, b) => {
+        const aCarried = a.item.carriedFromCycleId ? 0 : 1;
+        const bCarried = b.item.carriedFromCycleId ? 0 : 1;
+        if (aCarried !== bCarried) return aCarried - bCarried;
+
+        const aDue = a.item.dueDate || '';
+        const bDue = b.item.dueDate || '';
+        if (aDue && bDue && aDue !== bDue) return aDue.localeCompare(bDue);
+        if (aDue !== bDue) return aDue ? -1 : 1;
+
+        if (a.createdAt && b.createdAt && a.createdAt !== b.createdAt) {
+          return a.createdAt.localeCompare(b.createdAt);
+        }
+        if (a.createdAt !== b.createdAt) return a.createdAt ? -1 : 1;
+
+        return a.index - b.index;
+      });
+      entry.items = rawItems.map((r) => r.item);
+    }
   }
   return map;
 }

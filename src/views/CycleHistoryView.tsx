@@ -28,6 +28,7 @@ import {
   formatCurrency,
   formatDate,
   generateCycleCodeFromName,
+  getEffectiveWorkspaceRole,
   suggestNextCycleInfo,
 } from '../core/ledgerMath.ts';
 import {
@@ -117,15 +118,21 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
   useEscapeKey(showCreateModal && !creating, () => setShowCreateModal(false));
   useEscapeKey(showPersonalCloseModal && !personalBusy, () => setShowPersonalCloseModal(false));
 
+  const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
   const canManageCycles =
     !workspace.archived &&
-    (actorMember?.base_role === 'OWNER' || actorMember?.base_role === 'ADMIN');
+    (effectiveRole === 'OWNER' || effectiveRole === 'ADMIN');
 
   const isGroupOrOrg = workspace.mode !== 'PERSONAL';
 
-  // Reset pagination & per-workspace hydrated cache when workspace changes
+  // Reset pagination, filters, modals & per-workspace hydrated cache when workspace changes
   useEffect(() => {
     setPage(1);
+    setQuery('');
+    setStatusFilter('ALL');
+    setYearFilter('ALL');
+    setShowCreateModal(false);
+    setShowPersonalCloseModal(false);
     setHydratedSummaries({});
     setLoadingCycleIds({});
   }, [workspace.id]);
@@ -558,6 +565,16 @@ export const CycleHistoryView: React.FC<CycleHistoryViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {workspace.archived && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium"
+        >
+          {lang === 'vi'
+            ? 'Quỹ này đã được lưu trữ (chỉ đọc). Không thể mở kỳ mới hay chốt kỳ.'
+            : 'This workspace is archived (read-only). Creating or closing cycles is disabled.'}
+        </div>
+      )}
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1 min-w-0">

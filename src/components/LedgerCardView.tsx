@@ -20,7 +20,7 @@ import {
   Workspace,
   WorkspaceMember,
 } from '../types/ledger.ts';
-import { formatCurrency } from '../core/ledgerMath.ts';
+import { formatCurrency, getEffectiveWorkspaceRole } from '../core/ledgerMath.ts';
 import { LedgerDateGroup } from '../core/ledgerDateGroups.ts';
 import { useDict } from '../i18n/translations.ts';
 
@@ -59,7 +59,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
   collapsedDates,
   onToggleDateGroup,
   workspace,
-  cycle: _cycle,
+  cycle,
   actorMember,
   lang,
   expandedId,
@@ -106,6 +106,11 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
     return t.txTypes[txType];
   };
 
+  const canCreateTx =
+    !workspace.archived &&
+    cycle?.status === 'OPEN' &&
+    getEffectiveWorkspaceRole(workspace, actorMember) !== 'VIEWER';
+
   if (dateGroups.length === 0) {
     return (
       <div className="bg-white border border-slate-200/95 shadow-xs rounded-2xl py-12 px-6 text-center space-y-3">
@@ -124,7 +129,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
           >
             {lang === 'vi' ? 'Xóa bộ lọc' : 'Reset Filters'}
           </button>
-        ) : (
+        ) : canCreateTx ? (
           <button
             type="button"
             onClick={onOpenComposer}
@@ -132,7 +137,7 @@ export const LedgerCardView: React.FC<LedgerCardViewProps> = ({
           >
             {t.common.logFirstEntry}
           </button>
-        )}
+        ) : null}
       </div>
     );
   }

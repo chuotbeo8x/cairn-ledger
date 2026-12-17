@@ -50,8 +50,15 @@ function buildMemberSubGroupPatch(
     : { sub_group_id: normalized[0] || '' };
 }
 
+function assertActiveWorkspaceForMembers(workspace?: Pick<Workspace, 'archived'>): void {
+  if (workspace?.archived) {
+    throw new Error('Quỹ đã lưu trữ nên không thể thay đổi thành viên hoặc nhóm con.');
+  }
+}
+
 export async function addWorkspaceMember(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   displayName: string;
   memberKind: MemberKind;
   baseRole: BaseRole;
@@ -63,6 +70,7 @@ export async function addWorkspaceMember(params: {
   paymentAccountNo?: string;
   actor: WorkspaceMember;
 }): Promise<WorkspaceMember> {
+  assertActiveWorkspaceForMembers(params.workspace);
   const id = generateId('mem');
   const now = nowIso();
   const secretToken = params.memberKind === 'REAL' ? '' : generateToken(14);
@@ -123,6 +131,7 @@ export async function addWorkspaceMember(params: {
  */
 export async function mergeVirtualMemberIntoReal(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   sourceMember: WorkspaceMember;
   targetMember: WorkspaceMember;
   contributionRequests: ContributionRequest[];
@@ -130,6 +139,7 @@ export async function mergeVirtualMemberIntoReal(params: {
   recurringRules?: RecurringRule[];
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForMembers(params.workspace);
   if (params.sourceMember.id === params.targetMember.id) {
     throw new Error('Không thể gộp cùng một thành viên.');
   }
@@ -218,10 +228,12 @@ export async function mergeVirtualMemberIntoReal(params: {
 
 export async function setMemberLifecycleStatus(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   member: WorkspaceMember;
   status: 'ACTIVE' | 'EXITED';
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForMembers(params.workspace);
   if (params.status === 'EXITED' && params.member.base_role === 'OWNER') {
     throw new Error('Không thể đánh dấu Chủ quỹ rời nhóm. Hãy chuyển quyền Chủ quỹ trước.');
   }
@@ -281,9 +293,11 @@ export function buildAnonymizedMemberLabel(memberId: string): string {
 
 export async function anonymizeMemberAccount(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   member: WorkspaceMember;
   actor: WorkspaceMember;
 }): Promise<string> {
+  assertActiveWorkspaceForMembers(params.workspace);
   if (params.member.base_role === 'OWNER') {
     throw new Error('Không thể ẩn danh Chủ quỹ hiện tại. Hãy chuyển quyền Chủ quỹ trước.');
   }
@@ -373,6 +387,7 @@ export async function updateMemberProfile(params: {
 
 export async function updateWorkspaceMember(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   member: WorkspaceMember;
   displayName: string;
   baseRole: BaseRole;
@@ -385,6 +400,7 @@ export async function updateWorkspaceMember(params: {
   paymentAccountName?: string;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForMembers(params.workspace);
   const cleanName = params.displayName.trim().slice(0, 120);
   if (!cleanName) throw new Error('Tên thành viên không được để trống.');
   const cleanWeight = Math.min(100, Math.max(0.1, Number(params.defaultWeight) || 1));
@@ -445,9 +461,11 @@ export async function updateWorkspaceMember(params: {
 
 export async function deleteWorkspaceMember(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   member: WorkspaceMember;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForMembers(params.workspace);
   if (params.member.base_role === 'OWNER') {
     throw new Error('Không thể xóa Chủ quỹ. Hãy chuyển quyền Chủ quỹ trước.');
   }
@@ -522,6 +540,7 @@ export async function deleteWorkspaceMember(params: {
 
 export async function addSubGroup(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   name: string;
   kind: SubGroupKind;
   leaderMemberId: string;
@@ -530,6 +549,7 @@ export async function addSubGroup(params: {
   allMembers?: WorkspaceMember[];
   actor: WorkspaceMember;
 }): Promise<SubGroup> {
+  assertActiveWorkspaceForMembers(params.workspace);
   const id = generateId('sg');
   const sg: SubGroup = {
     id,
@@ -594,11 +614,13 @@ export async function addSubGroup(params: {
 
 export async function assignSubGroupMembers(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   subGroup: SubGroup;
   memberIds: string[];
   allMembers: WorkspaceMember[];
   actor: WorkspaceMember;
 }): Promise<{ addedCount: number; removedCount: number }> {
+  assertActiveWorkspaceForMembers(params.workspace);
   const nextSet = new Set(params.memberIds.filter(Boolean));
   let addedCount = 0;
   let removedCount = 0;
@@ -657,12 +679,14 @@ export async function assignSubGroupMembers(params: {
 
 export async function updateSubGroup(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   subGroup: SubGroup;
   name: string;
   leaderMemberId: string;
   budgetCap: number;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForMembers(params.workspace);
   const cleanName = params.name.trim().slice(0, 120);
   if (!cleanName) throw new Error('Tên nhóm con không được để trống.');
   const cleanCap = Math.max(0, Math.round(Number(params.budgetCap) || 0));
@@ -690,9 +714,11 @@ export async function updateSubGroup(params: {
 
 export async function deleteSubGroup(params: {
   workspaceId: string;
+  workspace?: Pick<Workspace, 'archived'>;
   subGroup: SubGroup;
   actor: WorkspaceMember;
 }): Promise<void> {
+  assertActiveWorkspaceForMembers(params.workspace);
   const path = `workspaces/${params.workspaceId}/sub_groups/${params.subGroup.id}`;
   try {
     const [memSnap, fundSnap] = await Promise.all([

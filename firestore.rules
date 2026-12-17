@@ -1308,13 +1308,13 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(subGroupId) &&
           isValidSubGroup(incoming(), workspaceId) && incoming().id == subGroupId &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(subGroupId) &&
           isValidSubGroup(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'leader_member_id', 'budget_cap']) &&
-          isWorkspaceAdmin(workspaceId);
-        allow delete: if isValidId(workspaceId) && isValidId(subGroupId) && isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(subGroupId) && isActiveWorkspaceAdmin(workspaceId);
       }
 
       match /members/{memberId} {
@@ -1322,7 +1322,7 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(memberId) &&
           isValidMember(incoming(), workspaceId) && incoming().id == memberId && (
-            isWorkspaceAdmin(workspaceId) ||
+            isActiveWorkspaceAdmin(workspaceId) ||
             // Atomic Quick Join self-registration verified against active workspace join_token
             (isSignedIn() &&
               memberId == 'mem_join_' + request.auth.uid &&
@@ -1449,7 +1449,8 @@ service cloud.firestore {
           let wsSnap = getWorkspace(workspaceId);
           let wsData = wsSnap.data;
           let diffKeys = incomingData.diff(existingData).affectedKeys();
-          return wsSnap != null && (
+          return wsSnap != null &&
+            (!('archived' in wsData) || wsData.archived != true) && (
             canAdminUpdateMember(existingData, incomingData, wsData, diffKeys) ||
             (existingData.user_id == request.auth.uid && canSelfUpdateMember(existingData, incomingData, wsData, diffKeys)) ||
             (existingData.status == 'ACTIVE' && 'email' in existingData && canEmailAutoLinkMember(existingData, incomingData, wsData, diffKeys)) ||
@@ -1461,7 +1462,7 @@ service cloud.firestore {
         allow update: if isSignedIn() && canUpdateMember(existing(), incoming());
         allow delete: if isValidId(workspaceId) && isValidId(memberId) && (
           isRestoringWorkspaceOwner(workspaceId) ||
-          (existing().base_role != 'OWNER' && isWorkspaceAdmin(workspaceId))
+          (existing().base_role != 'OWNER' && isActiveWorkspaceAdmin(workspaceId))
         );
       }
 
@@ -1471,13 +1472,13 @@ service cloud.firestore {
         allow list: if isWorkspaceAdmin(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(memberId) &&
           isValidMemberSecret(incoming(), workspaceId, memberId) &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(memberId) &&
           isValidMemberSecret(incoming(), workspaceId, memberId) &&
           incoming().created_at == existing().created_at &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow delete: if isValidId(workspaceId) && isValidId(memberId) && (
-          isWorkspaceAdmin(workspaceId) ||
+          isActiveWorkspaceAdmin(workspaceId) ||
           (isSignedIn() && (
             resource == null ||
             (getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(memberId)).data.user_id == request.auth.uid &&
@@ -1491,13 +1492,13 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(fundId) &&
           isValidFund(incoming(), workspaceId) && incoming().id == fundId &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(fundId) &&
           isValidFund(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'budget_cap', 'sub_group_id', 'is_active']) &&
-          isWorkspaceAdmin(workspaceId);
-        allow delete: if isValidId(workspaceId) && isValidId(fundId) && isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(fundId) && isActiveWorkspaceAdmin(workspaceId);
       }
 
       match /fund_permissions/{permId} {
@@ -1505,13 +1506,13 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(permId) &&
           isValidFundPermission(incoming(), workspaceId) && incoming().id == permId &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(permId) &&
           isValidFundPermission(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['role']) &&
-          isWorkspaceAdmin(workspaceId);
-        allow delete: if isValidId(workspaceId) && isValidId(permId) && isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(permId) && isActiveWorkspaceAdmin(workspaceId);
       }
 
       match /payment_accounts/{accountId} {
@@ -1519,13 +1520,13 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(accountId) &&
           isValidPaymentAccount(incoming(), workspaceId) && incoming().id == accountId &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(accountId) &&
           isValidPaymentAccount(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'bank_bin', 'bank_name', 'account_number', 'account_holder', 'opening_balance']) &&
-          isWorkspaceAdmin(workspaceId);
-        allow delete: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(accountId) && isActiveWorkspaceAdmin(workspaceId);
       }
 
       match /cycles/{cycleId} {
@@ -1533,11 +1534,11 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(cycleId) &&
           isValidCycle(incoming(), workspaceId) && incoming().id == cycleId &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(cycleId) &&
           isValidCycle(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
-          isWorkspaceAdmin(workspaceId) && (
+          isActiveWorkspaceAdmin(workspaceId) && (
             (existing().status != 'CLOSED' &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'name', 'status', 'settlement_mode', 'rollover_mode',
@@ -1774,13 +1775,13 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(itemId) &&
           isValidUnmatchedIncoming(incoming(), workspaceId) && incoming().id == itemId &&
-          canWorkspaceWrite(workspaceId);
+          isActiveWorkspaceWriter(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(itemId) &&
           isValidUnmatchedIncoming(incoming(), workspaceId) &&
           existing().status == 'UNMATCHED' &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'allocated_at']) &&
-          canWorkspaceWrite(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow delete: if isValidId(workspaceId) && isValidId(itemId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
@@ -1789,13 +1790,13 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(itemId) &&
           isValidSettlementItem(incoming(), workspaceId) && incoming().id == itemId &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(itemId) &&
           isValidSettlementItem(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paid_at', 'from_member_id', 'to_member_id']) &&
-          isWorkspaceAdmin(workspaceId);
-        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isActiveWorkspaceAdmin(workspaceId);
       }
 
       match /overdue_debts/{debtId} {
@@ -1803,12 +1804,12 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(debtId) &&
           isValidOverdueDebt(incoming(), workspaceId) && incoming().id == debtId &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(debtId) &&
           isValidOverdueDebt(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'settled_at']) &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow delete: if isValidId(workspaceId) && isValidId(debtId) && isRestoringWorkspaceOwner(workspaceId);
       }
 
@@ -1817,12 +1818,12 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(qId) &&
           isValidSyncQuarantine(incoming(), workspaceId) && incoming().id == qId &&
-          canWorkspaceWrite(workspaceId);
+          isActiveWorkspaceWriter(workspaceId);
         allow update: if isValidId(workspaceId) && isValidId(qId) &&
           isValidSyncQuarantine(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
-          isWorkspaceAdmin(workspaceId);
+          isActiveWorkspaceAdmin(workspaceId);
         allow delete: if false;
       }
 
@@ -1878,10 +1879,10 @@ service cloud.firestore {
         return isRestoringWorkspaceOwner(workspaceId) || (
           isValidId(existingData.transaction_id) &&
           exists(txPath) && (
-            (txAfter.status == 'REJECTED' && canWorkspaceWrite(workspaceId)) ||
+            (txAfter.status == 'REJECTED' && isActiveWorkspaceWriter(workspaceId)) ||
             (txAfter.status == 'PENDING' && (
-              isWorkspaceAdmin(workspaceId) ||
-              (canWorkspaceWrite(workspaceId) && txAfter.created_by_uid == request.auth.uid)
+              isActiveWorkspaceAdmin(workspaceId) ||
+              (isActiveWorkspaceWriter(workspaceId) && txAfter.created_by_uid == request.auth.uid)
             ))
           )
         );
@@ -1892,7 +1893,7 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(einvoiceKey) &&
           isValidEInvoiceLock(incoming(), workspaceId) && incoming().id == einvoiceKey &&
-          canWorkspaceWrite(workspaceId);
+          isActiveWorkspaceWriter(workspaceId);
         allow update: if false;
         allow delete: if isValidId(workspaceId) && isValidId(einvoiceKey) &&
           canDeleteEInvoiceLock(workspaceId, existing());
@@ -1922,7 +1923,7 @@ service cloud.firestore {
           incomingData.workspace_id == existingData.workspace_id &&
           incomingData.parent_transaction_id == existingData.parent_transaction_id &&
           incomingData.created_at == existingData.created_at &&
-          canWorkspaceWrite(workspaceId) &&
+          isActiveWorkspaceWriter(workspaceId) &&
           'total_amount' in existingData &&
           'total_amount' in incomingData &&
           incomingData.total_amount <= get(parentPath).data.base_amount &&
@@ -1943,7 +1944,7 @@ service cloud.firestore {
         let childBefore = get(childPath).data;
         let childAfter = getAfter(childPath).data;
         return isRestoringWorkspaceOwner(workspaceId) || (
-          canWorkspaceWrite(workspaceId) &&
+          isActiveWorkspaceWriter(workspaceId) &&
           (!('approved_amount' in existingData) || existingData.approved_amount == 0) &&
           isValidId(existingData.transaction_id) &&
           exists(childPath) &&
@@ -1960,7 +1961,7 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(parentTxId) &&
           isValidReversalLock(incoming(), workspaceId) && incoming().id == parentTxId &&
-          canWorkspaceWrite(workspaceId) &&
+          isActiveWorkspaceWriter(workspaceId) &&
           exists(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(parentTxId)) &&
           (!('total_amount' in incoming()) ||
             incoming().total_amount <= get(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(parentTxId)).data.base_amount);
@@ -1976,7 +1977,7 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId) && resource.data.workspace_id == workspaceId;
         allow create: if isValidId(workspaceId) && isValidId(extKey) &&
           isValidProcessedBankTx(incoming(), workspaceId) && incoming().id == extKey &&
-          canWorkspaceWrite(workspaceId);
+          isActiveWorkspaceWriter(workspaceId);
         allow update, delete: if false;
       }
 

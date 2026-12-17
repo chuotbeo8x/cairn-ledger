@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -91,6 +91,9 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   const effectiveRole = getEffectiveWorkspaceRole(workspace, actorMember);
   const isAdmin = effectiveRole === 'OWNER' || effectiveRole === 'ADMIN';
   const canWrite = effectiveRole !== 'VIEWER';
+  const isArchived = Boolean(workspace.archived);
+  const canAdminWrite = isAdmin && !isArchived;
+  const canMemberWrite = canWrite && !isArchived;
 
   // Contribution call creation (collapsed by default for cleaner layout)
   const [showIssueForm, setShowIssueForm] = useState(false);
@@ -155,6 +158,37 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
       onRequestAllHistory?.(false);
     };
   }, [onRequestAllHistory]);
+
+  // Reset workspace-scoped forms, selections, and transient modals when switching workspaces
+  useEffect(() => {
+    setShowIssueForm(false);
+    setCallTitle('');
+    setQrReq(null);
+    setAllocItem(null);
+    setAllocRows([]);
+    setWhResult('');
+    setCsvFileName('');
+    setCsvHeaders([]);
+    setCsvRows([]);
+    setShowCsvMapping(false);
+  }, [workspace.id]);
+
+  const prevWorkspaceIdRef = useRef(workspace.id);
+  useEffect(() => {
+    const switchedWorkspace = prevWorkspaceIdRef.current !== workspace.id;
+    prevWorkspaceIdRef.current = workspace.id;
+    const firstFundId = funds[0]?.id || '';
+    const firstAccId = accounts[0]?.id || '';
+    setCallFundId((prev) =>
+      !switchedWorkspace && prev && funds.some((f) => f.id === prev) ? prev : firstFundId,
+    );
+    setAllocFundId((prev) =>
+      !switchedWorkspace && prev && funds.some((f) => f.id === prev) ? prev : firstFundId,
+    );
+    setWhAccountId((prev) =>
+      !switchedWorkspace && prev && accounts.some((a) => a.id === prev) ? prev : firstAccId,
+    );
+  }, [workspace.id, funds, accounts]);
 
   const cycleById = useMemo(() => new Map(cycles.map((c) => [c.id, c])), [cycles]);
 
@@ -227,7 +261,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
 
   const handleIssueCall = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy || !isAdmin || !actorMember || !cycle || !callTitle.trim()) return;
+    if (busy || !canAdminWrite || !actorMember || !cycle || !callTitle.trim()) return;
     setBusy(true);
     try {
       const count = await issueContributionCall({
@@ -259,7 +293,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
 
   const handleSimulateWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy || !actorMember || !cycle) return;
+    if (busy || !canAdminWrite || !actorMember || !cycle) return;
     setBusy(true);
     setWhResult('');
     try {
@@ -287,13 +321,14 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   };
 
   const openAllocator = (item: UnmatchedIncoming) => {
+    if (!canAdminWrite) return;
     setAllocItem(item);
     const first = activeMembers[0]?.id || '';
     setAllocRows([{ member_id: first, amount: item.amount, request_id: '' }]);
   };
 
   const handleCommitAllocation = async () => {
-    if (busy || !isAdmin || !allocItem || !actorMember || !cycle) return;
+    if (busy || !canAdminWrite || !allocItem || !actorMember || !cycle) return;
     setBusy(true);
     try {
       await allocateUnmatchedIncoming({
@@ -319,6 +354,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   };
 
   const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canAdminWrite) return;
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -358,7 +394,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
   }, [csvRows, colRef, colDate, colAmount, colDesc, colSender]);
 
   const handleImportCsvRows = async () => {
-    if (busy || !actorMember || !cycle || csvRows.length === 0) return;
+    if (busy || !canAdminWrite || !actorMember || !cycle || csvRows.length === 0) return;
     localStorage.setItem(MAPPING_STORAGE_KEY, JSON.stringify({ colRef, colDate, colAmount, colDesc, colSender }));
     setBusy(true);
     let matchedCount = 0;
@@ -440,6 +476,17 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {isArchived && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium"
+        >
+          {lang === 'vi'
+            ? 'Quỹ này đã được lưu trữ (chỉ đọc). Không thể tạo đợt thu, xác nhận đóng quỹ hay đối soát sao kê.'
+            : 'This workspace is archived (read-only). Contribution calls, confirmations, and bank reconciliation are disabled.'}
+        </div>
+      )}
+
       {/* Compact Header Strip: Tabs + Quick Stats */}
       <div className="bg-white border border-slate-200/95 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto">
@@ -549,7 +596,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                   </button>
                 </div>
 
-                {isAdmin && cycle?.status === 'OPEN' && (
+                {canAdminWrite && cycle?.status === 'OPEN' && (
                   <button
                     type="button"
                     onClick={() => setShowIssueForm((v) => !v)}
@@ -567,7 +614,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             </div>
 
             {/* Collapsible Create Contribution Call Form */}
-            {showIssueForm && cycle?.status === 'OPEN' && (
+            {showIssueForm && canAdminWrite && cycle?.status === 'OPEN' && (
               <form
                 onSubmit={handleIssueCall}
                 className="p-4 bg-slate-50/80 border-b border-slate-200/80 space-y-3"
@@ -635,7 +682,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
             )}
 
             {/* Legacy Unpaid Cleanup Banner */}
-            {staleUnpaid.length > 0 && isAdmin && (
+            {staleUnpaid.length > 0 && canAdminWrite && (
               <div className="px-4 py-2.5 bg-amber-50/80 border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-amber-900">
                   {lang === 'vi'
@@ -651,6 +698,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       const count = await resolveHistoricalContributionRequests(
                         workspace.id,
                         staleUnpaid.map((r) => r.id),
+                        workspace,
                       );
                       onToast(
                         lang === 'vi'
@@ -768,7 +816,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                           {!isAdmin &&
                             (req.status === 'UNPAID' || req.status === 'PARTIAL') &&
                             isReqCycleOpen &&
-                            canWrite &&
+                            canMemberWrite &&
                             req.member_id === actorMember?.id && (
                               <button
                                 type="button"
@@ -790,6 +838,8 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                                         ? 'Đã báo đã CK — chờ xác nhận.'
                                         : 'Marked as sent.',
                                     );
+                                  } catch (err) {
+                                    onToast((err as Error).message);
                                   } finally {
                                     setBusy(false);
                                   }
@@ -799,7 +849,7 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                                 {lang === 'vi' ? 'Đã CK' : 'Sent'}
                               </button>
                             )}
-                          {req.status !== 'PAID' && isReqCycleOpen && isAdmin && (
+                          {req.status !== 'PAID' && isReqCycleOpen && canAdminWrite && (
                             <button
                               type="button"
                               disabled={busy}
@@ -833,14 +883,18 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                               <span>{lang === 'vi' ? 'Thu đủ' : 'Paid'}</span>
                             </button>
                           )}
-                          {req.status !== 'PAID' && !isReqCycleOpen && isAdmin && (
+                          {req.status !== 'PAID' && !isReqCycleOpen && canAdminWrite && (
                             <button
                               type="button"
                               disabled={busy}
                               onClick={async () => {
                                 setBusy(true);
                                 try {
-                                  await resolveHistoricalContributionRequests(workspace.id, [req.id]);
+                                  await resolveHistoricalContributionRequests(
+                                    workspace.id,
+                                    [req.id],
+                                    workspace,
+                                  );
                                   onToast(
                                     lang === 'vi'
                                       ? 'Đã đóng yêu cầu kỳ cũ.'
@@ -1008,14 +1062,16 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       {u.provider} · {formatDate(u.created_at)} · &ldquo;{u.transfer_content}&rdquo;
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openAllocator(u)}
-                    className="min-h-[38px] px-3 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    <Split className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'Phân bổ' : 'Assign'}</span>
-                  </button>
+                  {canAdminWrite && (
+                    <button
+                      type="button"
+                      onClick={() => openAllocator(u)}
+                      className="min-h-[38px] px-3 rounded-lg bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <Split className="w-3.5 h-3.5" />
+                      <span>{lang === 'vi' ? 'Phân bổ' : 'Assign'}</span>
+                    </button>
+                  )}
                 </div>
               ))}
               {activeUnmatched.length === 0 && (
@@ -1208,11 +1264,13 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                       : 'Map Columns'}
                 </button>
               )}
-              <label className="h-9 px-3.5 rounded-lg bg-brand text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-hover">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{csvFileName ? (lang === 'vi' ? 'Chọn file khác' : 'Replace') : lang === 'vi' ? 'Chọn file' : 'Upload'}</span>
-                <input type="file" accept=".csv,.xlsx" onChange={handleCsvUpload} className="hidden" />
-              </label>
+              {canAdminWrite && (
+                <label className="h-9 px-3.5 rounded-lg bg-brand text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-brand-hover">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{csvFileName ? (lang === 'vi' ? 'Chọn file khác' : 'Replace') : lang === 'vi' ? 'Chọn file' : 'Upload'}</span>
+                  <input type="file" accept=".csv,.xlsx" onChange={handleCsvUpload} className="hidden" />
+                </label>
+              )}
             </div>
           </div>
 
@@ -1293,9 +1351,9 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
               <div className="flex justify-end">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || isArchived}
                   onClick={handleImportCsvRows}
-                  className="min-h-[38px] px-4 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                  className="min-h-[38px] px-4 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-40"
                 >
                   {busy
                     ? '...'
@@ -1399,8 +1457,8 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
 
           <button
             type="submit"
-            disabled={busy}
-            className="h-9 px-4 rounded-lg bg-brand text-white text-xs font-semibold hover:bg-brand-hover"
+            disabled={busy || !canAdminWrite}
+            className="h-9 px-4 rounded-lg bg-brand text-white text-xs font-semibold hover:bg-brand-hover disabled:opacity-40"
           >
             {busy ? '...' : lang === 'vi' ? 'Gửi thử giao dịch' : 'Send Test Transfer'}
           </button>

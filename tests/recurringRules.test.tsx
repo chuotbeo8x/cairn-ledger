@@ -507,17 +507,112 @@ describe('Recurring math helpers & overdue advancement', () => {
       unpaidAmount: 0,
       unpaidCount: 0,
       referenceCode: 'M01',
+      items: [],
     });
     expect(summary.get('m_2')).toEqual({
       unpaidAmount: 700000,
       unpaidCount: 2,
       referenceCode: 'D2 M02',
+      items: [
+        {
+          id: 'r2',
+          title: 'Thu quỹ tháng 12',
+          remainingAmount: 400000,
+          referenceCode: 'M02',
+          dueDate: '2026-12-15',
+        },
+        {
+          id: 'r1',
+          title: 'Thu quỹ tháng 12',
+          remainingAmount: 300000,
+          referenceCode: 'D2 M02',
+          dueDate: '2026-12-15',
+        },
+      ],
     });
 
     expect(getMemberAmountDue(0, 500000)).toBe(500000);
     expect(getMemberAmountDue(-800000, 500000)).toBe(800000);
     expect(getMemberAmountDue(-200000, 500000)).toBe(500000);
     expect(getMemberAmountDue(300000, 500000)).toBe(500000);
+  });
+
+  it('computeUnpaidContributionSummary sorts carried-over items first, then due_date, then created_at', () => {
+    const m2 = makeMember('m_2', { display_name: 'Bình' });
+    const reqs: ContributionRequest[] = [
+      makeReq({
+        id: 'curr_later',
+        member_id: 'm_2',
+        title: 'Quỹ tháng 12 đợt 2',
+        reference_code: 'T12 D2 M02',
+        expected_amount: 200000,
+        due_date: '2026-12-20',
+        created_at: '2026-12-01T00:00:00Z',
+      }),
+      makeReq({
+        id: 'curr_sooner',
+        member_id: 'm_2',
+        title: 'Quỹ tháng 12 đợt 1',
+        reference_code: 'T12 D1 M02',
+        expected_amount: 300000,
+        due_date: '2026-12-10',
+        created_at: '2026-12-05T00:00:00Z',
+        carried_from_cycle_id: 'cyc_1', // same as cycle_id, should not be treated as carried
+      }),
+      makeReq({
+        id: 'carried_old',
+        member_id: 'm_2',
+        title: 'Quỹ tháng 11',
+        reference_code: 'T11 D1 M02',
+        expected_amount: 500000,
+        paid_amount: 200000,
+        status: 'PARTIAL',
+        due_date: '2026-12-25',
+        created_at: '2026-11-05T00:00:00Z',
+        carried_from_cycle_id: 'cyc_0',
+      }),
+      makeReq({
+        id: 'zero_rem',
+        member_id: 'm_2',
+        title: 'Zero remaining',
+        expected_amount: 100000,
+        paid_amount: 100000,
+        status: 'VERIFYING',
+      }),
+    ];
+
+    const summary = computeUnpaidContributionSummary({
+      cycle: makeCycle({ id: 'cyc_1' }),
+      members: [m2],
+      contributionRequests: reqs,
+    });
+    const entry = summary.get('m_2');
+    expect(entry?.unpaidAmount).toBe(800000);
+    expect(entry?.unpaidCount).toBe(3);
+    expect(entry?.items).toEqual([
+      {
+        id: 'carried_old',
+        title: 'Quỹ tháng 11',
+        remainingAmount: 300000,
+        referenceCode: 'T11 D1 M02',
+        carriedFromCycleId: 'cyc_0',
+        dueDate: '2026-12-25',
+      },
+      {
+        id: 'curr_sooner',
+        title: 'Quỹ tháng 12 đợt 1',
+        remainingAmount: 300000,
+        referenceCode: 'T12 D1 M02',
+        dueDate: '2026-12-10',
+      },
+      {
+        id: 'curr_later',
+        title: 'Quỹ tháng 12 đợt 2',
+        remainingAmount: 200000,
+        referenceCode: 'T12 D2 M02',
+        dueDate: '2026-12-20',
+      },
+    ]);
   });
 });
 
@@ -628,6 +723,110 @@ describe('End-to-end reminders & sharing with recurring contribution calls', () 
     expect(textarea.value).not.toContain('Tất cả thành viên đã đóng đủ');
     expect(textarea.value).toContain('An');
     expect(textarea.value).toContain('Bình');
+  });
+
+  it('ShareSheetModal renders itemized carried-over and current rounds using cycles lookup and fallback', () => {
+    const ws = makeWorkspace();
+    const prevCycle = makeCycle({ id: 'cyc_prev', name: 'Tháng 11', code: 'T11', status: 'CLOSED' });
+    const currCycle = makeCycle({ id: 'cyc_curr', name: 'Tháng 12', code: 'T12', status: 'OPEN' });
+    const m1 = makeMember('m_owner', { display_name: 'An' });
+    const m2 = makeMember('m_2', { display_name: 'Bình' });
+    const reqs = [
+      makeReq({
+        id: 'req_prev',
+        cycle_id: 'cyc_curr',
+        carried_from_cycle_id: 'cyc_prev',
+        member_id: 'm_2',
+        title: 'Quỹ tháng 11',
+        reference_code: 'T11 D1 M02',
+        expected_amount: 300000,
+        due_date: '2026-12-20',
+      }),
+      makeReq({
+        id: 'req_curr',
+        cycle_id: 'cyc_curr',
+        member_id: 'm_2',
+        title: 'Quỹ tháng 12',
+        reference_code: 'T12 D1 M02',
+        expected_amount: 300000,
+        due_date: '2026-12-10',
+      }),
+    ];
+
+    const { rerender } = render(
+      <ShareSheetModal
+        open={true}
+        onClose={() => {}}
+        workspace={ws}
+        cycle={currCycle}
+        cycles={[prevCycle, currCycle]}
+        actorMember={m1}
+        members={[m1, m2]}
+        accounts={[makeAccount()]}
+        transactions={[]}
+        contributionRequests={reqs}
+        settlementItems={[]}
+        lang="vi"
+        initialScenario="reminder"
+        onOpenPublicRoute={() => {}}
+        onToast={() => {}}
+      />,
+    );
+
+    const reminderArea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(reminderArea.value).toContain(
+      '• Bình: 600.000 ₫ [Quỹ tháng 11 (nợ từ Tháng 11): 300.000 ₫; Quỹ tháng 12: 300.000 ₫] (ND: T11 D1 M02)',
+    );
+
+    rerender(
+      <ShareSheetModal
+        open={true}
+        onClose={() => {}}
+        workspace={ws}
+        cycle={currCycle}
+        cycles={[prevCycle, currCycle]}
+        actorMember={m1}
+        members={[m1, m2]}
+        accounts={[makeAccount()]}
+        transactions={[]}
+        contributionRequests={reqs}
+        settlementItems={[]}
+        lang="vi"
+        initialScenario="member"
+        initialMemberId="m_2"
+        onOpenPublicRoute={() => {}}
+        onToast={() => {}}
+      />,
+    );
+
+    const memberArea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(memberArea.value).toContain('  - Quỹ tháng 11 (nợ từ Tháng 11): 300.000 ₫ (ND: T11 D1 M02)');
+    expect(memberArea.value).toContain('  - Quỹ tháng 12: 300.000 ₫ (ND: T12 D1 M02)');
+
+    // Fallback when `cycles` prop is omitted
+    rerender(
+      <ShareSheetModal
+        open={true}
+        onClose={() => {}}
+        workspace={ws}
+        cycle={currCycle}
+        actorMember={m1}
+        members={[m1, m2]}
+        accounts={[makeAccount()]}
+        transactions={[]}
+        contributionRequests={reqs}
+        settlementItems={[]}
+        lang="vi"
+        initialScenario="reminder"
+        onOpenPublicRoute={() => {}}
+        onToast={() => {}}
+      />,
+    );
+
+    const fallbackArea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(fallbackArea.value).toContain(
+      '• Bình: 600.000 ₫ [Quỹ tháng 11 (nợ kỳ trước): 300.000 ₫; Quỹ tháng 12: 300.000 ₫] (ND: T11 D1 M02)',
+    );
   });
 
   it('publishPublicCycleProjection & PublicCyclePage reflect unpaid recurring contribution dues', async () => {

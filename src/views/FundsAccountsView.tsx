@@ -227,16 +227,38 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
 
   useEffect(() => {
-    if (funds.length > 0 && (!permFundId || !funds.some((f) => f.id === permFundId))) {
-      setPermFundId(funds[0].id);
-    }
-  }, [funds, permFundId]);
+    setShowAddFund(false);
+    setShowAddAccount(false);
+    setEditingFundId(null);
+    setConfirmDeleteFundId(null);
+    setEditingAccId(null);
+    setConfirmDeleteAccId(null);
+    setQrPreviewAcc(null);
+    setBankQrTarget(null);
+    setReconcileMessage(null);
+    setFundName('');
+    setFundCode('');
+    setBudgetCap(0);
+    setFundSubGroupId('');
+    setAccName('');
+    setAccNo('');
+    setAccHolder('');
+    setOpeningBal(0);
+  }, [workspace.id]);
 
+  const prevWorkspaceIdRef = useRef(workspace.id);
   useEffect(() => {
-    if (activeMembers.length > 0 && (!permMemberId || !activeMembers.some((m) => m.id === permMemberId))) {
-      setPermMemberId(activeMembers[0].id);
-    }
-  }, [activeMembers, permMemberId]);
+    const switchedWorkspace = prevWorkspaceIdRef.current !== workspace.id;
+    prevWorkspaceIdRef.current = workspace.id;
+    const firstFundId = funds[0]?.id || '';
+    const firstMemberId = activeMembers[0]?.id || '';
+    setPermFundId((prev) =>
+      !switchedWorkspace && prev && funds.some((f) => f.id === prev) ? prev : firstFundId,
+    );
+    setPermMemberId((prev) =>
+      !switchedWorkspace && prev && activeMembers.some((m) => m.id === prev) ? prev : firstMemberId,
+    );
+  }, [workspace.id, funds, activeMembers]);
 
   const isFundUsed = (fundId: string) =>
     transactions.some((tx) => tx.fund_id === fundId || tx.to_fund_id === fundId) ||
@@ -248,11 +270,12 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
 
   const handleAddFund = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !fundName.trim()) return;
+    if (!canManage || !actorMember || !fundName.trim()) return;
     setBusy(true);
     try {
       await addFund({
         workspaceId: workspace.id,
+        workspace,
         name: fundName,
         code: fundCode || 'FND',
         budgetCap,
@@ -282,11 +305,20 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   };
 
   const handleSaveFund = async (f: Fund) => {
-    if (!actorMember || !editFundName.trim()) return;
+    if (!canManage || !actorMember || !editFundName.trim()) return;
+    if (!editFundActive && f.is_active && funds.filter((x) => x.is_active).length <= 1) {
+      onToast(
+        lang === 'vi'
+          ? 'Cần giữ ít nhất 1 quỹ con đang hoạt động.'
+          : 'At least one active sub-fund must remain.',
+      );
+      return;
+    }
     setBusy(true);
     try {
       await updateFundProfile({
         workspaceId: workspace.id,
+        workspace,
         fund: f,
         name: editFundName,
         code: editFundCode,
@@ -305,7 +337,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   };
 
   const handleDeleteFund = async (f: Fund) => {
-    if (!actorMember) return;
+    if (!canManage || !actorMember) return;
     if (isFundUsed(f.id)) {
       onToast(
         lang === 'vi'
@@ -317,7 +349,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
     }
     setBusy(true);
     try {
-      await deleteFund({ workspaceId: workspace.id, fund: f, actor: actorMember });
+      await deleteFund({ workspaceId: workspace.id, workspace, fund: f, actor: actorMember });
       setConfirmDeleteFundId(null);
       onToast(lang === 'vi' ? `Đã xóa quỹ "${f.name}".` : `Deleted fund "${f.name}".`);
     } catch (err) {
@@ -329,13 +361,14 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
 
   const handleAddAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !accName.trim()) return;
+    if (!canManage || !actorMember || !accName.trim()) return;
     setBusy(true);
     const effectiveBin = binToSave(accType, bankBin);
     const bank = effectiveBin ? findBankByBin(effectiveBin) : undefined;
     try {
       await addPaymentAccount({
         workspaceId: workspace.id,
+        workspace,
         name: accName,
         accountType: accType,
         bankBin: effectiveBin,
@@ -374,13 +407,14 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   };
 
   const handleSaveAccount = async (a: PaymentAccount) => {
-    if (!actorMember || !editAccName.trim()) return;
+    if (!canManage || !actorMember || !editAccName.trim()) return;
     setBusy(true);
     const effectiveBin = binToSave(a.account_type, editAccBankBin);
     const bank = effectiveBin ? findBankByBin(effectiveBin) : undefined;
     try {
       await updatePaymentAccount({
         workspaceId: workspace.id,
+        workspace,
         account: a,
         name: editAccName,
         bankBin: effectiveBin,
@@ -404,7 +438,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   };
 
   const handleDeleteAccount = async (a: PaymentAccount) => {
-    if (!actorMember) return;
+    if (!canManage || !actorMember) return;
     if (isAccountUsed(a.id)) {
       onToast(
         lang === 'vi'
@@ -416,7 +450,7 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
     }
     setBusy(true);
     try {
-      await deletePaymentAccount({ workspaceId: workspace.id, account: a, actor: actorMember });
+      await deletePaymentAccount({ workspaceId: workspace.id, workspace, account: a, actor: actorMember });
       setConfirmDeleteAccId(null);
       if (qrPreviewAcc?.id === a.id) setQrPreviewAcc(null);
       onToast(lang === 'vi' ? `Đã xóa tài khoản "${a.name}".` : `Deleted account "${a.name}".`);
@@ -429,11 +463,12 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
 
   const handleAssignPermission = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !permFundId || !permMemberId) return;
+    if (!canManage || !actorMember || !permFundId || !permMemberId) return;
     setBusy(true);
     try {
       await upsertFundPermission({
         workspaceId: workspace.id,
+        workspace,
         fundId: permFundId,
         memberId: permMemberId,
         role: permRole,
@@ -448,10 +483,10 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
   };
 
   const handleDeletePermission = async (fp: FundPermission) => {
-    if (!actorMember) return;
+    if (!canManage || !actorMember) return;
     setBusy(true);
     try {
-      await deleteFundPermission({ workspaceId: workspace.id, permission: fp, actor: actorMember });
+      await deleteFundPermission({ workspaceId: workspace.id, workspace, permission: fp, actor: actorMember });
       onToast(lang === 'vi' ? 'Đã gỡ quyền cấp Quỹ.' : 'Fund permission removed.');
     } catch (err) {
       onToast((err as Error).message);
@@ -464,6 +499,16 @@ export const FundsAccountsView: React.FC<FundsAccountsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {workspace.archived && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium"
+        >
+          {lang === 'vi'
+            ? 'Quỹ này đã được lưu trữ (chỉ đọc). Không thể thêm, sửa, xóa quỹ con, tài khoản hay phân quyền.'
+            : 'This workspace is archived (read-only). Editing sub-funds, accounts, and permissions is disabled.'}
+        </div>
+      )}
       {isAdmin && hasClosedSummaries && (
         <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

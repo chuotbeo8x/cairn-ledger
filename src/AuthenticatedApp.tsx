@@ -3169,6 +3169,7 @@ export function AuthenticatedApp({
             onClose={() => setShareSheetState((prev) => ({ ...prev, open: false }))}
             workspace={activeWorkspace}
             cycle={activeCycle}
+            cycles={wsData.cycles}
             actorMember={actorMember}
             members={wsData.members}
             accounts={wsData.accounts}

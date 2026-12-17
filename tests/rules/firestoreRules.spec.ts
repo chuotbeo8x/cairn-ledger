@@ -3308,7 +3308,36 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       );
       await assertSucceeds(setDoc(doc(ownerDb, 'workspaces/ws_1/contribution_requests/req_1'), baseReq()));
 
-      // Archiving workspace blocks all recurring_rules & contribution_requests writes even for OWNER
+      // unmatched_incoming: member can create, only admin/owner can allocate (update)
+      const baseUnmatched = (id: string) => ({
+        id,
+        workspace_id: 'ws_1',
+        external_tx_id: `EXT_${id}`,
+        provider: 'SEPAY',
+        amount: 200_000,
+        transfer_content: 'CHUYEN TIEN',
+        sender_name: 'TRAN B',
+        payment_account_id: 'acc_1',
+        status: 'UNMATCHED',
+        allocated_at: '',
+        created_at: NOW,
+      });
+      await assertSucceeds(setDoc(doc(memberDb, 'workspaces/ws_1/unmatched_incoming/unm_1'), baseUnmatched('unm_1')));
+      await assertFails(
+        updateDoc(doc(memberDb, 'workspaces/ws_1/unmatched_incoming/unm_1'), {
+          status: 'ALLOCATED',
+          allocated_at: NOW,
+        }),
+      );
+      await assertSucceeds(
+        updateDoc(doc(ownerDb, 'workspaces/ws_1/unmatched_incoming/unm_1'), {
+          status: 'ALLOCATED',
+          allocated_at: NOW,
+        }),
+      );
+      await assertSucceeds(setDoc(doc(ownerDb, 'workspaces/ws_1/unmatched_incoming/unm_2'), baseUnmatched('unm_2')));
+
+      // Archiving workspace blocks all recurring_rules, contribution_requests, unmatched_incoming & processed_bank_txs writes even for OWNER
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
         await updateDoc(doc(ctx.firestore(), 'workspaces/ws_1'), { archived: true, updated_at: NOW });
       });
@@ -3325,6 +3354,148 @@ describe('Firestore Security Rules invariants', { timeout: 20_000 }, () => {
       );
       await assertFails(
         updateDoc(doc(ownerDb, 'workspaces/ws_1/contribution_requests/req_1'), { status: 'PAID' }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/unmatched_incoming/unm_3'), baseUnmatched('unm_3')),
+      );
+      await assertFails(
+        updateDoc(doc(ownerDb, 'workspaces/ws_1/unmatched_incoming/unm_2'), {
+          status: 'ALLOCATED',
+          allocated_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/processed_bank_txs/ext_archived'), {
+          id: 'ext_archived',
+          workspace_id: 'ws_1',
+          external_tx_id: 'ARCH-1',
+          provider: 'SEPAY',
+          matched_request_id: '',
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/funds/f_arch'), {
+          id: 'f_arch',
+          workspace_id: 'ws_1',
+          name: 'Archived Fund',
+          code: 'ARCH',
+          budget_cap: 0,
+          sub_group_id: '',
+          is_active: true,
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/fund_permissions/f_1_m_member'), {
+          id: 'f_1_m_member',
+          workspace_id: 'ws_1',
+          fund_id: 'f_1',
+          member_id: 'm_member',
+          role: 'APPROVER',
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/payment_accounts/acc_arch'), {
+          id: 'acc_arch',
+          workspace_id: 'ws_1',
+          name: 'Archived Bank',
+          account_type: 'BANK',
+          bank_bin: '970436',
+          bank_name: 'Vietcombank',
+          account_number: '99998888',
+          account_holder: 'OWNER',
+          opening_balance: 0,
+          currency: 'VND',
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/sub_groups/sg_arch'), {
+          id: 'sg_arch',
+          workspace_id: 'ws_1',
+          name: 'Archived Dept',
+          kind: 'DEPARTMENT',
+          leader_member_id: 'm_owner',
+          budget_cap: 0,
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/cycles/cyc_arch'), {
+          id: 'cyc_arch',
+          workspace_id: 'ws_1',
+          name: 'Archived Cycle',
+          code: 'ARC',
+          status: 'OPEN',
+          settlement_mode: 'POOL_ONLY',
+          rollover_mode: 'FULL_ROLLOVER',
+          public_token: 'pub_arch_1234567890',
+          privacy_masked: false,
+          opening_pool_balance: 0,
+          source_cycle_id: '',
+          start_date: '2026-12-01',
+          end_date: '2026-12-31',
+          closed_at: '',
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/settlement_items/stl_arch'), {
+          id: 'stl_arch',
+          workspace_id: 'ws_1',
+          cycle_id: 'cyc_1',
+          from_member_id: 'm_member',
+          to_member_id: 'SYSTEM_POOL',
+          amount: 100_000,
+          billing_mode: 'SEPARATE',
+          algorithm: 'POOL_SETTLEMENT',
+          status: 'PENDING',
+          reference_code: 'QT01',
+          paid_at: '',
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/overdue_debts/dbt_arch'), {
+          id: 'dbt_arch',
+          workspace_id: 'ws_1',
+          source_cycle_id: 'cyc_1',
+          member_id: 'm_member',
+          member_name: 'Member',
+          amount: 50_000,
+          status: 'OPEN',
+          settled_at: '',
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/sync_quarantine/q_arch'), {
+          id: 'q_arch',
+          workspace_id: 'ws_1',
+          target_cycle_id: 'cyc_1',
+          client_tx_id: 'cli_arch',
+          title: 'Archived Quarantine',
+          tx_type: 'EXPENSE',
+          base_amount: 50_000,
+          payer_member_id: 'SYSTEM_POOL',
+          fund_id: 'f_1',
+          payment_account_id: 'acc_1',
+          reason: 'Locked',
+          status: 'QUARANTINED',
+          created_at: NOW,
+        }),
+      );
+      await assertFails(
+        setDoc(doc(ownerDb, 'workspaces/ws_1/einvoice_index/0301234567_ARCH'), {
+          id: '0301234567_ARCH',
+          workspace_id: 'ws_1',
+          tax_code: '0301234567',
+          invoice_number: 'ARCH',
+          transaction_id: 'tx_arch',
+          created_at: NOW,
+        }),
       );
     });
   });

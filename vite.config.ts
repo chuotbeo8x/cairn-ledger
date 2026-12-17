@@ -292,6 +292,9 @@ export default defineConfig(({ mode }) => {
       ],
     },
     build: {
+      // exceljs.min (~927 kB) is lazy-loaded on demand for Excel exports and excluded from PWA precache;
+      // vendor-firebase-firestore (~558 kB) is the official @firebase/firestore SDK bundle.
+      chunkSizeWarningLimit: 1000,
       rolldownOptions: {
         output: {
           codeSplitting: {
@@ -317,8 +320,13 @@ export default defineConfig(({ mode }) => {
                 priority: 15,
               },
               {
+                name: 'vendor-icons',
+                test: /node_modules[\\/]lucide-react[\\/]/,
+                priority: 12,
+              },
+              {
                 name: 'vendor-motion',
-                test: /node_modules[\\/](?:motion|framer-motion)[\\/]/,
+                test: /node_modules[\\/](?:motion|motion-dom|motion-utils|framer-motion|@emotion[\\/]is-prop-valid)[\\/]/,
                 priority: 10,
                 includeDependenciesRecursively: false,
               },

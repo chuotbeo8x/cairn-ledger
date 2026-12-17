@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
-  ChevronDown,
   Copy,
   ExternalLink,
   GitMerge,
@@ -24,7 +23,6 @@ import {
   Cycle,
   Lang,
   LedgerTransaction,
-  MemberKind,
   SettlementItem,
   SubGroup,
   SubGroupKind,
@@ -42,7 +40,6 @@ import { normalizeSearchText } from '../core/searchText.ts';
 import { PlatformBridge } from '../core/platformBridge.ts';
 import {
   addSubGroup,
-  addWorkspaceMember,
   assignSubGroupMembers,
   deleteSubGroup,
   deleteWorkspaceMember,
@@ -59,6 +56,7 @@ import { JoinedSubGroupsBadge, SubGroupMultiSelect } from '../components/SubGrou
 import { ActionIconButton } from '../components/ActionIconButton.tsx';
 import { ActionOverflowMenu, OverflowMenuItem } from '../components/ActionOverflowMenu.tsx';
 import { QuickJoinQrModal } from '../components/QuickJoinQrModal.tsx';
+import { AddMemberSheet } from '../components/AddMemberSheet.tsx';
 
 interface MembersSubGroupsViewProps {
   workspace: Workspace;
@@ -97,14 +95,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 }) => {
   const t = useDict(lang);
 
-  // Add member state
-  const [displayName, setDisplayName] = useState('');
-  const [memberKind, setMemberKind] = useState<MemberKind>('VIRTUAL_INDIVIDUAL');
   const [visibleMemberCount, setVisibleMemberCount] = useState(20);
-  const [baseRole, setBaseRole] = useState<BaseRole>('MEMBER');
-  const [weight, setWeight] = useState<number>(1);
-  const [sponsorId, setSponsorId] = useState('');
-  const [subGroupIds, setSubGroupIds] = useState<string[]>([]);
 
   // Edit / Delete member state
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
@@ -140,7 +131,6 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   const [subGroupFilterId, setSubGroupFilterId] = useState('');
   const [memberQuery, setMemberQuery] = useState('');
   const [showAddMember, setShowAddMember] = useState(false);
-  const [showAddAdvanced, setShowAddAdvanced] = useState(false);
   const [showQuickJoinModal, setShowQuickJoinModal] = useState(false);
   const [failedAvatarIds, setFailedAvatarIds] = useState<Record<string, boolean>>({});
 
@@ -159,6 +149,38 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
       (isAdmin || Boolean(workspace.join_token)),
   );
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
+
+  // Reset workspace-scoped forms, filters & sub-group leader selection when switching workspaces
+  useEffect(() => {
+    setShowAddMember(false);
+    setShowAddSubGroup(false);
+    setEditingMemberId(null);
+    setConfirmDeleteMemberId(null);
+    setEditingSgId(null);
+    setConfirmDeleteSgId(null);
+    setSelectedMemberId(null);
+    setSubGroupFilterId('');
+    setMemberQuery('');
+    setMergeSourceId('');
+    setMergeTargetId('');
+    setSgName('');
+    setSgCap(0);
+    setSgMemberIds([]);
+    setSgMemberSearch('');
+    setSgKind(
+      workspace.mode === 'ORGANIZATION' ? 'DEPARTMENT' : workspace.mode === 'GROUP' ? 'GROUP' : 'FAMILY_UNIT',
+    );
+  }, [workspace.id, workspace.mode]);
+
+  const prevWorkspaceIdRef = useRef(workspace.id);
+  useEffect(() => {
+    const switchedWorkspace = prevWorkspaceIdRef.current !== workspace.id;
+    prevWorkspaceIdRef.current = workspace.id;
+    const defaultLeader = activeMembers[0]?.id || members[0]?.id || '';
+    setSgLeaderId((prev) =>
+      !switchedWorkspace && prev && members.some((m) => m.id === prev) ? prev : defaultLeader,
+    );
+  }, [workspace.id, activeMembers, members]);
   const activeRealMembers = members.filter((m) => m.status === 'ACTIVE' && m.member_kind === 'REAL');
   const activeVirtualMembers = members.filter((m) => m.status === 'ACTIVE' && m.member_kind !== 'REAL');
   const inactiveCount = members.filter((m) => m.status !== 'ACTIVE').length;
@@ -222,34 +244,6 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
     contributionRequests.some((cr) => cr.member_id === memberId) ||
     settlementItems.some((st) => st.from_member_id === memberId || st.to_member_id === memberId);
 
-  const handleAddMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!actorMember || !canManage || !displayName.trim()) return;
-    setBusy(true);
-    try {
-      await addWorkspaceMember({
-        workspaceId: workspace.id,
-        displayName,
-        memberKind,
-        baseRole,
-        defaultWeight: weight,
-        sponsoredByMemberId: sponsorId,
-        subGroupIds,
-        actor: actorMember,
-      });
-      setDisplayName('');
-      setWeight(1);
-      setSubGroupIds([]);
-      setShowAddAdvanced(false);
-      setShowAddMember(false);
-      onToast(lang === 'vi' ? 'Đã thêm thành viên vào sổ quỹ.' : 'Member added.');
-    } catch (err) {
-      onToast((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const startEditMember = (m: WorkspaceMember) => {
     setEditingMemberId(m.id);
     setEditName(m.display_name);
@@ -261,11 +255,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   };
 
   const handleSaveMember = async (m: WorkspaceMember) => {
-    if (!actorMember || !editName.trim()) return;
+    if (!actorMember || !canManage || !editName.trim()) return;
     setBusy(true);
     try {
       await updateWorkspaceMember({
         workspaceId: workspace.id,
+        workspace,
         member: m,
         displayName: editName,
         baseRole: editRole,
@@ -284,7 +279,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   };
 
   const handleDeleteMember = async (m: WorkspaceMember) => {
-    if (!actorMember) return;
+    if (!actorMember || !canManage) return;
     if (isMemberUsedInLedger(m.id)) {
       onToast(
         lang === 'vi'
@@ -296,7 +291,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
     }
     setBusy(true);
     try {
-      await deleteWorkspaceMember({ workspaceId: workspace.id, member: m, actor: actorMember });
+      await deleteWorkspaceMember({ workspaceId: workspace.id, workspace, member: m, actor: actorMember });
       setConfirmDeleteMemberId(null);
       onToast(lang === 'vi' ? `Đã xóa thành viên "${m.display_name}".` : `Deleted "${m.display_name}".`);
       await maybeRotateQrAfterMemberExit({
@@ -316,11 +311,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
   const handleAddSubGroup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !sgName.trim()) return;
+    if (!actorMember || !canManage || !sgName.trim()) return;
     setBusy(true);
     try {
       await addSubGroup({
         workspaceId: workspace.id,
+        workspace,
         name: sgName,
         kind: sgKind,
         leaderMemberId: sgLeaderId,
@@ -367,11 +363,12 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   };
 
   const handleSaveSubGroup = async (sg: SubGroup) => {
-    if (!actorMember || !editSgName.trim()) return;
+    if (!actorMember || !canManage || !editSgName.trim()) return;
     setBusy(true);
     try {
       await updateSubGroup({
         workspaceId: workspace.id,
+        workspace,
         subGroup: sg,
         name: editSgName,
         leaderMemberId: editSgLeaderId,
@@ -380,6 +377,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
       });
       await assignSubGroupMembers({
         workspaceId: workspace.id,
+        workspace,
         subGroup: { ...sg, name: editSgName.trim() },
         memberIds: editSgMemberIds,
         allMembers: members,
@@ -399,10 +397,10 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   };
 
   const handleDeleteSubGroup = async (sg: SubGroup) => {
-    if (!actorMember) return;
+    if (!actorMember || !canManage) return;
     setBusy(true);
     try {
-      await deleteSubGroup({ workspaceId: workspace.id, subGroup: sg, actor: actorMember });
+      await deleteSubGroup({ workspaceId: workspace.id, workspace, subGroup: sg, actor: actorMember });
       setConfirmDeleteSgId(null);
       onToast(lang === 'vi' ? `Đã xóa nhóm "${sg.name}".` : `Deleted "${sg.name}".`);
     } catch (err) {
@@ -414,7 +412,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
   const handleMerge = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actorMember || !mergeSourceId || !mergeTargetId) return;
+    if (!actorMember || !canManage || !mergeSourceId || !mergeTargetId) return;
     const src = members.find((m) => m.id === mergeSourceId);
     const tgt = members.find((m) => m.id === mergeTargetId);
     if (!src || !tgt) return;
@@ -422,6 +420,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
     try {
       await mergeVirtualMemberIntoReal({
         workspaceId: workspace.id,
+        workspace,
         sourceMember: src,
         targetMember: tgt,
         contributionRequests,
@@ -443,7 +442,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
   };
 
   const handleToggleExit = async (m: WorkspaceMember, nextStatus: 'ACTIVE' | 'EXITED') => {
-    if (!actorMember) return;
+    if (!actorMember || !canManage) return;
     if (
       nextStatus === 'EXITED' &&
       !(await confirmMemberExit({
@@ -461,6 +460,7 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
     try {
       await setMemberLifecycleStatus({
         workspaceId: workspace.id,
+        workspace,
         member: m,
         status: nextStatus,
         actor: actorMember,
@@ -523,6 +523,16 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
 
   return (
     <div className="space-y-5 sm:space-y-6">
+      {workspace.archived && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium"
+        >
+          {lang === 'vi'
+            ? 'Quỹ này đã được lưu trữ (chỉ đọc). Không thể thêm, sửa, xóa, gộp thành viên hoặc chỉnh sửa nhóm con.'
+            : 'This workspace is archived (read-only). Member and sub-group modifications are disabled.'}
+        </div>
+      )}
       {/* Members Registry */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden min-w-0">
         <div className="px-4 sm:px-5 py-4 border-b border-slate-200 space-y-3">
@@ -548,24 +558,11 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
                   {canManage && (
                     <button
                       type="button"
-                      onClick={() => setShowAddMember((v) => !v)}
-                      className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
-                        showAddMember
-                          ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                          : 'bg-brand text-white hover:bg-brand-hover'
-                      }`}
+                      onClick={() => setShowAddMember(true)}
+                      className="min-h-[40px] px-3 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
                     >
-                      {showAddMember ? (
-                        <>
-                          <X className="w-3.5 h-3.5 shrink-0" />
-                          <span>{t.common.cancel}</span>
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="w-3.5 h-3.5 shrink-0" />
-                          <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
-                        </>
-                      )}
+                      <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                      <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
                     </button>
                   )}
                 </div>
@@ -590,24 +587,11 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
               {canManage && (
                 <button
                   type="button"
-                  onClick={() => setShowAddMember((v) => !v)}
-                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
-                    showAddMember
-                      ? 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      : 'bg-brand text-white hover:bg-brand-hover'
-                  }`}
+                  onClick={() => setShowAddMember(true)}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-brand text-white hover:bg-brand-hover text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
                 >
-                  {showAddMember ? (
-                    <>
-                      <X className="w-4 h-4 shrink-0" />
-                      <span>{t.common.cancel}</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-4 h-4 shrink-0" />
-                      <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
-                    </>
-                  )}
+                  <UserPlus className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'vi' ? 'Thêm' : 'Add'}</span>
                 </button>
               )}
             </div>
@@ -702,104 +686,6 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
             </div>
           </div>
         </div>
-
-        {/* Collapsible Add Member Form (1-field quick add + optional advanced fields) */}
-        {canManage && showAddMember && (
-          <form onSubmit={handleAddMember} className="p-4 sm:p-5 border-b border-slate-200 bg-sky-50/40 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-slate-800">
-                {lang === 'vi' ? 'Thêm Thành viên / Khách không dùng app' : 'Add Member / Guest'}
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAddAdvanced((v) => !v)}
-                className="min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold text-brand hover:bg-white/70 inline-flex items-center gap-1"
-              >
-                <span>{lang === 'vi' ? 'Tùy chọn nâng cao' : 'Advanced options'}</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAddAdvanced ? 'rotate-180' : ''}`} />
-              </button>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                required
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={lang === 'vi' ? 'Tên hiển thị...' : 'Display name...'}
-                className="flex-1 h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-brand text-white hover:bg-brand-hover text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{lang === 'vi' ? 'Lưu thành viên mới' : 'Save New Member'}</span>
-              </button>
-            </div>
-            {showAddAdvanced && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1">
-                <AppSelect
-                  value={memberKind}
-                  onChange={(val) => setMemberKind(val as MemberKind)}
-                  className="h-11 rounded-xl"
-                  options={[
-                    { value: 'VIRTUAL_INDIVIDUAL', label: t.memberKinds.VIRTUAL_INDIVIDUAL },
-                    { value: 'VIRTUAL_GROUP', label: t.memberKinds.VIRTUAL_GROUP },
-                    { value: 'REAL', label: t.memberKinds.REAL },
-                  ]}
-                />
-                <AppSelect
-                  value={baseRole}
-                  onChange={(val) => setBaseRole(val as BaseRole)}
-                  className="h-11 rounded-xl"
-                  options={[
-                    { value: 'MEMBER', label: t.roles.MEMBER },
-                    { value: 'ADMIN', label: t.roles.ADMIN },
-                    { value: 'APPROVER', label: t.roles.APPROVER },
-                    { value: 'VIEWER', label: t.roles.VIEWER },
-                  ]}
-                />
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  value={weight}
-                  onChange={(e) => setWeight(Number(e.target.value) || 1)}
-                  placeholder={lang === 'vi' ? 'Số suất chia (VD: 1)' : 'Shares'}
-                  title={lang === 'vi' ? 'Số suất chia mặc định (VD: 2.5 cho gia đình)' : 'Default shares'}
-                  className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-mono"
-                />
-                <AppSelect
-                  value={sponsorId}
-                  onChange={setSponsorId}
-                  className="h-11 rounded-xl"
-                  options={[
-                    { value: '', label: lang === 'vi' ? 'Không người bảo lãnh' : 'No sponsor' },
-                    ...activeRealMembers.map((r) => ({
-                      value: r.id,
-                      label: `${lang === 'vi' ? 'Bảo lãnh' : 'Sponsor'}: ${r.display_name}`,
-                    })),
-                  ]}
-                />
-                {subGroups.length > 0 && (
-                  <div className="sm:col-span-2 lg:col-span-5 flex flex-col sm:flex-row sm:items-center gap-2 pt-0.5">
-                    <span className="text-[11px] font-semibold text-slate-600 shrink-0">
-                      {lang === 'vi' ? 'Nhóm tham gia' : 'Joined groups'}
-                    </span>
-                    <SubGroupMultiSelect
-                      subGroups={subGroups}
-                      selectedIds={subGroupIds}
-                      onChange={setSubGroupIds}
-                      lang={lang}
-                      className="sm:max-w-xs h-11 sm:h-10"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </form>
-        )}
 
         {/* Member Cards: 1-column mobile / 2-column grid on desktop */}
         <div className="p-3 sm:p-4 grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-slate-50/40">
@@ -1856,6 +1742,25 @@ export const MembersSubGroupsView: React.FC<MembersSubGroupsViewProps> = ({
           </button>
         </form>
       </section>
+      )}
+
+      {canManage && actorMember && (
+        <AddMemberSheet
+          open={showAddMember}
+          workspace={workspace}
+          actorMember={actorMember}
+          activeRealMembers={activeRealMembers}
+          existingMembers={members}
+          subGroups={subGroups}
+          lang={lang}
+          canOpenQuickJoin={canOpenQuickJoin}
+          onOpenQuickJoin={() => {
+            setShowAddMember(false);
+            setShowQuickJoinModal(true);
+          }}
+          onClose={() => setShowAddMember(false)}
+          onToast={onToast}
+        />
       )}
 
       {showQuickJoinModal && canOpenQuickJoin && actorMember && (

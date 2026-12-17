@@ -561,6 +561,14 @@ export const TransactionComposer: React.FC<TransactionComposerProps> = ({
     e.preventDefault();
     if (submitting) return;
     setErrorMsg('');
+    if (workspace.archived) {
+      setErrorMsg(
+        lang === 'vi'
+          ? 'Quỹ đã lưu trữ nên không thể ghi hoặc sửa giao dịch.'
+          : 'This workspace is archived and read-only.',
+      );
+      return;
+    }
     if (!cycle || !actorMember) {
       setErrorMsg(lang === 'vi' ? 'Chưa chọn kỳ quỹ đang hoạt động.' : 'No active cycle selected.');
       return;

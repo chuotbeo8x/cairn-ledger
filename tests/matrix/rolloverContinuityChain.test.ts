@@ -239,7 +239,7 @@ describe('Matrix Chain 3: Cycle 1 Unpaid Rounds & Pool -> Rollover -> Cycle 2 Re
       publicUrl: `https://fundhub.cc/p/${cycle2.public_token}`,
       lang: 'vi',
     });
-    expect(groupMsgVi).toContain('Quỹ tháng 12 (nợ từ Kỳ Tháng 12/2026): 300.000');
+    expect(groupMsgVi).toContain('Quỹ tháng 12 (T12/2026): 300.000');
     expect(groupMsgVi).toContain('Quỹ tháng 01: 200.000');
 
     const personalMsgEn = buildPersonalMemberMessage({
@@ -251,7 +251,7 @@ describe('Matrix Chain 3: Cycle 1 Unpaid Rounds & Pool -> Rollover -> Cycle 2 Re
       personalUrl: `https://fundhub.cc/p/${cycle2.public_token}`,
       lang: 'en',
     });
-    expect(personalMsgEn).toContain('Quỹ tháng 12 (carried from Kỳ Tháng 12/2026): 300.000');
+    expect(personalMsgEn).toContain('Quỹ tháng 12 (Tháng 12/2026): 300.000');
     expect(personalMsgEn).toContain('Quỹ tháng 01: 200.000');
   });
 });

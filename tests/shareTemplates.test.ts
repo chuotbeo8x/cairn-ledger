@@ -194,7 +194,7 @@ describe('shareTemplates Zalo/Messenger sharing helpers', () => {
       lang: 'vi',
     });
     expect(personalVi).toContain('• Cần đóng (đợt thu quỹ): 600.000 ₫');
-    expect(personalVi).toContain('  - Quỹ tháng 11 (nợ từ Tháng 11): 300.000 ₫ (ND: T11 D1 M02)');
+    expect(personalVi).toContain('  - Quỹ tháng 11 (T11): 300.000 ₫ (ND: T11 D1 M02)');
     expect(personalVi).toContain('  - Quỹ tháng 12: 300.000 ₫ (ND: T12 D1 M02)');
 
     const reminderVi = buildReminderMessage({
@@ -221,10 +221,12 @@ describe('shareTemplates Zalo/Messenger sharing helpers', () => {
       publicUrl: 'https://fundhub.app/p/pub_1',
       lang: 'vi',
     });
-    expect(reminderVi).toContain(
-      '• Bình: 600.000 ₫ [Quỹ tháng 11 (nợ từ Tháng 11): 300.000 ₫; Quỹ tháng 12: 300.000 ₫] (ND: T11 D1 M02)',
-    );
-    expect(reminderVi).toContain('• Chi: 200.000 ₫ [Quỹ T11 (nợ kỳ trước): 200.000 ₫] (ND: T11 D2 M03)');
+    expect(reminderVi).toContain('NHẮC ĐÓNG QUỸ — CLB Cầu Lông (T12/2026)');
+    expect(reminderVi).toContain('1. Bình — 600.000 ₫ (ND: T11 D1 M02)');
+    expect(reminderVi).toContain('   - Quỹ tháng 11 (T11): 300.000 ₫');
+    expect(reminderVi).toContain('   - Quỹ tháng 12: 300.000 ₫');
+    expect(reminderVi).toContain('2. Chi — 200.000 ₫ (ND: T11 D2 M03)');
+    expect(reminderVi).toContain('   - Quỹ T11 (nợ kỳ trước): 200.000 ₫');
 
     const memberEn = makeShareMember('m_2', 0, {
       display_name: 'Binh',
@@ -256,7 +258,7 @@ describe('shareTemplates Zalo/Messenger sharing helpers', () => {
       lang: 'en',
     });
     expect(personalEn).toContain('• Contribution Due: 600.000 ₫');
-    expect(personalEn).toContain('  - Nov Fund (carried from Nov): 300.000 ₫ (Ref: T11 D1 M02)');
+    expect(personalEn).toContain('  - Nov Fund (Nov): 300.000 ₫ (Ref: T11 D1 M02)');
     expect(personalEn).toContain('  - Dec Fund: 300.000 ₫ (Ref: T12 D1 M02)');
 
     const reminderEn = buildReminderMessage({
@@ -268,9 +270,9 @@ describe('shareTemplates Zalo/Messenger sharing helpers', () => {
       publicUrl: 'https://fundhub.app/p/pub_1',
       lang: 'en',
     });
-    expect(reminderEn).toContain(
-      '• Binh: 600.000 ₫ [Nov Fund (carried from Nov): 300.000 ₫; Dec Fund: 300.000 ₫] (Ref: T11 D1 M02)',
-    );
+    expect(reminderEn).toContain('1. Binh — 600.000 ₫ (Ref: T11 D1 M02)');
+    expect(reminderEn).toContain('   - Nov Fund (Nov): 300.000 ₫');
+    expect(reminderEn).toContain('   - Dec Fund: 300.000 ₫');
   });
 
   it('avoids redundant ref for single round when bank section matches, and truncates >3 items in group reminder', () => {
@@ -345,9 +347,11 @@ describe('shareTemplates Zalo/Messenger sharing helpers', () => {
       publicUrl: '',
       lang: 'vi',
     });
-    expect(reminderOverflowVi).toContain(
-      '• Dũng: 500.000 ₫ [Đợt 1: 100.000 ₫; Đợt 2: 100.000 ₫; Đợt 3: 100.000 ₫ và +2 đợt khác] (ND: T12 M04)',
-    );
+    expect(reminderOverflowVi).toContain('1. Dũng — 500.000 ₫ (ND: T12 M04)');
+    expect(reminderOverflowVi).toContain('   - Đợt 1: 100.000 ₫');
+    expect(reminderOverflowVi).toContain('   - Đợt 2: 100.000 ₫');
+    expect(reminderOverflowVi).toContain('   - Đợt 3: 100.000 ₫');
+    expect(reminderOverflowVi).toContain('   - +2 đợt khác: 200.000 ₫');
     expect(reminderOverflowVi).not.toContain('Đợt 4');
 
     const reminderOverflowEn = buildReminderMessage({
@@ -359,9 +363,102 @@ describe('shareTemplates Zalo/Messenger sharing helpers', () => {
       publicUrl: '',
       lang: 'en',
     });
-    expect(reminderOverflowEn).toContain(
-      '• Dũng: 500.000 ₫ [Đợt 1: 100.000 ₫; Đợt 2: 100.000 ₫; Đợt 3: 100.000 ₫ +2 more] (Ref: T12 M04)',
-    );
+    expect(reminderOverflowEn).toContain('1. Dũng — 500.000 ₫ (Ref: T12 M04)');
+    expect(reminderOverflowEn).toContain('   - Đợt 1: 100.000 ₫');
+    expect(reminderOverflowEn).toContain('   - +2 more: 200.000 ₫');
+  });
+
+  it('switches automatically to summary layout when >= 4 debtors have >= 3 unpaid rounds and merges duplicate recurring titles', () => {
+    const commonItems = [
+      {
+        title: 'Quỹ tháng 1/2027',
+        remaining_amount: 1_000_000,
+        reference_code: 'R1',
+        carried_from_cycle_name: 'Chu kỳ Tháng 01/2027',
+      },
+      {
+        title: 'Đóng quỹ hàng tháng (2026-12-17)',
+        remaining_amount: 500_000,
+        reference_code: 'R2',
+        carried_from_cycle_name: 'Chu kỳ Tháng 12/2026',
+      },
+      {
+        title: 'Đóng quỹ hàng tháng (2026-12-17)',
+        remaining_amount: 500_000,
+        reference_code: 'R3',
+        carried_from_cycle_name: 'Chu kỳ Tháng 01/2027',
+      },
+      {
+        title: 'Đóng quỹ hàng tháng (2026-12-17)',
+        remaining_amount: 500_000,
+        reference_code: 'R4',
+        carried_from_cycle_name: 'Chu kỳ Tháng 01/2027',
+      },
+      {
+        title: 'Đóng quỹ hàng tháng (2026-12-17)',
+        remaining_amount: 500_000,
+        reference_code: 'R5',
+        carried_from_cycle_name: 'Chu kỳ Tháng 02/2027',
+      },
+    ];
+    const largeDebtors = [
+      makeShareMember('m1', 0, {
+        display_name: 'C. Béo',
+        unpaid_contribution_due: 3_000_000,
+        reference_code: '2027M03 M01',
+        unpaid_contribution_items: commonItems,
+      }),
+      makeShareMember('m2', 0, {
+        display_name: 'T. V. 1',
+        unpaid_contribution_due: 3_000_000,
+        reference_code: '2027M03 M02',
+        unpaid_contribution_items: commonItems,
+      }),
+      makeShareMember('m3', 0, {
+        display_name: 'T. V. 2',
+        unpaid_contribution_due: 3_000_000,
+        reference_code: '2027M03 M03',
+        unpaid_contribution_items: commonItems,
+      }),
+      makeShareMember('m4', 0, {
+        display_name: 'T. V. 3',
+        unpaid_contribution_due: 2_500_000,
+        reference_code: '2027M03 M04',
+        unpaid_contribution_items: commonItems.slice(0, 4),
+      }),
+    ];
+
+    const summaryVi = buildReminderMessage({
+      workspaceName: 'Quỹ Test',
+      cycleName: 'Chu kỳ Tháng 03/2027',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      members: largeDebtors,
+      publicUrl: 'https://fundhub.cc/p/test',
+      lang: 'vi',
+    });
+    expect(summaryVi).toContain('NHẮC ĐÓNG QUỸ — Quỹ Test (T03/2027)');
+    expect(summaryVi).toContain('Các đợt chưa hoàn tất:');
+    expect(summaryVi).toContain('- Quỹ tháng 1/2027 (T01/2027) · 4 người');
+    expect(summaryVi).toContain('- Đóng quỹ hàng tháng (T12/2026) · 4 người');
+    expect(summaryVi).toContain('- Đóng quỹ hàng tháng (T01/2027) · 4 người');
+    expect(summaryVi).not.toContain('(2026-12-17) (Chu kỳ');
+    expect(summaryVi).toContain('Chi tiết theo thành viên:');
+    expect(summaryVi).toContain('1. C. Béo: 3.000.000 ₫ (5 đợt · ND: 2027M03 M01)');
+    expect(summaryVi).toContain('4. T. V. 3: 2.500.000 ₫ (4 đợt · ND: 2027M03 M04)');
+
+    // When only 1 debtor has repeated rounds (e.g. T01/2027 x2), detailed mode merges them with ×2
+    const mergedDetailed = buildReminderMessage({
+      workspaceName: 'Quỹ Test',
+      cycleName: 'Chu kỳ Tháng 03/2027',
+      cycleStatus: 'OPEN',
+      currency: 'VND',
+      members: [largeDebtors[3]],
+      publicUrl: '',
+      lang: 'vi',
+    });
+    expect(mergedDetailed).toContain('1. T. V. 3 — 2.500.000 ₫ (ND: 2027M03 M04)');
+    expect(mergedDetailed).toContain('   - Đóng quỹ hàng tháng ×2 (T01/2027): 1.000.000 ₫');
   });
 
   it('preserves legacy format when member only has expense debt without contribution items', () => {

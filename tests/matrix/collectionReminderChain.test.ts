@@ -196,7 +196,7 @@ describe('Matrix Chain 1: Member -> Multi-Round Collection -> Partial Payment ->
       publicUrl: `https://fundhub.cc/p/${cycle.public_token}`,
       lang: 'vi',
     });
-    expect(groupVi).toContain('Bình: 400.000');
+    expect(groupVi).toContain('Bình — 400.000');
     expect(groupVi).toContain('Quỹ tháng 12 - Đợt 1');
     expect(groupVi).toContain('Quỹ liên hoan cuối năm');
     expect(groupVi).not.toContain('Cường');

@@ -774,9 +774,9 @@ describe('End-to-end reminders & sharing with recurring contribution calls', () 
     );
 
     const reminderArea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    expect(reminderArea.value).toContain(
-      '• Bình: 600.000 ₫ [Quỹ tháng 11 (nợ từ Tháng 11): 300.000 ₫; Quỹ tháng 12: 300.000 ₫] (ND: T11 D1 M02)',
-    );
+    expect(reminderArea.value).toContain('1. Bình — 600.000 ₫ (ND: T11 D1 M02)');
+    expect(reminderArea.value).toContain('   - Quỹ tháng 11 (T11): 300.000 ₫');
+    expect(reminderArea.value).toContain('   - Quỹ tháng 12: 300.000 ₫');
 
     rerender(
       <ShareSheetModal
@@ -800,7 +800,7 @@ describe('End-to-end reminders & sharing with recurring contribution calls', () 
     );
 
     const memberArea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    expect(memberArea.value).toContain('  - Quỹ tháng 11 (nợ từ Tháng 11): 300.000 ₫ (ND: T11 D1 M02)');
+    expect(memberArea.value).toContain('  - Quỹ tháng 11 (T11): 300.000 ₫ (ND: T11 D1 M02)');
     expect(memberArea.value).toContain('  - Quỹ tháng 12: 300.000 ₫ (ND: T12 D1 M02)');
 
     // Fallback when `cycles` prop is omitted
@@ -824,9 +824,9 @@ describe('End-to-end reminders & sharing with recurring contribution calls', () 
     );
 
     const fallbackArea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    expect(fallbackArea.value).toContain(
-      '• Bình: 600.000 ₫ [Quỹ tháng 11 (nợ kỳ trước): 300.000 ₫; Quỹ tháng 12: 300.000 ₫] (ND: T11 D1 M02)',
-    );
+    expect(fallbackArea.value).toContain('1. Bình — 600.000 ₫ (ND: T11 D1 M02)');
+    expect(fallbackArea.value).toContain('   - Quỹ tháng 11 (nợ kỳ trước): 300.000 ₫');
+    expect(fallbackArea.value).toContain('   - Quỹ tháng 12: 300.000 ₫');
   });
 
   it('publishPublicCycleProjection & PublicCyclePage reflect unpaid recurring contribution dues', async () => {

@@ -68,6 +68,41 @@ test.describe('Mobile & Cross-Flow UI Matrix E2E (Local Mode)', () => {
     await expect(page.getByText('Lịch sử giao dịch liên quan')).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
+    // 5. Return to Overview & record 1 contribution + 1 expense via QuickTransactionSheet
+    await page.getByRole('button', { name: 'Quay lại danh sách thành viên' }).click();
+    await page.getByRole('button', { name: 'Tổng quan' }).first().click();
+    await assertNoHorizontalOverflow(page);
+
+    // Open QuickTransactionSheet options, switch to Thu quỹ, record 1tr contribution
+    await page.getByRole('button', { name: 'Tùy chọn' }).click();
+    await page.getByRole('button', { name: 'Thu quỹ', exact: true }).click();
+    const contribInput = page.getByPlaceholder(/500k đóng quỹ/i);
+    await contribInput.fill('1tr Đóng quỹ đầu kỳ');
+    await page.getByRole('button', { name: 'Lưu', exact: true }).click();
+    await expect(page.getByText('1.000.000 ₫').first()).toBeVisible();
+
+    // Open options again if collapsed, switch to Chi tiêu, record 200k expense
+    const optionsBtn = page.getByRole('button', { name: 'Tùy chọn' });
+    if (await optionsBtn.isVisible().catch(() => false)) {
+      await optionsBtn.click();
+    }
+    await page.getByRole('button', { name: 'Chi tiêu', exact: true }).click();
+    const expenseInput = page.getByPlaceholder(/Gõ nhanh:/i);
+    await expenseInput.fill('200k Ăn trưa nhóm');
+    await page.getByRole('button', { name: 'Lưu', exact: true }).click();
+
+    // 6. Navigate to Ledger (Thu chi) & confirm both transactions are visible without horizontal overflow
+    await page.getByRole('button', { name: 'Thu chi' }).first().click();
+    await expect(page.getByText('Đóng quỹ đầu kỳ').first()).toBeVisible();
+    await expect(page.getByText('Ăn trưa nhóm').first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // 7. Open Menu -> Quyết toán kỳ & confirm settlement preview renders cleanly without horizontal overflow
+    await page.getByRole('button', { name: 'Menu' }).first().click();
+    await page.getByRole('button', { name: /Quyết toán kỳ/i }).first().click();
+    await expect(page.getByText(/Bước 1|Step 1/).first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
     expect(pageErrors).toEqual([]);
   });
 });

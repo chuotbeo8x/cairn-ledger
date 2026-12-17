@@ -195,6 +195,14 @@ export async function resolveQuarantinedItem(params: {
   if (params.workspace.archived) {
     throw new Error('Quỹ đã lưu trữ nên không thể xử lý giao dịch ngoại tuyến.');
   }
+  if (params.quarantined.status !== 'QUARANTINED') {
+    return;
+  }
+  const qRef = doc(db, 'workspaces', params.workspace.id, 'sync_quarantine', params.quarantined.id);
+  const liveSnap = await getDoc(qRef);
+  if (liveSnap.exists() && (liveSnap.data() as SyncQuarantine).status !== 'QUARANTINED') {
+    return;
+  }
   if (params.action === 'MOVE_TO_CYCLE' && params.targetOpenCycle) {
     const qTxType = (params.quarantined.tx_type as TxType) || 'EXPENSE';
     let parsedMeta: Partial<OfflineQueuedTx> | null = null;
@@ -236,6 +244,7 @@ export async function resolveQuarantinedItem(params: {
     }
 
     await postLedgerTransaction({
+      txId: params.quarantined.client_tx_id || undefined,
       workspace: params.workspace,
       cycle: params.targetOpenCycle,
       actorMember: params.actor,

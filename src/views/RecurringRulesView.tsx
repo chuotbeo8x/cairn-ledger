@@ -29,12 +29,14 @@ import {
   WorkspaceMember,
 } from '../types/ledger.ts';
 import {
+  advanceRecurringNextRunDate,
   createMemberIdResolver,
   formatCurrency,
   formatDate,
   getEffectiveWorkspaceRole,
   getLocalTodayIso,
   isRecurringRuleDue,
+  isRecurringRuleRunAhead,
 } from '../core/ledgerMath.ts';
 import {
   createRecurringRule,
@@ -401,28 +403,32 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
     }
 
     const isDueNow = isRecurringRuleDue(rule, today, cycle);
-    if (rule.cadence === 'PER_CYCLE' && rule.last_run_cycle_id === cycle.id) {
-      const okRepeat = await askConfirm({
-        lang,
-        message:
-          lang === 'vi'
-            ? `Lịch "${rule.title}" đã chạy trong kỳ hiện tại rồi. Bạn có muốn chạy thêm lần nữa không?`
-            : `Rule "${rule.title}" already ran in the current cycle. Run it again?`,
-        confirmLabel: lang === 'vi' ? 'Chạy lại' : 'Run again',
+    if (isRecurringRuleRunAhead(rule, today, cycle)) {
+      onToast(
+        rule.cadence === 'PER_CYCLE'
+          ? lang === 'vi'
+            ? `Lịch "${rule.title}" đã chạy trong kỳ này rồi.`
+            : `Rule "${rule.title}" already ran in this cycle.`
+          : lang === 'vi'
+            ? `Lịch "${rule.title}" đã được chạy trước cho kỳ tới. Hạn kế tiếp: ${formatDate(rule.next_run_at)}.`
+            : `Rule "${rule.title}" was already run ahead. Next due: ${formatDate(rule.next_run_at)}.`,
+      );
+      return;
+    }
+    if (!isDueNow) {
+      const afterEarly = advanceRecurringNextRunDate({
+        currentNextRunAt: rule.next_run_at,
+        todayIso: today,
+        cadence: rule.cadence,
+        dayOfPeriod: rule.day_of_period,
       });
-      if (!okRepeat) return;
-    } else if (!isDueNow) {
       const okEarly = await askConfirm({
         lang,
         message:
-          rule.last_run_at === today
-            ? lang === 'vi'
-              ? `Lịch "${rule.title}" đã chạy hôm nay rồi. Bạn có muốn chạy thêm lần nữa không?`
-              : `Rule "${rule.title}" already ran today. Run it again?`
-            : lang === 'vi'
-              ? `Lịch "${rule.title}" chưa đến hạn (${formatDate(rule.next_run_at)}). Bạn vẫn muốn chạy sớm ngay bây giờ?`
-              : `Rule "${rule.title}" is not due until ${formatDate(rule.next_run_at)}. Run early now?`,
-        confirmLabel: lang === 'vi' ? 'Chạy ngay' : 'Run now',
+          lang === 'vi'
+            ? `Lịch "${rule.title}" chưa đến hạn (${formatDate(rule.next_run_at)}). Chạy sớm sẽ ghi trước cho kỳ ${formatDate(rule.next_run_at)} và hạn kế tiếp lùi sang ${formatDate(afterEarly)}. Chỉ được chạy sớm 1 kỳ. Tiếp tục?`
+            : `Rule "${rule.title}" is not due until ${formatDate(rule.next_run_at)}. Running early covers that period and moves the next due date to ${formatDate(afterEarly)}. Only one period ahead is allowed. Continue?`,
+        confirmLabel: lang === 'vi' ? 'Chạy sớm' : 'Run early',
       });
       if (!okEarly) return;
     }
@@ -921,6 +927,7 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
           {rules.map((r) => {
             const isDue = isRecurringRuleDue(r, today, cycle);
             const ranThisCycle = r.cadence === 'PER_CYCLE' && Boolean(cycle?.id) && r.last_run_cycle_id === cycle?.id;
+            const isRunAhead = isRecurringRuleRunAhead(r, today, cycle);
             const isEditing = editingId === r.id;
             const dotClass = !r.is_active ? 'bg-slate-300' : isDue ? 'bg-emerald-500' : 'bg-brand';
 
@@ -1199,20 +1206,50 @@ export const RecurringRulesView: React.FC<RecurringRulesViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRunRule(r)}
-                        disabled={isAnyBusy || !isCycleOpen || !r.is_active}
+                        disabled={isAnyBusy || !isCycleOpen || !r.is_active || isRunAhead}
                         title={
                           !r.is_active
                             ? lang === 'vi'
                               ? 'Bật lại lịch trước khi chạy'
                               : 'Resume rule before running'
-                            : lang === 'vi'
-                              ? 'Chạy ngay vào kỳ đang mở'
-                              : 'Run into open cycle'
+                            : isRunAhead
+                              ? r.cadence === 'PER_CYCLE'
+                                ? lang === 'vi'
+                                  ? 'Đã chạy trong kỳ này'
+                                  : 'Already ran this cycle'
+                                : lang === 'vi'
+                                  ? `Đã chạy trước cho kỳ tới — hạn kế tiếp ${formatDate(r.next_run_at)}`
+                                  : `Already run ahead — next due ${formatDate(r.next_run_at)}`
+                              : isDue
+                                ? lang === 'vi'
+                                  ? 'Chạy vào kỳ đang mở'
+                                  : 'Run into open cycle'
+                                : lang === 'vi'
+                                  ? `Chưa đến hạn — chạy sớm cho kỳ ${formatDate(r.next_run_at)}`
+                                  : `Not due — run early for ${formatDate(r.next_run_at)}`
                         }
-                        className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 text-[11px] font-semibold inline-flex items-center gap-1"
+                        className={`h-8 px-2.5 rounded-lg disabled:opacity-40 text-[11px] font-semibold inline-flex items-center gap-1 ${
+                          isDue
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
                       >
                         <Play className="w-3 h-3" />
-                        <span>{busyId === r.id ? '...' : lang === 'vi' ? 'Chạy' : 'Run'}</span>
+                        <span>
+                          {busyId === r.id
+                            ? '...'
+                            : isRunAhead
+                              ? lang === 'vi'
+                                ? 'Đã chạy'
+                                : 'Done'
+                              : isDue
+                                ? lang === 'vi'
+                                  ? 'Chạy'
+                                  : 'Run'
+                                : lang === 'vi'
+                                  ? 'Chạy sớm'
+                                  : 'Run early'}
+                        </span>
                       </button>
                       <button
                         type="button"

@@ -14,6 +14,7 @@ import { describeRolloverBlocker, findRolloverBlockers, willCarryMemberBalance }
 import { db, handleFirestoreError, OperationType } from "../../lib/firebase.ts";
 import {
   BillingMode,
+  ContributionRequest,
   Cycle,
   LedgerTransaction,
   OverdueDebt,
@@ -34,6 +35,7 @@ import {
   generateToken,
   getLocalTodayIso,
   getSystemKind,
+  selectCarryableContributionRequests,
 } from "../../core/ledgerMath.ts";
 import {
   appendAuditLog,
@@ -100,6 +102,20 @@ async function appendCreateCycleAudit(workspaceId: string, cycle: Cycle, actor: 
   });
 }
 
+async function resolveWorkspaceContributionRequests(
+  workspaceId: string,
+  provided?: ContributionRequest[],
+): Promise<ContributionRequest[]> {
+  if (provided) return provided;
+  const snap = await getDocs(
+    query(
+      collection(db, 'workspaces', workspaceId, 'contribution_requests'),
+      where('workspace_id', '==', workspaceId),
+    ),
+  );
+  return snap.docs.map((d) => d.data() as ContributionRequest);
+}
+
 export async function createNewCycle(params: NewCycleInput & { actor: WorkspaceMember }): Promise<Cycle> {
   // Luôn kiểm tra: kết chuyển kỳ đã có đường ghi riêng (executeInterCycleRollover) nên không cần bỏ qua bước này.
   const existingCyclesSnap = await getDocs(
@@ -117,6 +133,36 @@ export async function createNewCycle(params: NewCycleInput & { actor: WorkspaceM
   const cycle = buildNewCycleDoc(params, generateId('cyc'));
   await setDoc(doc(db, 'workspaces', params.workspace.id, 'cycles', cycle.id), cycle);
   await appendCreateCycleAudit(params.workspace.id, cycle, params.actor);
+  // Mọi kỳ cũ đều đã khóa: phiếu thu quỹ còn nợ (ví dụ do "chỉ khóa sổ" không kết chuyển) được chuyển sang kỳ mới.
+  if (params.workspace.mode === 'GROUP') {
+    try {
+      const carry = selectCarryableContributionRequests(
+        await resolveWorkspaceContributionRequests(params.workspace.id),
+        cycle.id,
+      );
+      if (carry.length > 0) {
+        await commitBatchOperations(
+          carry.map((req) => ({
+            type: 'update' as const,
+            ref: doc(db, 'workspaces', params.workspace.id, 'contribution_requests', req.id),
+            data: { cycle_id: cycle.id, carried_from_cycle_id: req.carried_from_cycle_id || req.cycle_id },
+          })),
+          400,
+        );
+        await appendAuditLog({
+          workspaceId: params.workspace.id,
+          actorMemberId: params.actor.id,
+          actorName: params.actor.display_name,
+          action: 'CARRY_CONTRIBUTION_REQUESTS',
+          entityType: 'CYCLE',
+          entityId: cycle.id,
+          newSummary: `Chuyển ${carry.length} phiếu thu quỹ còn nợ sang ${cycle.name}`,
+        });
+      }
+    } catch (err) {
+      console.warn('Không chuyển được phiếu thu quỹ còn nợ sang kỳ mới', err);
+    }
+  }
   return cycle;
 }
 
@@ -856,6 +902,8 @@ export async function executeInterCycleRollover(params: {
   defaultFundId: string;
   defaultAccountId: string;
   actor: WorkspaceMember;
+  /** Phiếu thu quỹ hiện có; bỏ trống thì tự tải theo kỳ nguồn. */
+  contributionRequests?: ContributionRequest[];
 }): Promise<Cycle> {
   const lockedMessage = `Kỳ quỹ "${params.sourceCycle.name}" đã khóa sổ trước đó nên không thể kết chuyển lại.`;
   if (params.sourceCycle.status === 'CLOSED') {
@@ -925,8 +973,18 @@ export async function executeInterCycleRollover(params: {
   const pendingItems = params.settlementItems.filter(
     (st) => st.cycle_id === params.sourceCycle.id && st.status === 'PENDING',
   );
-  if (debts.length + pendingItems.length > MAX_ROLLOVER_SIDE_WRITES) {
-    throw new Error('Kỳ quỹ có quá nhiều lệnh quyết toán đang chờ. Vui lòng xử lý bớt rồi kết chuyển lại.');
+  // Phiếu thu quỹ còn thiếu tiền: chuyển sang kỳ mới (giữ mã chuyển khoản) để không bị "xoá nợ" khi đóng kỳ.
+  const carryRequests =
+    params.workspace.mode === 'GROUP' || (params.contributionRequests?.length ?? 0) > 0
+      ? selectCarryableContributionRequests(
+          await resolveWorkspaceContributionRequests(wsId, params.contributionRequests).catch(
+            () => [] as ContributionRequest[],
+          ),
+          nextCycle.id,
+        )
+      : [];
+  if (debts.length + pendingItems.length + carryRequests.length > MAX_ROLLOVER_SIDE_WRITES) {
+    throw new Error('Kỳ quỹ có quá nhiều lệnh quyết toán / phiếu thu đang chờ. Vui lòng xử lý bớt rồi kết chuyển lại.');
   }
 
   const entries: PostLedgerTransactionParams[] = [];
@@ -980,7 +1038,8 @@ export async function executeInterCycleRollover(params: {
   const sourceRef = doc(db, 'workspaces', wsId, 'cycles', params.sourceCycle.id);
   const nextRef = doc(db, 'workspaces', wsId, 'cycles', nextCycle.id);
 
-  // Một lần ghi duy nhất: kỳ mới + bút toán chuyển/nhận + sổ nợ quá hạn + lệnh quyết toán + khóa kỳ nguồn.
+  // Một lần ghi duy nhất: kỳ mới + bút toán chuyển/nhận + sổ nợ quá hạn + lệnh quyết toán + phiếu thu chuyển kỳ + khóa kỳ nguồn.
+  const liveCarryRequests: ContributionRequest[] = [];
   await commitLedgerEntries({
     workspace: params.workspace,
     entries,
@@ -993,11 +1052,26 @@ export async function executeInterCycleRollover(params: {
       if (nextSnap.exists()) {
         throw new LedgerGuardError(lockedMessage);
       }
+      liveCarryRequests.length = 0;
+      for (const req of carryRequests) {
+        const snap = await transaction.get(doc(db, 'workspaces', wsId, 'contribution_requests', req.id));
+        if (!snap.exists()) continue;
+        const live = snap.data() as ContributionRequest;
+        if (selectCarryableContributionRequests([live], nextCycle.id).length > 0) {
+          liveCarryRequests.push(live);
+        }
+      }
     },
     extraWrites: (transaction, committedTxs) => {
       transaction.set(nextRef, nextCycle);
       for (const debt of debts) {
         transaction.set(doc(db, 'workspaces', wsId, 'overdue_debts', debt.id), debt);
+      }
+      for (const req of liveCarryRequests) {
+        transaction.update(doc(db, 'workspaces', wsId, 'contribution_requests', req.id), {
+          cycle_id: nextCycle.id,
+          carried_from_cycle_id: req.carried_from_cycle_id || req.cycle_id,
+        });
       }
       for (const st of pendingItems) {
         const stRef = doc(db, 'workspaces', wsId, 'settlement_items', st.id);
@@ -1027,7 +1101,9 @@ export async function executeInterCycleRollover(params: {
     entityType: 'CYCLE',
     entityId: params.sourceCycle.id,
     oldSummary: `${params.sourceCycle.name} -> CLOSED`,
-    newSummary: `${nextCycle.name} (${params.rolloverMode}, openingPool=${nextPoolOpening})`,
+    newSummary: `${nextCycle.name} (${params.rolloverMode}, openingPool=${nextPoolOpening}${
+      liveCarryRequests.length > 0 ? `, carriedRequests=${liveCarryRequests.length}` : ''
+    })`,
   });
 
   return nextCycle;

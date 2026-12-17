@@ -38,6 +38,8 @@ import {
   generateId,
   getEffectiveWorkspaceRole,
   getLocalTodayIso,
+  getRecurringRunPeriodKey,
+  isRecurringRuleRunAhead,
   matchesReferenceCodeToken,
 } from "../../core/ledgerMath.ts";
 import {
@@ -314,6 +316,14 @@ export async function executeRecurringRule(params: {
 
   const activeMembers = params.members.filter((m) => m.status === 'ACTIVE');
   const today = getLocalTodayIso();
+  if (isRecurringRuleRunAhead(params.rule, today, params.cycle)) {
+    throw new Error(
+      params.rule.cadence === 'PER_CYCLE'
+        ? `Lịch "${params.rule.title}" đã chạy trong kỳ quỹ này rồi.`
+        : `Lịch "${params.rule.title}" đã được chạy trước cho kỳ tới (hạn kế tiếp ${params.rule.next_run_at.slice(0, 10)}). Chỉ được chạy sớm tối đa 1 kỳ.`,
+    );
+  }
+  const periodKey = getRecurringRunPeriodKey(params.rule, today, params.cycle);
   const nextRun = advanceRecurringNextRunDate({
     currentNextRunAt: params.rule.next_run_at,
     todayIso: today,
@@ -433,9 +443,20 @@ export async function executeRecurringRule(params: {
       params.workspace.id,
       params.existingContributionRequests,
     );
+    // Không sinh trùng: thành viên đã có phiếu của cùng lịch cho cùng kỳ lịch thì bỏ qua.
+    const resolveReqMember = createMemberIdResolver(params.members);
+    const alreadyIssued = new Set(
+      existingReqs
+        .filter((r) => r.recurring_rule_id === params.rule.id && r.recurring_period_key === periodKey)
+        .map((r) => resolveReqMember(r.member_id) || r.member_id),
+    );
+    const targetMembers = activeMembers.filter((m) => !alreadyIssued.has(m.id));
+    if (targetMembers.length === 0) {
+      throw new Error(`Mọi thành viên đã có phiếu thu của lịch "${params.rule.title}" cho kỳ này rồi.`);
+    }
     const refCodes = buildUniqueContributionRefCodes(
       params.cycle.code,
-      activeMembers,
+      targetMembers,
       existingReqs,
       params.cycle.id,
     );
@@ -448,7 +469,7 @@ export async function executeRecurringRule(params: {
     const dueDate = computeContributionRequestDueDate(today, params.rule.cadence, nextRun);
     const now = nowIso();
 
-    const requests: ContributionRequest[] = activeMembers.map((m, idx) => {
+    const requests: ContributionRequest[] = targetMembers.map((m, idx) => {
       const mult = params.rule.split_mode === 'WEIGHTED' ? m.default_weight : 1;
       const expected = Math.max(1, Math.round(params.rule.amount * mult));
       return {
@@ -467,6 +488,8 @@ export async function executeRecurringRule(params: {
         status: 'UNPAID',
         due_date: dueDate,
         created_at: now,
+        recurring_rule_id: params.rule.id,
+        recurring_period_key: periodKey,
       };
     });
 

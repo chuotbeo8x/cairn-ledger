@@ -301,6 +301,12 @@ export interface ContributionRequest {
   status: ContributionStatus;
   due_date: string;
   created_at: string;
+  /** Lịch định kỳ đã sinh phiếu này (nếu có). */
+  recurring_rule_id?: string;
+  /** Kỳ lịch đã dùng khi sinh phiếu (ngày lịch hoặc `cycle:<id>`), để không sinh trùng. */
+  recurring_period_key?: string;
+  /** Kỳ quỹ đầu tiên phát hành phiếu, khi phiếu còn nợ được chuyển sang kỳ sau. */
+  carried_from_cycle_id?: string;
 }
 
 export interface UnmatchedIncoming {

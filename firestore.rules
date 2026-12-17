@@ -511,7 +511,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'workspace_id', 'cycle_id', 'member_id', 'fund_id', 'kind', 'title',
           'reference_code', 'expected_amount', 'paid_amount', 'prepaid_credit_applied',
-          'opening_debt_added', 'status', 'due_date', 'created_at'
+          'opening_debt_added', 'status', 'due_date', 'created_at',
+          'recurring_rule_id', 'recurring_period_key', 'carried_from_cycle_id'
         ]) &&
         isValidId(data.id) &&
         data.workspace_id == workspaceId &&
@@ -527,7 +528,13 @@ service cloud.firestore {
         data.opening_debt_added is int && data.opening_debt_added >= 0 &&
         data.status in ['UNPAID', 'PARTIAL', 'VERIFYING', 'PAID'] &&
         data.due_date is string && data.due_date.size() <= 32 &&
-        data.created_at is string && data.created_at.size() <= 64;
+        data.created_at is string && data.created_at.size() <= 64 &&
+        (!data.keys().hasAny(['recurring_rule_id']) ||
+          (data.recurring_rule_id is string && data.recurring_rule_id.size() <= 128)) &&
+        (!data.keys().hasAny(['recurring_period_key']) ||
+          (data.recurring_period_key is string && data.recurring_period_key.size() <= 160)) &&
+        (!data.keys().hasAny(['carried_from_cycle_id']) ||
+          (data.carried_from_cycle_id is string && data.carried_from_cycle_id.size() <= 128));
     }
 
     function isValidUnmatchedIncoming(data, workspaceId) {
@@ -1747,9 +1754,10 @@ service cloud.firestore {
         allow update: if isValidId(workspaceId) && isValidId(reqId) &&
           isValidContributionRequest(incoming(), workspaceId) &&
           incoming().id == existing().id && incoming().created_at == existing().created_at && (
-            // Admin / Owner: confirm payment, update paid_amount, close historical requests, or merge member_id
+            // Admin / Owner: confirm payment, update paid_amount, close historical requests, merge member_id,
+            // or carry an unpaid request into the next cycle on rollover.
             (isActiveWorkspaceAdmin(workspaceId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['paid_amount', 'status', 'member_id'])) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['paid_amount', 'status', 'member_id', 'cycle_id', 'carried_from_cycle_id'])) ||
             // Regular writer: self-report transfer sent (UNPAID/PARTIAL -> VERIFYING only),
             // and only on their own request: the request's member must be linked to the caller.
             (isActiveWorkspaceWriter(workspaceId) &&

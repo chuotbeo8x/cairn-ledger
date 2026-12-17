@@ -703,6 +703,13 @@ export const CollectionsBankView: React.FC<CollectionsBankViewProps> = ({
                                 {reqCycle.name}
                               </span>
                             )}
+                            {req.carried_from_cycle_id && req.carried_from_cycle_id !== req.cycle_id && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px] font-semibold">
+                                {lang === 'vi'
+                                  ? `Nợ từ ${cycleById.get(req.carried_from_cycle_id)?.name || 'kỳ trước'}`
+                                  : `Carried from ${cycleById.get(req.carried_from_cycle_id)?.name || 'previous cycle'}`}
+                              </span>
+                            )}
                             {!isReqCycleOpen && req.status !== 'PAID' && (
                               <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px] font-semibold">
                                 {lang === 'vi' ? 'Kỳ đã chốt' : 'Closed'}

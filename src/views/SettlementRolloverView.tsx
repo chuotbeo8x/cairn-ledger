@@ -664,6 +664,7 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
         defaultFundId: funds[0]?.id || '',
         defaultAccountId: accounts[0]?.id || '',
         actor: actorMember,
+        contributionRequests,
       });
       setConfirmRollover(false);
       onSelectCycle(next.id);
@@ -1051,8 +1052,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   : 'Step 1: Skipped payment collection — balances will carry forward in Step 2 below.'
                 : unpaidContribSummary.count > 0
                   ? lang === 'vi'
-                    ? `Bước 1: Chênh lệch sổ chi = 0, nhưng còn ${unpaidContribSummary.count} phiếu thu quỹ chưa đóng (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}).`
-                    : `Step 1: Ledger balances are 0, with ${unpaidContribSummary.count} unpaid contribution request(s) (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}).`
+                    ? `Bước 1: Chênh lệch sổ chi = 0, nhưng còn ${unpaidContribSummary.count} phiếu thu quỹ chưa đóng (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}) — sẽ được chuyển sang kỳ mới, không bị xoá nợ.`
+                    : `Step 1: Ledger balances are 0, with ${unpaidContribSummary.count} unpaid contribution request(s) (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}) — they will carry over to the next cycle.`
                   : lang === 'vi'
                     ? 'Bước 1: Không có khoản cần thu — chốt kỳ & mở kỳ mới ở Bước 2 bên dưới.'
                     : 'Step 1: No payments needed — finish and start the next cycle in Step 2 below.'}
@@ -1397,8 +1398,8 @@ export const SettlementRolloverView: React.FC<SettlementRolloverViewProps> = ({
                   <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
                     <span>
                       {lang === 'vi'
-                        ? `Lưu ý: Vẫn còn ${unpaidContribSummary.count} phiếu thu quỹ chưa đóng (tổng ${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}) ở mục Thu quỹ & Sao kê.`
-                        : `Note: ${unpaidContribSummary.count} contribution request(s) (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}) remain unpaid in Collections & Bank.`}
+                        ? `Lưu ý: Vẫn còn ${unpaidContribSummary.count} phiếu thu quỹ chưa đóng (tổng ${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}) ở mục Thu quỹ & Sao kê. Khi kết chuyển, các phiếu này được chuyển sang kỳ mới (giữ nguyên mã chuyển khoản).`
+                        : `Note: ${unpaidContribSummary.count} contribution request(s) (${formatCurrency(unpaidContribSummary.total, workspace.base_currency)}) remain unpaid in Collections & Bank. They carry over to the next cycle (same transfer codes).`}
                     </span>
                     <button
                       type="button"

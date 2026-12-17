@@ -1642,6 +1642,75 @@ export function isRecurringRuleDue(
   return Boolean(rule.next_run_at) && rule.next_run_at.slice(0, 10) <= today;
 }
 
+/** Lùi một chu kỳ so với ngày lịch (ngược với computeNextRunDate). */
+export function stepBackRecurringRunDate(
+  isoDate: string,
+  cadence: RecurringCadence,
+  dayOfPeriod: number,
+): string {
+  const m = (isoDate || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const y0 = Number(m[1]);
+  const m0 = Number(m[2]);
+  const d0 = Number(m[3]);
+  if (cadence === 'WEEKLY') return addLocalDaysIso(isoDate, -7);
+  const monthStep = cadence === 'QUARTERLY' ? 3 : 1;
+  const zeroBased = m0 - 1 - monthStep;
+  const y = y0 + Math.floor(zeroBased / 12);
+  const mm = (((zeroBased % 12) + 12) % 12) + 1;
+  const maxDay = new Date(y, mm, 0).getDate();
+  const targetDay = cadence === 'PER_CYCLE' ? d0 : Math.max(1, Math.round(dayOfPeriod || d0));
+  return `${y}-${pad2(mm)}-${pad2(Math.min(targetDay, maxDay))}`;
+}
+
+/**
+ * Lịch đã được chạy trước (sớm) một kỳ rồi -> không cho chạy sớm thêm nữa.
+ * - Theo ngày: kỳ liền trước của next_run_at vẫn còn ở tương lai.
+ * - Theo kỳ sổ: đã chạy trong kỳ đang mở.
+ */
+export function isRecurringRuleRunAhead(
+  rule: Pick<RecurringRule, 'cadence' | 'next_run_at' | 'day_of_period' | 'last_run_cycle_id'>,
+  todayIso: string,
+  cycle?: Pick<Cycle, 'id'>,
+): boolean {
+  const today = (todayIso || getLocalTodayIso()).slice(0, 10);
+  if (rule.cadence === 'PER_CYCLE') {
+    return Boolean(cycle?.id) && rule.last_run_cycle_id === cycle?.id;
+  }
+  const next = (rule.next_run_at || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(next) || next <= today) return false;
+  const prev = stepBackRecurringRunDate(next, rule.cadence, rule.day_of_period);
+  return Boolean(prev) && prev > today;
+}
+
+/** Khoá kỳ lịch đang được dùng khi chạy: dùng để không sinh trùng phiếu thu cho cùng một kỳ. */
+export function getRecurringRunPeriodKey(
+  rule: Pick<RecurringRule, 'cadence' | 'next_run_at'>,
+  todayIso: string,
+  cycle?: Pick<Cycle, 'id'>,
+): string {
+  if (rule.cadence === 'PER_CYCLE') return `cycle:${cycle?.id || ''}`;
+  const next = (rule.next_run_at || '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(next) ? next : (todayIso || getLocalTodayIso()).slice(0, 10);
+}
+
+/**
+ * Phiếu thu quỹ còn thiếu tiền cần chuyển sang kỳ mới khi kết chuyển / mở kỳ mới.
+ * Tại thời điểm đó mọi kỳ khác đều đã (hoặc sắp) khóa sổ, nên lấy mọi phiếu còn nợ
+ * chưa nằm ở kỳ đích — kể cả phiếu "mồ côi" ở các kỳ đã khóa trước đây.
+ */
+export function selectCarryableContributionRequests(
+  requests: ContributionRequest[],
+  targetCycleId?: string,
+): ContributionRequest[] {
+  return requests.filter(
+    (r) =>
+      (!targetCycleId || r.cycle_id !== targetCycleId) &&
+      r.status !== 'PAID' &&
+      Math.round(r.expected_amount) - Math.round(r.paid_amount) > 0,
+  );
+}
+
 export function computeContributionRequestDueDate(
   todayIso: string,
   cadence: RecurringCadence,

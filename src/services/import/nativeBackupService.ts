@@ -855,12 +855,14 @@ export async function importNativeWorkspaceBundle(
   const fallbackFundId = fundIdMap.values().next().value || '';
   const fallbackAccId = accIdMap.values().next().value || '';
   const restoreTodayIso = getLocalTodayIso();
+  const ruleIdMap = new Map<string, string>();
 
   for (let idx = 0; idx < srcRecurring.length; idx++) {
     const r = srcRecurring[idx];
     const amt = Math.round(Number(r.amount) || 0);
     if (amt <= 0) continue;
     const id = deterministicRestoreDocId('rr', newWsId, `${r.id || ''}:${idx}`);
+    if (r.id) ruleIdMap.set(r.id, id);
     const ruleKind: RecurringRule['rule_kind'] =
       r.rule_kind === 'FIXED_EXPENSE' ? 'FIXED_EXPENSE' : 'CONTRIBUTION_CALL';
     const restoredSplitMode: RecurringRule['split_mode'] =
@@ -925,6 +927,17 @@ export async function importNativeWorkspaceBundle(
             : 'UNPAID',
         due_date: String(cr.due_date || '').slice(0, 32),
         created_at: parseIso(cr.created_at, now),
+        ...(cr.recurring_rule_id && ruleIdMap.get(cr.recurring_rule_id)
+          ? {
+              recurring_rule_id: ruleIdMap.get(cr.recurring_rule_id),
+              recurring_period_key: String(cr.recurring_period_key || '')
+                .replace(/^cycle:(.*)$/, (_m, cid: string) => `cycle:${cycleIdMap.get(cid) || ''}`)
+                .slice(0, 160),
+            }
+          : {}),
+        ...(cr.carried_from_cycle_id && cycleIdMap.get(cr.carried_from_cycle_id)
+          ? { carried_from_cycle_id: cycleIdMap.get(cr.carried_from_cycle_id) }
+          : {}),
       },
     });
   }

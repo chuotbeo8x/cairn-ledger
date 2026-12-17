@@ -222,6 +222,8 @@ import {
   getLocalTodayIso,
   getMemberAmountDue,
   isRecurringRuleDue,
+  isRecurringRuleRunAhead,
+  selectCarryableContributionRequests,
 } from '../src/core/ledgerMath.ts';
 import {
   buildGroupReportMessage,
@@ -234,6 +236,10 @@ import {
   executeRecurringRule,
   updateRecurringRule,
 } from '../src/services/ledger/recurringAndCollectionService.ts';
+import {
+  createNewCycle,
+  executeInterCycleRollover,
+} from '../src/services/ledger/cycleAndSettlementService.ts';
 import { mergeVirtualMemberIntoReal } from '../src/services/ledger/memberAndSubGroupService.ts';
 import { publishPublicCycleProjection } from '../src/services/ledger/offlineAndSharingService.ts';
 import { ConfirmHost } from '../src/components/ConfirmHost.tsx';
@@ -796,6 +802,7 @@ describe('recurringAndCollectionService & member merge', () => {
         cycle: cyc,
         rule: afterFirst,
         members: [owner, m2],
+        existingContributionRequests: reqs1,
         actor: owner,
       }),
     ).rejects.toThrow(/đồng thời|vừa được chạy/i);
@@ -991,15 +998,31 @@ describe('RecurringRulesView UI behaviors', () => {
     const owner = makeMember('m_owner');
     const m2 = makeMember('m_2', { display_name: 'Bình' });
     const pausedRule = makeRule({ id: 'rul_paused', title: 'Lịch tạm dừng', is_active: false });
+    const todayIso = getLocalTodayIso();
+    const soonDt = new Date(`${todayIso}T00:00:00`);
+    soonDt.setDate(soonDt.getDate() + 10);
+    const soonIso = `${soonDt.getFullYear()}-${String(soonDt.getMonth() + 1).padStart(2, '0')}-${String(soonDt.getDate()).padStart(2, '0')}`;
     const futureRule = makeRule({
       id: 'rul_future',
       title: 'Thu quỹ kỳ tới',
       is_active: true,
-      next_run_at: '2099-01-05',
+      cadence: 'MONTHLY',
+      day_of_period: soonDt.getDate(),
+      next_run_at: soonIso,
       last_run_at: '',
+    });
+    const runAheadRule = makeRule({
+      id: 'rul_ahead',
+      title: 'Đã chạy trước',
+      is_active: true,
+      cadence: 'MONTHLY',
+      day_of_period: 5,
+      next_run_at: '2099-01-05',
+      last_run_at: todayIso,
     });
     store.set('workspaces/ws_1/recurring_rules/rul_paused', pausedRule as unknown as Record<string, unknown>);
     store.set('workspaces/ws_1/recurring_rules/rul_future', futureRule as unknown as Record<string, unknown>);
+    store.set('workspaces/ws_1/recurring_rules/rul_ahead', runAheadRule as unknown as Record<string, unknown>);
 
     const onToast = vi.fn();
     const onNavigate = vi.fn();
@@ -1011,7 +1034,7 @@ describe('RecurringRulesView UI behaviors', () => {
         <RecurringRulesView
           workspace={ws}
           cycle={cyc}
-          rules={[pausedRule, futureRule]}
+          rules={[pausedRule, futureRule, runAheadRule]}
           members={[owner, m2]}
           funds={[makeFund()]}
           accounts={[makeAccount()]}
@@ -1024,14 +1047,17 @@ describe('RecurringRulesView UI behaviors', () => {
       </>,
     );
 
-    const runButtons = screen.getAllByRole('button', { name: /Chạy/ });
+    const runButtons = screen.getAllByRole('button', { name: /Chạy|Đã chạy/ });
     expect((runButtons[0] as HTMLButtonElement).disabled).toBe(true);
     expect((runButtons[1] as HTMLButtonElement).disabled).toBe(false);
+    expect(runButtons[1].textContent).toContain('Chạy sớm');
+    expect((runButtons[2] as HTMLButtonElement).disabled).toBe(true);
+    expect(runButtons[2].textContent).toContain('Đã chạy');
 
     fireEvent.click(runButtons[1]);
     const earlyDialog = await screen.findByRole('alertdialog');
     expect(within(earlyDialog).getByText(/chưa đến hạn/i)).toBeTruthy();
-    fireEvent.click(within(earlyDialog).getByRole('button', { name: 'Chạy ngay' }));
+    fireEvent.click(within(earlyDialog).getByRole('button', { name: 'Chạy sớm' }));
 
     await waitFor(() => {
       expect(screen.getByText(/Đã phát hành 2 phiếu thu/)).toBeTruthy();
@@ -1052,3 +1078,174 @@ describe('RecurringRulesView UI behaviors', () => {
     });
   });
 });
+
+describe('Run-ahead limit, dedupe, and unpaid contribution carry-over', () => {
+  it('blocks running more than 1 period ahead, blocks PER_CYCLE repeat, and dedupes requests by period', async () => {
+    const ws = makeWorkspace();
+    const cyc = makeCycle();
+    const owner = makeMember('m_owner');
+    const m2 = makeMember('m_2', { display_name: 'Bình' });
+    const todayIso = getLocalTodayIso();
+
+    const aheadRule = makeRule({
+      id: 'rul_ahead_1',
+      title: 'Quỹ tháng',
+      cadence: 'MONTHLY',
+      day_of_period: 5,
+      next_run_at: '2099-01-05',
+    });
+    expect(isRecurringRuleRunAhead(aheadRule, todayIso, cyc)).toBe(true);
+    await expect(
+      executeRecurringRule({
+        workspace: ws,
+        cycle: cyc,
+        rule: aheadRule,
+        members: [owner, m2],
+        actor: owner,
+      }),
+    ).rejects.toThrow(/tối đa 1 kỳ/);
+
+    const perCycleRule = makeRule({
+      id: 'rul_pc',
+      title: 'Phí đầu kỳ',
+      cadence: 'PER_CYCLE',
+      last_run_cycle_id: cyc.id,
+      next_run_at: todayIso,
+    });
+    expect(isRecurringRuleRunAhead(perCycleRule, todayIso, cyc)).toBe(true);
+    await expect(
+      executeRecurringRule({
+        workspace: ws,
+        cycle: cyc,
+        rule: perCycleRule,
+        members: [owner, m2],
+        actor: owner,
+      }),
+    ).rejects.toThrow(/đã chạy trong kỳ quỹ này/);
+
+    // Dedupe: owner already has a request for this rule & period, only m2 gets a new one
+    const dueRule = makeRule({
+      id: 'rul_dedupe',
+      title: 'Quỹ định kỳ',
+      cadence: 'MONTHLY',
+      day_of_period: 5,
+      next_run_at: todayIso,
+    });
+    store.set('workspaces/ws_1/recurring_rules/rul_dedupe', dueRule as unknown as Record<string, unknown>);
+    const existingOwnerReq = makeReq({
+      id: 'req_existing',
+      member_id: 'm_owner',
+      recurring_rule_id: 'rul_dedupe',
+      recurring_period_key: todayIso,
+    });
+
+    const res = await executeRecurringRule({
+      workspace: ws,
+      cycle: cyc,
+      rule: dueRule,
+      members: [owner, m2],
+      funds: [makeFund()],
+      accounts: [makeAccount()],
+      existingContributionRequests: [existingOwnerReq],
+      actor: owner,
+    });
+    expect(res.createdCount).toBe(1);
+    const createdReqs = Array.from(store.entries())
+      .filter(([k]) => k.startsWith('workspaces/ws_1/contribution_requests/'))
+      .map(([, v]) => v as unknown as ContributionRequest);
+    expect(createdReqs).toHaveLength(1);
+    expect(createdReqs[0].member_id).toBe('m_2');
+    expect(createdReqs[0].recurring_rule_id).toBe('rul_dedupe');
+    expect(createdReqs[0].recurring_period_key).toBe(todayIso);
+  });
+
+  it('carries unpaid and partial contribution requests to the next cycle on rollover and createNewCycle', async () => {
+    const ws = makeWorkspace();
+    const cyc1 = makeCycle({ id: 'cyc_1', name: 'Tháng 11', code: 'T11', status: 'OPEN' });
+    const owner = makeMember('m_owner');
+    const m2 = makeMember('m_2', { display_name: 'Bình' });
+
+    const unpaidReq = makeReq({
+      id: 'req_unpaid',
+      cycle_id: 'cyc_1',
+      member_id: 'm_2',
+      reference_code: 'T11 D1 M02',
+      expected_amount: 300000,
+      paid_amount: 0,
+      status: 'UNPAID',
+    });
+    const partialReq = makeReq({
+      id: 'req_partial',
+      cycle_id: 'cyc_1',
+      member_id: 'm_owner',
+      reference_code: 'T11 D1 M01',
+      expected_amount: 300000,
+      paid_amount: 100000,
+      status: 'PARTIAL',
+    });
+    const paidReq = makeReq({
+      id: 'req_paid',
+      cycle_id: 'cyc_1',
+      member_id: 'm_owner',
+      reference_code: 'T11 D2 M01',
+      expected_amount: 200000,
+      paid_amount: 200000,
+      status: 'PAID',
+    });
+
+    expect(selectCarryableContributionRequests([unpaidReq, partialReq, paidReq], 'cyc_2').map((r) => r.id)).toEqual([
+      'req_unpaid',
+      'req_partial',
+    ]);
+
+    store.set('workspaces/ws_1/cycles/cyc_1', cyc1 as unknown as Record<string, unknown>);
+    store.set('workspaces/ws_1/contribution_requests/req_unpaid', unpaidReq as unknown as Record<string, unknown>);
+    store.set('workspaces/ws_1/contribution_requests/req_partial', partialReq as unknown as Record<string, unknown>);
+    store.set('workspaces/ws_1/contribution_requests/req_paid', paidReq as unknown as Record<string, unknown>);
+
+    const cyc2 = await executeInterCycleRollover({
+      workspace: ws,
+      sourceCycle: cyc1,
+      nextCycleName: 'Tháng 12',
+      nextCycleCode: 'T12',
+      rolloverMode: 'FULL_ROLLOVER',
+      exitingMemberIds: [],
+      members: [owner, m2],
+      transactions: [],
+      settlementItems: [],
+      defaultFundId: 'f_1',
+      defaultAccountId: 'a_1',
+      actor: owner,
+      contributionRequests: [unpaidReq, partialReq, paidReq],
+    });
+
+    const carriedUnpaid = store.get('workspaces/ws_1/contribution_requests/req_unpaid') as unknown as ContributionRequest;
+    const carriedPartial = store.get('workspaces/ws_1/contribution_requests/req_partial') as unknown as ContributionRequest;
+    const stayedPaid = store.get('workspaces/ws_1/contribution_requests/req_paid') as unknown as ContributionRequest;
+
+    expect(carriedUnpaid.cycle_id).toBe(cyc2.id);
+    expect(carriedUnpaid.carried_from_cycle_id).toBe('cyc_1');
+    expect(carriedUnpaid.reference_code).toBe('T11 D1 M02');
+    expect(carriedPartial.cycle_id).toBe(cyc2.id);
+    expect(carriedPartial.carried_from_cycle_id).toBe('cyc_1');
+    expect(stayedPaid.cycle_id).toBe('cyc_1');
+
+    // Also test createNewCycle carrying orphan unpaid requests from closed cycles
+    store.set('workspaces/ws_1/cycles/' + cyc2.id, { ...cyc2, status: 'CLOSED' } as unknown as Record<string, unknown>);
+    const cyc3 = await createNewCycle({
+      workspace: ws,
+      name: 'Tháng 01',
+      code: 'T01',
+      settlementMode: 'POOL_ONLY',
+      rolloverMode: 'FULL_ROLLOVER',
+      openingPoolBalance: 0,
+      sourceCycleId: cyc2.id,
+      actor: owner,
+    });
+    const carriedToCyc3 = store.get('workspaces/ws_1/contribution_requests/req_unpaid') as unknown as ContributionRequest;
+    expect(carriedToCyc3.cycle_id).toBe(cyc3.id);
+    // Preserves original origin cycle id
+    expect(carriedToCyc3.carried_from_cycle_id).toBe('cyc_1');
+  });
+});
+

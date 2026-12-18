@@ -48,14 +48,14 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       - name: Install dependencies
         run: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci
       - name: Cache Firestore Emulator JAR
         uses: actions/cache@v6
         with:
           path: ~/.cache/firebase/emulators
-          key: ${{ runner.os }}-firestore-emulator-v1
+          key: ${{ runner.os }}-firestore-emulator-java25-v2
       - name: Setup Firestore Emulator
         run: npx --yes firebase-tools setup:emulators:firestore
       - name: Run Firestore Security Rules suite

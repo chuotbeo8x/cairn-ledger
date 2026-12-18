@@ -27,5 +27,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "dev-dist", "android", "tmp"]
+  "exclude": ["dist", "dev-dist", "tmp"]
 }

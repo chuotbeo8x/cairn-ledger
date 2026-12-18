@@ -1,8 +1,0 @@
-{
-  "appId": "vn.fundhub.cairnledger",
-  "appName": "FundHub",
-  "webDir": "dist",
-  "server": {
-    "androidScheme": "https"
-  }
-}

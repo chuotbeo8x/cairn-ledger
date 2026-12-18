@@ -1,11 +1,10 @@
 import { collection, deleteDoc, doc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { db } from '../../lib/firebase.ts';
 import { firebaseApp } from '../../lib/firebaseAuth.ts';
-import { getPlatformInfo } from '../../core/platformBridge.ts';
 import { PUSH_DEVICES_COLLECTION, pushDeviceId, type PushPlatform } from '../../core/pushMessages.ts';
 import type { Lang } from '../../types/ledger.ts';
 
-// Nhận thông báo chung trên Android (Capacitor) và trình duyệt (Firebase Cloud Messaging) (tính năng F).
+// Nhận thông báo chung trên trình duyệt (Firebase Cloud Messaging) (tính năng F).
 
 export type PushPermission = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
@@ -19,12 +18,9 @@ function vapidKey(): string {
   return (import.meta.env.VITE_FIREBASE_VAPID_KEY || '').trim();
 }
 
-/** Thiết bị này nhận thông báo bằng cách nào; null nếu không nhận được (iPhone app, trình duyệt cũ, chưa cấu hình). */
+/** Thiết bị này nhận thông báo bằng cách nào; null nếu trình duyệt không hỗ trợ hoặc chưa cấu hình VAPID. */
 export function pushPlatform(): PushPlatform | null {
   if (typeof window === 'undefined') return null;
-  const env = getPlatformInfo().env;
-  if (env === 'capacitor-android') return 'android';
-  if (env === 'capacitor-ios') return null;
   const hasWebPush = 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
   return hasWebPush && vapidKey() ? 'web' : null;
 }
@@ -32,21 +28,11 @@ export function pushPlatform(): PushPlatform | null {
 export async function getPushPermission(): Promise<PushPermission> {
   const platform = pushPlatform();
   if (!platform) return 'unsupported';
-  if (platform === 'android') {
-    const { PushNotifications } = await import('@capacitor/push-notifications');
-    const { receive } = await PushNotifications.checkPermissions();
-    if (receive === 'granted') return 'granted';
-    return receive === 'denied' ? 'denied' : 'prompt';
-  }
   const state = Notification.permission;
   return state === 'default' ? 'prompt' : state;
 }
 
-async function requestPermission(platform: PushPlatform): Promise<boolean> {
-  if (platform === 'android') {
-    const { PushNotifications } = await import('@capacitor/push-notifications');
-    return (await PushNotifications.requestPermissions()).receive === 'granted';
-  }
+async function requestPermission(): Promise<boolean> {
   return (await Notification.requestPermission()) === 'granted';
 }
 
@@ -64,20 +50,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
       },
     );
   });
-}
-
-async function androidToken(): Promise<string> {
-  const { PushNotifications } = await import('@capacitor/push-notifications');
-  const token = new Promise<string>((resolve, reject) => {
-    void PushNotifications.addListener('registration', (t) => resolve(t.value));
-    void PushNotifications.addListener('registrationError', (e) => reject(new Error(e.error)));
-  });
-  await PushNotifications.register();
-  try {
-    return await withTimeout(token, SW_READY_TIMEOUT_MS);
-  } finally {
-    await PushNotifications.removeAllListeners();
-  }
 }
 
 async function webToken(): Promise<string> {
@@ -142,10 +114,10 @@ export async function registerPushDevice(params: { uid: string; lang: Lang; ask:
   if (!platform || !params.uid) return 'unsupported';
   let permission = await getPushPermission();
   if (permission === 'prompt' && params.ask) {
-    permission = (await requestPermission(platform)) ? 'granted' : await getPushPermission();
+    permission = (await requestPermission()) ? 'granted' : await getPushPermission();
   }
   if (permission !== 'granted') return permission;
-  const token = platform === 'android' ? await androidToken() : await webToken();
+  const token = await webToken();
   await saveDevice(params.uid, params.lang, platform, token);
   return 'granted';
 }

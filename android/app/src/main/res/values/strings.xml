@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">FundHub</string>
-    <string name="title_activity_main">FundHub</string>
-    <string name="package_name">vn.fundhub.cairnledger</string>
-    <string name="custom_url_scheme">vn.fundhub.cairnledger</string>
-</resources>
